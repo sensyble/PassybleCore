@@ -19,7 +19,7 @@ pub const FIREFOX_EXTENSION_ID: &str = "pass@sensyble.com";
 pub const CHROMIUM_EXTENSION_IDS: &[&str] = &["bmjmlhhgfbpcbfbkbndlmmockkbdcaoo"];
 
 /// The ID the Chrome Web Store assigns (32 letters a to p). Opera also installs from there.
-pub const CHROME_STORE_EXTENSION_IDS: &[&str] = &[];
+pub const CHROME_STORE_EXTENSION_IDS: &[&str] = &["ilhijdcecmibehaghbmfdleehhakkcgp"];
 
 /// The ID Edge Add-ons assigns (32 letters a to p).
 pub const EDGE_STORE_EXTENSION_IDS: &[&str] = &[];
