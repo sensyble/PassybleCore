@@ -13,6 +13,11 @@ path = "src/lib.rs"
 name = "passyble-mcp"
 path = "src/main.rs"
 
+# Windows version information (ProductName, FileVersion, CompanyName) for the exe: build.rs and
+# ../scripts/version-resource.rs. Already in the desktop app's tree through tauri-build.
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 # Secrets in command output, also base64-encoded (src/mask.rs); already in the tree through pass-core.
 base64 = "0.22"

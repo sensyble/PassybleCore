@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# Windows version information (ProductName, FileVersion, CompanyName) for the exe: build.rs and
+# ../scripts/version-resource.rs. Already in the desktop app's tree through tauri-build.
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 interprocess = "2"
 # `native`: the agent's local IPC client (`ipc::connect`) and timing log.
