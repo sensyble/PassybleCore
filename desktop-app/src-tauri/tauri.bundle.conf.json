@@ -4,6 +4,7 @@
     "beforeBuildCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../Windows/installer/before-bundle.ps1"
   },
   "bundle": {
+    "licenseFile": "../../../Windows/installer/install-notice.txt",
     "externalBin": ["binaries/pass-native-host", "binaries/passyble-mcp"],
     "resources": {
       "package/": "package/",

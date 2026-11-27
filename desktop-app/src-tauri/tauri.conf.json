@@ -139,6 +139,7 @@
     "targets": ["nsis", "msi"],
     "createUpdaterArtifacts": false,
     "publisher": "Sensyble",
+    "copyright": "Copyright (C) 2026 Sensyble LLC",
     "category": "Utility",
     "shortDescription": "Password manager with auto-type, 2FA codes and passkeys",
     "icon": [
