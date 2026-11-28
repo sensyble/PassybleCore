@@ -1237,6 +1237,7 @@ fn ipc_roundtrip() {
     use interprocess::local_socket::traits::Stream as _;
     use std::io::{BufRead, BufReader, Write};
 
+    let _env = crate::ipc_env_lock();
     let runtime = tempfile::tempdir().unwrap();
     std::env::set_var("XDG_RUNTIME_DIR", runtime.path());
     let (_dir, agent) = setup(Arc::default());

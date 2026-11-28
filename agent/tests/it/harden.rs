@@ -24,7 +24,7 @@ fn hardened_child() {
 /// Starts the child and waits for its `ready` line; returns it and whether it closed its memory.
 fn start_child() -> (std::process::Child, bool) {
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "hardened_child", "--nocapture", "--test-threads=1"])
+        .args(["--exact", "harden::hardened_child", "--nocapture", "--test-threads=1"])
         .env(CHILD_ENV, "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

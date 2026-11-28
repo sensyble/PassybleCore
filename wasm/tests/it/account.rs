@@ -40,7 +40,7 @@ fn linked_file(ak: &AccountKey) -> Vec<u8> {
 /// the extension's tests also use.
 fn vector_account_key() -> std::sync::Arc<AccountKey> {
     let v: Value =
-        serde_json::from_str(include_str!("../../core/tests/account_key_vectors.json")).unwrap();
+        serde_json::from_str(include_str!("../../../core/tests/account_key_vectors.json")).unwrap();
     let raw = pass_core::b64url_decode(v["ak"].as_str().unwrap().into()).unwrap();
     AccountKey::from_bytes(
         v["account"].as_str().unwrap().into(),
@@ -52,7 +52,7 @@ fn vector_account_key() -> std::sync::Arc<AccountKey> {
 
 /// A vault linked to the vectors' account key, with one demo login. The extension's tests open it
 /// in the real WebAssembly with that key.
-const LINKED_VAULT: &[u8] = include_bytes!("fixtures/linked.vault");
+const LINKED_VAULT: &[u8] = include_bytes!("../fixtures/linked.vault");
 
 #[test]
 fn the_linked_fixture_opens_with_the_vectors_account_key() {

@@ -279,6 +279,8 @@ fn ipc_roles_follow_the_executable() {
     use interprocess::local_socket::traits::Stream as _;
     use std::io::{BufRead, BufReader, Write};
 
+    let _env = crate::ipc_env_lock();
+
     let me = std::env::current_exe().unwrap();
     let (_dir, agent) = setup(Arc::default());
     let ask = |method: &str| -> Value {

@@ -11,8 +11,8 @@ the page or by the tray). The vault is one end-to-end-encrypted file synced via 
 
 | component | path | state |
 |---|---|---|
-| Core (vault, crypto, TOTP, passkey authenticator, matching, merge, WebDAV, cards / identities / fields / tags / trash, import and export, password health) | `Core/core/` | **Tested**: ~100 tests incl. RFC 6238 vectors, passkey signatures verified like an RP, merge convergence, record/header authentication (v1 files still open, forged tombstones and replayed headers are not merged), KDF bounds, older-client compatibility of cards, tags and the trash (`Core/core/tests/items.rs`), export round trips, WebDAV against a local server. Passing on Linux and Windows. |
-| Desktop agent + native host | `Core/agent`, `Core/native-host` | **Tested**: ~30 tests incl. full protocol, passkey register/sign-in (origin refusal, UV flag only after verification, `id` restriction), cloud-folder reload, conflict copies (each kind merged and removed, manual backups left alone), unsaved-copy stash and merge, the `lock` method, `logins.find` not counting as activity, sliding auto-lock (background methods never count, a cancelled or failed fill doesn't, uses restart it at the chosen time without adding up, a fill waiting for Windows Hello holds the lock off; `tests/protocol.rs` activity tests and `agent.rs` `auto_lock_due`), IPC round trip (unix socket). Built and tested on Windows. The named-pipe path (including the client and server process checks) has **not** been exercised by a test. |
+| Core (vault, crypto, TOTP, passkey authenticator, matching, merge, WebDAV, cards / identities / fields / tags / trash, import and export, password health) | `Core/core/` | **Tested**: ~100 tests incl. RFC 6238 vectors, passkey signatures verified like an RP, merge convergence, record/header authentication (v1 files still open, forged tombstones and replayed headers are not merged), KDF bounds, older-client compatibility of cards, tags and the trash (`Core/core/tests/it/items.rs`), export round trips, WebDAV against a local server. Passing on Linux and Windows. |
+| Desktop agent + native host | `Core/agent`, `Core/native-host` | **Tested**: ~30 tests incl. full protocol, passkey register/sign-in (origin refusal, UV flag only after verification, `id` restriction), cloud-folder reload, conflict copies (each kind merged and removed, manual backups left alone), unsaved-copy stash and merge, the `lock` method, `logins.find` not counting as activity, sliding auto-lock (background methods never count, a cancelled or failed fill doesn't, uses restart it at the chosen time without adding up, a fill waiting for Windows Hello holds the lock off; `tests/it/protocol.rs` activity tests and `agent.rs` `auto_lock_due`), IPC round trip (unix socket). Built and tested on Windows. The named-pipe path (including the client and server process checks) has **not** been exercised by a test. |
 | Windows app (Tauri v2) | `Core/desktop-app` | **Builds**: `cargo tauri build --config tauri.bundle.conf.json` builds the release app and both unsigned Passyble installers (NSIS setup and MSI). Run on a dev PC; the NSIS setup was silently installed (also over an old "Pass" install) and uninstalled there (items 33, 43); the MSI was built but never installed. |
 | Browser extension (MV3) | `Extension/` | **1540 jsdom tests pass**. The 2FA chain also runs end to end in Playwright's Chromium (`npm run test:e2e`, opt-in): the real extension with a mock agent behind a stubbed `connectNative`, 31 checks on local 2FA pages (incl. a site that skips 2FA). Passkeys run end to end too (`passkey.e2e.mjs`, 17 checks, also in Brave): register and sign in against the **real agent** (`e2e_agent` harness) with every response verified like a relying party. Not yet run against the real native host in Chrome/Edge/Brave/Firefox. |
 | Android app | `Android/` | **Builds**: `gradle assembleDebug` passes (Rust core via cargo-ndk, UniFFI bindings, Kotlin/Compose). **Never installed on a device.** |
@@ -106,7 +106,7 @@ cd ..\Android
 * Windows passkey provider: ES256 only, no extensions (credBlob, largeBlob, PRF; desktop-app/README.md says why PRF
   isn't offered there); without a code-signing certificate for the release build it needs Developer Mode on the
   user's PC. The WebAuthn PRF extension itself works with the browser extension (through the desktop app), Android
-  and iOS: core/src/prf.rs, tests in core/tests/passkey_prf.rs.
+  and iOS: core/src/prf.rs, tests in core/tests/it/passkey_prf.rs.
 * Android keeps a pending OTP session (the secret for Copy) in memory only; after process death Copy is gone, but the
   hint still ranks the right item first.
 
@@ -679,8 +679,8 @@ cd ..\Android
     `ann.new@example.com` with the saved password: "Update username in Passyble?"; Update changes only the username
     (desktop list updates). With two saved logins sharing that password: "Save login to Passyble?" instead. (d) A new
     username and password: "Save login to Passyble?". (e) Locked: see step 77. (f) **Subdomains** (automated:
-    `another_subdomains_login_is_never_updated` in `Core/agent/tests/protocol.rs`, `logins_to_update_are_the_page_hosts_only`
-    in `Core/core/tests/vault.rs`): with `ann@example.com` / `pw1` saved for `https://example.test` only, sign in on
+    `another_subdomains_login_is_never_updated` in `Core/agent/tests/it/protocol.rs`, `logins_to_update_are_the_page_hosts_only`
+    in `Core/core/tests/it/vault.rs`): with `ann@example.com` / `pw1` saved for `https://example.test` only, sign in on
     `https://www.example.test/` with `pw2`: "Update password in Passyble?" (the same host). On `https://app.example.test/`
     with `pw2` (the saved login is offered for filling there): "Save login to Passyble?", and Save adds a second login for
     `https://app.example.test` while the `example.test` login keeps `pw1`. Sign in there again with `pw3`: "Update
@@ -688,7 +688,7 @@ cd ..\Android
     filling the `example.test` login, and the dice button there: a new login for `b.example.test`, never the
     `example.test` one changed. Android (autofill save and Credential Manager save) behaves the same.
     (g) **Canonical host** (extension only; automated: `a_canonical_host_of_the_same_site_shares_its_login` in
-    `Core/agent/tests/protocol.rs`, `canonical_hosts_of_the_same_site_only` in `Core/core/src/matching.rs`, the canonical tests
+    `Core/agent/tests/it/protocol.rs`, `canonical_hosts_of_the_same_site_only` in `Core/core/src/matching.rs`, the canonical tests
     in `Extension/test/background.test.js` and `Extension/test/content-username.test.js`): with `ann@example.test` / `pw1`
     saved for `https://example.test` only, serve the sign-in page on `https://app.example.test/` with
     `<link rel="canonical" href="https://example.test/login">` in its head and sign in with `pw2`: "Update password in
@@ -851,7 +851,7 @@ cd ..\Android
     preselect Generate (Enter does nothing).
 52. **Browser extension: generate + save, editable banner, vault search** (Chrome/Edge and Firefox with the
     Windows app; automated: `Extension/test/content-draft.test.js`, `popup-search.test.js`, `options-page.test.js`,
-    `background.test.js`, `test/e2e/draft.e2e.mjs`, agent `Core/agent/tests/protocol.rs`). (a) Sign-up page
+    `background.test.js`, `test/e2e/draft.e2e.mjs`, agent `Core/agent/tests/it/protocol.rs`). (a) Sign-up page
     (email + password + confirm): click into the password field; besides the menu, a small dice button sits
     left of the Passyble icon. Click it: both fields fill, "Saved to Passyble · Undo" appears, and the desktop app
     has a login for the site (title = site, the email if typed). Click it again: same login, new password.
@@ -900,7 +900,7 @@ cd ..\Android
     ring, Copy, the "show on desktop" icon, close). (h) Options: grouped rows with one icon each, (i) details,
     switches; all text readable (AA) in light and dark.
 54. **Soft lock: the list stays, secrets ask to unlock** (Windows app with the extension, and Android; automated:
-    `Core/agent/tests/protocol.rs`, `commands.rs` / `site_icons.rs` / `tray.rs` / `ui.rs` unit tests,
+    `Core/agent/tests/it/protocol.rs`, `commands.rs` / `site_icons.rs` / `tray.rs` / `ui.rs` unit tests,
     `Extension/test/popup-softlock.test.js`, `background.test.js`, Android `SoftLockTest`, `FillLabelsTest`,
     `PasskeyAllowListTest`; ARCHITECTURE.md section 12). (a) Windows, Settings → Unlock → **Keep list visible when
     locked** on (default): unlock, open an item, wait for the auto-lock (set 1 minute). The window keeps the
@@ -965,7 +965,7 @@ cd ..\Android
     Passyble can't verify the user). (e) A tab left open across an extension reload: Register there still gets an
     answer (Passyble or the browser), nothing hangs. (f) Passyble quit: Register shows the browser's own dialog.
 58. **Most used logins first** (Windows with the extension, Android, two devices on one synced vault; automated:
-    `Core/core/tests/usage.rs`, `usage_rides_along_with_the_next_sync` in `Core/core/tests/webdav.rs`, agent protocol tests,
+    `Core/core/tests/it/usage.rs`, `usage_rides_along_with_the_next_sync` in `Core/core/tests/it/webdav.rs`, agent protocol tests,
     `pass-desktop` background/commands tests, Android `UsageOrderTest`). (a) Two logins for one site: fill the
     second one a few times; the extension's in-page menu and popup list it first (favorites still come before it).
     Also when the other login was imported from a browser with the sign-in page's path (`https://site/login`) and
@@ -992,7 +992,7 @@ cd ..\Android
     the logins and fills the username there; a native app with an e-mail keyboard field too. (e) Windows auto-type
     into a native app whose username is an e-mail address: `alice@example.com` arrives as typed (any keyboard layout).
 60. **Cards, identities, custom fields, tags and the trash** (core; the Windows and Android screens are in progress, so
-    most of this is automated until they land: `Core/core/tests/items.rs`, the compatibility tests in `Core/core/src/vault.rs`,
+    most of this is automated until they land: `Core/core/tests/it/items.rs`, the compatibility tests in `Core/core/src/vault.rs`,
     `Core/core/src/import/tests.rs`). (a) Older clients: open a vault that holds a card, an identity, a tagged item with a
     custom field and a trashed item with a build from before this feature (or a copy of it). It opens (no "vault file
     is corrupt"); the card and identity are secure notes with their title and notes, tags and custom fields are not
@@ -1012,7 +1012,7 @@ cd ..\Android
     an import; trash on one device, edit on the other: the later edit wins like any edit. Reading a vault written by a
     newer client with an unknown item kind shows it as a note instead of failing.
 61. **Export** (core; the screens are in progress; automated: `passyble_json_export_round_trips`,
-    `encrypted_export_round_trips`, `bitwarden_csv_export_round_trips_logins` in `Core/core/tests/items.rs`). By hand with a
+    `encrypted_export_round_trips`, `bitwarden_csv_export_round_trips_logins` in `Core/core/tests/it/items.rs`). By hand with a
     vault holding every kind, a passkey, a custom field, a tag and a trashed item: (a) **Passyble JSON**: starts with
     `"format": "passyble-export"`, has every live item incl. passkey private keys and password history, not the trashed
     one; importing it into a new empty vault gives the same items (nothing skipped, no duplicates when imported twice).
@@ -1132,7 +1132,7 @@ cd ..\Android
 67. **Browser extension: Lock, Never for this site, Alt+Shift+P** (Chrome/Edge/Brave and Firefox with the Windows app;
     automated: `Extension/test/background-lock-never.test.js`, `popup-lock-passkey.test.js`,
     `options-never-save.test.js`, `manifest.test.js`, `content-draft.test.js`, and the `lock` tests in
-    `Core/agent/tests/protocol.rs`). (a) **Lock**: while unlocked the popup header has a Lock button. Click: the popup
+    `Core/agent/tests/it/protocol.rs`). (a) **Lock**: while unlocked the popup header has a Lock button. Click: the popup
     shows the unlock form (or the soft-locked list when "Keep list visible when locked" is on, the default; with it off a
     complete lock), the badge changes at once, the inline menu in open tabs stops offering logins, and the app shows its
     Locked pill / unlock screen. Edits made just before (a login saved through the banner, an edit in the app) are
@@ -1151,7 +1151,7 @@ cd ..\Android
     Firefox's Manage Extension Shortcuts) or reinstall; Ctrl+Shift+P stays the private window. (d) A login that has a passkey
     shows a **Passkey** tag after its title in the popup and the inline menu, and the vault search results show the 2FA and
     Passkey tags.
-68. **Windows: change the master password of any vault, password history, manual backups** (`Core/agent/tests/protocol.rs`,
+68. **Windows: change the master password of any vault, password history, manual backups** (`Core/agent/tests/it/protocol.rs`,
     `pass-desktop` command tests; Core/desktop-app/README.md). (a) Settings → This vault → **Change password…** on a local file vault, a
     WebDAV, a folder and a Google Drive vault (a Passyble Server vault keeps its own change-password flow). A wrong
     current password and an invalid or mismatching new one are refused with a message; a good change toasts "Master
@@ -1330,7 +1330,7 @@ cd ..\Android
     Internet still offers to save with a password only (username on an earlier page).
 76. **Password checks before saving, on the device only** (Windows app, extension with the Windows app, Android;
     automated: `password_check::tests` in core (each issue, reuse without the edited item and the trash, locked and
-    empty vault), `password_check_*` in `Core/agent/tests/protocol.rs` (codes, locked and soft-locked, input limits,
+    empty vault), `password_check_*` in `Core/agent/tests/it/protocol.rs` (codes, locked and soft-locked, input limits,
     rate limit, not activity), `Extension/test/background.test.js` ("password check" tests: codes only, the banner's
     token, not reachable from content scripts), `Extension/test/content-banner-issues.test.js`,
     `Extension/test/popup-editor.test.js` ("password check"), `Core/desktop-app/ui/test/password-issues-model.test.mjs`,
@@ -1365,7 +1365,7 @@ cd ..\Android
     is unchanged. In logcat the password never appears.
 77. **No save offer for a login that is already saved** (Windows app with the extension in Chrome/Edge and Firefox,
     Android; a test site with `ann@example.com` / `pw1` saved for `https://example.test`, "Keep list visible when
-    locked" on unless said otherwise; automated: `Core/agent/tests/protocol.rs` (`save_check_never_offers_a_login_saved_as_is`,
+    locked" on unless said otherwise; automated: `Core/agent/tests/it/protocol.rs` (`save_check_never_offers_a_login_saved_as_is`,
     `save_writes_nothing_for_a_login_saved_as_is`, `save_check_change_form_without_username_updates_the_login_it_changes`),
     `Extension/test/background-save-locked.test.js`, `Extension/test/content-save-recheck.test.js`,
     `Android/.../SaveDecisionTest.kt`).
@@ -1396,7 +1396,7 @@ cd ..\Android
     tabs open on a sign-in page with saved logins, a page that asks for a passkey as it loads (e.g. a "verify it's
     you" passkey page) and a page with a 2FA code toast; automated: `Core/desktop-app/src-tauri/src/startup.rs` tests,
     `Core/desktop-app/ui/test/unlock-model.test.mjs`,
-    `Core/agent/tests/protocol.rs` (`requests_the_extension_sends_on_its_own_never_prompt`,
+    `Core/agent/tests/it/protocol.rs` (`requests_the_extension_sends_on_its_own_never_prompt`,
     `a_page_passkey_request_while_locked_answers_locked_without_an_unlock_prompt`),
     `Extension/test/bridge.test.js`, `Extension/test/background.test.js`, `Extension/test/content-main.test.js`,
     `Extension/test/popup-unlock.test.js`).
@@ -1555,7 +1555,7 @@ cd ..\Android
     such as `(locked)`, `(not_found)`, `(agent_unavailable)`.
 87. **Client secrets audit decisions** (Android phone with a lock screen and, if you have one, a paired watch;
     Windows app; extension; automated: `cargo test -p pass-core` (`plain_http_only_on_local_networks` in
-    `server.rs` and `tests/webdav.rs`), Android unit tests `WebDavAddressTest`, `OtpNotificationPolicyTest`,
+    `server.rs` and `tests/it/webdav.rs`), Android unit tests `WebDavAddressTest`, `OtpNotificationPolicyTest`,
     `ExportChoiceTest`, `ClipClearRuleTest`, `LogsTest`). (a) WebDAV over plain http: Android Settings → Sync →
     WebDAV (and Add a vault → WebDAV) with `http://cloud.example.com/dav/pass.vault`: the explanation shows under
     the address while typing, Save & sync is off, nothing is saved; `http://192.168.1.10/dav/pass.vault`,
@@ -1579,7 +1579,7 @@ cd ..\Android
     (every language). The extension shows the app's icons and doesn't repeat it (owner review 2026-11-06). (f) Passyble Server first admin: see item 25.
 88. **A generated password shows once, with Copy; a filled login never shows** (the extension in Chrome, Edge and
     Brave; automated: `Extension/test/content-reveal.test.js`, `background-generate.test.js`, `options-page.test.js`,
-    `Core/agent/tests/protocol.rs`). (a) On a site with a saved login, fill it from the inline menu, the popup,
+    `Core/agent/tests/it/protocol.rs`). (a) On a site with a saved login, fill it from the inline menu, the popup,
     the keyboard shortcut, the context menu's "Fill with Passyble", a pick that unlocked Passyble first (Windows
     Hello or the master password in the menu) and "Fill on this page": no callout, the field shows dots, and
     Options → Autofill has no "Show the filled password" row. (b) On a sign-up form, pick **Generate strong password**
@@ -1726,7 +1726,7 @@ cd ..\Android
      wrong master password says so, the right one opens it with all logins. Upload a vault file: a `.vault` file and its master
      password go into Drive and show in the apps' lists.
 101. **Two browsers, one vault** (Chrome and Edge, or two profiles, on the same Drive vault; automated:
-     `Core/wasm/tests/drive.rs`, `drive-sync.test.js`). Edit a different login in each and the same login in both, a minute
+     `Core/wasm/tests/it/drive.rs`, `drive-sync.test.js`). Edit a different login in each and the same login in both, a minute
      apart. After Sync now (or the popup opening after 5 min) both have every change; the same login keeps the later edit; the
      Windows app shows the same after its sync. Nothing is duplicated.
 102. **Offline changes wait** (automated: `drive-sync.test.js`). Turn off Wi-Fi (or the service worker's DevTools → Network →

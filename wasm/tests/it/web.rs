@@ -1,5 +1,5 @@
 //! The JavaScript API (`BrowserAgent`, `setKdf`) as WebAssembly in Node: what crosses the boundary,
-//! and the hand-over of Argon2id to the host's function. `tests/host.rs` covers the behaviour.
+//! and the hand-over of Argon2id to the host's function. `tests/it/host.rs` covers the behaviour.
 #![cfg(target_arch = "wasm32")]
 
 use js_sys::Function;

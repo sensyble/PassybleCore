@@ -3,7 +3,7 @@
 use pass_core::{server_auth_key, ServerKdf};
 use serde_json::Value;
 
-const VECTORS: &str = include_str!("server_auth_vectors.json");
+const VECTORS: &str = include_str!("../server_auth_vectors.json");
 
 #[test]
 fn shared_vectors() {

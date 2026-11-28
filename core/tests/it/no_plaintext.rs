@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use pass_core::*;
 
-#[path = "common/leak.rs"]
+#[path = "../common/leak.rs"]
 mod leak;
 
 fn fast_kdf() -> KdfParams {

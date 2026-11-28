@@ -3,7 +3,7 @@
 use pass_core::{parse_pairing_link, parse_server_link, PassError};
 use serde_json::Value;
 
-const VECTORS: &str = include_str!("pairing_vectors.json");
+const VECTORS: &str = include_str!("../pairing_vectors.json");
 
 #[test]
 fn shared_vectors() {

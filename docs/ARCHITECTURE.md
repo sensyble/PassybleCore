@@ -268,7 +268,7 @@ account uses version 3, whose key is wrapped by the account key and opens with t
   which conflict copies exist; a copy is made of the losing version as the merging device has it), the
   rescued history of the whole-item rule, and a deletion racing concurrent edits (a deletion newer than a
   concurrent edit wins over it, but a device that first merged the edit into another version keeps it).
-  `core/tests/merge_safety.rs` checks these properties over random three-device histories (edits of the same
+  `core/tests/it/merge_safety.rs` checks these properties over random three-device histories (edits of the same
   and of different fields, trash, restores, deletes, partial syncs), with a model of what each device knew
   to tell a lost edit from a replaced one.
 * **Mixed-version rollout**: a client from before item AAD v2 can't authenticate the v2 records an
@@ -734,8 +734,8 @@ unencrypted, and nobody who stores the file can read or change items without it.
 the bookkeeping needed to store, merge and route the file, listed below. Tests that put a recognisable
 "canary" in every field and search every request and every stored byte for it (plain, base64, hex, JSON or
 percent escaped, gzip): `core/src/gdrive/tests.rs` (`google_drive_never_sees_a_vault_secret`),
-`core/tests/no_plaintext.rs` (files, exports, account service uploads, lookups, error messages),
-`wasm/tests/drive.rs` (the browser's own vault) and the Server repository's `tests/no_plaintext.rs` (a real
+`core/tests/it/no_plaintext.rs` (files, exports, account service uploads, lookups, error messages),
+`wasm/tests/it/drive.rs` (the browser's own vault) and the Server repository's `tests/no_plaintext.rs` (a real
 Passyble Server, self-hosted and in cloud mode, every byte through a relay, its disk and its log).
 
 **Google Drive** (only if you turn on the backup)
@@ -1511,7 +1511,7 @@ owner refuses in that time, the contact gets **view** or **full** access, as the
   (which refuses the contact's uploads), not by the key. Only personal vaults: a shared vault's members already
   have it, and the core refuses (`emergency.personal_only`).
 * Tests: `share::emergency` unit tests (`the_contact_opens_a_released_grant_and_nobody_else_does`,
-  `the_service_cannot_change_what_the_owner_chose`, `grants_check_their_inputs`) and `core/tests/teams.rs`
+  `the_service_cannot_change_what_the_owner_chose`, `grants_check_their_inputs`) and `core/tests/it/teams.rs`
   (`emergency_access_opens_after_release_with_the_access_the_owner_chose`).
 
 ### 15.13 Admin-assisted recovery (`share/org_recovery.rs`, `vault/teams.rs`)
@@ -1560,7 +1560,7 @@ linked vault. A member with a Passyble account enrolls the **account key** inste
   needs a new enrollment.
 * Tests: `share::org_recovery` unit tests (`a_family_can_never_set_up_admin_recovery`,
   `an_enrolled_member_is_recovered_by_any_admin_and_the_use_is_signed`,
-  `approvals_check_who_asks_and_who_approves`) and `core/tests/teams.rs`
+  `approvals_check_who_asks_and_who_approves`) and `core/tests/it/teams.rs`
   (`admin_assisted_recovery_restores_a_teams_member_and_shows_who_did_it`).
 
 ### 15.14 Several open vaults (`multi.rs`)
@@ -1576,7 +1576,7 @@ The personal vault and every shared vault are open side by side; the apps search
 * `multi_default_save_vault(groups, url, preferred)`: where a new login is saved unless the user picks another: the
   vault that already has a login for the site (if this device may edit it), else the user's preferred vault if
   editable, else the first personal vault, else the first editable shared vault, else none.
-* Tests: `multi` unit tests and `core/tests/teams.rs` (`search_and_save_across_open_vaults_keep_the_vault`).
+* Tests: `multi` unit tests and `core/tests/it/teams.rs` (`search_and_save_across_open_vaults_keep_the_vault`).
 
 ### 15.15 Bindings
 
@@ -1657,7 +1657,7 @@ A text or a small file (at most 10 MiB) shared through a one-time, expiring link
 * **Test vectors** (`core/tests/send_vectors.json`): fixed link keys, nonces, salts and small Argon2id parameters,
   with the ciphertext, metadata and password proof they give. The core's test checks they still come out byte for
   byte (`PASS_WRITE_SEND_VECTORS=1` writes them again after a deliberate change); the WebAssembly test opens them
-  (`wasm/tests/teams.rs`), so the open page and the apps agree.
+  (`wasm/tests/it/teams.rs`), so the open page and the apps agree.
 * Trust: whoever gets the link (and the password, if any) can open it until the views run out; the service sees
   the sizes, times and the number of views, never the content or the file name.
 

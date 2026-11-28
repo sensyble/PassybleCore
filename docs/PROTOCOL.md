@@ -1058,7 +1058,7 @@ user just did. The requests the extension sends by itself (at browser start too:
 the page focuses, the toolbar badge, the save banner's checks, password checks, icons, 2FA outcome reports, the
 pending 2FA code) never call the desktop app's unlock or verification hooks: locked, they answer `locked` (the
 background methods above, and `totp.get` without `id`; covered by `requests_the_extension_sends_on_its_own_never_prompt`
-in Core/agent/tests/protocol.rs). The extension sends `unlock` / `unlock.hello`, or retries after `unlock`, only
+in Core/agent/tests/it/protocol.rs). The extension sends `unlock` / `unlock.hello`, or retries after `unlock`, only
 for a user action: a pick or a menu the user opened (a trusted click, tap or key within 5 s), the popup the user
 opened (not popup.html loaded as a tab, e.g. restored at browser start), a fill, copy, save or edit the user asked
 for. Not for the 2FA toast's next code or a late code offered as the page loads (`totp.get` with

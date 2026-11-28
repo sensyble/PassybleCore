@@ -626,7 +626,7 @@ let (mut sync, first) = WebDavSync::start(vault, config)?;   // -> Step::Send(re
 loop { match step { Step::Send(req) => step = sync.on_response(transport(req)?)?, Step::Done(r) => break r } }
 ```
 
-The native `webdav_sync` becomes this loop around ureq (same signature, same tests in `tests/webdav.rs`
+The native `webdav_sync` becomes this loop around ureq (same signature, same tests in `tests/it/webdav.rs`
 and `gdrive/tests.rs`); pass-wasm exposes the machine; `LocalBackend` drives it with `fetch`. Transport
 errors are classified in JavaScript into the same `PassError::Network` messages (`net.rs`'s texts move to
 a function that takes a failure kind). Cost: M for WebDAV, M for Drive, M for the server calls.
@@ -889,7 +889,7 @@ M 1-3 weeks, L 3-6 weeks, XL over 6 weeks.
 | part | size | files |
 |---|---|---|
 | pass-core wasm readiness: clock, randomness features, `pass_kdf` host import on wasm, sealing helpers, wasm check | S | `Core/core/Cargo.toml`, `Core/core/src/lib.rs`, `Core/core/src/crypto.rs`, new `Core/core/src/local_seal.rs`, `Extension/package.json` |
-| Portable pass-agent: `native` feature, `web-time`, `VaultStore`, tick-driven save delay, session snapshot, per-host `features` | M to L | `Core/agent/Cargo.toml`, `src/lib.rs`, `src/agent.rs`, `src/protocol.rs`, `src/otp_history.rs`, `src/kept_list.rs`, `src/timing.rs`, `tests/protocol.rs` (also run against a `VaultStore` in memory) |
+| Portable pass-agent: `native` feature, `web-time`, `VaultStore`, tick-driven save delay, session snapshot, per-host `features` | M to L | `Core/agent/Cargo.toml`, `src/lib.rs`, `src/agent.rs`, `src/protocol.rs`, `src/otp_history.rs`, `src/kept_list.rs`, `src/timing.rs`, `tests/it/protocol.rs` (also run against a `VaultStore` in memory) |
 | pass-wasm crate: `BrowserAgent`, browser `Ui`, `vault.*` functions (create, unlock, backup), the KDF module, build script, size budget | M | `Core/wasm/Cargo.toml`, `Core/wasm/src/{lib,ui,store,vault}.rs`, `Core/wasm/kdf/`, `Extension/scripts/build-wasm.mjs`, `Cargo.toml` (workspace member), `Extension/package.json` |
 | LocalBackend: wasm host, IndexedDB store, `storage.session` key and snapshot, rehydrate, auto-lock alarms, `chrome.idle`, effects, `unlock` window | M | new `Extension/src/background/backend.js`, `Extension/src/background/local/{local-backend,vault-store,session,kdf,effects}.js`, `Extension/src/unlock/window.html`, `Extension/src/background.js` (`agent()` routes through `backend()`) |
 | UI: first-run choice, create / open file / backup, popup in browser mode (unlock, no vault, status line), Options "Where your vault is" and "Vault" cards, translations (9 locales) | M | `Extension/src/welcome/*`, `Extension/src/popup/*`, `Extension/src/options/*`, `Extension/src/unlock/frame.js`, `Extension/_locales/*/messages.json`, `Extension/manifest.json` |
@@ -1125,7 +1125,7 @@ of the 65 MiB. The same key as pass-core's.
 
 * pass-core: `clock.rs` (std milliseconds), the runner (taken over, same key, parameters refused before it).
 * pass-agent: `clock.rs` and `store.rs` unit tests (both stores behave like files, `take_written` once,
-  `put` changes the stamp, `FileStore` leaves no temporary file); `tests/hosted.rs`: a `MemoryStore` agent
+  `put` changes the stamp, `FileStore` leaves no temporary file); `tests/it/hosted.rs`: a `MemoryStore` agent
   never touches the disk, saves a use only on a due `tick`, auto-locks on the host's clock, carries the
   idle time over a restart, merges a file put in while unlocked, and **answers a scripted session of 37
   requests exactly as the desktop agent does** (locked requests, wrong and right master password, saves,
@@ -1133,14 +1133,14 @@ of the 65 MiB. The same key as pass-core's.
   search, edit, copy, checks, generators, cards, identities, `passkey.find`, delete and undo, lock, the
   soft-locked list, unlock and fill again; new ids, 2FA codes and timestamps normalized). The existing
   protocol, passkey and timing tests need `native` and run as before.
-* pass-wasm (`tests/host.rs`, natively and as WebAssembly in Node through `wasm-bindgen-test-runner`):
+* pass-wasm (`tests/it/host.rs`, natively and as WebAssembly in Node through `wasm-bindgen-test-runner`):
   no vault (`no_vault`, `status.vault`), create, fill, URL binding, soft and full lock, unlock; a vault
   file the desktop's core made (`tests/fixtures/native.vault`) opens and comes back out **byte for byte**
   (locked, and unlocked without edits), an edited one opens and merges in the desktop's core; restart
   with the kept key and the idle time; per-fill verification with grants (forged, reused, expired, after
   lock); confirmations for cross-site and card fills; copies as effects; the desktop-only windows;
   options. `tests/kdf.rs`: vaults made through `pass-wasm-kdf` open with the core's own Argon2id and the
-  other way round. `tests/web.rs` (WebAssembly only): the `BrowserAgent` exports and `setKdf` (arguments,
+  other way round. `tests/it/web.rs` (WebAssembly only): the `BrowserAgent` exports and `setKdf` (arguments,
   a wrong-length key and a throwing function refused, back to the module's own Argon2id).
 * `Extension/test/wasm-agent.test.js`: the built `src/wasm/` in Node, with the real Argon2id module and
   `kdf.js` (create, fill, lock, restart with the key, unlock, timing); skipped when not built.
@@ -1400,7 +1400,7 @@ not in it.
 **UI.** Setup: 2.2 (Drive, Sign in, the Windows app); Ready says "In Google Drive (email)"; no backup step.
 Popup and Options: 2.5. Strings in all 9 locales.
 
-**Tests** (no network). `Core/wasm/tests/drive.rs` (two browser vaults sharing one Drive vault; refused
+**Tests** (no network). `Core/wasm/tests/it/drive.rs` (two browser vaults sharing one Drive vault; refused
 tokens, no answer, a locked vault); core's Drive tests unchanged, plus the same sync through an `Exchange`.
 `Extension/test/drive-sync.test.js` against a fake Google (`test/helpers/fake-drive.js`: stubbed
 `chrome.identity`, a fake Drive v3): sign-in, list, create, download, upload, conflict, offline queue,
@@ -1415,7 +1415,7 @@ passkeys; Firefox (no `chromiumapp.org` redirect, so no Google sign-in there yet
 ## 16. Shared vaults, policies and secure send (`Core/wasm/src/teams.rs`)
 
 Teams and Family in the browser (ARCHITECTURE.md §15 to §17), in the same module. Plain Rust in `teams.rs` with JSON
-at the boundary (tested natively and in Node by `Core/wasm/tests/teams.rs`), exported in `bindings.rs`. Functions that
+at the boundary (tested natively and in Node by `Core/wasm/tests/it/teams.rs`), exported in `bindings.rs`. Functions that
 answer the envelope say `{"result": …}` / `{"error": {"code", "message"}}`; those that hand over bytes return an
 object and throw. The JSON shapes are the core's records (PROTOCOL.md §1) with snake_case names and enums as
 snake_case strings (`"edit"`, `"org"`).
@@ -1477,7 +1477,7 @@ the extension wants it, AK's 32 bytes (`toBytes`).
 | `new DeviceApprovalKeys()`, `DeviceApprovalKeys.restore(secret)` | | `secret()`, `encPub()`, `commitment()`, `reveal()`, `approvalQr(requestId)`, `code(requestId, account, rA)`, `open(requestId, account, akId, rA, sealedJson)`, `invitationMac(qr)`, `openInvitation(invitationId, account, akId, sealedJson)` | `open` gives an `ApprovedKeys`: `accountKey()`, `secretKey()`. Keep `secret()` in `storage.session` while the request waits |
 
 Errors of the object methods are thrown as `Error("<code>: <message>")` so the extension can tell
-`wrong_password` from the rest. Tests: `Core/wasm/tests/account.rs` (natively: a linked vault in `BrowserHost`, the
+`wrong_password` from the rest. Tests: `Core/wasm/tests/it/account.rs` (natively: a linked vault in `BrowserHost`, the
 password blobs as JSON, an approval round trip, the Secret Key and QR helpers, and `fixtures/linked.vault`, a vault
 linked to the account key of `core/tests/account_key_vectors.json`), and `Extension/test/account-keys-wasm.test.js`
 (the real module in Node: the vectors' Secret Key, sign-in key, signature, password wrap, request signature,

@@ -180,7 +180,7 @@ AI tool (MCP client) ──stdio, JSON-RPC 2.0──▶ passyble-mcp ──pipe 
   anything unknown is "Ask every time". Items in the trash are never shared. Imports strip it. The desktop app shows
   it as a switch and leaves it out of the custom fields list, search and the "has custom fields" flag. Tests:
   `ai_tools_mark_survives_round_trips_merges_and_other_clients` and `imports_never_share_with_ai_tools`
-  (`core/src/vault.rs`), `an_extension_edit_keeps_the_ai_mark` (`agent/tests/ai.rs`).
+  (`core/src/vault.rs`), `an_extension_edit_keeps_the_ai_mark` (`agent/tests/it/ai.rs`).
 * **Approval** is the agent's (`agent/src/ai.rs`, `agent/src/protocol/ai.rs`), so no client can skip it: an item
   marked "Ask every time" without a grant for this client asks `Ui::confirm_ai_run` (Deny, Allow once, Allow until
   the vault locks); `ai.reveal` always asks `Ui::confirm_ai_reveal`, whatever the item says and whatever was granted.

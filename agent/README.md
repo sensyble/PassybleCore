@@ -42,7 +42,7 @@ roles are enforced.
 cargo test -p pass-agent
 ```
 
-The integration tests in `tests/` drive the agent through its JSON protocol. `tests/hosted.rs` runs
+The integration tests in `tests/` drive the agent through its JSON protocol. `tests/it/hosted.rs` runs
 the WebAssembly host setup natively and checks that it answers like the desktop agent, and
-`tests/harden.rs` checks process hardening on a real child process. `examples/e2e_agent.rs` is the
+`tests/it/harden.rs` checks process hardening on a real child process. `examples/e2e_agent.rs` is the
 agent the browser end-to-end tests talk to.

@@ -8,7 +8,7 @@ use pass_wasm::BrowserHost;
 use serde_json::{json, Value};
 
 const PASSWORD: &str = "correct horse battery staple";
-const VECTORS: &str = include_str!("../../core/tests/send_vectors.json");
+const VECTORS: &str = include_str!("../../../core/tests/send_vectors.json");
 
 fn host() -> BrowserHost {
     let host = BrowserHost::from_json(r#"{"device_id":"chrome-teams"}"#).unwrap();

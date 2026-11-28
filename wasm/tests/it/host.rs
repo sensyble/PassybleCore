@@ -13,7 +13,7 @@ const PASSWORD: &str = "correct horse battery staple";
 const URL: &str = "https://github.com/login";
 
 /// The vault file the desktop app made (`write_the_fixture` below): one login, `PASSWORD`.
-const NATIVE_VAULT: &[u8] = include_bytes!("fixtures/native.vault");
+const NATIVE_VAULT: &[u8] = include_bytes!("../fixtures/native.vault");
 
 fn config() -> BrowserConfig {
     serde_json::from_value(json!({ "device_id": "chrome-on-linux" })).unwrap()
