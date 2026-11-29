@@ -1088,8 +1088,10 @@ impl Vault {
             } else if !inner.can_reveal() {
                 return Err(PassError::InvalidInput(tr!("share.fill_only")));
             }
+            // A quarantined copy goes nowhere: in another vault it would be an ordinary item.
             let item = inner
                 .live(id)
+                .filter(|_| !inner.quarantined(id))
                 .cloned()
                 .ok_or_else(|| PassError::NotFound(tr!("vault.no_item")))?;
             (item, inner.vault_id.clone())

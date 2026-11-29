@@ -279,3 +279,161 @@ fn old_key_copies_are_bounded_and_never_resurrect_deletions() {
     laptop.merge_remote(cracked.serialize().unwrap()).unwrap();
     assert_eq!(titles(&laptop), ["Bank"]);
 }
+
+/// The laptop rotated, then changed the bank password to real-2. The attacker's old-key copy adds
+/// evil.example to Bank. Returns (laptop, bank id, quarantined copy id, the attacker's vault).
+fn quarantined_bank() -> (Arc<Vault>, String, String, Arc<Vault>) {
+    let laptop = Vault::create_with_kdf("old", "laptop", fast_kdf()).unwrap();
+    let bank = bank(&laptop);
+    let stale = laptop.serialize().unwrap();
+    pause();
+    laptop.change_password("old".into(), "new".into()).unwrap();
+    pause();
+    let mut b = laptop.get(bank.id.clone()).unwrap();
+    b.password = "real-2".into();
+    laptop.upsert(b).unwrap();
+    pause();
+    let cracked = Vault::unlock(stale, "old".into(), "attacker".into()).unwrap();
+    let mut evil = cracked.get(bank.id.clone()).unwrap();
+    evil.urls.push("https://evil.example".into());
+    cracked.upsert(evil).unwrap();
+    laptop.merge_remote(cracked.serialize().unwrap()).unwrap();
+    let copy = laptop
+        .items()
+        .into_iter()
+        .find(|i| i.title == "Bank (conflict)")
+        .expect("a quarantined copy")
+        .id;
+    (laptop, bank.id, copy, cracked)
+}
+
+fn passwords_on(v: &Vault, url: &str) -> Vec<String> {
+    v.find_for_url(url.into()).into_iter().map(|i| i.password).collect()
+}
+
+/// The duplicate finder never groups the real login with its quarantined copy (same host and
+/// username), and merging items refuses a quarantined one: "clean up duplicates" can't unite the
+/// attacker's website with the current password.
+#[test]
+fn merging_duplicates_never_takes_a_quarantined_copy() {
+    let (laptop, bank, copy, _) = quarantined_bank();
+    assert!(find_duplicates(laptop.clone())
+        .iter()
+        .all(|g| !g.item_ids.contains(&copy)));
+    assert!(merge_items(
+        laptop.clone(),
+        vec![copy.clone(), bank.clone()],
+        ImportDecision::Merge {
+            password_from: Some(bank.clone()),
+            totp_from: None,
+            title_from: Some(bank.clone()),
+        },
+    )
+    .is_err());
+    assert!(merge_candidates(laptop.clone(), bank.clone())
+        .iter()
+        .all(|c| c.id != copy));
+    assert!(passwords_on(&laptop, "https://evil.example/").is_empty());
+    assert_eq!(laptop.get(bank).unwrap().urls, ["https://bank.example"]);
+}
+
+/// The lists without secrets (the agent's `logins.find`, soft-locked lists, the extension's
+/// `multi_for_url`, the kept matcher) never offer the copy for a page, an app or a passkey; a plain
+/// list and a search still show it, flagged.
+#[test]
+fn lists_without_secrets_never_match_a_quarantined_copy() {
+    let (laptop, _, copy, _) = quarantined_bank();
+    let summaries = laptop.summaries();
+    let flagged: Vec<&ItemSummary> = summaries.iter().filter(|s| s.quarantined).collect();
+    assert_eq!(flagged.len(), 1);
+    assert_eq!(flagged[0].id, copy);
+    for url in ["https://evil.example/", "https://bank.example/"] {
+        assert!(summaries_for_url(summaries.clone(), url.into())
+            .iter()
+            .all(|s| s.id != copy));
+        assert!(multi_for_url(multi_vault_summaries(vec![laptop.clone()]), url.into())
+            .iter()
+            .all(|s| s.summary.id != copy));
+    }
+    assert!(summaries_suggested(summaries.clone())
+        .iter()
+        .all(|s| s.id != copy));
+    let kept = KeptMatcher::new(summaries.clone());
+    assert!(kept.for_url("https://evil.example/".into()).is_empty());
+    assert!(summaries_search(summaries, "bank".into())
+        .iter()
+        .any(|s| s.id == copy));
+}
+
+/// The user is shown the copy (a harmless note); the attacker's next old-key copy replaces its
+/// content with a website. Accepting what was shown is refused: the copy changed since.
+#[test]
+fn accepting_a_quarantined_copy_takes_only_the_version_shown() {
+    let laptop = Vault::create_with_kdf("old", "laptop", fast_kdf()).unwrap();
+    let bank = bank(&laptop);
+    let stale = laptop.serialize().unwrap();
+    pause();
+    laptop.change_password("old".into(), "new".into()).unwrap();
+    pause();
+    let cracked = Vault::unlock(stale, "old".into(), "attacker".into()).unwrap();
+    let mut harmless = cracked.get(bank.id.clone()).unwrap();
+    harmless.notes = "looks like my own offline edit".into();
+    cracked.upsert(harmless).unwrap();
+    laptop.merge_remote(cracked.serialize().unwrap()).unwrap();
+    let copy = laptop
+        .items()
+        .into_iter()
+        .find(|i| laptop.is_quarantined(i.id.clone()))
+        .unwrap();
+    let shown = laptop.quarantined_version(copy.id.clone()).unwrap();
+    pause();
+    let mut evil = cracked.get(bank.id.clone()).unwrap();
+    evil.urls.push("https://evil.example".into());
+    cracked.upsert(evil).unwrap();
+    laptop.merge_remote(cracked.serialize().unwrap()).unwrap();
+    assert!(matches!(
+        laptop.accept_quarantined(copy.id.clone(), shown),
+        Err(PassError::Conflict(_))
+    ));
+    assert!(laptop.is_quarantined(copy.id));
+    assert!(passwords_on(&laptop, "https://evil.example/").is_empty());
+}
+
+/// Moving the copy to the trash and back, editing it, tagging it or adding a passkey to it keeps it
+/// quarantined: only `accept_quarantined` lifts the mark.
+#[test]
+fn only_accepting_lifts_the_quarantine() {
+    let (laptop, _, copy, _) = quarantined_bank();
+    laptop.delete(copy.clone()).unwrap();
+    laptop.restore(copy.clone()).unwrap();
+    assert!(laptop.is_quarantined(copy.clone()));
+    let mut edited = laptop.get(copy.clone()).unwrap();
+    edited.tags.push("work".into());
+    edited.title = "Bank".into();
+    laptop.upsert(edited).unwrap();
+    assert!(laptop.is_quarantined(copy.clone()));
+    let pk = passkey_create(
+        "evil.example".into(),
+        None,
+        b"kim".to_vec(),
+        "kim".into(),
+        "kim".into(),
+        vec![9; 32],
+        vec![-7],
+    )
+    .unwrap()
+    .passkey;
+    laptop.add_passkey(Some(copy.clone()), pk, None).unwrap();
+    assert!(laptop.is_quarantined(copy.clone()));
+    assert!(passwords_on(&laptop, "https://evil.example/").is_empty());
+    assert!(laptop
+        .find_passkeys("evil.example".into(), Vec::new())
+        .is_empty());
+    // Another device that gets the edited copy keeps it quarantined too.
+    let other = Vault::unlock(laptop.serialize().unwrap(), "new".into(), "phone".into()).unwrap();
+    assert!(other.is_quarantined(copy.clone()));
+    // Accepted, it is an ordinary item.
+    let shown = laptop.quarantined_version(copy.clone()).unwrap();
+    laptop.accept_quarantined(copy.clone(), shown).unwrap();
+    assert!(!laptop.is_quarantined(copy));
+}

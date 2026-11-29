@@ -194,11 +194,13 @@ fn a_devices_own_old_key_edits_come_back_for_review() {
         .unwrap();
     assert!(v.is_quarantined(netflix.id.clone()));
     // Accepted, it is an ordinary item again.
-    let accepted = v.accept_quarantined(netflix.id.clone()).unwrap();
+    let shown = v.quarantined_version(netflix.id.clone()).unwrap();
+    let accepted = v.accept_quarantined(netflix.id.clone(), shown).unwrap();
     assert_eq!(accepted.title, "Netflix");
     assert!(!v.is_quarantined(netflix.id));
     assert!(!v.is_quarantined(github.id.clone()));
-    assert!(v.accept_quarantined(github.id).is_err());
+    assert!(v.quarantined_version(github.id.clone()).is_none());
+    assert!(v.accept_quarantined(github.id, String::new()).is_err());
 }
 
 #[test]

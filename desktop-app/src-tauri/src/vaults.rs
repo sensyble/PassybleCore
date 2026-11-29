@@ -43,10 +43,40 @@ pub(crate) fn write_vault_file(path: &Path, vault: &pass_core::Vault) -> Result<
                 .unwrap_or_else(|| "pass".into());
             let aside = path.with_file_name(format!("{stem}-{kind}-{}.vault", now_ms().max(0)));
             std::fs::rename(path, &aside).map_err(crate::errors::file_not_saved)?;
+            if kind == "old-key" {
+                prune_old_key_copies(path, &stem);
+            }
         }
     }
     let bytes = vault.serialize().map_err(crate::commands::pass_err)?;
     pass_agent::store::write_file_atomically(path, &bytes).map_err(crate::errors::file_not_saved)
+}
+
+/// At most this many `-old-key-` copies are kept beside a vault's cache file, the newest.
+const MAX_OLD_KEY_COPIES: usize = 5;
+
+/// Removes the oldest `<stem>-old-key-<ms>.vault` files beside `path` beyond [`MAX_OLD_KEY_COPIES`].
+fn prune_old_key_copies(path: &Path, stem: &str) {
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!("{stem}-old-key-");
+    let mut copies: Vec<(i64, std::path::PathBuf)> = entries
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            let ms = name.strip_prefix(&prefix)?.strip_suffix(".vault")?.parse().ok()?;
+            Some((ms, p))
+        })
+        .collect();
+    copies.sort();
+    let extra = copies.len().saturating_sub(MAX_OLD_KEY_COPIES);
+    for (_, p) in copies.into_iter().take(extra) {
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 pub fn now_ms() -> i64 {

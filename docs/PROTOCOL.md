@@ -153,8 +153,12 @@ impl Vault {
         // hasn't seen only as quarantined "(conflict)" items, which are never filled, saved into or offered as
         // passkeys until accepted; a shared vault adds nothing.
     fn is_on_current_key(&self, file: Vec<u8>) -> bool;   // false for a copy on a replaced key: keep that file
-    fn is_quarantined(&self, id: String) -> bool;
-    fn accept_quarantined(&self, id: String) -> Result<Item>;   // an ordinary item again, "(conflict)" dropped
+    fn is_quarantined(&self, id: String) -> bool;               // also ItemSummary.quarantined
+    fn quarantined_version(&self, id: String) -> Option<String>; // what the user is shown
+    fn accept_quarantined(&self, id: String, version: String) -> Result<Item>;
+        // an ordinary item again, "(conflict)" dropped; Conflict if the copy changed since `version`.
+        // Nothing else lifts the mark: edits, tags, the trash and passkeys keep it.
+    fn usable_items(&self) -> Vec<Item>;                         // live items without quarantined copies
 }
 fn recovery_code_valid_format(code: String) -> bool;   // length, characters and checksum (case, spaces, dashes ignored;
                                                         // O/I/L read as 0/1/1), for checking as the user types; no vault needed

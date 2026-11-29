@@ -1359,8 +1359,21 @@ impl Inner {
         purged
     }
 
-    fn put(&mut self, mut item: Item) -> Item {
+    fn put(&mut self, item: Item) -> Item {
+        self.put_as(item, false)
+    }
+
+    /// [`Inner::put`]. A quarantined copy ([`quarantine_copy`]) stays quarantined through every
+    /// write (an edit, a tag, the trash and back, a passkey added) unless `accept`: only
+    /// [`Vault::accept_quarantined`] lifts the mark.
+    fn put_as(&mut self, mut item: Item, accept: bool) -> Item {
         let previous = self.records.get(&item.id);
+        let device_id = match previous {
+            Some(r) if !accept && is_quarantined(&r.device_id) => {
+                format!("{QUARANTINE_MARK}{}", self.device_id)
+            }
+            _ => self.device_id.clone(),
+        };
         let prev_ts = previous.map_or(0, |r| r.updated_at);
         if item.created_at == 0 {
             item.created_at = previous
@@ -1373,7 +1386,7 @@ impl Inner {
         }
         item.updated_at = ts;
         // Which parts this edit changed, against the version it replaces (field_merge).
-        let stamp = (ts, self.device_id.clone());
+        let stamp = (ts, device_id.clone());
         let meta = match self.records.get(&item.id) {
             Some(Record {
                 item: Some(prev),
@@ -1387,7 +1400,7 @@ impl Inner {
         let record = Record {
             id: item.id.clone(),
             updated_at: ts,
-            device_id: self.device_id.clone(),
+            device_id,
             item: Some(item.clone()),
             sealed: None,
             meta: Some(meta),
@@ -1395,6 +1408,14 @@ impl Inner {
         self.records.insert(item.id.clone(), record);
         self.changed();
         item
+    }
+
+    /// Whether the record `id` holds a quarantined copy ([`quarantine_copy`]), live or in the
+    /// trash.
+    fn quarantined(&self, id: &str) -> bool {
+        self.records
+            .get(id)
+            .is_some_and(|r| r.item.is_some() && is_quarantined(&r.device_id))
     }
 
     /// Merges `remote`, a version of an item from another copy of the vault, into this vault's
@@ -1424,6 +1445,11 @@ impl Inner {
         else {
             return false;
         };
+        // A quarantined copy is never joined with another version: the join's version would be
+        // the merge's, not a quarantined one. The whole-item rule keeps each side's mark.
+        if is_quarantined(&local.device_id) || is_quarantined(&remote.device_id) {
+            return false;
+        }
         let Ok((mut theirs, true)) = decrypt_record(&file.vault_id, key, remote) else {
             return false;
         };
@@ -1584,6 +1610,14 @@ impl Inner {
         self.last_ts = self.last_ts.max(copy.updated_at);
         self.records.insert(copy.id.clone(), copy);
         self.changed();
+    }
+
+    /// The summary of `item` with its usage and whether it is quarantined.
+    fn summary_of(&self, item: &Item) -> crate::summary::ItemSummary {
+        let mut summary =
+            crate::summary::ItemSummary::of(item).with_usage(self.usage_of(&item.id));
+        summary.quarantined = self.quarantined(&item.id);
+        summary
     }
 
     /// The quarantined copies this vault holds.
@@ -2710,7 +2744,7 @@ impl Vault {
         let inner = self.lock();
         let mut found: Vec<crate::summary::ItemSummary> = inner
             .live_items()
-            .map(|item| crate::summary::ItemSummary::of(item).with_usage(inner.usage_of(&item.id)))
+            .map(|item| inner.summary_of(item))
             .collect();
         found.sort_by_cached_key(|i| i.title.to_lowercase());
         found
@@ -2827,7 +2861,7 @@ impl Vault {
         let inner = self.lock();
         let mut found: Vec<crate::summary::ItemSummary> = inner
             .trashed_items()
-            .map(|item| crate::summary::ItemSummary::of(item).with_usage(inner.usage_of(&item.id)))
+            .map(|item| inner.summary_of(item))
             .collect();
         found.sort_by(|a, b| {
             b.trashed_at
@@ -3086,29 +3120,61 @@ impl Vault {
     }
 
     /// Whether item `id` is a quarantined copy: what a copy on a replaced key held that this vault
-    /// hadn't seen ([`Vault::merge_remote`]). It is listed (titled "... (conflict)") but never
-    /// filled, offered for a save or as a passkey, until the user accepts it
-    /// ([`Vault::accept_quarantined`]) or edits it.
+    /// hadn't seen ([`Vault::merge_remote`]). It is listed (titled "... (conflict)",
+    /// [`crate::ItemSummary::quarantined`]) but never filled, offered for a save, a passkey, a
+    /// merge of duplicates, an import or a copy to another vault. It stays quarantined through any
+    /// edit or a trip to the trash, until the user accepts it ([`Vault::accept_quarantined`]).
     pub fn is_quarantined(&self, id: String) -> bool {
-        self.lock()
-            .records
-            .get(&id)
-            .is_some_and(|r| r.item.is_some() && is_quarantined(&r.device_id))
+        self.lock().quarantined(&id)
     }
 
-    /// The user accepts quarantined copy `id` ([`Vault::is_quarantined`]): it is saved as an
-    /// ordinary item of this device, without the "(conflict)" mark.
-    pub fn accept_quarantined(&self, id: String) -> Result<Item> {
-        if !self.is_quarantined(id.clone()) {
-            return Err(PassError::NotFound(tr!("vault.no_item")));
+    /// The version of quarantined copy `id` the user is shown, to pass to
+    /// [`Vault::accept_quarantined`]; `None` unless it is a live quarantined copy. A later copy on
+    /// the old key may replace the content (while it stays quarantined): the version then differs.
+    pub fn quarantined_version(&self, id: String) -> Option<String> {
+        let inner = self.lock();
+        let record = inner.records.get(&id)?;
+        if !inner.quarantined(&id) || record.item.as_ref().is_none_or(Item::is_trashed) {
+            return None;
         }
-        let mut item = self
-            .get(id)
+        let digest = Sha256::new()
+            .chain_update(b"pass/quarantined-version/v1:")
+            .chain_update(
+                serde_json::to_vec(&(record.updated_at, &record.device_id)).unwrap_or_default(),
+            )
+            .finalize();
+        Some(crate::encoding::hex(&digest[..16]))
+    }
+
+    /// The user accepts quarantined copy `id` as it was shown to them: `version` is what
+    /// [`Vault::quarantined_version`] gave then. It is saved as an ordinary item of this device,
+    /// without the "(conflict)" mark. `Conflict` if the copy changed since (show it again);
+    /// `NotFound` unless it is a live quarantined copy.
+    pub fn accept_quarantined(&self, id: String, version: String) -> Result<Item> {
+        let current = self
+            .quarantined_version(id.clone())
+            .ok_or_else(|| PassError::NotFound(tr!("vault.no_item")))?;
+        if !crate::crypto::ct_eq(current.as_bytes(), version.as_bytes()) {
+            return Err(PassError::Conflict(tr!("vault.quarantined_changed")));
+        }
+        let mut inner = self.lock();
+        inner.check_writable()?;
+        let mut item = inner
+            .live(&id)
+            .cloned()
             .ok_or_else(|| PassError::NotFound(tr!("vault.no_item")))?;
         if let Some(title) = item.title.strip_suffix(field_merge::CONFLICT_SUFFIX) {
             item.title = title.to_string();
         }
-        self.upsert(item)
+        Ok(inner.put_as(item, true))
+    }
+
+    /// The live items without the quarantined copies: what fills, autotype, the OS passkey list,
+    /// duplicate finding, merges, imports and the AI tools work on ([`Vault::is_quarantined`]).
+    pub fn usable_items(&self) -> Vec<Item> {
+        let mut items: Vec<Item> = self.lock().usable_items().cloned().collect();
+        items.sort_by_cached_key(|i| i.title.to_lowercase());
+        items
     }
 }
 

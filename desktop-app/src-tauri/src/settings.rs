@@ -395,6 +395,16 @@ pub fn kept_list_path(vault_id: &str) -> PathBuf {
     kept_lists_dir().join(format!("{safe}.bin"))
 }
 
+/// This vault's copies on a key it replaced (`pass_agent::AgentConfig::old_key_dir`): app-private,
+/// never next to a vault in a synced folder.
+pub fn old_key_copies_dir(vault_id: &str) -> PathBuf {
+    let safe: String = vault_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    local_dir().join("old-key-copies").join(safe)
+}
+
 pub fn remove_kept_list(vault_id: &str) {
     let path = kept_list_path(vault_id);
     let _ = std::fs::remove_file(&path);

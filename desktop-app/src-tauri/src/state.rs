@@ -244,6 +244,9 @@ pub fn agent_config(settings: &Settings) -> AgentConfig {
         kept_list: settings
             .active()
             .map(|v| crate::settings::kept_list_path(&v.id)),
+        old_key_dir: settings
+            .active()
+            .map(|v| crate::settings::old_key_copies_dir(&v.id)),
     }
 }
 

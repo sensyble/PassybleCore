@@ -64,6 +64,7 @@ fn setup(ui: Arc<FakeUi>) -> (tempfile::TempDir, Arc<Agent>) {
             }),
             gdrive: None,
             kept_list: None,
+            old_key_dir: None,
         },
         ui,
     );

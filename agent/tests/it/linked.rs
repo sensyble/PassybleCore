@@ -86,6 +86,7 @@ fn agent_at(dir: &std::path::Path, ui: Arc<TeamUi>) -> Arc<Agent> {
             webdav: None,
             gdrive: None,
             kept_list: None,
+            old_key_dir: None,
         },
         ui,
     )
@@ -739,6 +740,7 @@ fn shared_vault_lists_survive_a_restart() {
                 webdav: None,
                 gdrive: None,
                 kept_list: Some(kept.clone()),
+                old_key_dir: None,
             },
             t.ui.clone(),
         )

@@ -75,7 +75,8 @@ pub fn shared_items(vaults: &[(VaultRef, std::sync::Arc<pass_core::Vault>)], all
         .iter()
         .flat_map(|(r, v)| {
             let blocked = vault_refusal(allowed_export, r);
-            v.items().into_iter().filter_map(move |i| {
+            // Quarantined copies are never shared (`Vault::is_quarantined`).
+            v.usable_items().into_iter().filter_map(move |i| {
                 let access = i.ai_access()?;
                 let access = if r.home { access } else { pass_core::AiAccess::Ask };
                 Some(json!({

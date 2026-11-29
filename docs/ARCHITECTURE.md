@@ -65,11 +65,18 @@ account uses version 3, whose key is wrapped by the account key and opens with t
     version from the same key replaces it rather than adding another, and a copy the user deleted stays
     deleted), titled `… (conflict)`, never a favorite, without any passkey whose credential id the vault has for
     another RP or user handle. Its version's device id starts with `U+0003`, which the item AAD authenticates, so
-    every device that gets the copy keeps it quarantined. Quarantined copies are listed but never filled, offered
-    for a save, offered as a passkey or counted as a known site for the lookalike checks (`find_for_url`,
-    `logins_of_page`, `find_for_save`, `find_for_android_app`, `logins_of_android_app`, `find_passkeys`),
-    until the user accepts one (`Vault::accept_quarantined`, which also drops the mark from the title, or any
-    edit: the new version is the device's own). `Vault::is_quarantined` tells the apps which they are. A
+    every device that gets the copy keeps it quarantined. Quarantined copies are listed (and found by a
+    search) but never filled, offered for a save, offered as a passkey or counted as a known site for the
+    lookalike checks (`find_for_url`, `logins_of_page`, `find_for_save`, `find_for_android_app`,
+    `logins_of_android_app`, `find_passkeys`, autotype, the OS passkey list), never matched by the lists without
+    secrets (`ItemSummary::quarantined`: every `summaries_*` and `multi_*` lookup for a page, an app, a passkey's
+    site or suggestions, `SearchIndex`, `KeptMatcher`, the agent's `logins.find`, `passkey.find` and
+    `passkey.create`), and never merged, paired, imported into, copied or moved to another vault, matched by a
+    card save or shown to the AI tools (`Vault::usable_items`). The mark stays through every write (an edit, a
+    tag, the trash and back, a passkey added): the new version's device id keeps the `U+0003` prefix, and a
+    quarantined version is never field-merged. Only `Vault::accept_quarantined(id, version)` lifts it, with the
+    `Vault::quarantined_version` the user was shown: a later copy on the old key may replace the content while it
+    is quarantined, and the accept is then refused (`Conflict`) until the user looks again. A
     version of an item the vault deleted is not brought back, the copy's tombstones, settings (keysets, trust
     records, pins) and usage (which orders fills) are ignored, at most 1000 quarantined copies are kept, and a
     copy's date can't move the vault's clock more than a day ahead.
@@ -80,8 +87,10 @@ account uses version 3, whose key is wrapped by the account key and opens with t
   Nothing here depends on a time: record versions, usage dates and the header's `header_updated_at` are
   chosen by whoever writes the file. What keeps an old key from changing the vault is that its copy changes
   nothing and adds nothing usable. An honest device's edits on the old key (made before it learned of the
-  change) come back as quarantined copies for the user to accept; the desktop keeps such a file beside the vault
-  (`<name>-old-key-<ms>.vault`), so its deletions and settings aren't thrown away either. A record AAD that also
+  change) come back as quarantined copies for the user to accept; the desktop and the agent keep such a file as
+  `<name>-old-key-<ms>.vault`, so its deletions and settings aren't thrown away either: in the app-private folder
+  `AgentConfig::old_key_dir` (never next to a vault in a synced folder; next to an app-private cache file), at
+  most the 5 newest per vault. A record AAD that also
   binds the key epoch would add nothing: the key that opens a record already says which key generation it
   belongs to, and older clients could no longer read such records. `remote_is_behind` re-uploads over any copy
   on an earlier key. Clients from before this rule still merge such copies in full and upload the result on the

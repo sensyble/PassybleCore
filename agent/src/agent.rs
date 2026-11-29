@@ -48,6 +48,9 @@ pub struct AgentConfig {
     /// Where this vault's soft-lock list is kept between runs (sealed, no secrets). `None`: memory
     /// only.
     pub kept_list: Option<PathBuf>,
+    /// An app-private folder for this vault's copies on a key it replaced ([`old_key_path`]), never
+    /// a synced one. `None`: next to the vault file.
+    pub old_key_dir: Option<PathBuf>,
 }
 
 impl AgentConfig {
@@ -62,6 +65,7 @@ impl AgentConfig {
             #[cfg(feature = "gdrive")]
             gdrive: None,
             kept_list: None,
+            old_key_dir: None,
         }
     }
 }
@@ -382,17 +386,25 @@ fn stash_path(path: &Path, ms: i64) -> PathBuf {
     path.with_file_name(format!("{stem}-unsaved-{}.vault", ms.max(0)))
 }
 
-/// Where a copy of the vault on a key it replaced is kept: `<name>-old-key-<ms>.vault`. A merge
-/// keeps such a copy's edits only as quarantined copies and takes none of its deletions or
-/// settings (`Vault::merge_remote`), so the file is kept for the user rather than removed. It is
-/// not a conflict copy ([`is_conflict_copy`]): it isn't merged again at every unlock.
-fn old_key_path(path: &Path, ms: i64) -> PathBuf {
+/// Where a copy of the vault on a key it replaced is kept: `<name>-old-key-<ms>.vault`, in `dir`
+/// (an app-private folder, [`AgentConfig::old_key_dir`]) or else next to the vault. A merge keeps
+/// such a copy's edits only as quarantined copies and takes none of its deletions or settings
+/// (`Vault::merge_remote`), so the file is kept for the user rather than removed. It is not a
+/// conflict copy ([`is_conflict_copy`]): it isn't merged again at every unlock.
+fn old_key_path(path: &Path, dir: Option<&Path>, ms: i64) -> PathBuf {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "pass".into());
-    path.with_file_name(format!("{stem}-old-key-{}.vault", ms.max(0)))
+    let name = format!("{stem}-old-key-{}.vault", ms.max(0));
+    match dir {
+        Some(dir) => dir.join(name),
+        None => path.with_file_name(name),
+    }
 }
+
+/// At most this many copies on a replaced key are kept per vault, the newest.
+const MAX_OLD_KEY_COPIES: usize = 5;
 
 /// Whether `dir` is in iCloud Drive: `~/Library/Mobile Documents` on macOS, the `iCloudDrive`
 /// folder of iCloud for Windows.
@@ -1182,7 +1194,7 @@ impl Agent {
                     let outcome = match kept {
                         Ok(bytes) if vault.is_on_current_key(bytes.clone()) => None,
                         Ok(_) => Some((
-                            old_key_path(path, self.unix_ms()),
+                            self.old_key_copy_path(path),
                             "it is on a replaced key".to_string(),
                         )),
                         Err(e) => Some((stash_path(path, self.unix_ms()), e.to_string())),
@@ -1192,6 +1204,9 @@ impl Agent {
                             .serialize()
                             .map_err(|e| io::Error::other(e.to_string()))
                             .and_then(|bytes| self.store.write(&stash, &bytes));
+                        if written.is_ok() {
+                            self.prune_old_key_copies(&stash);
+                        }
                         match written {
                             Ok(()) => eprintln!(
                                 "pass-agent: unsaved edits could not be merged in full ({e}); kept a copy at {}",
@@ -1565,6 +1580,43 @@ impl Agent {
         Ok(current)
     }
 
+    /// Where the next copy on a replaced key of the vault at `path` goes ([`old_key_path`]); the
+    /// app-private folder is made when missing.
+    fn old_key_copy_path(&self, path: &Path) -> PathBuf {
+        let dir = self.cfg().old_key_dir.clone();
+        if let Some(dir) = &dir {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        old_key_path(path, dir.as_deref(), self.unix_ms())
+    }
+
+    /// Removes the oldest copies on a replaced key next to `kept` beyond [`MAX_OLD_KEY_COPIES`].
+    fn prune_old_key_copies(&self, kept: &Path) {
+        let Some(name) = kept.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            return;
+        };
+        let Some(prefix) = name.rfind("-old-key-").map(|i| name[..i + "-old-key-".len()].to_string())
+        else {
+            return;
+        };
+        let mut copies: Vec<(i64, PathBuf)> = self
+            .store
+            .siblings(kept)
+            .into_iter()
+            .chain(std::iter::once(kept.to_path_buf()))
+            .filter_map(|p| {
+                let n = p.file_name()?.to_string_lossy().into_owned();
+                let ms = n.strip_prefix(&prefix)?.strip_suffix(".vault")?.parse().ok()?;
+                Some((ms, p))
+            })
+            .collect();
+        copies.sort();
+        let extra = copies.len().saturating_sub(MAX_OLD_KEY_COPIES);
+        for (_, p) in copies.into_iter().take(extra) {
+            let _ = self.store.remove(&p);
+        }
+    }
+
     /// Merges in and removes sync clients' conflict copies and the agent's own `-unsaved-` copies
     /// ([`is_conflict_copy`]). Any other file sharing the name is left alone. A copy on a key the
     /// vault replaced is kept as `-old-key-` ([`old_key_path`]) instead of removed.
@@ -1596,10 +1648,11 @@ impl Agent {
             // replaced gave its edits only as quarantined copies: it is kept under another name.
             if vault.merge_remote(bytes.clone()).is_ok() {
                 if !vault.is_on_current_key(bytes.clone()) {
-                    let kept = old_key_path(&path, self.unix_ms());
+                    let kept = self.old_key_copy_path(&path);
                     if self.store.stamp(&kept).is_some() || self.store.write(&kept, &bytes).is_err() {
                         continue;
                     }
+                    self.prune_old_key_copies(&kept);
                 }
                 let _ = self.store.remove(&sibling);
             }
@@ -1958,7 +2011,7 @@ impl Agent {
         let scored: Vec<(WindowMatch, Item)> = opened
             .0
             .iter()
-            .flat_map(|(_, v)| v.items())
+            .flat_map(|(_, v)| v.usable_items())
             .filter(|i| i.kind == ItemKind::Login)
             .filter_map(|item| {
                 // `windows:<exe>` or `macos:<bundle id>`: the whole name, in any case (bundle
