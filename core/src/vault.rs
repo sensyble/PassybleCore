@@ -373,11 +373,17 @@ pub(crate) struct VaultFile {
     /// one after the app restarted is still applied again. Older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_members: Option<Sealed>,
-    /// Vault keys replaced by [`Vault::change_password`] with `rotate_key`, each sealed with the
-    /// current key (AAD `pass/prevkey/v1:<vault_id>`), so copies encrypted with an older key can
-    /// still be merged.
+    /// Vault keys this vault replaced (a password change, a shared vault's key rotation), each
+    /// sealed with the current key (AAD `pass/prevkey/v1:<vault_id>`), so copies encrypted with an
+    /// older key can still be read. Such a copy never changes what the vault has
+    /// ([`Vault::merge_parsed`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     previous_keys: Vec<Sealed>,
+    /// When each of `previous_keys` was replaced: a JSON object from [`key_id`] to Unix ms, sealed
+    /// with the current key (AAD [`retired_keys_aad`]). Older clients drop it; a key without a time
+    /// counts as replaced when the header last changed ([`Vault::from_file`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retired_keys: Option<Sealed>,
     /// Authenticates the header (`header_updated_at`, `kdf`, `wrapped_key`) with the vault key: an
     /// empty message sealed with AAD [`header_aad`]. A merge adopts a newer header only when this
     /// verifies, so whoever stores the file can't swap in a broken or replayed wrapped key and lock
@@ -511,6 +517,10 @@ struct Inner {
     revision: u64,
     /// Earlier vault keys (after a key rotation) with their sealed form for the file.
     previous_keys: Vec<(Key, Sealed)>,
+    /// When each of `previous_keys` was replaced, by [`key_id`] ([`VaultFile::retired_keys`]).
+    key_retired: BTreeMap<String, i64>,
+    /// `key_retired` sealed for the file, cached since the last change.
+    key_retired_sealed: Option<Sealed>,
     /// See [`VaultFile::header_auth`]. `None` when the header could not be vouched for (an older
     /// file unlocked with a device key); it is set again by the next password change.
     header_auth: Option<Sealed>,
@@ -615,6 +625,42 @@ pub(crate) type PendingMembers = BTreeMap<String, Vec<(String, Vec<crate::share:
 
 fn prev_key_aad(vault_id: &str) -> Vec<u8> {
     format!("pass/prevkey/v1:{vault_id}").into_bytes()
+}
+
+fn retired_keys_aad(vault_id: &str) -> Vec<u8> {
+    format!("pass/retired-keys/v1:{vault_id}").into_bytes()
+}
+
+/// A vault key's id in [`VaultFile::retired_keys`]: a hash of the key, not the key.
+fn key_id(key: &Key) -> String {
+    let digest = Sha256::new()
+        .chain_update(b"pass/key-id/v1:")
+        .chain_update(key.as_slice())
+        .finalize();
+    b64_encode(&digest[..16])
+}
+
+/// The retirement times in `file`, opened with its current key `vk`; none when the file has none
+/// (an older client wrote it) or they don't open.
+fn open_retired_keys(file: &VaultFile, vk: &Key) -> BTreeMap<String, i64> {
+    file.retired_keys
+        .as_ref()
+        .and_then(|sealed| open(vk, sealed, &retired_keys_aad(&file.vault_id)).ok()?)
+        .and_then(|json| serde_json::from_slice(&json).ok())
+        .unwrap_or_default()
+}
+
+/// What a copy encrypted with a key this vault replaced may still do in a merge.
+#[derive(Clone, Copy)]
+enum OnOldKey {
+    /// Whatever a copy on the current key may: the copy is on the current key, or is this
+    /// device's own ([`Vault::merge_local_copy`]).
+    Merge,
+    /// A personal vault: add items it never had that were written by this time (when the key was
+    /// replaced); keep anything else the vault hasn't seen only as a conflict copy.
+    Review(i64),
+    /// A shared vault: nothing.
+    Ignore,
 }
 
 fn header_aad(
@@ -1392,6 +1438,94 @@ impl Inner {
         true
     }
 
+    /// [`Vault::merge_remote`] of one record from a copy on a key this personal vault replaced at
+    /// `retired_at` ([`OnOldKey::Review`]). Whoever kept that key can seal anything with it, so
+    /// the record never replaces, deletes or merges into an item this vault has. An item the vault
+    /// never had is added as it is when it was written by `retired_at` (by a device that had the
+    /// key then); anything else the vault hasn't seen is kept only as a conflict copy, for the
+    /// user to look at. Nothing it holds then reaches an item the user goes on using: a password
+    /// changed after the rotation is never offered on a website the copy added. A device's own
+    /// unsynced edits on the old key merge in full through [`Vault::merge_local_copy`].
+    fn review_old_key_record(
+        &mut self,
+        file: &VaultFile,
+        key: &Key,
+        retired_at: i64,
+        remote: &RecordFile,
+        stats: &mut MergeStats,
+    ) {
+        let version = (remote.updated_at, remote.device_id.as_str());
+        let local = self.records.get(&remote.id);
+        if remote.deleted || local.is_some_and(|l| l.version() == version) {
+            stats.unchanged += 1;
+            return;
+        }
+        let Ok((mut theirs, authentic)) = decrypt_record(&file.vault_id, key, remote) else {
+            stats.unchanged += 1;
+            return;
+        };
+        let Some(their_item) = theirs.item.take() else {
+            stats.unchanged += 1;
+            return;
+        };
+        let ours = match local {
+            None if authentic && remote.updated_at <= retired_at => {
+                // Re-encrypted with the current key on the next save.
+                theirs.item = Some(their_item);
+                theirs.sealed = None;
+                stats.added += 1;
+                self.last_ts = self.last_ts.max(theirs.updated_at);
+                self.records.insert(theirs.id.clone(), theirs);
+                self.changed();
+                return;
+            }
+            None => None,
+            Some(local) => {
+                // A version ours already includes (an old copy of what was edited since) adds
+                // nothing; nor does one that holds what ours holds. Metadata the copy claims can
+                // only make it count as seen, never let it in.
+                let seen = match (local.meta.as_ref(), theirs.meta.as_ref()) {
+                    (Some(ours), Some(m)) => ours.includes(m),
+                    _ => version < local.version(),
+                };
+                let same = local.item.as_ref().is_some_and(|ours| {
+                    let mut t = their_item.clone();
+                    t.id = ours.id.clone();
+                    t.updated_at = ours.updated_at;
+                    t == *ours
+                });
+                if seen || same {
+                    stats.unchanged += 1;
+                    return;
+                }
+                local.item.as_ref().map(|i| i.passkeys.clone())
+            }
+        };
+        let mut copy = field_merge::copy_of(&remote.id, version, &their_item);
+        // Made once: a copy this vault has (or had, and the user deleted) stays as it is.
+        if self.records.contains_key(&copy.id) {
+            stats.unchanged += 1;
+            return;
+        }
+        if let Some(ours) = ours {
+            crate::prf::keep_prf_secrets(&ours, &mut copy.item.passkeys);
+        }
+        stats.added += 1;
+        self.last_ts = self.last_ts.max(copy.version.0);
+        self.records.insert(
+            copy.id.clone(),
+            Record {
+                id: copy.id,
+                updated_at: copy.version.0,
+                device_id: copy.version.1,
+                item: Some(copy.item),
+                sealed: None,
+                meta: None,
+            },
+        );
+        self.changed();
+    }
+
     /// `usage` without counts for items this vault knows are deleted.
     fn live_usage(&self, usage: &DeviceUsage) -> DeviceUsage {
         let mut live = usage.clone();
@@ -1403,10 +1537,20 @@ impl Inner {
     /// Merges the usage blobs of `remote` (sealed with `remote_key`) per device, as a grow-only
     /// counter: the blob that has everything the other has is kept; if each has counts the other
     /// lacks, they are merged per item (larger count, later use) into a new version. Damaged blobs
-    /// are ignored. Marks the vault dirty but not [`Vault::revision`].
-    fn merge_usage(&mut self, remote: &VaultFile, remote_key: &Key, same_key: bool) {
+    /// are ignored, and so are blobs written after `until` (a copy on a replaced key, see
+    /// [`OnOldKey::Review`]). Marks the vault dirty but not [`Vault::revision`].
+    fn merge_usage(
+        &mut self,
+        remote: &VaultFile,
+        remote_key: &Key,
+        same_key: bool,
+        until: Option<i64>,
+    ) {
         let mut changed = false;
         for u in &remote.usage {
+            if until.is_some_and(|until| u.updated_at > until) {
+                continue;
+            }
             let local = self.usage.get(&u.device_id);
             // Skip only the very same blob. The same `updated_at` is no proof of the same counts:
             // a device restored from an old file and used again can stamp a different blob with
@@ -1571,8 +1715,9 @@ impl Inner {
 
     /// Replaces the vault key with `new_vk`: the current key, the earlier ones and `extra` (keys
     /// of other copies, from a shared vault's merge) become previous keys sealed with the new
-    /// one, so copies encrypted with any of them still merge; every item, the usage and the
-    /// settings are re-encrypted on the next save.
+    /// one, so copies encrypted with any of them can still be read; every item, the usage and the
+    /// settings are re-encrypted on the next save. A key that wasn't a previous key yet counts as
+    /// replaced now ([`VaultFile::retired_keys`]).
     fn replace_key(&mut self, new_vk: Key, extra: Vec<Key>) -> Result<()> {
         let vault_id = self.vault_id.clone();
         let key_check = seal(&new_vk, vault_id.as_bytes(), &key_check_aad(&vault_id))?;
@@ -1595,6 +1740,9 @@ impl Inner {
         self.previous_keys = previous;
         self.vk = new_vk;
         self.key_check = key_check;
+        // After every write this device made with the old key.
+        let at = self.next_ts(self.last_ts);
+        self.settle_retired(at);
         for record in self.records.values_mut() {
             record.sealed = None;
         }
@@ -1605,6 +1753,59 @@ impl Inner {
             settings.sealed = None;
         }
         Ok(())
+    }
+
+    /// Keeps the retirement times of the keys in `previous_keys` only; a key without one counts as
+    /// replaced at `fallback`. The sealed form is made again (the current key may have changed).
+    fn settle_retired(&mut self, fallback: i64) {
+        let ids: Vec<String> = self.previous_keys.iter().map(|(k, _)| key_id(k)).collect();
+        self.key_retired.retain(|id, _| ids.contains(id));
+        for id in ids {
+            self.key_retired.entry(id).or_insert(fallback);
+        }
+        self.key_retired_sealed = None;
+    }
+
+    /// When `key`, one of `previous_keys`, was replaced.
+    fn retired_at(&self, key: &Key) -> i64 {
+        self.key_retired
+            .get(&key_id(key))
+            .copied()
+            .unwrap_or(self.header_updated_at)
+    }
+
+    /// Takes the earlier of each retirement time this vault and `remote` (a copy on the current
+    /// key) record for the same key. Only holders of the current key can seal them, and a time
+    /// is never earlier than the real one, so the earlier is the better.
+    fn merge_retired(&mut self, remote: &VaultFile) {
+        let theirs = open_retired_keys(remote, &self.vk);
+        let mut changed = false;
+        for (id, at) in self.key_retired.iter_mut() {
+            if let Some(&t) = theirs.get(id) {
+                if t < *at {
+                    *at = t;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.key_retired_sealed = None;
+            self.mark_dirty();
+        }
+    }
+
+    /// [`VaultFile::retired_keys`] for the file.
+    fn sealed_retired(&mut self) -> Result<Option<Sealed>> {
+        if self.key_retired.is_empty() {
+            return Ok(None);
+        }
+        if self.key_retired_sealed.is_none() {
+            let json = serde_json::to_vec(&self.key_retired)
+                .map_err(|_| PassError::Crypto(tr!("error.internal")))?;
+            self.key_retired_sealed =
+                Some(seal(&self.vk, &json, &retired_keys_aad(&self.vault_id))?);
+        }
+        Ok(self.key_retired_sealed.clone())
     }
 
     /// Authenticates the current header with the current vault key.
@@ -1819,6 +2020,7 @@ impl Inner {
             }
             None => None,
         };
+        let retired_keys = self.sealed_retired()?;
         if let Some(shared) = &self.shared {
             return Ok(VaultFile {
                 format: FORMAT.into(),
@@ -1832,6 +2034,7 @@ impl Inner {
                 sync: None,
                 local_members: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
+                retired_keys,
                 header_auth: None,
                 usage,
                 recovery: None,
@@ -1856,6 +2059,7 @@ impl Inner {
                 sync: None,
                 local_members: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
+                retired_keys,
                 header_auth: self.header_auth.clone(),
                 usage,
                 recovery: None,
@@ -1879,6 +2083,7 @@ impl Inner {
             sync: None,
             local_members: None,
             previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
+            retired_keys,
             header_auth: self.header_auth.clone(),
             usage,
             recovery: self.recovery.clone(),
@@ -1955,6 +2160,8 @@ impl Vault {
             pending_members: BTreeMap::new(),
             revision: 0,
             previous_keys: Vec::new(),
+            key_retired: BTreeMap::new(),
+            key_retired_sealed: None,
             header_auth: None,
             usage: BTreeMap::new(),
             usage_since: None,
@@ -1988,6 +2195,18 @@ impl Vault {
         let items = std::mem::take(&mut file.items);
         let records = decrypt_records(&file.vault_id, &vk, items)?;
         let previous_keys = open_previous_keys(&file, &vk)?;
+        // A key without a recorded time (a file from before they were recorded, or one an older
+        // client wrote) counts as replaced when the header last changed: never earlier than it was.
+        let opened = open_retired_keys(&file, &vk);
+        let key_retired: BTreeMap<String, i64> = previous_keys
+            .iter()
+            .map(|(k, _)| {
+                let id = key_id(k);
+                let at = opened.get(&id).copied().unwrap_or(file.header_updated_at);
+                (id, at)
+            })
+            .collect();
+        let key_retired_sealed = file.retired_keys.clone().filter(|_| key_retired == opened);
         let usage: BTreeMap<String, UsageRecord> = file
             .usage
             .iter()
@@ -2027,6 +2246,8 @@ impl Vault {
             pending_members,
             revision: 0,
             previous_keys,
+            key_retired,
+            key_retired_sealed,
             header_auth: file.header_auth.filter(|_| authentic),
             usage,
             usage_since: None,
@@ -2062,10 +2283,11 @@ impl Vault {
     }
 
     /// Gives the vault a new password (fresh salt, `kdf`'s parameters) and a new vault key: every
-    /// item is re-encrypted on the next save, and the old key is kept (sealed with the new one) so
-    /// older copies can still be merged. A copy of the file from before the change (kept by a
-    /// server, Google Drive's revisions or a backup) opens only with the old password, and even
-    /// cracked it gives only the old key: nothing written afterwards. The recovery code wrapped the
+    /// item is re-encrypted on the next save, and the old key is kept (sealed with the new one,
+    /// with when it was replaced) so older copies can still be read. A copy of the file from
+    /// before the change (kept by a server, Google Drive's revisions or a backup) opens only with
+    /// the old password, and even cracked it gives only the old key: it reads nothing written
+    /// afterwards, and what it writes never changes what the vault has ([`Vault::merge_remote`]). The recovery code wrapped the
     /// old key and goes (offer a new one), and emergency grants and admin recovery enrolments of
     /// this vault go stale ([`Vault::emergency_grant_current`],
     /// [`Vault::admin_recovery_enrollment_current`] turn false). The KEK is derived before anything
@@ -2091,7 +2313,8 @@ impl Vault {
         inner.replace_key(crypto::random_key(), Vec::new())?;
         // The recovery code wraps the old key, and can't be re-wrapped without the code (shown
         // once, never stored). Whoever knew the old password may have had the old key, so nothing
-        // derived from it may unlock the new one: the code goes.
+        // derived from it may unlock the new one: the code goes. Nor may the old key write: a
+        // copy sealed with it never changes what the vault has (`merge_parsed`).
         inner.recovery = None;
         inner.wrapped_key = seal(&kek, inner.vk.as_slice(), &vk_aad(&vault_id))?;
         inner.kdf = kdf;
@@ -2164,6 +2387,10 @@ impl Vault {
     pub(crate) fn remote_is_behind(&self, remote: &VaultFile) -> bool {
         let inner = self.lock();
         if inner.header_updated_at > remote.header_updated_at {
+            return true;
+        }
+        // A copy on a key this vault replaced: ours goes over it.
+        if check_key(remote, &inner.vk).is_err() {
             return true;
         }
         // Another members list than ours: had it won, the merge would have adopted it.
@@ -2843,9 +3070,22 @@ impl Vault {
         self.upsert(item)
     }
 
-    /// Merges another copy of this vault (e.g. downloaded from sync) into this one.
+    /// Merges another copy of this vault (e.g. downloaded from sync) into this one. A copy on a
+    /// key this vault replaced never changes what the vault has: a personal vault adds the items
+    /// it never had that were written before the key was replaced and keeps the rest only as
+    /// conflict copies, a shared vault takes nothing from it ([`Vault::merge_local_copy`] for
+    /// this device's own copy).
     pub fn merge_remote(&self, remote_file: Vec<u8>) -> Result<MergeStats> {
         self.merge_parsed(&parse_file(&remote_file)?)
+    }
+
+    /// [`Vault::merge_remote`] for a copy this device wrote itself: its own vault file, an earlier
+    /// session's copy, or the file it kept when the password was changed elsewhere. On a key this
+    /// vault replaced (the device kept editing before it learned of the change), it merges as a
+    /// copy on the current key would. Never for a copy anyone else could have written: a
+    /// download, a file in a synced folder, a cloud conflict copy.
+    pub fn merge_local_copy(&self, local_file: Vec<u8>) -> Result<MergeStats> {
+        self.merge_parsed_as(&parse_file(&local_file)?, true)
     }
 }
 
@@ -3087,6 +3327,12 @@ impl Vault {
 impl Vault {
     /// [`Vault::merge_remote`] for an already parsed file.
     pub(crate) fn merge_parsed(&self, remote: &VaultFile) -> Result<MergeStats> {
+        self.merge_parsed_as(remote, false)
+    }
+
+    /// `own`: the copy is this device's own ([`Vault::merge_local_copy`]), so it merges in full
+    /// even when it is on a key this vault replaced.
+    fn merge_parsed_as(&self, remote: &VaultFile, own: bool) -> Result<MergeStats> {
         let mut inner = self.lock();
         if remote.vault_id != inner.vault_id || remote.is_shared() != inner.shared.is_some() {
             return Err(PassError::Conflict(tr!("vault.different_vault")));
@@ -3109,12 +3355,41 @@ impl Vault {
                 .ok_or_else(|| PassError::Crypto(tr!("vault.different_key")))?
         };
         let same_key = remote_key.as_slice() == inner.vk.as_slice();
+        // A replaced key reads, it doesn't write. Whoever kept it (an old password cracked from a
+        // stale copy, an emergency contact whose access was revoked, a member removed from a
+        // shared vault) can seal anything with it, with any version and merge metadata, so a copy
+        // on it never replaces, deletes or merges into anything this vault has.
+        let on_old_key = if same_key || own {
+            OnOldKey::Merge
+        } else if inner.shared.is_some() {
+            OnOldKey::Ignore
+        } else {
+            OnOldKey::Review(inner.retired_at(&remote_key))
+        };
 
         let mut stats = MergeStats::default();
         // Passwords of the version that lost a merge that the winner shows no sign of having
         // seen ([`unseen_passwords`]): kept in the winner's password history below.
         let mut rescued: BTreeMap<String, Vec<PasswordHistoryEntry>> = BTreeMap::new();
         for remote_record in &remote.items {
+            match on_old_key {
+                OnOldKey::Merge => {}
+                // The members who stay follow the new list and re-encrypt their own edits.
+                OnOldKey::Ignore => {
+                    stats.unchanged += 1;
+                    continue;
+                }
+                OnOldKey::Review(retired_at) => {
+                    inner.review_old_key_record(
+                        remote,
+                        &remote_key,
+                        retired_at,
+                        remote_record,
+                        &mut stats,
+                    );
+                    continue;
+                }
+            }
             if inner.join_record(remote, &remote_key, same_key, remote_record, &mut stats) {
                 continue;
             }
@@ -3269,12 +3544,19 @@ impl Vault {
             // The recovery code goes with the header: a newer header without one (the code was
             // removed, or an older client changed the password) has none.
             inner.recovery = file_recovery(remote, &remote_key);
+            let times = open_retired_keys(remote, &remote_key);
             for (key, sealed) in open_previous_keys(remote, &remote_key)? {
                 if !inner
                     .previous_keys
                     .iter()
                     .any(|(k, _)| k.as_slice() == key.as_slice())
                 {
+                    let at = times
+                        .get(&key_id(&key))
+                        .copied()
+                        .unwrap_or(remote.header_updated_at);
+                    inner.key_retired.insert(key_id(&key), at);
+                    inner.key_retired_sealed = None;
                     inner.previous_keys.push((key, sealed));
                 }
             }
@@ -3300,8 +3582,22 @@ impl Vault {
                 }
             }
         }
-        inner.merge_usage(remote, &remote_key, same_key);
-        inner.merge_settings(remote, &remote_key, same_key);
+        if same_key {
+            inner.merge_retired(remote);
+        }
+        // Settings hold keysets and trust records: never taken from a copy on a replaced key
+        // unless it is this device's own. Usage only adds counts (it orders search results): a
+        // personal vault takes what such a copy recorded before the key was replaced.
+        match on_old_key {
+            OnOldKey::Merge => {
+                inner.merge_usage(remote, &remote_key, same_key, None);
+                inner.merge_settings(remote, &remote_key, same_key);
+            }
+            OnOldKey::Review(retired_at) => {
+                inner.merge_usage(remote, &remote_key, same_key, Some(retired_at));
+            }
+            OnOldKey::Ignore => {}
+        }
         // Member changes of this device that lost to a concurrent list, applied again.
         inner.after_members_merge();
         Ok(stats)
@@ -3402,6 +3698,78 @@ mod tests {
             .unwrap()
             .get(META_KEY)
             .is_none());
+    }
+
+    /// Whoever kept a replaced key chooses the versions and merge metadata of what they seal: an
+    /// edit of a stale copy dated at the very moment of the rotation, claiming it changed only the
+    /// websites, would be joined into the newer version (keeping its new password) and stay there.
+    /// It changes nothing; it is kept as a conflict copy.
+    #[test]
+    fn a_backdated_old_key_edit_is_not_joined_into_a_newer_version() {
+        let laptop = Vault::create_with_kdf("old", "laptop", fast_kdf()).unwrap();
+        let bank = laptop
+            .upsert(Item {
+                title: "Bank".into(),
+                password: "real-1".into(),
+                urls: vec!["https://bank.example".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        let stale = laptop.serialize().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        laptop
+            .change_password("old".into(), "new".into())
+            .unwrap();
+        let retired = *laptop.lock().key_retired.values().next().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let mut b = laptop.get(bank.id.clone()).unwrap();
+        b.password = "real-2".into();
+        laptop.upsert(b).unwrap();
+
+        let cracked = Vault::unlock(stale, "old".into(), "x".into()).unwrap();
+        {
+            let mut inner = cracked.lock();
+            let record = inner.records.get_mut(&bank.id).unwrap();
+            let prev = record.item.clone().unwrap();
+            let prev_version = (record.updated_at, record.device_id.clone());
+            let mut evil = prev.clone();
+            evil.urls.push("https://evil.example".into());
+            evil.updated_at = retired;
+            let meta = ItemMeta::after_edit(
+                &prev,
+                record.meta.as_ref(),
+                (prev_version.0, &prev_version.1),
+                &evil,
+                (retired, "attacker".into()),
+            );
+            assert!(meta.valid_for((retired, "attacker")));
+            record.item = Some(evil);
+            record.updated_at = retired;
+            record.device_id = "attacker".into();
+            record.meta = Some(meta);
+            record.sealed = None;
+        }
+        laptop.merge_remote(cracked.serialize().unwrap()).unwrap();
+        let merged = laptop.get(bank.id.clone()).unwrap();
+        assert_eq!(merged.urls, ["https://bank.example"]);
+        assert_eq!(merged.password, "real-2");
+        let mut titles: Vec<String> = laptop.items().into_iter().map(|i| i.title).collect();
+        titles.sort();
+        assert_eq!(titles, ["Bank", "Bank (conflict)"]);
+        // The same copy merged as this device's own would join (what it is for).
+        let own = Vault::unlock(laptop.serialize().unwrap(), "new".into(), "y".into()).unwrap();
+        own.delete(
+            own.items()
+                .into_iter()
+                .find(|i| i.title == "Bank (conflict)")
+                .unwrap()
+                .id,
+        )
+        .unwrap();
+        own.merge_local_copy(cracked.serialize().unwrap()).unwrap();
+        let joined = own.get(bank.id).unwrap();
+        assert!(joined.urls.iter().any(|u| u.contains("evil.example")));
+        assert_eq!(joined.password, "real-2");
     }
 
     /// Rewrites `file` the way clients before record AAD v2 wrote it: items sealed with the v1

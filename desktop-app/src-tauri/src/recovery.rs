@@ -254,7 +254,7 @@ pub async fn recovery_unlock(app: AppHandle, code: String, vault_id: Option<Stri
                     from_sync_account(&app, &code, &device_id).ok_or_else(|| unlock_err(e))?;
                 if let Ok(local) = std::fs::read(&path) {
                     // Unsynced changes of this PC's copy.
-                    let _ = remote.merge_remote(local);
+                    let _ = remote.merge_local_copy(local);
                 }
                 let bytes = remote.serialize().map_err(pass_err)?;
                 std::fs::write(&path, bytes).map_err(crate::errors::file_not_saved)?;

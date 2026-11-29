@@ -234,8 +234,8 @@ fn merge_is_per_item_and_converges() {
 }
 
 /// A password change comes with a new vault key: a device still on the old key can't merge the new
-/// file (it asks for the new password), and once it has it, it merges its old copy in without
-/// losing anything.
+/// file (it asks for the new password), and once it has it, it merges its own old copy in
+/// (`merge_local_copy`) without losing anything.
 #[test]
 fn master_password_change_propagates() {
     let laptop = new_vault("laptop");
@@ -259,7 +259,7 @@ fn master_password_change_propagates() {
         PassError::InvalidPassword
     );
     let reopened = Vault::unlock(file, "battery staple".into(), "phone".into()).unwrap();
-    reopened.merge_remote(phone.serialize().unwrap()).unwrap();
+    reopened.merge_local_copy(phone.serialize().unwrap()).unwrap();
     assert!(reopened.items().iter().any(|i| i.title == "Offline"));
 }
 

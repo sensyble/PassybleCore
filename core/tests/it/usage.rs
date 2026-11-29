@@ -222,10 +222,14 @@ fn usage_survives_a_key_rotation() {
     use_n(&phone, &a.id, 4, NOW);
     let before_rotation = phone.serialize().unwrap();
     use_n(&laptop, &a.id, 1, NOW);
+    // Versions move a millisecond per write, so a burst of them runs ahead of the clock: the
+    // rotation comes a little later, as it would.
+    std::thread::sleep(std::time::Duration::from_millis(10));
     laptop
         .change_password("pw".into(), "pw2".into())
         .unwrap();
-    // A copy sealed with the old key still merges, and is re-sealed with the new one.
+    // A copy sealed with the old key, written before the change, still adds its counts, and is
+    // re-sealed with the new one.
     laptop.merge_remote(before_rotation).unwrap();
     assert_eq!(laptop.usage(a.id.clone()).count, 5);
     let reopened =

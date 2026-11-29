@@ -221,7 +221,7 @@ fn webdav_copy(_: &AppState) -> Option<Vec<u8>> {
 /// isn't (another vault, or a key the remote never had) is refused, so nothing is overwritten.
 fn merge_local_into(remote: &Vault, local: Option<Vec<u8>>) -> Result<(), String> {
     match local {
-        Some(bytes) => remote.merge_remote(bytes).map(|_| ()).map_err(pass_err),
+        Some(bytes) => remote.merge_local_copy(bytes).map(|_| ()).map_err(pass_err),
         None => Ok(()),
     }
 }

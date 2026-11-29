@@ -28,7 +28,7 @@ fn app_state(app: &AppHandle) -> Arc<AppState> {
 /// unlock when it can. The write itself is the agent's (temp file, flush, rename), so a crash never leaves half a vault.
 pub(crate) fn write_vault_file(path: &Path, vault: &pass_core::Vault) -> Result<(), String> {
     if let Ok(old) = std::fs::read(path) {
-        if vault.merge_remote(old).is_err() {
+        if vault.merge_local_copy(old).is_err() {
             let stem = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())

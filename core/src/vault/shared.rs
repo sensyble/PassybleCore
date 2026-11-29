@@ -328,7 +328,9 @@ impl Inner {
             .is_none_or(|s| s.role().is_some_and(MemberRole::can_reveal))
     }
 
-    /// Whether `file` is encrypted with this vault's key or one it replaced.
+    /// Whether `file` is encrypted with this vault's key or one it replaced. A copy on a replaced
+    /// key adds nothing to a shared vault unless it is this device's own
+    /// ([`Vault::merge_local_copy`]), but its list still merges.
     fn knows_key_of(&self, file: &VaultFile) -> bool {
         check_key(file, &self.vk).is_ok()
             || self
@@ -337,8 +339,8 @@ impl Inner {
                 .any(|(k, _)| check_key(file, k).is_ok())
     }
 
-    /// Keeps `key` as an earlier key (sealed with the current one), so copies encrypted with it
-    /// merge.
+    /// Keeps `key` as an earlier key (sealed with the current one), replaced now, so this device's
+    /// own copies encrypted with it still merge.
     fn add_previous_key(&mut self, key: Key) -> Result<()> {
         if key.as_slice() == self.vk.as_slice()
             || self
@@ -350,6 +352,7 @@ impl Inner {
         }
         let sealed = seal(&self.vk, key.as_slice(), &prev_key_aad(&self.vault_id))?;
         self.previous_keys.push((key, sealed));
+        self.settle_retired(crate::now_ms().max(self.last_ts));
         self.mark_dirty();
         Ok(())
     }
@@ -374,8 +377,10 @@ impl Inner {
     /// time from the same one every device picks the same. Adopting a list with a new key
     /// re-keys this vault (the old keys stay as earlier keys). A list that loses but verifies
     /// may still bring a key of its own (a key rotation that lost to a concurrent change): that
-    /// key is kept as an earlier key so its items merge. A list that doesn't verify is ignored
-    /// with its key, so its items merge only if they are encrypted with a key this vault knows.
+    /// key is kept as an earlier key. A list that doesn't verify is ignored with its key. Either
+    /// way, items on any key but the current one merge only from this device's own copies
+    /// ([`Vault::merge_local_copy`]): a member removed with a rotation still has the old key. The
+    /// members who stay re-encrypt their own edits once their devices adopt the winning list.
     ///
     /// `Err` when the winning list no longer has this device's account (removed) or has other
     /// keys for it: the vault can't follow it.
@@ -719,6 +724,8 @@ impl Vault {
             pending_members: Default::default(),
             revision: 0,
             previous_keys: Vec::new(),
+            key_retired: Default::default(),
+            key_retired_sealed: None,
             header_auth: None,
             usage: Default::default(),
             usage_since: None,

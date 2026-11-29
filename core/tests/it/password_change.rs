@@ -87,6 +87,136 @@ fn an_old_copy_cracked_with_the_old_password_reads_nothing_written_later() {
     assert_eq!(titles(&cracked), ["Old login"]);
 }
 
+/// The same old copy, cracked with the old password, used to write: the attacker adds a website to
+/// the bank login and adds an item, and the file's host serves that copy. The old key no longer
+/// changes anything the vault has: the bank login keeps its websites and its newer password, so the
+/// password is never offered on the attacker's site. What the copy holds that the vault lacks is
+/// only kept as conflict copies for the user to look at.
+#[test]
+fn an_old_copy_cracked_with_the_old_password_writes_nothing_into_the_vault() {
+    let laptop = Vault::create_with_kdf("summer2019", "laptop", fast_kdf()).unwrap();
+    let bank = laptop
+        .upsert(Item {
+            title: "Bank".into(),
+            username: "kim".into(),
+            password: "real-1".into(),
+            urls: vec!["https://bank.example".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    laptop.upsert(item("Mail")).unwrap();
+    let kept_by_server = laptop.serialize().unwrap();
+    laptop
+        .change_password("summer2019".into(), "a much longer passphrase now".into())
+        .unwrap();
+    // The user changes the bank password after the master password change.
+    let mut b = laptop.get(bank.id.clone()).unwrap();
+    b.password = "real-2-after-rotation".into();
+    laptop.upsert(b).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    // The attacker cracks the old copy, adds a website to the bank login, deletes Mail and adds
+    // an item.
+    let cracked = Vault::unlock(kept_by_server, "summer2019".into(), "x".into()).unwrap();
+    let mut evil = cracked.get(bank.id.clone()).unwrap();
+    evil.urls.push("https://evil.example".into());
+    cracked.upsert(evil).unwrap();
+    let mail = cracked.items().into_iter().find(|i| i.title == "Mail").unwrap();
+    cracked.delete(mail.id).unwrap();
+    cracked
+        .upsert(Item {
+            title: "Injected".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    // The host serves that file; the laptop merges it.
+    laptop.merge_remote(cracked.serialize().unwrap()).unwrap();
+    let merged = laptop.get(bank.id.clone()).unwrap();
+    assert_eq!(merged.urls, ["https://bank.example"]);
+    assert_eq!(merged.password, "real-2-after-rotation");
+    assert!(
+        !laptop
+            .find_for_url("https://evil.example/login".into())
+            .iter()
+            .any(|i| i.password == "real-2-after-rotation"),
+        "the current bank password is offered on the attacker's site"
+    );
+    assert_eq!(
+        titles(&laptop),
+        ["Bank", "Bank (conflict)", "Injected (conflict)", "Mail"]
+    );
+    // Merging the same copy again adds nothing more.
+    let again = laptop.merge_remote(cracked.serialize().unwrap()).unwrap();
+    assert_eq!(again.added, 0);
+    // The next sync uploads the laptop's copy over the attacker's.
+    let reopened = Vault::unlock(
+        laptop.serialize().unwrap(),
+        "a much longer passphrase now".into(),
+        "y".into(),
+    )
+    .unwrap();
+    assert_eq!(reopened.get(bank.id).unwrap().urls, ["https://bank.example"]);
+}
+
+/// A device that kept editing on the old key after the password was changed elsewhere unlocks the
+/// server's copy with the new password and merges its own file in with `merge_local_copy`: its
+/// edits land as they are. Through `merge_remote` (a file anyone could have written) they are kept
+/// as conflict copies instead, so nothing is lost either way.
+#[test]
+fn a_device_merges_its_own_old_key_edits_after_a_password_change_elsewhere() {
+    let laptop = Vault::create_with_kdf("old one", "laptop", fast_kdf()).unwrap();
+    let github = laptop.upsert(item("GitHub")).unwrap();
+    let phone_file = laptop.serialize().unwrap();
+    let phone = Vault::unlock(phone_file, "old one".into(), "phone".into()).unwrap();
+    laptop
+        .change_password("old one".into(), "new one".into())
+        .unwrap();
+    let server = laptop.serialize().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    // The phone, offline, still on the old key.
+    let mut g = phone.get(github.id.clone()).unwrap();
+    g.username = "kim@phone".into();
+    phone.upsert(g).unwrap();
+    phone.upsert(item("Netflix")).unwrap();
+    let phone_own = phone.serialize().unwrap();
+
+    let trusted = Vault::unlock(server.clone(), "new one".into(), "phone".into()).unwrap();
+    trusted.merge_local_copy(phone_own.clone()).unwrap();
+    assert_eq!(titles(&trusted), ["GitHub", "Netflix"]);
+    assert_eq!(trusted.get(github.id.clone()).unwrap().username, "kim@phone");
+
+    let untrusted = Vault::unlock(server, "new one".into(), "phone".into()).unwrap();
+    untrusted.merge_remote(phone_own).unwrap();
+    assert_eq!(
+        titles(&untrusted),
+        ["GitHub", "GitHub (conflict)", "Netflix (conflict)"]
+    );
+    assert_eq!(untrusted.get(github.id).unwrap().username, "");
+}
+
+/// Vaults saved before key retirements were recorded (no `retired_keys` in the file) still open
+/// and still merge copies on an older key; the key counts as retired when the header last changed.
+#[test]
+fn a_vault_saved_before_key_retirements_were_recorded_still_merges_old_copies() {
+    let laptop = Vault::create_with_kdf("old one", "laptop", fast_kdf()).unwrap();
+    laptop.upsert(item("GitHub")).unwrap();
+    let phone = Vault::unlock(laptop.serialize().unwrap(), "old one".into(), "phone".into()).unwrap();
+    phone.upsert(item("Bank")).unwrap();
+    laptop
+        .change_password("old one".into(), "new one".into())
+        .unwrap();
+    let mut file: serde_json::Value = serde_json::from_slice(&laptop.serialize().unwrap()).unwrap();
+    assert!(file.get("retired_keys").is_some());
+    file.as_object_mut().unwrap().remove("retired_keys");
+    let legacy = serde_json::to_vec(&file).unwrap();
+    let reopened = Vault::unlock(legacy, "new one".into(), "y".into()).unwrap();
+    assert_eq!(reopened.merge_remote(phone.serialize().unwrap()).unwrap().added, 1);
+    assert_eq!(titles(&reopened), ["Bank", "GitHub"]);
+    // Saved again, it records the retirement.
+    let saved: serde_json::Value =
+        serde_json::from_slice(&reopened.serialize().unwrap()).unwrap();
+    assert!(saved.get("retired_keys").is_some());
+}
+
 #[test]
 fn rotating_the_key_re_encrypts_and_still_merges_old_copies() {
     let laptop = Vault::create_with_kdf("admin chose this", "laptop", fast_kdf()).unwrap();

@@ -1164,7 +1164,7 @@ impl Agent {
                 if previous.is_dirty() || state.unsaved {
                     let kept = previous
                         .serialize()
-                        .and_then(|bytes| vault.merge_remote(bytes.clone()).map(|_| bytes));
+                        .and_then(|bytes| vault.merge_local_copy(bytes.clone()).map(|_| bytes));
                     if let Err(e) = kept {
                         let stash = stash_path(path, self.unix_ms());
                         let written = previous

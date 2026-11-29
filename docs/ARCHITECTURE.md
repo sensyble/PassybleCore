@@ -51,9 +51,39 @@ account uses version 3, whose key is wrapped by the account key and opens with t
   cracking it gives only the old VK, which reads nothing written later. Every item and the key check are
   re-encrypted on the next save, and each earlier VK is kept in `previous_keys` (sealed with the new VK, AAD =
   `"pass/prevkey/v1:" + vault_id`), so copies still encrypted with an older key (another device's unsynced
-  file, a cloud conflict copy, an old server version) merge in. A header wrapping an older VK is never
+  file, a cloud conflict copy, an old server version) can still be read. A header wrapping an older VK is never
   adopted by a merge. Devices still holding only the old VK can't merge the new file: they unlock it with
-  the new password.
+  the new password and merge their own file in with `Vault::merge_local_copy`.
+* **A replaced VK reads, it doesn't write.** Whoever had the old VK (an old password cracked from a stale copy,
+  an emergency contact whose access was revoked, a member removed from a shared vault) can seal anything with
+  it, with any version and any merge metadata. So the core remembers when each earlier VK was replaced
+  (`retired_keys`: a JSON object from a key id, the first 16 bytes of `SHA-256("pass/key-id/v1:" + VK)` in base64,
+  to the time in Unix ms, sealed with the current VK, AAD `"pass/retired-keys/v1:" + vault_id`), and
+  `merge_remote` of a copy on an earlier VK never replaces, deletes or merges into anything the vault has:
+  * **Personal and linked vaults**: an item the vault never had is added as it is when its version is not
+    later than the key's retirement (a device that wrote it before the change). A version of an item the
+    vault has that the vault hasn't seen, or a new item written later, is only kept as a **conflict copy**
+    (`… (conflict)`, the copy of field merging below) for the user to look at. Its tombstones and settings
+    (keysets, trust records) are ignored, and of its usage counts (which only add) only blobs written by the
+    key's retirement are taken. An attacker can therefore only add items that are marked as such, or that
+    carry nothing of the user's: a password changed after the rotation is never offered on a website the
+    attacker added.
+  * **Shared vaults**: a copy on an earlier key adds nothing at all. Whoever wrote it either is still a
+    member, whose device follows the new list and re-encrypts its own edits with the new key (§15.5), or is
+    no longer one.
+  * **The device's own copy** (`Vault::merge_local_copy`: its vault file, an earlier session's copy, the file
+    it kept when the password was changed elsewhere) merges as a copy on the current key would. Only a copy
+    this device wrote itself may go through it, never a download, a file in a synced folder or a conflict copy.
+
+  The time is the moment the device that replaced the key did so. Files written before `retired_keys` existed,
+  and files an older client wrote (it drops the field), still open and merge: a key without a recorded time
+  counts as replaced when the file's header last changed (`header_updated_at`, never earlier than the real
+  time), and the next save records it. Copies merging keep the earlier of two recorded times. Record
+  versions are chosen by whoever seals them, so the time only decides how an honest late copy shows up
+  (added, or kept as a conflict copy); what keeps an old key from changing the vault is that its copy never
+  changes an existing item. A record AAD that also binds the key epoch would add nothing: the key that opens
+  a record already says which key generation it belongs to, and older clients could no longer read such
+  records. `remote_is_behind` re-uploads over any copy on an earlier key.
 * **Device unlock**: platforms may keep their own copy of the VK wrapped by a hardware key
   (Android Keystore with biometric auth; on Windows a key derived from a Windows Hello key's
   deterministic signature, inside DPAPI, see `Core/desktop-app/README.md`). `Vault::export_vault_key` /
@@ -131,7 +161,9 @@ account uses version 3, whose key is wrapped by the account key and opens with t
              { "id": "uuid", "updated_at": 1730000000500, "device_id": "…", "deleted": true,
                "nonce": "b64", "ct": "b64" /* tombstone: sealed empty message */ } ],
   "settings": { "updated_at": 1730000000900, "device_id": "…",   // optional: vault settings, see below
-                "nonce": "b64", "ct": "b64" }
+                "nonce": "b64", "ct": "b64" },
+  "previous_keys": [ { "nonce": "b64", "ct": "b64" } ],     // optional: earlier VKs, see above
+  "retired_keys": { "nonce": "b64", "ct": "b64" }           // optional: when each was replaced, see above
 }
 ```
 
@@ -164,6 +196,8 @@ account uses version 3, whose key is wrapped by the account key and opens with t
     this vault has never seen, but never replaces or deletes one it has; the next sync uploads this vault's
     version over it. A newer-looking copy that fails authentication for an item the vault has (an old
     ciphertext with a bumped timestamp) is ignored the same way.
+  * A copy encrypted with an earlier VK never changes what the vault has (see "A replaced VK reads, it
+    doesn't write" above).
   * The header (KDF + wrapped VK) with the greater `header_updated_at` wins, which spreads master-password
     changes, but only if the VK is the same, its `kdf` passes the bounds above and its `header_auth`
     verifies. Otherwise it is not adopted, so a replayed or swapped wrapped key can't lock every device out
@@ -1360,13 +1394,20 @@ is never undone by a concurrent change that didn't rotate it.
 for a personal vault (§1):
 
 * The remote list is ignored unless it verifies against this copy's accepted path (§15.4). An ignored list's key
-  is not trusted either: its items merge only if they are encrypted with a key this copy knows.
+  is not trusted either: its items merge only if they are encrypted with this copy's current key.
+* **A copy encrypted with an earlier key adds nothing** (§1, "A replaced VK reads, it doesn't write"), whatever
+  list it carries: a member removed with a rotation still has the old key and could otherwise seal edits with it
+  and get them merged with the host's help, even next to the current list copied from the host's file. Nothing is
+  lost: a member who is still in the list has their device adopt the new list on its next merge, which
+  re-encrypts its own unsynced edits with the new key, and its next upload brings them. The device's own copy
+  merges in full through `Vault::merge_local_copy`.
 * A genuine list that wins is adopted. If it has a new key, the device opens its own wrapped key, checks it
   against `vk_commitment` and the file's `key_check`, and re-keys: the old current key and every earlier key
   (this copy's and the remote's) become `previous_keys` sealed with the new one, and everything is re-encrypted
   on the next save. Unsynced local edits are kept.
 * A genuine list that loses but has a key of its own (a rotation on a branch that lost) gives that key to this
-  copy as an earlier key, so the items written with it merge and are re-encrypted with the winner's key.
+  copy as an earlier key (so this device's own copies on it still merge). Its items come in once the losing
+  manager's device has adopted the winner and re-encrypted them with the winner's key.
 * If the winning list no longer names this device's account, the merge stops with "you no longer have access",
   and with another key for it, "shared with other keys of your account".
 * Two managers changing members at once: one list wins everywhere. The losing manager's device notices (its own
@@ -1397,8 +1438,9 @@ user hasn't pinned (§15.16); `change_members` takes the others and refuses thos
   fingerprint to compare with the person and pins it (§15.16). The vault key is wrapped for the
   new entry.
 * **Remove** and **ReplaceKeys** (a member set up new keys after losing their home vault) rotate the key: a new
-  vault key, key epoch + 1, wrapped for every remaining member, the old key kept in `previous_keys` so remaining
-  members still merge older copies (the key replacement of §1). `rotate_shared_key` does the same without a
+  vault key, key epoch + 1, wrapped for every remaining member, the old key kept in `previous_keys` so a device
+  can still merge its own older copies (the key replacement of §1). A copy from elsewhere on the old key adds
+  nothing (§15.5), so the removed member can no longer write into the vault, even with the host's help. `rotate_shared_key` does the same without a
   change. The account service also revokes the server access at once; the removed member keeps what their devices
   had downloaded, and the app offers to change those passwords.
 * A list always keeps a manager. A manager may **leave** (`Vault::leave_shared`, a `Remove` of their own account)
@@ -1451,7 +1493,8 @@ recovery code ("it opens with your Passyble account").
 |---|---|---|
 | The host or account service swaps a member's public key in the file, so the next rotation wraps the key for it | the entries digest and the manager's signature; rotations wrap for the keys of the verified list | `the_host_cannot_swap_a_members_public_key` |
 | The host serves an older list (a removed member back, the old key) | the trust record: older than the newest accepted is refused, and a merge never adopts a list that doesn't win | `an_older_members_list_is_not_accepted_again` |
-| A removed member uses their old key | key rotation; the old wrapped key is bound to the old key epoch; their copy can't follow the new list | `a_removed_member_can_open_neither_the_new_file_nor_its_key` |
+| A removed member uses their old key to read | key rotation; the old wrapped key is bound to the old key epoch; their copy can't follow the new list | `a_removed_member_can_open_neither_the_new_file_nor_its_key` |
+| A removed member uses their old key to write: edits sealed with it, served by the host, even next to the current members list copied from the host's file | a copy on an earlier key adds nothing to a shared vault (§15.5) | `a_removed_member_writes_nothing_with_the_old_key` |
 | A viewer (who holds the vault key) signs a list making themselves a manager, or cuts the chain for a newcomer | a step must be signed by a manager of the step before; a young list must reach the genesis | `a_viewer_cannot_forge_a_members_list` |
 | A wrapped key moved from another vault, member or epoch | the HPKE info | `the_wrapped_key_is_bound_to_its_vault`, `share::keys` tests |
 | Another vault presented under a known id | the genesis digest in the trust record and in every signature | `another_genesis_under_the_same_id_is_refused` |
