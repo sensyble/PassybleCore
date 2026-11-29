@@ -579,10 +579,8 @@ fn conflict_copy(id: &str, loser: &Side<'_>) -> ConflictCopy {
     copy_of(id, loser.version, loser.item)
 }
 
-/// The conflict copy of `item`, the version `version` of item `id` ([`conflict_copy`]). Also what
-/// a merge keeps of a copy on a replaced vault key that it doesn't let change the vault
-/// (`Inner::review_old_key_record` in vault.rs).
-pub(crate) fn copy_of(id: &str, version: (i64, &str), item: &Item) -> ConflictCopy {
+/// The conflict copy of `item`, the version `version` of item `id` ([`conflict_copy`]).
+fn copy_of(id: &str, version: (i64, &str), item: &Item) -> ConflictCopy {
     let digest = Sha256::new()
         .chain_update(b"pass/conflict-copy/v1:")
         .chain_update(serde_json::to_vec(&(id, version.0, version.1)).unwrap_or_default())

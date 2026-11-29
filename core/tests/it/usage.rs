@@ -214,27 +214,24 @@ fn damaged_or_foreign_usage_is_ignored() {
     assert_eq!(fresh.usage(a.id.clone()).count, 2);
 }
 
+/// Usage orders what fills and passkey lookups offer first. A copy on a replaced key can be sealed
+/// by whoever kept that key, with any date, so its counts are never taken; the vault keeps its own.
 #[test]
-fn usage_survives_a_key_rotation() {
+fn usage_of_a_copy_on_a_replaced_key_is_not_taken() {
     let laptop = new_vault("laptop");
     let a = laptop.upsert(login("A", "https://a.com")).unwrap();
     let phone = copy(&laptop, "phone");
     use_n(&phone, &a.id, 4, NOW);
     let before_rotation = phone.serialize().unwrap();
     use_n(&laptop, &a.id, 1, NOW);
-    // Versions move a millisecond per write, so a burst of them runs ahead of the clock: the
-    // rotation comes a little later, as it would.
-    std::thread::sleep(std::time::Duration::from_millis(10));
     laptop
         .change_password("pw".into(), "pw2".into())
         .unwrap();
-    // A copy sealed with the old key, written before the change, still adds its counts, and is
-    // re-sealed with the new one.
     laptop.merge_remote(before_rotation).unwrap();
-    assert_eq!(laptop.usage(a.id.clone()).count, 5);
+    assert_eq!(laptop.usage(a.id.clone()).count, 1);
     let reopened =
         Vault::unlock(laptop.serialize().unwrap(), "pw2".into(), "laptop".into()).unwrap();
-    assert_eq!(reopened.usage(a.id.clone()).count, 5);
+    assert_eq!(reopened.usage(a.id.clone()).count, 1);
 }
 
 #[test]

@@ -53,37 +53,40 @@ account uses version 3, whose key is wrapped by the account key and opens with t
   `"pass/prevkey/v1:" + vault_id`), so copies still encrypted with an older key (another device's unsynced
   file, a cloud conflict copy, an old server version) can still be read. A header wrapping an older VK is never
   adopted by a merge. Devices still holding only the old VK can't merge the new file: they unlock it with
-  the new password and merge their own file in with `Vault::merge_local_copy`.
+  the new password and merge their own file in (`merge_remote`, which treats it as below).
 * **A replaced VK reads, it doesn't write.** Whoever had the old VK (an old password cracked from a stale copy,
   an emergency contact whose access was revoked, a member removed from a shared vault) can seal anything with
-  it, with any version and any merge metadata. So the core remembers when each earlier VK was replaced
-  (`retired_keys`: a JSON object from a key id, the first 16 bytes of `SHA-256("pass/key-id/v1:" + VK)` in base64,
-  to the time in Unix ms, sealed with the current VK, AAD `"pass/retired-keys/v1:" + vault_id`), and
-  `merge_remote` of a copy on an earlier VK never replaces, deletes or merges into anything the vault has:
-  * **Personal and linked vaults**: an item the vault never had is added as it is when its version is not
-    later than the key's retirement (a device that wrote it before the change). A version of an item the
-    vault has that the vault hasn't seen, or a new item written later, is only kept as a **conflict copy**
-    (`… (conflict)`, the copy of field merging below) for the user to look at. Its tombstones and settings
-    (keysets, trust records) are ignored, and of its usage counts (which only add) only blobs written by the
-    key's retirement are taken. An attacker can therefore only add items that are marked as such, or that
-    carry nothing of the user's: a password changed after the rotation is never offered on a website the
-    attacker added.
+  it, with any version, date and merge metadata. A device of the user's that is still on the old VK merges such
+  a copy as one on its own key (nothing can tell it apart), so even this device's own file on the old VK can
+  hold it. Therefore `merge_remote` of any copy on an earlier VK, this device's own file included, never
+  replaces, deletes or merges into anything the vault has, and never adds an ordinary item:
+  * **Personal and linked vaults**: every version the vault hasn't seen, of an item it has or of a new one, is
+    kept only as a **quarantined copy**: one item per (record id, earlier VK) (its id is a hash of both, so a later
+    version from the same key replaces it rather than adding another, and a copy the user deleted stays
+    deleted), titled `… (conflict)`, never a favorite, without any passkey whose credential id the vault has for
+    another RP or user handle. Its version's device id starts with `U+0003`, which the item AAD authenticates, so
+    every device that gets the copy keeps it quarantined. Quarantined copies are listed but never filled, offered
+    for a save, offered as a passkey or counted as a known site for the lookalike checks (`find_for_url`,
+    `logins_of_page`, `find_for_save`, `find_for_android_app`, `logins_of_android_app`, `find_passkeys`),
+    until the user accepts one (`Vault::accept_quarantined`, which also drops the mark from the title, or any
+    edit: the new version is the device's own). `Vault::is_quarantined` tells the apps which they are. A
+    version of an item the vault deleted is not brought back, the copy's tombstones, settings (keysets, trust
+    records, pins) and usage (which orders fills) are ignored, at most 1000 quarantined copies are kept, and a
+    copy's date can't move the vault's clock more than a day ahead.
   * **Shared vaults**: a copy on an earlier key adds nothing at all. Whoever wrote it either is still a
     member, whose device follows the new list and re-encrypts its own edits with the new key (§15.5), or is
     no longer one.
-  * **The device's own copy** (`Vault::merge_local_copy`: its vault file, an earlier session's copy, the file
-    it kept when the password was changed elsewhere) merges as a copy on the current key would. Only a copy
-    this device wrote itself may go through it, never a download, a file in a synced folder or a conflict copy.
 
-  The time is the moment the device that replaced the key did so. Files written before `retired_keys` existed,
-  and files an older client wrote (it drops the field), still open and merge: a key without a recorded time
-  counts as replaced when the file's header last changed (`header_updated_at`, never earlier than the real
-  time), and the next save records it. Copies merging keep the earlier of two recorded times. Record
-  versions are chosen by whoever seals them, so the time only decides how an honest late copy shows up
-  (added, or kept as a conflict copy); what keeps an old key from changing the vault is that its copy never
-  changes an existing item. A record AAD that also binds the key epoch would add nothing: the key that opens
-  a record already says which key generation it belongs to, and older clients could no longer read such
-  records. `remote_is_behind` re-uploads over any copy on an earlier key.
+  Nothing here depends on a time: record versions, usage dates and the header's `header_updated_at` are
+  chosen by whoever writes the file. What keeps an old key from changing the vault is that its copy changes
+  nothing and adds nothing usable. An honest device's edits on the old key (made before it learned of the
+  change) come back as quarantined copies for the user to accept; the desktop keeps such a file beside the vault
+  (`<name>-old-key-<ms>.vault`), so its deletions and settings aren't thrown away either. A record AAD that also
+  binds the key epoch would add nothing: the key that opens a record already says which key generation it
+  belongs to, and older clients could no longer read such records. `remote_is_behind` re-uploads over any copy
+  on an earlier key. Clients from before this rule still merge such copies in full and upload the result on the
+  new key, which the others then take as a current-key copy: the protection holds once every device of the user
+  has it.
 * **Device unlock**: platforms may keep their own copy of the VK wrapped by a hardware key
   (Android Keystore with biometric auth; on Windows a key derived from a Windows Hello key's
   deterministic signature, inside DPAPI, see `Core/desktop-app/README.md`). `Vault::export_vault_key` /
@@ -162,8 +165,7 @@ account uses version 3, whose key is wrapped by the account key and opens with t
                "nonce": "b64", "ct": "b64" /* tombstone: sealed empty message */ } ],
   "settings": { "updated_at": 1730000000900, "device_id": "…",   // optional: vault settings, see below
                 "nonce": "b64", "ct": "b64" },
-  "previous_keys": [ { "nonce": "b64", "ct": "b64" } ],     // optional: earlier VKs, see above
-  "retired_keys": { "nonce": "b64", "ct": "b64" }           // optional: when each was replaced, see above
+  "previous_keys": [ { "nonce": "b64", "ct": "b64" } ]      // optional: earlier VKs, see above
 }
 ```
 
@@ -1399,14 +1401,13 @@ for a personal vault (§1):
   list it carries: a member removed with a rotation still has the old key and could otherwise seal edits with it
   and get them merged with the host's help, even next to the current list copied from the host's file. Nothing is
   lost: a member who is still in the list has their device adopt the new list on its next merge, which
-  re-encrypts its own unsynced edits with the new key, and its next upload brings them. The device's own copy
-  merges in full through `Vault::merge_local_copy`.
+  re-encrypts its own unsynced edits with the new key, and its next upload brings them.
 * A genuine list that wins is adopted. If it has a new key, the device opens its own wrapped key, checks it
   against `vk_commitment` and the file's `key_check`, and re-keys: the old current key and every earlier key
   (this copy's and the remote's) become `previous_keys` sealed with the new one, and everything is re-encrypted
   on the next save. Unsynced local edits are kept.
 * A genuine list that loses but has a key of its own (a rotation on a branch that lost) gives that key to this
-  copy as an earlier key (so this device's own copies on it still merge). Its items come in once the losing
+  copy as an earlier key (so copies on it can still be read; their items don't merge). Its items come in once the losing
   manager's device has adopted the winner and re-encrypted them with the winner's key.
 * If the winning list no longer names this device's account, the merge stops with "you no longer have access",
   and with another key for it, "shared with other keys of your account".
@@ -1438,8 +1439,8 @@ user hasn't pinned (§15.16); `change_members` takes the others and refuses thos
   fingerprint to compare with the person and pins it (§15.16). The vault key is wrapped for the
   new entry.
 * **Remove** and **ReplaceKeys** (a member set up new keys after losing their home vault) rotate the key: a new
-  vault key, key epoch + 1, wrapped for every remaining member, the old key kept in `previous_keys` so a device
-  can still merge its own older copies (the key replacement of §1). A copy from elsewhere on the old key adds
+  vault key, key epoch + 1, wrapped for every remaining member, the old key kept in `previous_keys` so older
+  copies can still be read (the key replacement of §1). A copy from elsewhere on the old key adds
   nothing (§15.5), so the removed member can no longer write into the vault, even with the host's help. `rotate_shared_key` does the same without a
   change. The account service also revokes the server access at once; the removed member keeps what their devices
   had downloaded, and the app offers to change those passwords.

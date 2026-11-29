@@ -252,12 +252,9 @@ pub async fn recovery_unlock(app: AppHandle, code: String, vault_id: Option<Stri
             Err(e @ (PassError::NotFound(_) | PassError::InvalidPassword)) => {
                 let remote =
                     from_sync_account(&app, &code, &device_id).ok_or_else(|| unlock_err(e))?;
-                if let Ok(local) = std::fs::read(&path) {
-                    // Unsynced changes of this PC's copy.
-                    let _ = remote.merge_local_copy(local);
-                }
-                let bytes = remote.serialize().map_err(pass_err)?;
-                std::fs::write(&path, bytes).map_err(crate::errors::file_not_saved)?;
+                // Unsynced changes of this PC's copy are merged in (on a replaced key, only as
+                // quarantined copies), and that copy is kept beside the vault unless it merged in full.
+                vaults::write_vault_file(&path, &remote)?;
                 remote
             }
             Err(e) => return Err(unlock_err(e)),

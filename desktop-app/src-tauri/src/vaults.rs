@@ -25,15 +25,23 @@ fn app_state(app: &AppHandle) -> Arc<AppState> {
 /// Writes `vault` (just downloaded and unlocked) to its cache file at `path`, merging in what a file already there
 /// holds (unsynced changes of an earlier session). If it can't be merged (another key, a damaged file), that file is
 /// moved beside the vault as `<name>-unsaved-<ms>.vault` instead of overwritten; the agent merges it in at the next
-/// unlock when it can. The write itself is the agent's (temp file, flush, rename), so a crash never leaves half a vault.
+/// unlock when it can. A file on a key the vault replaced (the password was changed on another device) merges only as
+/// quarantined copies, without its deletions or settings, since this device may have merged anyone's copy while it
+/// was on that key: it is kept beside the vault as `<name>-old-key-<ms>.vault`. The write itself is the agent's (temp
+/// file, flush, rename), so a crash never leaves half a vault.
 pub(crate) fn write_vault_file(path: &Path, vault: &pass_core::Vault) -> Result<(), String> {
     if let Ok(old) = std::fs::read(path) {
-        if vault.merge_local_copy(old).is_err() {
+        let kind = match vault.merge_remote(old.clone()) {
+            Ok(_) if vault.is_on_current_key(old) => None,
+            Ok(_) => Some("old-key"),
+            Err(_) => Some("unsaved"),
+        };
+        if let Some(kind) = kind {
             let stem = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "pass".into());
-            let aside = path.with_file_name(format!("{stem}-unsaved-{}.vault", now_ms().max(0)));
+            let aside = path.with_file_name(format!("{stem}-{kind}-{}.vault", now_ms().max(0)));
             std::fs::rename(path, &aside).map_err(crate::errors::file_not_saved)?;
         }
     }

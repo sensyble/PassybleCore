@@ -218,10 +218,13 @@ fn webdav_copy(_: &AppState) -> Option<Vec<u8>> {
 }
 
 /// Merges this PC's copy `local` (if any) into `remote`. It must be the same vault: a copy that
-/// isn't (another vault, or a key the remote never had) is refused, so nothing is overwritten.
+/// isn't (another vault, or a key the remote never had) is refused, so nothing is overwritten. The
+/// copy is on the key the password change replaced, and while on it this PC may have merged anyone's
+/// copy: what it holds comes in only as quarantined copies for the user to accept, and the file
+/// itself is kept beside the vault ([`crate::vaults::write_vault_file`]).
 fn merge_local_into(remote: &Vault, local: Option<Vec<u8>>) -> Result<(), String> {
     match local {
-        Some(bytes) => remote.merge_local_copy(bytes).map(|_| ()).map_err(pass_err),
+        Some(bytes) => remote.merge_remote(bytes).map(|_| ()).map_err(pass_err),
         None => Ok(()),
     }
 }
@@ -281,13 +284,49 @@ mod tests {
         // The old password doesn't open the new copy, and the old key doesn't read it either.
         assert!(Vault::unlock(new_copy.clone(), "old demo password".into(), "attacker".into()).is_err());
         assert!(old.merge_remote(new_copy).is_err(), "the old key can't read the new copy");
-        // This PC's own copy from before the change still merges into the new vault.
+        // This PC's own copy from before the change can still be merged into the new vault.
         let other_pc = Vault::unlock(new_copy_of(&vault), "new demo password 2026".into(), "pc2".into()).unwrap();
         assert!(merge_local_into(&other_pc, Some(old_copy)).is_ok());
     }
 
     fn new_copy_of(vault: &Vault) -> Vec<u8> {
         vault.serialize().unwrap()
+    }
+
+    /// This PC was still on the old key and merged an attacker's copy on it (on its own key nothing
+    /// can stop that). Merging its file into the server's copy, after the password was changed
+    /// elsewhere, must not carry that edit into the current login.
+    #[test]
+    fn attack_an_old_key_edit_is_not_laundered_through_this_pcs_copy() {
+        let laptop = Vault::create_with_kdf("old demo password", "laptop", kdf()).unwrap();
+        let bank = laptop
+            .upsert(pass_core::Item {
+                title: "Bank".into(),
+                password: "real-1".into(),
+                urls: vec!["https://bank.example".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        let stale = laptop.serialize().unwrap();
+        let this_pc = Vault::unlock(stale.clone(), "old demo password".into(), "pc".into()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        laptop.change_master_password("new demo password 2026".into()).unwrap();
+        let mut b = laptop.get(bank.id.clone()).unwrap();
+        b.password = "real-2".into();
+        laptop.upsert(b).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let attacker = Vault::unlock(stale, "old demo password".into(), "attacker".into()).unwrap();
+        let mut evil = attacker.get(bank.id.clone()).unwrap();
+        evil.urls.push("https://evil.example".into());
+        attacker.upsert(evil).unwrap();
+        this_pc.merge_remote(attacker.serialize().unwrap()).unwrap();
+
+        let remote = Vault::unlock(new_copy_of(&laptop), "new demo password 2026".into(), "pc".into()).unwrap();
+        merge_local_into(&remote, Some(this_pc.serialize().unwrap())).unwrap();
+        let merged = remote.get(bank.id).unwrap();
+        assert_eq!(merged.urls, ["https://bank.example"]);
+        assert_eq!(merged.password, "real-2");
+        assert!(remote.find_for_url("https://evil.example/".into()).is_empty());
     }
 
     #[test]

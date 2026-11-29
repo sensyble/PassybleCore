@@ -368,7 +368,7 @@ mod imp {
             })
             .ok()?;
             let vault = Vault::unlock(bytes, password.to_string(), device_id.clone()).ok()?;
-            vault.merge_local_copy(local.to_vec()).ok().map(|_| vault)
+            vault.merge_remote(local.to_vec()).ok().map(|_| vault)
         })
     }
 

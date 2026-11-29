@@ -382,6 +382,18 @@ fn stash_path(path: &Path, ms: i64) -> PathBuf {
     path.with_file_name(format!("{stem}-unsaved-{}.vault", ms.max(0)))
 }
 
+/// Where a copy of the vault on a key it replaced is kept: `<name>-old-key-<ms>.vault`. A merge
+/// keeps such a copy's edits only as quarantined copies and takes none of its deletions or
+/// settings (`Vault::merge_remote`), so the file is kept for the user rather than removed. It is
+/// not a conflict copy ([`is_conflict_copy`]): it isn't merged again at every unlock.
+fn old_key_path(path: &Path, ms: i64) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "pass".into());
+    path.with_file_name(format!("{stem}-old-key-{}.vault", ms.max(0)))
+}
+
 /// Whether `dir` is in iCloud Drive: `~/Library/Mobile Documents` on macOS, the `iCloudDrive`
 /// folder of iCloud for Windows.
 fn in_icloud_drive(dir: &Path) -> bool {
@@ -1159,21 +1171,30 @@ impl Agent {
             }
             // Unlocking while already unlocked: the vault in memory may hold edits its file
             // doesn't have yet. Merge them into the vault just read, or if that fails (another
-            // key), stash them beside the file for the next unlock.
+            // key), stash them beside the file for the next unlock. On a key the vault just read
+            // replaced, the merge keeps its edits only as quarantined copies and takes none of its
+            // deletions or settings: a copy of it is kept beside the file too.
             if let Some(previous) = state.vault.take() {
                 if previous.is_dirty() || state.unsaved {
                     let kept = previous
                         .serialize()
-                        .and_then(|bytes| vault.merge_local_copy(bytes.clone()).map(|_| bytes));
-                    if let Err(e) = kept {
-                        let stash = stash_path(path, self.unix_ms());
+                        .and_then(|bytes| vault.merge_remote(bytes.clone()).map(|_| bytes));
+                    let outcome = match kept {
+                        Ok(bytes) if vault.is_on_current_key(bytes.clone()) => None,
+                        Ok(_) => Some((
+                            old_key_path(path, self.unix_ms()),
+                            "it is on a replaced key".to_string(),
+                        )),
+                        Err(e) => Some((stash_path(path, self.unix_ms()), e.to_string())),
+                    };
+                    if let Some((stash, e)) = outcome {
                         let written = previous
                             .serialize()
                             .map_err(|e| io::Error::other(e.to_string()))
                             .and_then(|bytes| self.store.write(&stash, &bytes));
                         match written {
                             Ok(()) => eprintln!(
-                                "pass-agent: unsaved edits could not be merged ({e}); kept a copy at {}",
+                                "pass-agent: unsaved edits could not be merged in full ({e}); kept a copy at {}",
                                 stash.display()
                             ),
                             Err(w) => {
@@ -1545,7 +1566,8 @@ impl Agent {
     }
 
     /// Merges in and removes sync clients' conflict copies and the agent's own `-unsaved-` copies
-    /// ([`is_conflict_copy`]). Any other file sharing the name is left alone.
+    /// ([`is_conflict_copy`]). Any other file sharing the name is left alone. A copy on a key the
+    /// vault replaced is kept as `-old-key-` ([`old_key_path`]) instead of removed.
     fn merge_conflict_copies(&self) {
         let Some(vault) = self.state().vault.clone() else {
             return;
@@ -1570,8 +1592,15 @@ impl Agent {
             let Ok(bytes) = self.store.read(&sibling) else {
                 continue;
             };
-            // Only remove files that really were copies of this vault.
-            if vault.merge_remote(bytes).is_ok() {
+            // Only remove files that really were copies of this vault. One on a key the vault
+            // replaced gave its edits only as quarantined copies: it is kept under another name.
+            if vault.merge_remote(bytes.clone()).is_ok() {
+                if !vault.is_on_current_key(bytes.clone()) {
+                    let kept = old_key_path(&path, self.unix_ms());
+                    if self.store.stamp(&kept).is_some() || self.store.write(&kept, &bytes).is_err() {
+                        continue;
+                    }
+                }
                 let _ = self.store.remove(&sibling);
             }
         }

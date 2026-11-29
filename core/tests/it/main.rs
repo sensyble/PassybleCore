@@ -4,6 +4,7 @@ mod account_vaults;
 mod items;
 mod merge_safety;
 mod no_plaintext;
+mod old_key_attacks;
 mod pairing;
 mod passkey;
 mod passkey_prf;

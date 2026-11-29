@@ -96,9 +96,8 @@ impl Vault {
     fn check_password(&self, password: String) -> Result<bool>;             // one Argon2id run, changes nothing
     fn change_password(&self, old_password: String, new_password: String) -> Result<()>;
         // Err(InvalidPassword) if old_password is wrong. Always a new vault key (ARCHITECTURE.md §1, design D5),
-        // every item re-encrypted on save; the old key is kept in the file sealed with the new one (`previous_keys`,
-        // with when it was replaced in `retired_keys`), so older copies can still be read, but they never change what
-        // the vault has (merge_remote). Other devices get Crypto on their next merge and unlock with the new
+        // every item re-encrypted on save; the old key is kept in the file sealed with the new one (`previous_keys`),
+        // so older copies can still be read, but they never change what the vault has (merge_remote). Other devices get Crypto on their next merge and unlock with the new
         // password. The recovery code goes (it wraps the old key): offer a new one. On a Passyble Server, after
         // uploading, drop the old versions (server_purge_versions).
     // Recovery code (ARCHITECTURE.md §1): one per vault, in the header (synced and merged with it). The apps ask for
@@ -149,13 +148,13 @@ impl Vault {
         // by a client before item AAD v2) only adds unseen items, never replaces or deletes one; a newer header is
         // adopted only if its `header_auth` verifies and its KDF is within bounds (ARCHITECTURE.md §1), with its
         // recovery block if that verifies (else none); at the same header version a valid recovery block is taken over.
-        // A copy encrypted with a key this vault replaced never changes what the vault has (ARCHITECTURE.md §1, "A
-        // replaced VK reads, it doesn't write"): a personal vault adds the items it never had that were written
-        // before the key was replaced and keeps the rest only as "(conflict)" items; a shared vault adds nothing.
-    fn merge_local_copy(&self, local_file: Vec<u8>) -> Result<MergeStats>;
-        // merge_remote for a copy this device wrote itself (its vault file, an earlier session's copy, the file kept
-        // when the password was changed elsewhere): on an earlier key it merges in full. Never for a download, a
-        // file in a synced folder or a conflict copy.
+        // A copy encrypted with a key this vault replaced, this device's own file included, never changes what the
+        // vault has (ARCHITECTURE.md §1, "A replaced VK reads, it doesn't write"): a personal vault keeps what it
+        // hasn't seen only as quarantined "(conflict)" items, which are never filled, saved into or offered as
+        // passkeys until accepted; a shared vault adds nothing.
+    fn is_on_current_key(&self, file: Vec<u8>) -> bool;   // false for a copy on a replaced key: keep that file
+    fn is_quarantined(&self, id: String) -> bool;
+    fn accept_quarantined(&self, id: String) -> Result<Item>;   // an ordinary item again, "(conflict)" dropped
 }
 fn recovery_code_valid_format(code: String) -> bool;   // length, characters and checksum (case, spaces, dashes ignored;
                                                         // O/I/L read as 0/1/1), for checking as the user types; no vault needed
@@ -2392,8 +2391,14 @@ Links carry it as `invite=` / `reset=` (§3.1). Accounts have an optional `email
    old key from an old version of the file. Current servers always force an admin-set password to be
    replaced before the vault exists, so new accounts never reach this case.
 4. *Password changed elsewhere*: unlocking with the new password fails on the local copy → download the
-   server's copy, unlock it, merge the local copy with `merge_local_copy` (same key, or an older key listed in `previous_keys`),
-   replace the local file. A password change signs out the other devices, so a device that is still unlocked gets 401 "…signed out" on its next request: `server_login(new)` (store the new token) → `vault.change_master_password(new)` → sync. `server_verify_password(new)` remains for devices whose token still works (`sign_out_other_devices: false`). Changing the vault password this way needs no old password (the device holds the vault key); this is also
+   server's copy, unlock it, merge the local copy (`merge_remote`; on the older key listed in `previous_keys`
+   its edits come in as quarantined copies to accept), keep the local file beside the vault when
+   `is_on_current_key` says it is on the older key, replace the local file. A password change signs out the other
+   devices, so a device that is still unlocked gets 401 "…signed out" on its next request: `server_login(new)`
+   (store the new token) → the same download, unlock and merge as above. Only when the server's copy doesn't open
+   with the new password (it still has the old one, e.g. the change never reached it) → `vault.change_master_password(new)`
+   → sync. Calling `change_master_password` while the server's copy already has the new password would give this
+   device a key of its own: neither copy could merge the other. `server_verify_password(new)` remains for devices whose token still works (`sign_out_other_devices: false`). Changing the vault password this way needs no old password (the device holds the vault key); this is also
    the recovery path when the old password is forgotten.
 
 **Admin CLI**: `pass-server setup` (guided first configuration and first account; Server/README.md),
