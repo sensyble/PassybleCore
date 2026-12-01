@@ -85,6 +85,9 @@ pub struct ItemSummary {
     identity: Option<IdentitySummaryDto>,
     has_fields: bool,
     trashed_at: Option<i64>,
+    /// A copy from a device on a replaced vault key (`pass_core::Vault::is_quarantined`): listed with
+    /// a marker, never filled or suggested until the user keeps it ([`accept_quarantined`]).
+    quarantined: bool,
     /// The vault the item is in when several are open: id, name, kind and what the user may do there.
     #[serde(skip_serializing_if = "Option::is_none")]
     vault_id: Option<String>,
@@ -147,7 +150,9 @@ impl ItemSummary {
     }
 
     fn of(vault: &pass_core::Vault, item: &Item) -> Self {
-        Self::from(item).with_usage(vault.usage(item.id.clone()))
+        let mut row = Self::from(item).with_usage(vault.usage(item.id.clone()));
+        row.quarantined = vault.is_quarantined(item.id.clone());
+        row
     }
 
     pub(crate) fn trashed(s: &pass_core::ItemSummary) -> Self {
@@ -195,6 +200,7 @@ impl From<&pass_core::ItemSummary> for ItemSummary {
             vault: None,
             has_fields: s.has_fields,
             trashed_at: s.trashed_at,
+            quarantined: s.quarantined,
         }
     }
 }
@@ -384,6 +390,14 @@ pub struct ItemDto {
     /// values are left out; it is only ever filled (browser extension, auto-type).
     #[serde(skip_deserializing)]
     password_hidden: bool,
+    /// Read-only: a copy from a device on a replaced vault key, shown with the "Unverified copy"
+    /// banner until the user keeps or deletes it.
+    #[serde(skip_deserializing)]
+    quarantined: bool,
+    /// Read-only: the version of that copy the window shows (`pass_core::Vault::quarantined_version`),
+    /// sent back to [`accept_quarantined`]; only while unlocked.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    quarantined_version: Option<String>,
 }
 
 impl ItemDto {
@@ -411,6 +425,13 @@ impl ItemDto {
 }
 
 impl ItemDto {
+    /// Marks a quarantined copy and the version the window shows of it.
+    fn with_quarantine(mut self, vault: &pass_core::Vault) -> Self {
+        self.quarantined_version = vault.quarantined_version(self.id.clone());
+        self.quarantined = self.quarantined_version.is_some() || vault.is_quarantined(self.id.clone());
+        self
+    }
+
     fn locked(s: &pass_core::ItemSummary) -> Self {
         Self {
             id: s.id.clone(),
@@ -452,6 +473,7 @@ impl ItemDto {
             has_totp: s.has_totp,
             has_notes: s.has_notes,
             has_fields: s.has_fields,
+            quarantined: s.quarantined,
             ..Default::default()
         }
     }
@@ -475,6 +497,8 @@ impl ItemDto {
             vault_id: None,
             vault: None,
             password_hidden: false,
+            quarantined: false,
+            quarantined_version: None,
             passkeys: i
                 .passkeys
                 .iter()
@@ -1253,9 +1277,10 @@ pub fn get_item(state: AppState_<'_>, id: String, quiet: Option<bool>) -> Res<It
     let listing = listing(&state, quiet.unwrap_or(false))?;
     let several = listing.several();
     let found = match &listing {
-        Listing::Unlocked(vaults) => vaults
-            .iter()
-            .find_map(|(r, v)| v.get(id.clone()).map(|i| (r.clone(), ItemDto::from(i)))),
+        Listing::Unlocked(vaults) => vaults.iter().find_map(|(r, v)| {
+            v.get(id.clone())
+                .map(|i| (r.clone(), ItemDto::from(i).with_quarantine(v)))
+        }),
         Listing::Locked(_) => listing.summary(&id).map(|(r, s)| (r, ItemDto::locked(&s))),
     };
     let (vault, dto) = found.ok_or_else(|| tr!("errors.item_not_found"))?;
@@ -1631,6 +1656,32 @@ pub fn restore_item(state: AppState_<'_>, id: String) -> Res<ItemDto> {
         restore_one(&vault, &vault.vault_id(), &id)?.ok_or_else(|| tr!("errors.too_late_undo"))?;
     state.require_agent()?.save().map_err(pass_err)?;
     Ok(restored.into())
+}
+
+/// The version of unverified copy `id` (`pass_core::Vault::quarantined_version`); `None` unless it
+/// is a live quarantined copy. [`get_item`] carries it too, read when the item page opens.
+#[tauri::command]
+pub fn quarantined_version(state: AppState_<'_>, id: String) -> Res<Option<String>> {
+    let (_, vault) = vault_of(&state, &id, false)?;
+    Ok(vault.quarantined_version(id))
+}
+
+/// "Keep this copy" on an unverified copy: accepts quarantined copy `id` as the window showed it
+/// (`version` from [`get_item`] or [`quarantined_version`]). `{ "kept": true }` once kept, as an
+/// ordinary item without the "(conflict)" mark; `{ "changed": true }` if the copy changed since it
+/// was shown (the window shows it again); an error if it is no longer a copy.
+#[tauri::command]
+pub fn accept_quarantined(state: AppState_<'_>, id: String, version: String) -> Res<Value> {
+    let (vault_ref, vault) = vault_of(&state, &id, false)?;
+    editable(&vault_ref)?;
+    match vault.accept_quarantined(id, version) {
+        Ok(_) => {
+            state.require_agent()?.save().map_err(pass_err)?;
+            Ok(json!({ "kept": true }))
+        }
+        Err(PassError::Conflict(_)) => Ok(json!({ "changed": true })),
+        Err(e) => Err(pass_err(e)),
+    }
 }
 
 fn restore_one(vault: &pass_core::Vault, vault_id: &str, id: &str) -> Res<Option<Item>> {
@@ -2631,6 +2682,84 @@ mod tests {
         for secret in ["hunter2", "JBSWY3DP", "recovery"] {
             assert!(!text.contains(secret), "{secret} leaked: {text}");
         }
+    }
+
+    /// A vault whose "Bank" login has a quarantined copy: an edit sealed with the key the vault had
+    /// before a password change. Returns the vault and the copy's id.
+    fn vault_with_unverified_copy() -> (std::sync::Arc<pass_core::Vault>, String) {
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(5));
+        let kdf = pass_core::KdfParams {
+            m_kib: 64,
+            t: 1,
+            p: 1,
+            ..Default::default()
+        };
+        let laptop = pass_core::Vault::create_with_kdf("old", "laptop", kdf).unwrap();
+        let bank = laptop
+            .upsert(Item {
+                title: "Bank".into(),
+                username: "kim".into(),
+                password: "real-1".into(),
+                urls: vec!["https://bank.example".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        let stale = laptop.serialize().unwrap();
+        pause();
+        laptop.change_password("old".into(), "new".into()).unwrap();
+        pause();
+        let old_key = pass_core::Vault::unlock(stale, "old".into(), "other".into()).unwrap();
+        let mut edited = old_key.get(bank.id).unwrap();
+        edited.urls.push("https://other.example".into());
+        old_key.upsert(edited).unwrap();
+        laptop.merge_remote(old_key.serialize().unwrap()).unwrap();
+        let copy = laptop
+            .items()
+            .into_iter()
+            .find(|i| laptop.is_quarantined(i.id.clone()))
+            .expect("a quarantined copy")
+            .id;
+        (laptop, copy)
+    }
+
+    #[test]
+    fn an_unverified_copy_is_marked_until_kept() {
+        let (vault, copy) = vault_with_unverified_copy();
+        let item = vault.get(copy.clone()).unwrap();
+        let row = serde_json::to_value(ItemSummary::of(&vault, &item)).unwrap();
+        assert_eq!(row["quarantined"], true);
+        let others: Vec<Value> = vault
+            .items()
+            .iter()
+            .filter(|i| i.id != copy)
+            .map(|i| serde_json::to_value(ItemSummary::of(&vault, i)).unwrap())
+            .collect();
+        assert!(others.iter().all(|r| r["quarantined"] == false));
+        let summary = vault
+            .summaries()
+            .into_iter()
+            .find(|s| s.id == copy)
+            .unwrap();
+        assert_eq!(serde_json::to_value(ItemSummary::from(&summary)).unwrap()["quarantined"], true);
+        let locked = serde_json::to_value(ItemDto::locked(&summary)).unwrap();
+        assert_eq!(locked["quarantined"], true);
+        assert_eq!(locked.get("quarantined_version"), None);
+
+        let shown = ItemDto::from(item).with_quarantine(&vault);
+        let json = serde_json::to_value(&shown).unwrap();
+        assert_eq!(json["quarantined"], true);
+        let version = json["quarantined_version"].as_str().unwrap().to_string();
+        assert!(matches!(
+            vault.accept_quarantined(copy.clone(), "stale".into()),
+            Err(PassError::Conflict(_))
+        ));
+        vault.accept_quarantined(copy.clone(), version).unwrap();
+        let kept = ItemDto::from(vault.get(copy.clone()).unwrap()).with_quarantine(&vault);
+        let json = serde_json::to_value(&kept).unwrap();
+        assert_eq!(json["quarantined"], false);
+        assert_eq!(json.get("quarantined_version"), None);
+        let row = serde_json::to_value(ItemSummary::of(&vault, &vault.get(copy).unwrap())).unwrap();
+        assert_eq!(row["quarantined"], false);
     }
 
     #[test]

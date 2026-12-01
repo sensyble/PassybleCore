@@ -17,7 +17,7 @@ import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS } from "./editor.js";
 import { generatorPanel } from "./generator.js";
 import { openExportDialog } from "./export.js";
 import { HealthView } from "./health.js";
-import { matchesFilter, rowSubtitle, tagTree } from "./items-model.js";
+import { matchesFilter, rowSubtitle, tagTree, unverifiedCopy } from "./items-model.js";
 import { TrashView } from "./trash.js";
 import { ImportView } from "./import.js";
 import { MergeSheet, openMergePicker } from "./merge.js";
@@ -142,6 +142,7 @@ function rowBadges(item, vaultName = null) {
   return h(
     "span",
     { class: "badges" },
+    item.quarantined ? h("span", { class: "badge-unverified", role: "img", title: t("vault.unverified_copy"), "aria-label": t("vault.unverified_copy") }, icon("alert")) : null,
     item.has_totp ? h("span", { class: "badge-2fa", title: t("vault.has_totp"), text: t("import.has_totp") }) : null,
     item.has_passkey ? h("span", { class: "badge-key", title: t("vault.has_passkey") }, icon("key")) : null,
     vaultName
@@ -2260,6 +2261,7 @@ export class VaultView {
       : null;
 
     const del = caps.edit ? h("button", { class: "btn danger", type: "button", title: t("vault.delete_title"), on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.delete")) : null;
+    const unverified = this.unverifiedBanner(item, caps);
     const vaultName = this.vaultNameOf(item);
     const roleNote = itemRoleNote(item);
     const updated = item.updated_at ? t("vault.updated_on", { date: formatDateTime(item.updated_at, { dateStyle: "medium", timeStyle: "short" }) }) : "";
@@ -2268,6 +2270,7 @@ export class VaultView {
     mount(
       this.pane,
       h("div", { class: "pane-inner" },
+        unverified,
         h("div", { class: "pane-header" },
           itemAvatar(item),
           h("div", { class: "grow" }, h("h2", { class: "ellipsis selectable", text: item.title, title: item.title }),
@@ -2296,6 +2299,55 @@ export class VaultView {
       ),
     );
     watchIcons(this.pane);
+  }
+
+  /** "Unverified copy" (a quarantined copy): what it is, Keep this copy and Delete. */
+  unverifiedBanner(item, caps) {
+    const view = unverifiedCopy(item, caps.edit, this.locked || !!item.locked);
+    if (!view) return null;
+    const keep = view.keep ? h("button", { class: "btn primary", type: "button", on: { click: () => this.keepCopy(item) } }, t("vault.keep_copy")) : null;
+    const remove = view.remove ? h("button", { class: "btn", type: "button", on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.delete")) : null;
+    return h("div", { class: "banner warn unverified-banner", role: "note" },
+      icon("alert"),
+      h("div", { class: "col grow" },
+        h("div", { class: "t", text: t("vault.unverified_copy") }),
+        h("div", { text: t("vault.unverified_copy_text") }),
+        keep || remove ? h("div", { class: "row" }, keep, remove) : null));
+  }
+
+  /**
+   * Keeps the copy as shown: the version read when the page opened goes back to Rust. Locked, the
+   * unlock shows the copy again with its version first. Changed since: shown again, to check.
+   */
+  async keepCopy(item) {
+    const view = unverifiedCopy(item, true, this.locked || !!item.locked);
+    if (!view) return;
+    if (view.unlockFirst) {
+      await this.withUnlock(() => this.showAgain(item.id));
+      return;
+    }
+    try {
+      const r = await invoke("accept_quarantined", { id: item.id, version: item.quarantined_version });
+      if (r && r.changed) {
+        await this.showAgain(item.id);
+        toast(t("vault.copy_changed"), "", 8000);
+        return;
+      }
+      await this.reload();
+      await this.showAgain(item.id);
+      toast(t("vault.copy_kept"));
+    } catch (e) {
+      this.failed(e, () => this.keepCopy(item));
+    }
+  }
+
+  /** The current version of item `id` on its page, if it is still the one open. */
+  async showAgain(id) {
+    const fresh = await invoke("get_item", { id });
+    if (!this.locked && this.selectedId === id && (this.mode === "detail" || this.mode === "empty")) {
+      this.renderList();
+      this.showDetail(fresh);
+    }
   }
 
   async deleteItem(item) {

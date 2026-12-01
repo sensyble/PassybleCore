@@ -333,6 +333,8 @@ fn main() {
             commands::save_item,
             commands::delete_item,
             commands::restore_item,
+            commands::quarantined_version,
+            commands::accept_quarantined,
             commands::delete_items,
             commands::restore_items,
             commands::set_favorites,

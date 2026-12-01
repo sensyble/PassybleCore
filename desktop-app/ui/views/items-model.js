@@ -191,3 +191,17 @@ export function eventText(e) {
     admin: e.actor === "admin",
   };
 }
+
+/**
+ * The "Unverified copy" banner of an item page (a quarantined copy): `null` for an ordinary item.
+ * `keep` and `remove`: the user may edit the vault. `unlockFirst`: Keep needs the unlocked vault,
+ * which shows the copy with the version to keep (`quarantined_version`).
+ */
+export function unverifiedCopy(item, canEdit, locked) {
+  if (!item || !item.quarantined) return null;
+  return {
+    keep: !!canEdit,
+    remove: !!canEdit,
+    unlockFirst: !!canEdit && (!!locked || !item.quarantined_version),
+  };
+}

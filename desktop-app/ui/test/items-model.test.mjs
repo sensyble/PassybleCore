@@ -18,6 +18,7 @@ import {
   rowSubtitle,
   strengthText,
   tagKey,
+  unverifiedCopy,
   tagTree,
 } from "../views/items-model.js";
 
@@ -128,4 +129,13 @@ test("security events in plain words", () => {
   assert.equal(admin.detail, "1 other device signed out");
   assert.equal(eventText({ event: "2fa_recovery_code_used", actor: "user", count: 3 }).detail, "3 recovery codes left");
   assert.equal(eventText({ event: "brand_new_thing", actor: "server" }).title, "Brand new thing");
+});
+
+test("an unverified copy gets the banner; Keep needs the version the unlocked vault shows", () => {
+  assert.equal(unverifiedCopy({ quarantined: false }, true, false), null);
+  assert.equal(unverifiedCopy(null, true, false), null);
+  assert.deepEqual(unverifiedCopy({ quarantined: true, quarantined_version: "v1" }, true, false), { keep: true, remove: true, unlockFirst: false });
+  assert.deepEqual(unverifiedCopy({ quarantined: true }, true, true), { keep: true, remove: true, unlockFirst: true });
+  assert.deepEqual(unverifiedCopy({ quarantined: true, quarantined_version: "v1" }, true, true), { keep: true, remove: true, unlockFirst: true });
+  assert.deepEqual(unverifiedCopy({ quarantined: true, quarantined_version: "v1" }, false, false), { keep: false, remove: false, unlockFirst: false });
 });

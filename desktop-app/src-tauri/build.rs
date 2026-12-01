@@ -32,6 +32,8 @@ const COMMANDS: &[&str] = &[
     "save_item",
     "delete_item",
     "restore_item",
+    "quarantined_version",
+    "accept_quarantined",
     "delete_items",
     "restore_items",
     "set_favorites",

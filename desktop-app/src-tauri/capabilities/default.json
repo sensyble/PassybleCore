@@ -39,6 +39,8 @@
         "allow-save-item",
         "allow-delete-item",
         "allow-restore-item",
+        "allow-quarantined-version",
+        "allow-accept-quarantined",
         "allow-delete-items",
         "allow-restore-items",
         "allow-set-favorites",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quarantined-version"
+description = "Enables the quarantined_version command without any pre-configured scope."
+commands.allow = ["quarantined_version"]
+
+[[permission]]
+identifier = "deny-quarantined-version"
+description = "Denies the quarantined_version command without any pre-configured scope."
+commands.deny = ["quarantined_version"]

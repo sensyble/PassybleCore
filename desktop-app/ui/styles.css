@@ -348,6 +348,13 @@ textarea.input.mono, .input.mono { font-family: var(--mono); font-size: 13px; }
 .badge-2fa, .badge-key { flex: none; }
 .badge-2fa { padding: 0 5px; border-radius: 5px; background: var(--fill-selected); color: var(--text-2); font-size: 10px; font-weight: 600; line-height: 16px; letter-spacing: 0.02em; }
 .badge-key { display: inline-flex; }
+.badge-unverified { display: inline-flex; flex: none; color: var(--warning-text); }
+.badge-unverified svg { width: 14px; height: 14px; }
+.banner.unverified-banner { align-items: flex-start; }
+.banner.unverified-banner > svg { margin-top: 1px; color: var(--warning-text); }
+.banner.unverified-banner .col { gap: 4px; }
+.banner.unverified-banner .t { font-weight: 600; color: var(--text); }
+.banner.unverified-banner .row { gap: 8px; margin-top: 4px; flex-wrap: wrap; }
 .avatar svg { width: 18px; height: 18px; color: currentColor; stroke-width: 2; }
 /* On a raised surface (dialogs, menus) a tile takes the soft fill, so it shows in dark mode too.
    On the grey page (the list, an item's header) it is a white tile. */
