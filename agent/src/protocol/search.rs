@@ -338,6 +338,9 @@ impl Agent {
             .iter()
             .find(|i| i.id == p.id)
             .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such item"))?;
+        if summary.quarantined {
+            return Err(unverified_copy());
+        }
         let of_page = p.url.as_deref().is_some_and(|url| {
             summaries_for_url(list.clone(), url.to_string())
                 .iter()
@@ -437,6 +440,9 @@ impl Agent {
         let item = vault
             .get(p.id.clone())
             .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such item"))?;
+        if vault.is_quarantined(item.id.clone()) {
+            return Err(unverified_copy());
+        }
         if vault
             .logins_of_page(p.url.clone())
             .iter()
@@ -522,4 +528,13 @@ mod tests {
         assert!(matches(&item, "work exmaple"));
         assert!(!matches(&item, "x.exe"));
     }
+}
+
+/// A quarantined copy (`Vault::is_quarantined`) is never filled or copied, not even on request:
+/// the user keeps it in the app first.
+fn unverified_copy() -> RpcError {
+    RpcError::new(
+        ErrorCode::InvalidState,
+        "This is an unverified copy. Review it in Passyble first",
+    )
 }

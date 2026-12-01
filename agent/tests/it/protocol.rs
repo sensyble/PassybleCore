@@ -7812,3 +7812,49 @@ fn notes_get_refusals() {
     }
     assert_eq!(last["error"]["code"], "rate_limited");
 }
+
+/// A quarantined copy (what a copy on a replaced vault key held) is never filled across sites nor
+/// copied, even when the extension asks for it by id.
+#[test]
+fn a_quarantined_copy_is_never_cross_filled_or_copied() {
+    let ui = Arc::new(FakeUi {
+        verify: Some(true),
+        copy_supported: true,
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui.clone());
+    agent.create_vault("master").unwrap();
+    let github = add_github(&agent);
+    let vault = agent.vault().unwrap();
+    let stale = vault.serialize().unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    vault.change_password("master".into(), "new".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    let cracked = Vault::unlock(stale, "master".into(), "attacker".into()).unwrap();
+    let mut evil = cracked.get(github.id.clone()).unwrap();
+    evil.password = "attacker-knows".into();
+    evil.urls.push("https://evil.example".into());
+    cracked.upsert(evil).unwrap();
+    vault.merge_remote(cracked.serialize().unwrap()).unwrap();
+    let copy = vault
+        .items()
+        .into_iter()
+        .find(|i| i.title == "GitHub (conflict)")
+        .expect("a quarantined copy")
+        .id;
+    assert!(vault.is_quarantined(copy.clone()));
+
+    search(&agent, "github");
+    for field in ["username", "password", "totp"] {
+        let r = call(&agent, "logins.copy", json!({ "id": copy, "field": field }));
+        assert_eq!(code(&r), "invalid_state", "{field}: {r}");
+    }
+    for url in ["https://evil.example/", "https://github.com/login"] {
+        let r = call(&agent, "logins.fill_cross", json!({ "id": copy, "url": url }));
+        assert_eq!(code(&r), "invalid_state", "{url}: {r}");
+    }
+    assert!(ui.copied.lock().unwrap().is_empty());
+    // The real login still copies.
+    let r = call(&agent, "logins.copy", json!({ "id": github.id, "field": "username" }));
+    assert_eq!(r["result"]["copied"], true, "{r}");
+}
