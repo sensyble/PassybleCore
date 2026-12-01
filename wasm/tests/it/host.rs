@@ -726,3 +726,128 @@ fn a_selection_is_added_to_a_note_as_a_new_line() {
     let locked = json!({ "id": id, "text": "x" });
     assert_eq!(error(&call(&host, "notes.append", locked)), "locked");
 }
+
+/// A vault whose bank login was changed on a new key, holding an attacker's old-key copy of it with
+/// evil.example added: the quarantined "Bank (conflict)". Password `PASSWORD`.
+fn quarantined_vault() -> Vec<u8> {
+    let fast = pass_core::KdfParams {
+        m_kib: 64,
+        t: 1,
+        p: 1,
+        ..Default::default()
+    };
+    let laptop = Vault::create_with_kdf("old", "laptop", fast).unwrap();
+    let bank = laptop
+        .upsert(Item {
+            title: "Bank".into(),
+            username: "kim".into(),
+            password: "real-1".into(),
+            urls: vec!["https://bank.example".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    let stale = laptop.serialize().unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    laptop
+        .change_password("old".into(), PASSWORD.into())
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    let cracked = Vault::unlock(stale, "old".into(), "attacker".into()).unwrap();
+    let mut evil = cracked.get(bank.id.clone()).unwrap();
+    evil.urls.push("https://evil.example".into());
+    cracked.upsert(evil).unwrap();
+    laptop.merge_remote(cracked.serialize().unwrap()).unwrap();
+    laptop.serialize().unwrap()
+}
+
+/// The review of a quarantined copy: search marks it, `quarantine` shows it without a secret, a
+/// stale `version` keeps nothing, keeping lifts the mark and saves; delete trashes only a copy.
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn a_quarantined_copy_is_marked_then_kept_or_deleted() {
+    let (host, _) = host();
+    ok(host.load(quarantined_vault()));
+    ok(host.unlock(PASSWORD));
+    effects(&host);
+    host.take_save();
+
+    let found = result(&host, "logins.search", json!({ "query": "bank" }));
+    let rows = found["items"].as_array().unwrap();
+    let copy = rows
+        .iter()
+        .find(|r| r["quarantined"] == true)
+        .expect("marked");
+    let real = rows
+        .iter()
+        .find(|r| r["quarantined"].is_null())
+        .expect("the real one");
+    let copy_id = copy["id"].as_str().unwrap().to_string();
+    let real_id = real["id"].as_str().unwrap().to_string();
+    assert_eq!(copy["title"], "Bank (conflict)");
+
+    let shown = ok(host.quarantine(&copy_id));
+    assert_eq!(shown["quarantined"], true);
+    assert_eq!(shown["title"], "Bank (conflict)");
+    assert!(shown["urls"].to_string().contains("evil.example"));
+    assert!(!shown.to_string().contains("real-1"), "no secret");
+    let version = shown["version"].as_str().unwrap().to_string();
+    assert_eq!(ok(host.quarantine(&real_id))["quarantined"], false);
+
+    let stale = ok(host.accept_quarantined(&copy_id, "0000"));
+    assert_eq!(stale, json!({ "kept": false, "changed": true }));
+    assert!(host.take_save().is_none(), "nothing changed");
+    assert_eq!(
+        host.delete_quarantined(&real_id).unwrap_err().code.as_str(),
+        "not_found",
+        "only a copy is deleted here"
+    );
+
+    let kept = ok(host.accept_quarantined(&copy_id, &version));
+    assert_eq!(kept["kept"], true);
+    assert_eq!(kept["title"], "Bank");
+    assert!(host.take_save().is_some(), "saved");
+    assert!(effects(&host).iter().any(|e| e["type"] == "vault_changed"));
+    assert_eq!(ok(host.quarantine(&copy_id))["quarantined"], false);
+    let again = result(&host, "logins.search", json!({ "query": "bank" }));
+    assert!(again["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["quarantined"].is_null()));
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn a_quarantined_copy_is_deleted_to_the_trash() {
+    let (host, _) = host();
+    ok(host.load(quarantined_vault()));
+    ok(host.unlock(PASSWORD));
+    host.take_save();
+    let found = result(&host, "logins.search", json!({ "query": "bank" }));
+    let copy_id = found["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["quarantined"] == true)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        ok(host.delete_quarantined(&copy_id)),
+        json!({ "deleted": true })
+    );
+    assert!(host.take_save().is_some(), "saved");
+    assert_eq!(ok(host.quarantine(&copy_id))["quarantined"], false);
+    let after = result(&host, "logins.search", json!({ "query": "bank" }));
+    assert!(after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["id"] != copy_id.as_str()));
+    ok(host.lock(true));
+    assert_eq!(
+        host.quarantine(&copy_id).unwrap_err().code.as_str(),
+        "locked"
+    );
+}

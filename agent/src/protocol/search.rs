@@ -212,6 +212,11 @@ impl Agent {
                     "domain": i.domain, "has_totp": i.has_totp, "favorite": i.favorite,
                     "vault_id": listed.ref_of(&i.id).map(|r| r.id.clone()),
                 });
+                // A quarantined copy is listed so the user can review it, marked so nothing
+                // offers to fill or copy it.
+                if i.quarantined {
+                    row["quarantined"] = json!(true);
+                }
                 if let Some(like) = check
                     .as_ref()
                     .and_then(|c| c.against(i.urls.iter().map(String::as_str)))
