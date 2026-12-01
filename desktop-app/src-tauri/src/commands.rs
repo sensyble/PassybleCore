@@ -428,7 +428,8 @@ impl ItemDto {
     /// Marks a quarantined copy and the version the window shows of it.
     fn with_quarantine(mut self, vault: &pass_core::Vault) -> Self {
         self.quarantined_version = vault.quarantined_version(self.id.clone());
-        self.quarantined = self.quarantined_version.is_some() || vault.is_quarantined(self.id.clone());
+        self.quarantined =
+            self.quarantined_version.is_some() || vault.is_quarantined(self.id.clone());
         self
     }
 
@@ -2740,7 +2741,10 @@ mod tests {
             .into_iter()
             .find(|s| s.id == copy)
             .unwrap();
-        assert_eq!(serde_json::to_value(ItemSummary::from(&summary)).unwrap()["quarantined"], true);
+        assert_eq!(
+            serde_json::to_value(ItemSummary::from(&summary)).unwrap()["quarantined"],
+            true
+        );
         let locked = serde_json::to_value(ItemDto::locked(&summary)).unwrap();
         assert_eq!(locked["quarantined"], true);
         assert_eq!(locked.get("quarantined_version"), None);

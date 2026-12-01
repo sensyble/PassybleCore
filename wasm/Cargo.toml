@@ -4,6 +4,7 @@ description = "The browser extension's own vault: pass-agent's request handlers 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
 autotests = false
 

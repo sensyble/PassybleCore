@@ -1383,7 +1383,7 @@ mod tests {
         // Once: the file records version 2, so a later "Ctrl+Alt+P" is the user's.
         let (s, _) = parse(&json, true);
         assert_eq!(s.defaults_version, DEFAULTS_VERSION);
-        assert!(DEFAULTS_VERSION >= 2);
+        const { assert!(DEFAULTS_VERSION >= 2) };
         if !cfg!(target_os = "macos") {
             assert_eq!(s.hotkey, "Ctrl+Alt+P");
             assert_eq!(s.shortcuts["quick_access"], "ctrl+shift+space");

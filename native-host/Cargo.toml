@@ -4,6 +4,7 @@ description = "Browser Native Messaging host that relays to the Pass desktop age
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 # Windows version information (ProductName, FileVersion, CompanyName) for the exe: build.rs and
 # ../scripts/version-resource.rs. Already in the desktop app's tree through tauri-build.

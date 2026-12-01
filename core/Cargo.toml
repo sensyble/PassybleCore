@@ -4,6 +4,7 @@ description = "Vault, crypto, TOTP and passkey authenticator shared by every Pas
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 autotests = false
 
 [lib]

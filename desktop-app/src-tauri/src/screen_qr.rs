@@ -171,7 +171,7 @@ mod capture {
                 GetSystemMetrics(SM_CYVIRTUALSCREEN),
             )
         };
-        (w > 0 && h > 0).then(|| Area {
+        (w > 0 && h > 0).then_some(Area {
             x,
             y,
             width: w as u32,
@@ -247,7 +247,7 @@ mod capture {
                         if lines == h {
                             // BGRX to RGBA: GDI leaves the fourth byte 0, which would read as
                             // transparent.
-                            for px in pixels.chunks_exact_mut(4) {
+                            for px in pixels.as_chunks_mut::<4>().0 {
                                 px.swap(0, 2);
                                 px[3] = 255;
                             }

@@ -773,7 +773,12 @@ pub(crate) mod imp {
         let (Some(code), Some(_)) = (parsed.code.clone(), parsed.code_kind.clone()) else {
             return Err(tr!("errors.link_no_code"));
         };
-        check_new_master_password(&app_state(app), &new_password, &[parsed.username.clone()], false)?;
+        check_new_master_password(
+            &app_state(app),
+            &new_password,
+            std::slice::from_ref(&parsed.username),
+            false,
+        )?;
         // With two-factor sign-in on, the link alone isn't enough: a code too (the link's own
         // code is only used up when this succeeds).
         if let Err(e) = pass_core::server_set_password_with_code_2fa(

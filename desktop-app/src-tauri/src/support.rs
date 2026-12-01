@@ -322,7 +322,8 @@ pub fn parse_link(link: &str, account_host: &str) -> Option<SupportLink> {
     let lower = link.to_ascii_lowercase();
     let (rest, app_scheme) = if lower.starts_with(SCHEME) {
         (&link[SCHEME.len()..], true)
-    } else if let Some(r) = lower.strip_prefix("https://") {
+    } else {
+        let r = lower.strip_prefix("https://")?;
         let host = r.split(['/', '?', '#']).next().unwrap_or_default();
         if !(host == HELP_HOST
             || (!account_host.is_empty() && host == account_host.to_ascii_lowercase()))
@@ -330,8 +331,6 @@ pub fn parse_link(link: &str, account_host: &str) -> Option<SupportLink> {
             return None;
         }
         (&link["https://".len() + host.len()..], false)
-    } else {
-        return None;
     };
     let rest = rest.trim_start_matches('/');
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));

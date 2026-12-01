@@ -832,9 +832,9 @@ pub fn account_sign_in_cancel() -> Value {
 #[tauri::command]
 pub async fn account_sign_out(app: AppHandle, sign_out_extension: Option<bool>) -> Res<Value> {
     let choice = if sign_out_extension.unwrap_or(true) {
-        SignOutChoice::AlsoExtension
+        SignOutChoice::Both
     } else {
-        SignOutChoice::KeepExtension
+        SignOutChoice::AppOnly
     };
     blocking(move || sign_out_now(&app, choice).map(|_| json!({}))).await
 }
@@ -842,11 +842,11 @@ pub async fn account_sign_out(app: AppHandle, sign_out_extension: Option<bool>) 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignOutChoice {
     /// Ask the extension to sign out of that address too.
-    AlsoExtension,
+    Both,
     /// The extension stays signed in and doesn't sign the app in until the user signs in here.
-    KeepExtension,
+    AppOnly,
     /// The extension is signing out itself: nothing to ask it.
-    FromExtension,
+    ByExtension,
 }
 
 fn sign_out_now(app: &AppHandle, choice: SignOutChoice) -> Res<bool> {
@@ -922,18 +922,18 @@ impl HandoffSettings {
 
     pub fn signed_out(&mut self, choice: SignOutChoice, email: &str, now: i64) {
         match choice {
-            SignOutChoice::AlsoExtension => {
+            SignOutChoice::Both => {
                 self.sign_out_extension = (!email.is_empty()).then(|| SignOutRequest {
                     email: email.to_string(),
                     at_ms: now,
                 });
                 self.keep_extension = false;
             }
-            SignOutChoice::KeepExtension => {
+            SignOutChoice::AppOnly => {
                 self.sign_out_extension = None;
                 self.keep_extension = true;
             }
-            SignOutChoice::FromExtension => self.sign_out_extension = None,
+            SignOutChoice::ByExtension => self.sign_out_extension = None,
         }
     }
 
@@ -1143,7 +1143,7 @@ pub fn sign_out_from_extension(app: &AppHandle) -> Result<(), pass_agent::Accoun
     if signed_in(app).is_none() {
         return Ok(());
     }
-    sign_out_now(app, SignOutChoice::FromExtension).map_err(pass_agent::AccountError::Failed)?;
+    sign_out_now(app, SignOutChoice::ByExtension).map_err(pass_agent::AccountError::Failed)?;
     let _ = app.emit("toast", tr!("account.signed_out_by_extension"));
     Ok(())
 }
@@ -1190,7 +1190,7 @@ pub(crate) mod tests {
         assert!(!peer.signed_in && peer.accepts_handoff && !peer.sign_out_extension);
         assert_eq!(peer.email, None);
 
-        h.signed_out(SignOutChoice::AlsoExtension, "ada@example.com", now);
+        h.signed_out(SignOutChoice::Both, "ada@example.com", now);
         let peer = h.peer(None, now + 1000);
         assert!(peer.sign_out_extension && !peer.accepts_handoff);
         assert_eq!(peer.email.as_deref(), Some("ada@example.com"));
@@ -1206,17 +1206,17 @@ pub(crate) mod tests {
         done.sign_out_extension = None;
         assert!(done.peer(None, now).accepts_handoff);
 
-        h.signed_out(SignOutChoice::KeepExtension, "ada@example.com", now);
+        h.signed_out(SignOutChoice::AppOnly, "ada@example.com", now);
         let peer = h.peer(None, now);
         assert!(!peer.accepts_handoff && !peer.sign_out_extension && peer.email.is_none());
         h.signed_in();
         assert_eq!(h, HandoffSettings::default());
         assert!(h.peer(None, now).accepts_handoff);
 
-        h.signed_out(SignOutChoice::FromExtension, "ada@example.com", now);
+        h.signed_out(SignOutChoice::ByExtension, "ada@example.com", now);
         let peer = h.peer(None, now);
         assert!(peer.accepts_handoff && !peer.sign_out_extension);
-        h.signed_out(SignOutChoice::AlsoExtension, "ada@example.com", now);
+        h.signed_out(SignOutChoice::Both, "ada@example.com", now);
         h.signed_in();
         assert!(!h.peer(None, now).sign_out_extension);
     }
@@ -1227,7 +1227,7 @@ pub(crate) mod tests {
         HandoffSettings::update(&mut slot, HandoffSettings::signed_in);
         assert_eq!(slot, None);
         HandoffSettings::update(&mut slot, |h| {
-            h.signed_out(SignOutChoice::KeepExtension, "ada@example.com", 5)
+            h.signed_out(SignOutChoice::AppOnly, "ada@example.com", 5)
         });
         assert!(slot.as_ref().is_some_and(|h| h.keep_extension));
         let saved = serde_json::to_value(slot.as_ref().unwrap()).unwrap();
