@@ -4,7 +4,7 @@ Passyble is a password manager made by Sensyble LLC (Sheridan, Wyoming, USA). We
 who helps keep its users safe, and we take every report seriously.
 
 This repository, [PassybleCore](https://github.com/sensyble/PassybleCore), holds the shared core (`core/`: vault format, encryption, key derivation, sync and merge, import and export), the desktop app (`desktop-app/`: the Windows, macOS and Linux builds), the desktop agent (`agent/`), the browser's native messaging host (`native-host/`) and the WebAssembly build used by the browser extension (`wasm/`). The same policy covers every Passyble repository
-and service; it is also published at https://passyble.com/vulnerability-disclosure/.
+and service; it is also published at https://www.passyble.com/vulnerability-disclosure/.
 
 ## Supported versions
 

@@ -224,7 +224,7 @@ SDK/NDK and `cargo-ndk`. See their READMEs.
 
 Please don't open a public issue for a vulnerability. How to report one privately, what to include and how
 fast we aim to answer are in [SECURITY.md](SECURITY.md), also published at
-https://passyble.com/vulnerability-disclosure/.
+https://www.passyble.com/vulnerability-disclosure/.
 
 Dependencies are checked for known vulnerabilities on every push and pull request and every Monday
 (`.github/workflows/dependency-audit.yml`: cargo deny (`deny.toml`) and cargo audit (`.cargo/audit.toml`)), and Dependabot (`.github/dependabot.yml`)
