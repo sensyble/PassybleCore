@@ -28,7 +28,16 @@ ignore = [
     # by pgp's elliptic-curve code (p256/p384/p521/k256 0.13, cx448). Passkey signing moved to p256 0.14
     # (crypto-bigint 0.7, fixed); pgp's public-key code is never called (see rsa above). No pgp release
     # uses elliptic-curve 0.14 yet: look again then.
-    { id = "RUSTSEC-2026-0387", reason = "only through pgp, whose public-key code is never called; passkeys use the fixed crypto-bigint 0.7", expiry = "2027-03-01" },
+    # The desktop app's lockfile also has it through pass-macos (p256 0.13 hash_to_curve), whose only
+    # input is the vault's stored Touch ID challenge, not a secret; the secret side of that key
+    # agreement runs in the Secure Enclave.
+    { id = "RUSTSEC-2026-0387", reason = "only through pgp, whose public-key code is never called, and pass-macos hash_to_curve of a non-secret challenge; passkeys use the fixed crypto-bigint 0.7", expiry = "2027-03-01" },
+    # curve25519-dalek 4.1.3 (wrong scalar multiplication in the AVX-512 backend), through
+    # ed25519-dalek, x25519-dalek, hpke and pgp. In 4.x that backend is compiled only by a nightly
+    # compiler; every Passyble build uses stable Rust (no rustflags pick a backend), so the serial or
+    # AVX2 backends run, which are not affected. The fix is 5.1, which ed25519-dalek, x25519-dalek
+    # and pgp do not use yet: look again then.
+    { id = "RUSTSEC-2026-0620", reason = "the AVX-512 backend of curve25519-dalek 4.1.3 needs a nightly compiler; Passyble builds with stable Rust", expiry = "2027-03-01" },
 ]
 
 [licenses]
