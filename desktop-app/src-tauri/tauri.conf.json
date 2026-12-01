@@ -150,6 +150,7 @@
     ],
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "minimumWebview2Version": "114.0.1823.32",
       "nsis": {
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
