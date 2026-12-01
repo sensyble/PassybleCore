@@ -127,7 +127,9 @@ impl SearchLists {
                 }],
                 HashMap::new(),
             );
+            // A quarantined copy's websites are not the user's: a page of one is still checked.
             let sites: Vec<String> = all()
+                .filter(|i| !i.quarantined)
                 .flat_map(|i| login_sites(&i.urls, &i.android_apps))
                 .collect();
             Searching {
