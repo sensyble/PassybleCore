@@ -144,7 +144,7 @@ p256 = { version = "0.14", features = ["ecdsa"] }
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.4"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/sensyble/PassybleCore"

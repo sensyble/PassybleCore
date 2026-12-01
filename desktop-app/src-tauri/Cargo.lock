@@ -4078,7 +4078,7 @@ dependencies = [
 
 [[package]]
 name = "pass-agent"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "interprocess",
  "libc",
@@ -4093,7 +4093,7 @@ dependencies = [
 
 [[package]]
 name = "pass-core"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -4136,7 +4136,7 @@ dependencies = [
 
 [[package]]
 name = "pass-desktop"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -4177,7 +4177,7 @@ dependencies = [
 
 [[package]]
 name = "pass-linux"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "arboard",
  "chacha20poly1305",
@@ -4191,7 +4191,7 @@ dependencies = [
 
 [[package]]
 name = "pass-macos"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "chacha20poly1305",
  "keyring",
@@ -4206,7 +4206,7 @@ dependencies = [
 
 [[package]]
 name = "pass-windows"
-version = "0.1.0"
+version = "0.1.4"
 dependencies = [
  "arboard",
  "windows",
