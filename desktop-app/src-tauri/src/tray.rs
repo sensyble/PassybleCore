@@ -178,7 +178,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     {
         let size = pass_macos::MENU_BAR_ICON_SIZE;
         let icon = tauri::image::Image::new(pass_macos::menu_bar_icon(), size, size);
-        builder = builder.icon(icon).icon_as_template(true);
+        builder = builder.icon_templated(icon);
     }
     #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {
