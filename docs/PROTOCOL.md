@@ -925,8 +925,15 @@ self-hosted route on Passyble Cloud), `no_vault_access` (no longer a member), `n
 * **Extension ⇄ native host**: Chrome/Firefox Native Messaging. Each message is a 32-bit **native-endian**
   length followed by UTF-8 JSON. Host name: `com.sensyble.pass`.
 * **Native host ⇄ agent**: local IPC. On Windows the named pipe `\\.\pipe\pass-agent-<username>`; on
-  Unix the socket `$XDG_RUNTIME_DIR/pass-agent.sock` (fallback `/tmp/pass-agent-<uid>.sock`). Framing:
-  newline-delimited JSON (one message per line).
+  Unix the 0600 socket `$XDG_RUNTIME_DIR/pass-agent.sock` (fallback `<temp dir>/pass-agent-<username>.sock`;
+  on macOS that is the per-user `$TMPDIR`). Framing: newline-delimited JSON (one message per line).
+* **Safari ⇄ agent (macOS)**: Safari's sandboxed app extension can only reach its App Group container, so the
+  agent also listens at `~/Library/Group Containers/<TEAMID>.com.sensyble.pass/pass-agent.sock` (0600, bound
+  relative to its folder when the path is longer than `sun_path`'s 104 bytes), with the same framing, requests
+  and events. Only when Passyble is signed with that App Group (Developer ID builds); a connection is served only
+  if the client is validly signed as `com.sensyble.pass.safari.extension` by the same team (audit token
+  `LOCAL_PEERTOKEN`, code requirement `anchor apple generic and identifier ... and certificate leaf[subject.OU]`).
+  The native host and the AI tools connector keep using the socket above.
 * The native host is a dumb relay. If the agent isn't running, the host answers requests with error
   `agent_unavailable`. On Windows it tries to start `Pass.exe --background` once, when it is spawned and finds
   no agent, and waits up to ~15 s for it. After that it tries to connect again before each request, without

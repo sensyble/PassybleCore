@@ -685,6 +685,13 @@ P-256 PKCS#8 key before it's accepted.
   * Residual risk: an administrator, the kernel, malware already inside the process (an injected DLL) or
     the WebView processes that draw the windows (separate processes with default protection, holding what
     is on screen) are not covered. A password manager can't defend against a compromised machine.
+* **Local IPC** (`Core/agent/src/ipc.rs`, PROTOCOL.md §2): the named pipe `\\.\pipe\pass-agent-<user>` on
+  Windows, else the 0600 socket `$XDG_RUNTIME_DIR/pass-agent.sock` or `<temp dir>/pass-agent-<user>.sock`
+  (macOS: the per-user `$TMPDIR`). It serves the native host and the app, and the AI tools connector for
+  `ai.*` only, each checked by its executable's path. On macOS a second 0600 socket in the App Group
+  container, `~/Library/Group Containers/<TEAMID>.com.sensyble.pass/pass-agent.sock`, serves Safari's
+  sandboxed app extension only, checked by its code signature (same team, its bundle ID); it exists only
+  when Passyble is signed with that App Group.
 * **Screen capture.** Every desktop window (main, prompt, TOTP popup, quick pick) is excluded from
   screenshots, recordings, screen sharing and window previews (`WDA_EXCLUDEFROMCAPTURE` on Windows,
   `NSWindowSharingNone` on macOS), always, like Android's `FLAG_SECURE` (no setting on either). Linux has
