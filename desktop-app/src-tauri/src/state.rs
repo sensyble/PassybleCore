@@ -304,6 +304,9 @@ fn start_ipc(app: AppHandle, agent: Arc<Agent>) {
                     crate::ai_tools::connector_path().into_iter().collect(),
                 ) {
                     Ok(server) => {
+                        // Safari's sandboxed extension can't reach the socket above.
+                        #[cfg(target_os = "macos")]
+                        crate::platform::start_safari_listener(&server, agent.clone());
                         let _ = state.server.set(server);
                         *lock(&state.ipc_error) = None;
                         return;

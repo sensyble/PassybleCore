@@ -148,6 +148,37 @@ pub fn browser_window(_client_pid: u32) -> Option<isize> {
     None
 }
 
+/// Safari's app extension is sandboxed and reaches the agent only in the App Group container both
+/// apps share (`<TEAMID>.com.sensyble.pass`, Safari/README.md "Native messaging"), so the agent
+/// listens there too, for that extension only: its code signature is checked on every connection.
+/// Nothing when Passyble was signed without the App Group (ad hoc builds).
+pub fn start_safari_listener(
+    server: &std::sync::Arc<pass_agent::ipc::Server>,
+    agent: std::sync::Arc<pass_agent::Agent>,
+) {
+    use pass_agent::ipc;
+    use pass_macos::app_group;
+
+    let groups = app_group::entitled_groups();
+    let Some((group, team)) =
+        ipc::safari_app_group(&groups[..]).and_then(|g| Some((g, ipc::app_group_team(g)?)))
+    else {
+        return;
+    };
+    let Some(container) = app_group::container(group) else {
+        crate::applog::plog!("safari: no container for the App Group {group}");
+        return;
+    };
+    let requirement = ipc::safari_extension_requirement(team);
+    let peer_ok: ipc::PeerCheck = std::sync::Arc::new(move |conn: &_| {
+        ipc::peer_audit_token(conn)
+            .is_some_and(|token| app_group::client_meets(&token, &requirement))
+    });
+    if let Err(e) = server.listen_app_group(agent, &ipc::app_group_socket(&container), peer_ok) {
+        crate::applog::plog!("safari: the App Group socket did not start: {e}");
+    }
+}
+
 // The Windows Hello key signs keywrap's challenge; the Secure Enclave key answers with
 // ECDH(key, hash_to_curve(challenge)) instead, which is just as deterministic and only exists after
 // the Touch ID prompt (pass_macos::secure_enclave). With no public key to check against, keywrap
