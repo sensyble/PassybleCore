@@ -135,6 +135,20 @@ pub fn forget_removed(app: &AppHandle, entry: &VaultEntry) {
     }
 }
 
+/// Restoring a vault that is already on this PC: its file (`local`) may hold changes not uploaded
+/// yet, so the Drive copy takes them in before it is written there. An error (a file that doesn't
+/// merge) leaves the file as it is.
+#[cfg_attr(not(feature = "gdrive"), allow(dead_code))]
+pub fn keep_local_changes(drive_copy: &pass_core::Vault, local: Option<Vec<u8>>) -> Res<()> {
+    match local {
+        Some(bytes) => drive_copy
+            .merge_remote(bytes)
+            .map(|_| ())
+            .map_err(crate::commands::pass_err),
+        None => Ok(()),
+    }
+}
+
 /// Set when the last background sync was refused for the rate (403 `rateLimitExceeded`, 429).
 #[cfg_attr(not(feature = "gdrive"), allow(dead_code))]
 static RATE_LIMITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -391,17 +405,17 @@ mod imp {
         let vault = Vault::unlock(bytes, password.to_string(), state.settings().device_id)
             .map_err(pass_err)?;
         let path = settings::cache_vault_path(&vault.vault_id());
-        if let Some(other) = state
-            .settings()
-            .find_by_path(&path)
-            .filter(|v| v.webdav.is_some())
-        {
+        let listed = state.settings().find_by_path(&path).cloned();
+        if let Some(other) = listed.as_ref().filter(|v| v.webdav.is_some()) {
             return Err(crate::i18n::tr!(
                 "errors.vault_already_here",
                 vault = other.name,
                 location = other.location()
             ));
         }
+        // Already in the list (a Drive vault of this PC): its edits not uploaded yet stay.
+        let local = listed.and_then(|_| std::fs::read(&path).ok());
+        super::keep_local_changes(&vault, local)?;
         crate::vaults::write_vault_file(&path, &vault)?;
         oauth::commit(&email)?;
         let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
@@ -799,6 +813,31 @@ mod imp {
 mod tests {
     use super::imp::{refused_fresh_token, Failure};
     use pass_core::PassError;
+
+    #[test]
+    fn a_restore_over_a_vault_on_this_pc_keeps_its_unsent_edits() {
+        let kdf = pass_core::KdfParams {
+            m_kib: 64,
+            t: 1,
+            p: 1,
+            ..Default::default()
+        };
+        let here = pass_core::Vault::create_with_kdf("pw", "laptop", kdf.clone()).unwrap();
+        let on_drive = here.serialize().unwrap();
+        here.upsert(pass_core::Item {
+            title: "Not uploaded yet".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let local = here.serialize().unwrap();
+        let restored = pass_core::Vault::unlock(on_drive, "pw".into(), "laptop".into()).unwrap();
+        super::keep_local_changes(&restored, Some(local)).unwrap();
+        assert!(restored.items().iter().any(|i| i.title == "Not uploaded yet"));
+        super::keep_local_changes(&restored, None).unwrap();
+        // Another vault's file isn't merged, and the restore stops before writing.
+        let other = pass_core::Vault::create_with_kdf("pw", "laptop", kdf).unwrap();
+        assert!(super::keep_local_changes(&restored, Some(other.serialize().unwrap())).is_err());
+    }
 
     #[test]
     fn a_fresh_token_refused_by_drive_keeps_the_sign_in() {

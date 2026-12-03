@@ -598,6 +598,7 @@ export class ImportView {
           .map((g) => ({ ids: g.item_ids, decision: review.decision(g) }));
         const r = await invoke("merge_duplicates", { merges });
         toast(t("import.merged_toast", { logins: tn("import.logins", r.merged), removed: tn("import.copies_removed", r.removed) }), "", 5000);
+        if (r.failed) toast(tn("import.merge_failed", r.failed), "error", 7000);
         this.hooks.onImported && this.hooks.onImported();
         this.renderDuplicates(...(await this.loadDuplicates()));
       } finally {

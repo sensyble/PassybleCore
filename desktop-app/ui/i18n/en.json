@@ -1123,6 +1123,10 @@
   "import.no_duplicates": "No duplicates",
   "import.no_duplicates_hint": "Logins with the same website and username show up here.",
   "import.merged_toast": "Merged {logins}, {removed}",
+  "import.merge_failed": {
+    "one": "Couldn't merge {count} group",
+    "other": "Couldn't merge {count} groups"
+  },
   "import.logins": {
     "one": "{count} login",
     "other": "{count} logins"

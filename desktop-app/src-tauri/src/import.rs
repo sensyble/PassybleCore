@@ -376,26 +376,62 @@ pub struct DuplicateMerge {
     decision: ImportDecision,
 }
 
+/// What a batch of duplicate merges did: groups merged, copies removed, and the groups that
+/// failed with the first failure's message.
+#[derive(Debug, Default, PartialEq)]
+struct MergeTally {
+    merged: u32,
+    removed: usize,
+    failed: u32,
+    error: Option<String>,
+}
+
+impl MergeTally {
+    /// One group of `count` items: `Ok(true)` merged, `Ok(false)` nothing to merge.
+    fn add(&mut self, count: usize, result: Result<bool, String>) {
+        match result {
+            Ok(true) => {
+                self.merged += 1;
+                self.removed += count.saturating_sub(1);
+            }
+            Ok(false) => {}
+            Err(e) => {
+                self.failed += 1;
+                self.error.get_or_insert(e);
+            }
+        }
+    }
+
+    /// The window's answer: an error only when nothing merged; else the counts, and `failed`
+    /// groups for "Couldn't merge N groups".
+    fn answer(self) -> Res<Value> {
+        match (self.merged, self.error) {
+            (0, Some(e)) => Err(e),
+            (merged, error) => Ok(json!({
+                "merged": merged,
+                "removed": self.removed,
+                "failed": self.failed,
+                "error": error,
+            })),
+        }
+    }
+}
+
 /// Merges groups of duplicates (each into its first item; the others are deleted), saves and syncs.
 #[tauri::command]
 pub async fn merge_duplicates(app: AppHandle, merges: Vec<DuplicateMerge>) -> Res<Value> {
     blocking(move || {
         let state = app_state(&app);
         let vault = state.vault()?;
-        let (mut merged, mut removed) = (0u32, 0usize);
-        let mut failed = None;
+        let mut tally = MergeTally::default();
         for m in merges {
             let count = m.ids.len();
-            match pass_core::merge_items(vault.clone(), m.ids, m.decision) {
-                Ok(Some(_)) => {
-                    merged += 1;
-                    removed += count.saturating_sub(1);
-                }
-                Ok(None) => {}
-                Err(e) => failed = Some(crate::errors::friendly(e)),
-            }
+            let result = pass_core::merge_items(vault.clone(), m.ids, m.decision)
+                .map(|merged| merged.is_some())
+                .map_err(crate::errors::friendly);
+            tally.add(count, result);
         }
-        if merged > 0 {
+        if tally.merged > 0 {
             state
                 .require_agent()?
                 .save()
@@ -403,10 +439,32 @@ pub async fn merge_duplicates(app: AppHandle, merges: Vec<DuplicateMerge>) -> Re
             state.kick_sync();
             let _ = app.emit("vault-changed", ());
         }
-        if let (0, Some(e)) = (merged, failed) {
-            return Err(e);
-        }
-        Ok(json!({ "merged": merged, "removed": removed }))
+        tally.answer()
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_group_that_failed_is_reported_beside_those_merged() {
+        let mut tally = MergeTally::default();
+        tally.add(3, Ok(true));
+        tally.add(2, Err("disk full".into()));
+        tally.add(2, Ok(false));
+        tally.add(4, Err("later".into()));
+        let answer = tally.answer().unwrap();
+        assert_eq!(answer["merged"], 1);
+        assert_eq!(answer["removed"], 2);
+        assert_eq!(answer["failed"], 2);
+        assert_eq!(answer["error"], "disk full");
+
+        let mut none = MergeTally::default();
+        none.add(2, Err("disk full".into()));
+        assert_eq!(none.answer().unwrap_err(), "disk full");
+        let clean = MergeTally::default().answer().unwrap();
+        assert_eq!(clean["failed"], 0);
+    }
 }
