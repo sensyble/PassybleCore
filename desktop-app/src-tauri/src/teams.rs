@@ -49,6 +49,48 @@ pub struct TeamsSettings {
     pub orgs: Vec<CachedOrg>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub labels: std::collections::BTreeMap<String, String>,
+    /// What Passyble Cloud said about the shared vaults when this device was made. A restart keeps
+    /// the device and doesn't ask again, so their names, organisations and holds come from here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_shared: Option<CloudSharedSeen>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CloudSharedSeen {
+    /// The Passyble account (`acc_` id) whose device this was.
+    pub account: String,
+    pub vaults: Vec<CloudSharedLabel>,
+    /// `{ name, reason }`, as [`Cache::held`].
+    pub held: Vec<Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CloudSharedLabel {
+    pub key: String,
+    pub label: String,
+    pub org: Option<String>,
+}
+
+impl Cache {
+    /// Takes the shared vaults' names, organisations and holds that `account`'s Cloud device was
+    /// given, unless this session already has them.
+    pub fn restore_cloud_shared(&mut self, seen: Option<&CloudSharedSeen>, account: &str) {
+        let Some(seen) = seen.filter(|s| s.account == account) else {
+            return;
+        };
+        if self.labels.is_empty() {
+            self.labels = seen
+                .vaults
+                .iter()
+                .map(|v| (v.key.clone(), v.label.clone(), v.org.clone()))
+                .collect();
+        }
+        if self.held.is_empty() {
+            self.held = seen.held.clone();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -429,6 +471,7 @@ pub fn account_changed(app: &AppHandle) {
         let mut c = cache();
         c.whoami.retain(|(b, _)| b.kind() == "server");
         c.labels.clear();
+        c.held.clear();
         c.invites.clear();
     }
     crate::password_mode::forget_report();
@@ -437,6 +480,7 @@ pub fn account_changed(app: &AppHandle) {
         let _ = state.update_settings(|s| {
             if let Some(t) = s.teams.as_mut() {
                 t.orgs.clear();
+                t.cloud_shared = None;
             }
             Ok(())
         });
@@ -790,6 +834,43 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(auto_lock_minutes(&settings), 15);
+    }
+
+    #[test]
+    fn cloud_shared_vault_names_survive_a_restart() {
+        let seen = CloudSharedSeen {
+            account: "acc_1".into(),
+            vaults: vec![CloudSharedLabel {
+                key: "o-acme/v-1".into(),
+                label: "Engineering".into(),
+                org: Some("org_1".into()),
+            }],
+            held: vec![json!({ "name": "Finance", "reason": "sign_in_policy" })],
+        };
+        let mut c = Cache::default();
+        c.restore_cloud_shared(Some(&seen), "acc_2");
+        assert!(c.labels.is_empty() && c.held.is_empty());
+        c.restore_cloud_shared(Some(&seen), "acc_1");
+        assert_eq!(
+            c.labels,
+            [(
+                "o-acme/v-1".to_string(),
+                "Engineering".to_string(),
+                Some("org_1".to_string())
+            )]
+        );
+        assert_eq!(c.held.len(), 1);
+        // What this session was told wins.
+        c.labels = vec![("o-acme/v-1".into(), "Eng".into(), None)];
+        c.restore_cloud_shared(Some(&seen), "acc_1");
+        assert_eq!(c.labels[0].1, "Eng");
+        let json = serde_json::to_value(TeamsSettings {
+            cloud_shared: Some(seen.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+        let back: TeamsSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(back.cloud_shared, Some(seen));
     }
 
     #[test]

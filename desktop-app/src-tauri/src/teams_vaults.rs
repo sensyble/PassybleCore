@@ -136,6 +136,10 @@ fn ensure_cloud_device(app: &AppHandle) -> Option<Backend> {
 
 pub(crate) fn cloud_device(app: &AppHandle) -> Res<Backend> {
     if let Some(b) = teams::cloud_backend(app) {
+        if let Backend::Cloud { account, .. } = &b {
+            let seen = app_state(app).settings().teams.and_then(|t| t.cloud_shared);
+            cache().restore_cloud_shared(seen.as_ref(), account);
+        }
         return Ok(b);
     }
     let account = crate::account::signed_in(app).ok_or_else(|| tr!("errors.teams_sign_in_first"))?;
@@ -161,12 +165,13 @@ pub(crate) fn cloud_device(app: &AppHandle) -> Res<Backend> {
     if device.token.is_empty() || device.server_url.is_empty() {
         return Err(tr!("errors.account_vault_no_cloud"));
     }
-    cache().held = device
+    let held: Vec<Value> = device
         .shared
         .iter()
         .filter(|s| s.held)
         .map(|s| json!({ "name": s.label, "reason": s.hold_reason }))
         .collect();
+    cache().held = held.clone();
     crate::account::store()
         .set(
             &crate::account::cloud_token_name(&account.id),
@@ -181,7 +186,19 @@ pub(crate) fn cloud_device(app: &AppHandle) -> Res<Backend> {
             Some((key, s.label.clone(), s.org.clone()))
         })
         .collect();
-    cache().labels.extend(labels);
+    {
+        let mut c = cache();
+        c.labels.retain(|(k, _, _)| !labels.iter().any(|(key, _, _)| key == k));
+        c.labels.extend(labels.iter().cloned());
+    }
+    let seen = teams::CloudSharedSeen {
+        account: account.id.clone(),
+        vaults: labels
+            .into_iter()
+            .map(|(key, label, org)| teams::CloudSharedLabel { key, label, org })
+            .collect(),
+        held,
+    };
     let state = app_state(app);
     let _ = state.update_settings(|s| {
         if let Some(a) = s.passyble_account.as_mut() {
@@ -191,6 +208,7 @@ pub(crate) fn cloud_device(app: &AppHandle) -> Res<Backend> {
                 device_id: device.device_id.clone(),
             });
         }
+        s.teams.get_or_insert_with(Default::default).cloud_shared = Some(seen);
         Ok(())
     });
     teams::cloud_backend(app).ok_or_else(|| tr!("errors.account_vault_no_cloud"))
