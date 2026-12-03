@@ -387,6 +387,18 @@ impl SharedVault {
     /// Copies or moves item `id` between this vault and the home vault (`direction`:
     /// `"to_home"` or `"from_home"`): `{"id"}` of the new item. Then save both.
     pub fn transfer(&self, id: &str, direction: &str, remove: bool) -> HostResult {
+        // The home vault this was opened with must still be the open one: after a lock (and an
+        // unlock) it is a copy nobody saves, and a move would drop the item from both.
+        let home_open = self
+            .agent
+            .peek_vault()
+            .is_some_and(|v| Arc::ptr_eq(&v, &self.home));
+        if !home_open {
+            return Err(RpcError::new(
+                ErrorCode::Locked,
+                "The vault was locked: open the shared vault again",
+            ));
+        }
         let (from, to) = match direction {
             "to_home" => (&self.vault, &self.home),
             "from_home" => (&self.home, &self.vault),

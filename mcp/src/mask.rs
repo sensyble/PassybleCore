@@ -49,6 +49,14 @@ impl Masker {
     /// `data` with every occurrence of every pattern replaced by [`MASK`] (overlapping matches
     /// become one).
     pub fn mask(&self, data: &[u8]) -> Vec<u8> {
+        self.mask_prefix(data, data.len())
+    }
+
+    /// [`Masker::mask`] of `data[..end]`, except that a match starting before `end` is concealed
+    /// whole even where it runs past `end`. For output cut at a cap: with `end` at least
+    /// [`Masker::longest`] bytes before the cut, no value cut in half there shows in part.
+    pub fn mask_prefix(&self, data: &[u8], end: usize) -> Vec<u8> {
+        let end = end.min(data.len());
         let mut ranges: Vec<(usize, usize)> = Vec::new();
         for pattern in &self.patterns {
             for start in memchr::memmem::find_iter(data, pattern.as_slice()) {
@@ -56,24 +64,29 @@ impl Masker {
             }
         }
         if ranges.is_empty() {
-            return data.to_vec();
+            return data[..end].to_vec();
         }
         ranges.sort_unstable();
         let mut merged: Vec<(usize, usize)> = Vec::new();
-        for (start, end) in ranges {
+        for (start, stop) in ranges {
             match merged.last_mut() {
-                Some(last) if start <= last.1 => last.1 = last.1.max(end),
-                _ => merged.push((start, end)),
+                Some(last) if start <= last.1 => last.1 = last.1.max(stop),
+                _ => merged.push((start, stop)),
             }
         }
-        let mut out = Vec::with_capacity(data.len());
+        let mut out = Vec::with_capacity(end);
         let mut at = 0;
-        for (start, end) in merged {
+        for (start, stop) in merged {
+            if start >= end {
+                break;
+            }
             out.extend_from_slice(&data[at..start]);
             out.extend_from_slice(MASK.as_bytes());
-            at = end;
+            at = stop;
         }
-        out.extend_from_slice(&data[at..]);
+        if at < end {
+            out.extend_from_slice(&data[at..end]);
+        }
         out
     }
 }
@@ -223,6 +236,15 @@ mod tests {
         assert_eq!(Masker::new::<&str>(&[]).mask(b"plain"), b"plain");
         assert_eq!(Masker::new(&[""]).mask(b"plain"), b"plain");
         assert!(Masker::new(&["abcdef"]).longest() >= 12);
+    }
+
+    #[test]
+    fn a_prefix_conceals_matches_running_past_its_end() {
+        let m = Masker::new(&["abcdef"]);
+        assert_eq!(m.mask_prefix(b"xxabcdefyyabc", 10), format!("xx{MASK}yy").into_bytes());
+        assert_eq!(m.mask_prefix(b"xxabcdefyy", 4), format!("xx{MASK}").into_bytes());
+        assert_eq!(m.mask_prefix(b"plain text", 5), b"plain");
+        assert_eq!(m.mask_prefix(b"plain", 99), b"plain");
     }
 
     #[test]

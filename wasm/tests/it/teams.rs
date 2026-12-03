@@ -209,6 +209,12 @@ fn a_shared_vault_opens_with_the_extension_vaults_keyset() {
     let change = json!([{ "op": "set_role", "account": "acc_alice", "role": "edit" }]);
     assert!(shared.change_members(&change.to_string()).is_err());
     assert!(!shared.save().unwrap().is_empty());
+
+    // Locked and opened again since: its home vault is a copy nobody saves, so nothing moves.
+    host.lock(true).unwrap();
+    host.unlock(PASSWORD).unwrap();
+    let err = shared.transfer(&id, "to_home", false).unwrap_err();
+    assert_eq!(err.code.as_str(), "locked");
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), test)]

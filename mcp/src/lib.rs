@@ -657,8 +657,17 @@ fn format_output(masker: &mask::Masker, output: &run::RunOutput, timeout_secs: u
         if total == 0 {
             continue;
         }
-        let masked = Zeroizing::new(masker.mask(data));
-        concealed |= masked.len() != data.len() || masked.as_slice() != data.as_slice();
+        // A stream cut at the cap (the reader keeps `longest` bytes past OUTPUT_CAP) may end in part
+        // of a value, which no pattern matches. Concealing shortens what comes before it, so that
+        // part could move under the cap: only matches starting before the last `longest` bytes are
+        // looked at, and nothing after them is shown.
+        let end = if total > data.len() {
+            data.len().saturating_sub(masker.longest())
+        } else {
+            data.len()
+        };
+        let masked = Zeroizing::new(masker.mask_prefix(data, end));
+        concealed |= masked.as_slice() != &data[..end];
         let shown = &masked[..masked.len().min(OUTPUT_CAP)];
         text.push_str(&format!("\n{name}:\n{}", String::from_utf8_lossy(shown)));
         if total > shown.len() && total > OUTPUT_CAP {
@@ -801,6 +810,33 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Prefer it to reveal_secret"));
+    }
+
+    #[test]
+    fn a_value_cut_at_the_cap_never_shows_in_part() {
+        let secret = "topsecretvalue";
+        let masker = mask::Masker::new(&[secret]);
+        let keep = OUTPUT_CAP + masker.longest();
+        // Encoded copies early on, each concealed by something shorter, pull what follows under
+        // the cap; the stream is cut inside a copy of the value right at the end of what was kept.
+        let hex: String = secret.bytes().map(|b| format!("{b:02x}")).collect();
+        let mut data = hex.repeat(10).into_bytes();
+        data.resize(keep - 7, b'x');
+        data.extend_from_slice(&secret.as_bytes()[..7]);
+        assert_eq!(data.len(), keep);
+        let output = run::RunOutput {
+            ending: run::Ending::Exited(Some(0)),
+            stdout: Zeroizing::new(data),
+            stderr: Zeroizing::new(Vec::new()),
+            stdout_total: keep + 100,
+            stderr_total: 0,
+            elapsed: Duration::from_millis(5),
+        };
+        let r = format_output(&masker, &output, 60);
+        assert!(!r.text.contains("topsecr"), "part of the value shows");
+        assert!(!r.text.contains(&hex), "an encoded copy shows");
+        assert!(r.text.contains(mask::MASK));
+        assert!(r.text.contains("stdout truncated"));
     }
 
     #[test]
