@@ -131,7 +131,9 @@ pub use otpauth::{
 };
 #[cfg(feature = "webdav")]
 pub use pairing::pairing_webdav_config;
-pub use pairing::{parse_pairing_link, parse_server_link, PairingLink, ServerLink};
+pub use pairing::{
+    parse_pairing_link, parse_server_link, split_dav_url, PairingLink, ServerLink,
+};
 pub use passkey::{
     android_origin, assetlinks_allows, client_data_json, passkey_assert, passkey_create,
     rp_id_valid_for_origin, sha256, PasskeyAssertion, PasskeyCreation, AAGUID,

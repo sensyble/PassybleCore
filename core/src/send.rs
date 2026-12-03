@@ -216,6 +216,22 @@ fn link_key_of(key: &str) -> Result<Zeroizing<[u8; KEY_LEN]>> {
     Ok(Zeroizing::new(key))
 }
 
+/// A file's name and type as a send may carry them: a name without `/`, `\` or control
+/// characters (at most 255 bytes) and a type of visible ASCII (at most 127), both trimmed.
+/// `None` otherwise. Checked when sealing and again when opening, since a sender can write the
+/// encrypted header without [`send_seal`].
+fn file_name_and_mime(name: &str, mime: &str) -> Option<(String, String)> {
+    let name = name.trim();
+    let mime = mime.trim();
+    let name_ok = !name.is_empty()
+        && name.len() <= MAX_NAME
+        && !name
+            .chars()
+            .any(|c| c.is_control() || c == '/' || c == '\\');
+    let mime_ok = mime.len() <= MAX_MIME && mime.bytes().all(|b| b.is_ascii_graphic());
+    (name_ok && mime_ok).then(|| (name.to_string(), mime.to_string()))
+}
+
 fn bad_link() -> PassError {
     PassError::InvalidInput(tr!("send.bad_link"))
 }
@@ -251,22 +267,8 @@ pub(crate) fn seal_with(
             }
             (String::new(), String::new())
         }
-        SendKind::File => {
-            let name = content.name.trim();
-            if name.is_empty()
-                || name.len() > MAX_NAME
-                || name
-                    .chars()
-                    .any(|c| c.is_control() || c == '/' || c == '\\')
-            {
-                return Err(PassError::InvalidInput(tr!("send.bad_name")));
-            }
-            let mime = content.mime.trim();
-            if mime.len() > MAX_MIME || !mime.bytes().all(|b| b.is_ascii_graphic()) {
-                return Err(PassError::InvalidInput(tr!("send.bad_name")));
-            }
-            (name.to_string(), mime.to_string())
-        }
+        SendKind::File => file_name_and_mime(&content.name, &content.mime)
+            .ok_or_else(|| PassError::InvalidInput(tr!("send.bad_name")))?,
     };
     let password_key = match options.password.as_deref() {
         Some("") => return Err(PassError::InvalidInput(tr!("send.empty_password"))),
@@ -394,10 +396,15 @@ pub fn send_open(
     if data.len() as u64 != meta.size {
         return Err(damaged());
     }
+    // A text has no name or type; a file's are checked as `send_seal` checks them.
+    let (name, mime) = match header.kind {
+        SendKind::Text => (String::new(), String::new()),
+        SendKind::File => file_name_and_mime(&header.name, &header.mime).ok_or_else(damaged)?,
+    };
     Ok(SendContent {
         kind: header.kind,
-        name: header.name,
-        mime: header.mime,
+        name,
+        mime,
         data,
     })
 }
@@ -653,6 +660,50 @@ mod tests {
             data: vec![1],
         };
         assert!(try_seal(&no_name, &opts(None)).is_err());
+    }
+
+    #[test]
+    fn a_crafted_file_name_or_type_is_refused_when_opened() {
+        let file = SendContent {
+            kind: SendKind::File,
+            name: "a.txt".into(),
+            mime: "text/plain".into(),
+            data: b"hi".to_vec(),
+        };
+        let sealed = seal(&file, None);
+        let meta = parse_meta(&sealed.meta).unwrap();
+        let link_key = link_key_of(&sealed.key).unwrap();
+        // What a sender gets by writing the encrypted header without `send_seal`.
+        let forged = |kind: &str, name: &str, mime: &str| {
+            let header = serde_json::json!({ "kind": kind, "name": name, "mime": mime });
+            let header = serde_json::to_vec(&header).unwrap();
+            let mut plain = (header.len() as u32).to_be_bytes().to_vec();
+            plain.extend_from_slice(&header);
+            plain.extend_from_slice(b"hi");
+            let nonce = crypto::random_bytes::<NONCE_LEN>();
+            let key = content_key(&link_key, None);
+            let ct = crypto::seal_with_nonce(&key, &nonce, &plain, &aad(&meta).unwrap()).unwrap();
+            let mut ciphertext = nonce.to_vec();
+            ciphertext.extend_from_slice(&ct);
+            send_open(ciphertext, sealed.meta.clone(), sealed.key.clone(), None)
+        };
+        let ok = forged("file", " a.txt ", "text/plain").unwrap();
+        assert_eq!((ok.name.as_str(), ok.mime.as_str()), ("a.txt", "text/plain"));
+        for (name, mime) in [
+            ("../../x.exe", "text/plain"),
+            ("..\\x.exe", ""),
+            ("a\u{7}b.txt", ""),
+            ("", ""),
+            ("a.txt", "text/html; charset=x"),
+            ("a.txt", "text/\u{0}"),
+        ] {
+            assert!(
+                matches!(forged("file", name, mime), Err(PassError::Corrupt(_))),
+                "{name:?} {mime:?}"
+            );
+        }
+        let text = forged("text", "../x", "text/html").unwrap();
+        assert_eq!((text.name.as_str(), text.mime.as_str()), ("", ""));
     }
 
     #[test]

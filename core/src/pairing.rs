@@ -61,6 +61,18 @@ fn invalid(msg: impl Into<String>) -> PassError {
     PassError::InvalidInput(msg.into())
 }
 
+/// Splits a Passyble Server vault URL or path `<base>/dav/<owner>/<file>` into
+/// `(base, owner, file)`, reading from the end: the last two segments are the owner and the file,
+/// and what comes before must end in `/dav`. So an owner or vault named `dav` can't move the
+/// split (`https://h/dav/dav/personal.vault` has the base `https://h`). `None` for any other
+/// shape.
+pub fn split_dav_url(url: &str) -> Option<(&str, &str, &str)> {
+    let (rest, file) = url.rsplit_once('/')?;
+    let (rest, owner) = rest.rsplit_once('/')?;
+    let base = rest.strip_suffix("/dav")?;
+    (!owner.is_empty() && !file.is_empty()).then_some((base, owner, file))
+}
+
 /// Parses a `pass+server://` pairing link (with a device token). A sign-in link is rejected; use
 /// [`parse_server_link`] to accept both kinds.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
@@ -165,7 +177,7 @@ pub fn parse_server_link(link: &str) -> Result<ServerLink> {
             if path.len() < 2 {
                 return Err(invalid(tr!("pairing.no_vault_path")));
             }
-            let base_path = path.rfind("/dav/").map_or("", |i| &path[..i]);
+            let base_path = split_dav_url(path).map_or("", |(base, _, _)| base);
             Ok(ServerLink {
                 server_url: format!("{scheme}://{authority}{base_path}"),
                 host: authority.to_string(),
@@ -263,6 +275,39 @@ mod tests {
         let coded = parse_server_link("pass+server://h/?v=1&user=a&invite=psc_x").unwrap();
         assert_eq!(coded.code.as_deref(), Some("psc_x"));
         assert_eq!(coded.code_kind.as_deref(), Some("invite"));
+    }
+
+    #[test]
+    fn an_owner_or_vault_named_dav_keeps_the_base() {
+        assert_eq!(
+            split_dav_url("https://h:1/dav/dav/personal.vault"),
+            Some(("https://h:1", "dav", "personal.vault"))
+        );
+        assert_eq!(
+            split_dav_url("https://h/pass/dav/alice/dav.vault"),
+            Some(("https://h/pass", "alice", "dav.vault"))
+        );
+        assert_eq!(
+            split_dav_url("/dav/a/p.vault"),
+            Some(("", "a", "p.vault"))
+        );
+        for bad in [
+            "https://h/dav/p.vault",
+            "https://h/files/a/p.vault",
+            "https://h/dav//p.vault",
+            "https://h/dav/a/",
+            "p.vault",
+        ] {
+            assert_eq!(split_dav_url(bad), None, "{bad}");
+        }
+        let link = parse_server_link("pass+server://h/dav/dav/p.vault?v=1&user=dav&token=pst_t")
+            .unwrap();
+        assert_eq!(link.server_url, "https://h");
+        assert_eq!(link.pairing.unwrap().url, "https://h/dav/dav/p.vault");
+        let proxied =
+            parse_server_link("pass+server://h/x/dav/dav/dav.vault?v=1&user=dav&token=pst_t")
+                .unwrap();
+        assert_eq!(proxied.server_url, "https://h/x");
     }
 
     #[test]
