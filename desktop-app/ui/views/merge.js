@@ -95,7 +95,7 @@ export class MergeSheet {
   startCodes() {
     for (const side of ["a", "b"]) {
       const item = this.preview[side];
-      if (!item.totp) continue;
+      if (!item.totp && !item.has_totp) continue;
       // Codes shown again each period don't count as activity for the auto-lock (the merge does).
       this.live.push(liveTotp(() => invoke("totp", { id: item.id, quiet: true }), {
         onCode: (c) => {
@@ -205,7 +205,7 @@ export class MergeSheet {
 
   cell(row, side) {
     const item = this.preview[side];
-    const has = row.field === "totp" ? !!item.totp : !!(item[row.field] || "").trim();
+    const has = row.field === "totp" ? !!(item.totp || item.has_totp) : !!(item[row.field] || "").trim();
     if (!has) return h("div", { class: "merge-cell empty" }, h("span", { class: "faint", text: t("merge.none") }));
     const content = this.valueOf(item, row.field, side);
     if (!row.choosable) {

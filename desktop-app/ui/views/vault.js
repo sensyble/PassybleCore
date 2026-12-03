@@ -2195,7 +2195,8 @@ export class VaultView {
       if (locked && item.has_totp) {
         rows.push(row(t("field.totp"), h("div", { class: "value totp" }, h("span", { class: "code masked", text: "••• •••" })),
           unlockTo("totp", t("vault.unlock_show_code")), copyCode));
-      } else if (item.totp) {
+      } else if (item.totp || item.has_totp) {
+        // A fill-only member's item has no secret here (has_totp): the code comes from Rust either way.
         const code = maskedCode({ revealed: reveal.totp, onToggle: (on) => { reveal.totp = on; } });
         const countdown = ring();
         const resume = h("button", { class: "btn small", type: "button", text: t("code.show"), hidden: true });

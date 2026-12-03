@@ -386,8 +386,9 @@ pub struct ItemDto {
     vault_id: Option<String>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     vault: Option<Value>,
-    /// Read-only: a fill-only member's login. Its password, password history and hidden field
-    /// values are left out; it is only ever filled (browser extension, auto-type).
+    /// Read-only: a fill-only member's login. Its password, password history, hidden field values
+    /// and 2FA secret are left out (`has_totp` says it has one; the code comes from [`totp`]); it
+    /// is only ever filled (browser extension, auto-type).
     #[serde(skip_deserializing)]
     password_hidden: bool,
     /// Read-only: a copy from a device on a replaced vault key, shown with the "Unverified copy"
@@ -411,6 +412,8 @@ impl ItemDto {
             self.password_hidden = !self.password.is_empty() || self.has_password;
             self.password = String::new();
             self.password_history_at.clear();
+            // The seed would make codes after the member left the vault.
+            self.totp = None;
             for f in &mut self.fields {
                 if f.kind == FieldKind::Hidden {
                     f.value = String::new();
@@ -2666,6 +2669,36 @@ mod tests {
             favorite: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_fill_only_item_carries_no_password_or_2fa_secret() {
+        let fill = pass_agent::VaultRef {
+            id: "v-team".into(),
+            name: "Engineering".into(),
+            home: false,
+            kind: pass_agent::VaultKind::Org,
+            role: Some(pass_core::MemberRole::Fill),
+            can_edit: false,
+            can_reveal: false,
+        };
+        let json = serde_json::to_value(ItemDto::from(secret_login()).in_vault(Some(&fill))).unwrap();
+        assert_eq!(json["password"], "");
+        assert_eq!(json["password_hidden"], true);
+        assert_eq!(json["totp"], Value::Null);
+        assert_eq!(json["has_totp"], true);
+        let text = json.to_string();
+        for secret in ["hunter2", "JBSWY3DP"] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+        let edit = pass_agent::VaultRef {
+            role: Some(pass_core::MemberRole::Edit),
+            can_edit: true,
+            can_reveal: true,
+            ..fill
+        };
+        let json = serde_json::to_value(ItemDto::from(secret_login()).in_vault(Some(&edit))).unwrap();
+        assert_eq!(json["totp"], "JBSWY3DPEHPK3PXP");
     }
 
     #[test]
