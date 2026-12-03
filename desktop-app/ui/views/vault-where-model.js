@@ -31,7 +31,8 @@ const PROVIDERS = [
 ];
 
 export function folderLabel(path) {
-  const parts = String(path || "").split(/[\/]+/).filter(Boolean);
+  // Windows paths come with backslashes (C:\Users\a\OneDrive\pass.vault), others with slashes.
+  const parts = String(path || "").split(/[\\/]+/).filter(Boolean);
   parts.pop();
   for (const part of parts) {
     const hit = PROVIDERS.find(([re]) => re.test(part));

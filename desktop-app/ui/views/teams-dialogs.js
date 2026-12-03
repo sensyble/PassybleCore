@@ -471,8 +471,10 @@ export function openSendLinkDialog(send) {
     on: {
       click: async () => {
         try {
-          await navigator.clipboard.writeText(send.link);
-          toast(t("send.link_copied"));
+          // The link holds the send's key: copied as a secret (cleared after 45 s, kept out of clipboard
+          // history and the cloud clipboard), as every other secret is.
+          await invoke("copy_secret", { text: send.link });
+          toast(t("common.copied_clears"));
         } catch {
           toast(t("send.copy_failed"), "error");
         }

@@ -92,9 +92,15 @@ export function stepIndicator(steps, current) {
 
 export async function openSetup({ step = null } = {}) {
   if (open) return;
-  open = { close: () => {} };
+  // A lock (closeSetup) while the context loads means the wizard doesn't open at all.
+  const starting = { cancelled: false, close: () => { starting.cancelled = true; } };
+  open = starting;
   try {
     const ctx = await setupContext();
+    if (starting.cancelled) {
+      open = null;
+      return;
+    }
     const steps = setupSteps(ctx);
     open = new SetupWizard(steps, setupExtras(ctx), resumeStep(steps, step ?? ctx.saved), ctx.quickKeys);
   } catch (e) {

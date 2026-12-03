@@ -486,11 +486,18 @@ export class TeamsView {
         return { label, members, answer: await invoke("server_vault_create", { label, members }) };
       },
     });
-    if (r && !(await this.compareMembers(r))) return;
-    if (r) {
-      toast(t("teams.server_new_done", { vault: name.value.trim() }));
-      this.afterChange();
+    if (!r) return;
+    // The repeated `server_vault_create` after comparing runs outside the dialog: its failure shows here.
+    let made;
+    try {
+      made = await this.compareMembers(r);
+    } catch (e) {
+      this.failed(e);
+      return;
     }
+    if (!made) return;
+    toast(t("teams.server_new_done", { vault: name.value.trim() }));
+    this.afterChange();
   }
 
   /**

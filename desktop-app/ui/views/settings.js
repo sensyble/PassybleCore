@@ -647,6 +647,8 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     this.backupRow = settingsRow("cloud", t("settings.backup"), {});
     this.backupRow.hidden = this.syncRow.hidden;
     this.syncStatus(s.sync || {});
+    // Set below only where the WebDAV fields are shown (save() leaves the account alone otherwise).
+    this.davUrl = this.davUser = this.davPass = null;
 
     if (!s.webdav_supported && !g) {
       return this.sectionOf("sync", settingsGroup(t("settings.sync"), [
@@ -1198,7 +1200,8 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
 
   async save() {
     const renamed = this.vaultName.value.trim() !== this.s.vault_name;
-    const google = !!this.s.google_drive;
+    // A Google Drive vault, or a build without WebDAV, has no WebDAV fields on screen: leave the account alone.
+    const noDav = !!this.s.google_drive || !this.davUrl;
     const update = {
       vault_name: renamed ? this.vaultName.value : null,
       ...autoLockUpdate(this.autoLock.value),
@@ -1208,10 +1211,9 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         verify_each_fill: this.helloEachFill.checked,
         fill_grace_minutes: Number(this.helloGrace.value),
       },
-      // A Google Drive vault has no WebDAV fields on screen: leave the account alone.
-      webdav_url: google ? null : this.davUrl.value,
-      webdav_username: google ? null : this.davUser.value,
-      webdav_password: google ? null : this.davPass.value || null,
+      webdav_url: noDav ? null : this.davUrl.value,
+      webdav_username: noDav ? null : this.davUser.value,
+      webdav_password: noDav ? null : this.davPass.value || null,
       start_minimized: this.startMin.checked,
       start_with_windows: this.startWithWindows.checked,
       update_auto_check: this.autoUpdate.checked,

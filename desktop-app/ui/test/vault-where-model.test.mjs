@@ -40,6 +40,10 @@ test("a vault in a folder the user chose", () => {
   assert.equal(folderLabel("/home/a/Syncthing/pass.vault"), "Syncthing");
   assert.equal(folderLabel("E:/Backups/Keys/pass.vault"), "Keys");
   assert.equal(folderLabel("E:/pass.vault"), "E:");
+  // Paths as Windows gives them, with backslashes.
+  assert.equal(folderLabel("C:\\Users\\a\\OneDrive\\Pass\\pass.vault"), "OneDrive");
+  assert.equal(folderLabel("E:\\Backups\\Keys\\pass.vault"), "Keys");
+  assert.equal(folderLabel("\\\\nas\\share\\Vaults\\pass.vault"), "Vaults");
   const w = vaultWhere({ path: "E:/Backups/Keys/pass.vault" });
   assert.ok(!JSON.stringify(w).includes("pass.vault"));
 });

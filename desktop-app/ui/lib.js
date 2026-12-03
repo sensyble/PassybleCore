@@ -480,16 +480,23 @@ export function liveTotp(fetchCode, { onCode, onError, shouldRefresh = () => tru
   let timer = null;
   let stopped = false;
   let fetching = false;
+  // Seconds to wait after a failed fetch: a lasting error (item deleted, vault locked) would
+  // otherwise ask Rust again, and report it again, every second.
+  let retryIn = 0;
 
   async function refresh() {
-    if (fetching) return;
+    if (fetching || stopped) return;
     fetching = true;
     try {
       const c = await fetchCode();
+      if (stopped) return;
+      retryIn = 0;
       remaining = c.remaining_secs;
       period = c.period;
       onCode && onCode(c.code, remaining, period);
     } catch (e) {
+      if (stopped) return;
+      retryIn = 5;
       onError && onError(errorText(e));
     } finally {
       fetching = false;
@@ -498,6 +505,10 @@ export function liveTotp(fetchCode, { onCode, onError, shouldRefresh = () => tru
 
   function tick() {
     if (stopped) return;
+    if (retryIn > 0) {
+      retryIn -= 1;
+      return;
+    }
     remaining -= 1;
     if (remaining <= 0) {
       if (shouldRefresh()) refresh();

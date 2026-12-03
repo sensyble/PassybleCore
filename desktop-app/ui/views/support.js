@@ -387,17 +387,22 @@ class SupportDialog {
   }
 
   startChecking(reference, state) {
+    // One loop per waiting page: closing the dialog or leaving the page (even while a check is
+    // under way) ends it, and a later waiting page starts its own.
+    const loop = {};
+    this.checkLoop = loop;
+    const live = () => this.checkLoop === loop && this.page === "waiting" && this.isOpen();
     const check = async () => {
-      if (this.page !== "waiting") return;
+      if (!live()) return;
       try {
         const { confirmed } = await invoke("support_guest_check", { reference });
-        if (this.page !== "waiting") return;
+        if (!live()) return;
         state.textContent = confirmed ? t("support.confirmed_enter_code") : t("support.waiting_confirm");
         if (confirmed) return;
       } catch {
         // Offline for a moment: try again later.
       }
-      this.checkTimer = setTimeout(check, CHECK_EVERY_MS);
+      if (live()) this.checkTimer = setTimeout(check, CHECK_EVERY_MS);
     };
     this.checkTimer = setTimeout(check, 1500);
   }
@@ -405,6 +410,7 @@ class SupportDialog {
   stopChecking() {
     clearTimeout(this.checkTimer);
     this.checkTimer = null;
+    this.checkLoop = null;
   }
 
   removeButton(ticket) {

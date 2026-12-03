@@ -109,15 +109,23 @@ export function generatorPanel() {
   const { kindSwitch, charOpts, wordOpts, sync } = generatorControls(options, () => generate());
 
   let seq = 0;
+  // The password on show; "" while the preview holds an error (Copy must not copy that).
+  let current = "";
   async function generate() {
     const n = ++seq;
     sync();
     saveGeneratorOptions(options);
     try {
       const password = await invoke("generate_password", { options });
-      if (n === seq) preview.textContent = password;
+      if (n === seq) {
+        current = password;
+        preview.textContent = password;
+      }
     } catch (e) {
-      if (n === seq) preview.textContent = errorText(e);
+      if (n === seq) {
+        current = "";
+        preview.textContent = errorText(e);
+      }
     }
   }
 
@@ -136,7 +144,11 @@ export function generatorPanel() {
       h("button", {
         class: "btn",
         type: "button",
-        on: { click: () => invoke("copy_secret", { text: preview.textContent }).then(() => toast(t("common.copied_clears"))) },
+        on: {
+          click: () => current && invoke("copy_secret", { text: current })
+            .then(() => toast(t("common.copied_clears")))
+            .catch((e) => toast(errorText(e), "error")),
+        },
       }, icon("copy"), t("common.copy")),
     ),
   );
@@ -222,7 +234,11 @@ export function usernamePanel(onUse, { website = "" } = {}) {
   const copy = h("button", {
     class: "btn",
     type: "button",
-    on: { click: () => preview.textContent && invoke("copy_secret", { text: preview.textContent }).then(() => toast(t("common.copied_clears"))) },
+    on: {
+      click: () => preview.textContent && invoke("copy_secret", { text: preview.textContent })
+        .then(() => toast(t("common.copied_clears")))
+        .catch((e) => toast(errorText(e), "error")),
+    },
   }, icon("copy"), t("common.copy"));
 
   const modeSwitch = h(

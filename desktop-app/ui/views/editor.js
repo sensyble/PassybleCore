@@ -1008,6 +1008,8 @@ export class Editor {
   }
 
   async save() {
+    // A second Save (click or Mod+S) while the first is on its way would save a new item twice.
+    if (this.saving) return;
     const it = this.item;
     const kind = it.kind;
     const identity = {};
@@ -1060,16 +1062,19 @@ export class Editor {
       this.title.focus();
       return;
     }
+    // "Save in": `save_item` reads a new item's vault from the item itself (`ItemDto.vault_id`).
+    if (!it.id && this.vaultSelect && this.saveVault) dto.vault_id = this.saveVault;
+    this.saving = true;
     try {
-      const args = { item: dto };
-      if (!it.id && this.vaultSelect && this.saveVault) args.vaultId = this.saveVault;
-      const saved = await invoke("save_item", args);
+      const saved = await invoke("save_item", { item: dto });
       this.dirty = false;
       this.detachKeys();
       toast(t("common.saved"));
       this.hooks.onSaved(saved);
     } catch (e) {
       this.error.textContent = errorText(e);
+    } finally {
+      this.saving = false;
     }
   }
 }
