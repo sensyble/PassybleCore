@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-admin-recovery-request"
+description = "Enables the account_admin_recovery_request command without any pre-configured scope."
+commands.allow = ["account_admin_recovery_request"]
+
+[[permission]]
+identifier = "deny-account-admin-recovery-request"
+description = "Denies the account_admin_recovery_request command without any pre-configured scope."
+commands.deny = ["account_admin_recovery_request"]

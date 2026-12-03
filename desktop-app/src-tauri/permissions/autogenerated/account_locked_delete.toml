@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-locked-delete"
+description = "Enables the account_locked_delete command without any pre-configured scope."
+commands.allow = ["account_locked_delete"]
+
+[[permission]]
+identifier = "deny-account-locked-delete"
+description = "Denies the account_locked_delete command without any pre-configured scope."
+commands.deny = ["account_locked_delete"]

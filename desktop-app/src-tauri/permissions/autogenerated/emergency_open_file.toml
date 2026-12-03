@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-emergency-open-file"
+description = "Enables the emergency_open_file command without any pre-configured scope."
+commands.allow = ["emergency_open_file"]
+
+[[permission]]
+identifier = "deny-emergency-open-file"
+description = "Denies the emergency_open_file command without any pre-configured scope."
+commands.deny = ["emergency_open_file"]

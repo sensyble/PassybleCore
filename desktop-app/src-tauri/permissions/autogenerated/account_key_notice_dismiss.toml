@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-key-notice-dismiss"
+description = "Enables the account_key_notice_dismiss command without any pre-configured scope."
+commands.allow = ["account_key_notice_dismiss"]
+
+[[permission]]
+identifier = "deny-account-key-notice-dismiss"
+description = "Denies the account_key_notice_dismiss command without any pre-configured scope."
+commands.deny = ["account_key_notice_dismiss"]

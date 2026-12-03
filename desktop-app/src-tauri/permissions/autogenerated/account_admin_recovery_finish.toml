@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-admin-recovery-finish"
+description = "Enables the account_admin_recovery_finish command without any pre-configured scope."
+commands.allow = ["account_admin_recovery_finish"]
+
+[[permission]]
+identifier = "deny-account-admin-recovery-finish"
+description = "Denies the account_admin_recovery_finish command without any pre-configured scope."
+commands.deny = ["account_admin_recovery_finish"]

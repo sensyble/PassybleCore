@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-admin-recovery-withdraw"
+description = "Enables the account_admin_recovery_withdraw command without any pre-configured scope."
+commands.allow = ["account_admin_recovery_withdraw"]
+
+[[permission]]
+identifier = "deny-account-admin-recovery-withdraw"
+description = "Denies the account_admin_recovery_withdraw command without any pre-configured scope."
+commands.deny = ["account_admin_recovery_withdraw"]
