@@ -386,9 +386,11 @@ pub fn send_open(
         return Err(damaged());
     }
     let header_len = u32::from_be_bytes(plain[..4].try_into().expect("4 bytes")) as usize;
-    let header = plain.get(4..4 + header_len).ok_or_else(damaged)?;
+    // Checked: on 32-bit targets (the browser's WebAssembly) `4 + u32::MAX` overflows `usize`.
+    let header_end = header_len.checked_add(4).ok_or_else(damaged)?;
+    let header = plain.get(4..header_end).ok_or_else(damaged)?;
     let header: Header = serde_json::from_slice(header).map_err(|_| damaged())?;
-    let data = plain[4 + header_len..].to_vec();
+    let data = plain[header_end..].to_vec();
     if data.len() as u64 != meta.size {
         return Err(damaged());
     }
@@ -409,7 +411,11 @@ pub fn send_link(base: &str, send_id: &str, key: &str) -> Result<String> {
     }
     link_key_of(key)?;
     let base = base.trim().trim_end_matches('/');
-    if !(base.starts_with("https://") || base.starts_with("http://localhost")) {
+    // Plain http only for this device: `http://localhost.example.com` is another host.
+    let local = base
+        .strip_prefix("http://localhost")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']));
+    if !(base.starts_with("https://") || local) {
         return Err(bad_link());
     }
     Ok(format!("{base}/{send_id}#{key}"))
@@ -660,6 +666,10 @@ mod tests {
         assert!(!format!("{parsed:?}").contains(&key));
         assert!(send_link("https://x/s", "bad id", &key).is_err());
         assert!(send_link("ftp://x/s", "id", &key).is_err());
+        assert!(send_link("http://localhost:8080/s", "id", &key).is_ok());
+        assert!(send_link("http://localhost", "id", &key).is_ok());
+        assert!(send_link("http://localhost.example.com/s", "id", &key).is_err());
+        assert!(send_link("http://localhostevil.com/s", "id", &key).is_err());
         assert!(send_link("https://x/s", "id", "short").is_err());
         assert!(send_parse_link("https://send.passyble.com/s/abc").is_err());
         assert!(send_parse_link("https://send.passyble.com/s/abc#short").is_err());

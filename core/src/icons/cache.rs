@@ -69,7 +69,8 @@ pub(crate) fn read_at(cache_dir: &str, domain: &str, now: i64) -> Option<CachedS
         STATUS_FAILED => FAILED_MAX_AGE_MS,
         _ => return None,
     };
-    let age = now - fetched_at_ms;
+    // The time comes from the file: a damaged one must not overflow the subtraction.
+    let age = now.saturating_sub(fetched_at_ms);
     Some(CachedSiteIcon {
         png: (status == STATUS_ICON).then(|| data[HEADER..].to_vec()),
         fetched_at_ms,

@@ -1231,6 +1231,17 @@ impl Inner {
         ts
     }
 
+    /// Moves [`Inner::last_ts`] up to `ts`, a version read from another copy, but never more than
+    /// [`MAX_CLOCK_LEAD_MS`] ahead of this device's clock. A tag-less tombstone (unauthenticated,
+    /// so anyone storing the file can add one) dated near `i64::MAX` must not push every later
+    /// edit there: once the versions saturate, an edit no longer gets a newer one and stops
+    /// syncing. Each write still goes past the version it replaces (`next_ts(at_least)`).
+    fn note_merged_ts(&mut self, ts: i64) {
+        self.last_ts = self
+            .last_ts
+            .max(ts.min(now_ms().saturating_add(MAX_CLOCK_LEAD_MS)));
+    }
+
     /// Items that are neither deleted nor in the trash.
     fn live_items(&self) -> impl Iterator<Item = &Item> {
         self.records
@@ -2260,7 +2271,10 @@ impl Vault {
             .chain(settings.iter().map(|s| s.updated_at.max(s.data.latest())))
             .max()
             .unwrap_or(0)
-            .max(file.header_updated_at);
+            .max(file.header_updated_at)
+            // As in `Inner::note_merged_ts`: a far-future version in the file (a forged tombstone
+            // saved before) must not date every edit from now on.
+            .min(now_ms().saturating_add(MAX_CLOCK_LEAD_MS));
         let mut inner = Inner {
             vault_id: file.vault_id,
             device_id,
@@ -3576,7 +3590,7 @@ impl Vault {
                     rescued.entry(record.id.clone()).or_default().extend(lost);
                 }
             }
-            inner.last_ts = inner.last_ts.max(record.updated_at);
+            inner.note_merged_ts(record.updated_at);
             inner.records.insert(record.id.clone(), record);
             inner.changed();
         }
@@ -4345,6 +4359,38 @@ mod tests {
         assert_eq!(edited.updated_at, i64::MAX);
         vault.delete(first.id).unwrap();
         assert!(vault.serialize().is_ok());
+    }
+
+    /// A tag-less tombstone dated near the end of time (anyone storing the file can add one) is
+    /// kept, but doesn't date this vault's later edits: they keep getting newer versions.
+    #[test]
+    fn a_forged_far_future_tombstone_does_not_date_later_edits() {
+        let vault = Vault::create_with_kdf("pw", "d", fast_kdf()).unwrap();
+        let mut a = vault.upsert(item("A")).unwrap();
+        let mut forged = parse_file(&vault.serialize().unwrap()).unwrap();
+        forged.items.push(RecordFile {
+            id: "forged".into(),
+            updated_at: i64::MAX,
+            device_id: "host".into(),
+            deleted: true,
+            nonce: None,
+            ct: None,
+        });
+        vault
+            .merge_remote(serde_json::to_vec(&forged).unwrap())
+            .unwrap();
+        let limit = crate::now_ms() + MAX_CLOCK_LEAD_MS + 60_000;
+        a.notes = "one".into();
+        let first = vault.upsert(a.clone()).unwrap();
+        a.notes = "two".into();
+        let second = vault.upsert(a.clone()).unwrap();
+        assert!(first.updated_at < limit, "{}", first.updated_at);
+        assert!(second.updated_at > first.updated_at);
+        // Nor after a restart with the tombstone in the local file.
+        let reopened = Vault::unlock(vault.serialize().unwrap(), "pw".into(), "d".into()).unwrap();
+        a.notes = "three".into();
+        let third = reopened.upsert(a).unwrap();
+        assert!(third.updated_at > second.updated_at && third.updated_at < limit);
     }
 
     /// The merge metadata is sealed inside the item's JSON, under a key older clients don't know:

@@ -755,6 +755,17 @@ fn cache_round_trip_and_freshness() {
     )
     .unwrap();
     assert_eq!(read(t0, "junk.example.com"), None);
+    // A damaged fetch time is refreshed, not a panic (overflow) or a cache kept for ever.
+    for damaged in [i64::MIN, i64::MAX] {
+        let mut data = b"SPI1\0".to_vec();
+        data.extend_from_slice(&damaged.to_le_bytes());
+        std::fs::write(
+            dir.join(cache::site_icon_cache_file_name("junk.example.com".into())),
+            data,
+        )
+        .unwrap();
+        assert!(read(t0, "junk.example.com").unwrap().needs_refresh);
+    }
     assert!(
         cache::site_icon_cache_refresh(dir_s.clone(), "https://www.example.com/".into()).is_err()
     );

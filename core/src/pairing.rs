@@ -106,7 +106,10 @@ pub fn parse_server_link(link: &str) -> Result<ServerLink> {
         Some(slash) => before_query.split_at(slash),
         None => (before_query, ""),
     };
-    if authority.is_empty() || authority.contains('@') {
+    // Host name characters, a port and IPv6 brackets only: a URL parser reads `\` as `/` and
+    // decodes `%`, so `evil.example\pass.example.com` would show one host and connect to another.
+    let host_char = |c: char| c.is_alphanumeric() || matches!(c, '-' | '.' | ':' | '[' | ']' | '_');
+    if authority.is_empty() || !authority.chars().all(host_char) {
         return Err(invalid(tr!("pairing.invalid_host")));
     }
     let mut version = None;
@@ -254,6 +257,9 @@ mod tests {
             paired.pairing.unwrap().url,
             "https://h:1/pass/dav/a/p.vault"
         );
+        let v6 = parse_server_link("pass+server://[::1]:8080/pass/?v=1&user=bob&scheme=http")
+            .unwrap();
+        assert_eq!(v6.server_url, "http://[::1]:8080/pass");
         let coded = parse_server_link("pass+server://h/?v=1&user=a&invite=psc_x").unwrap();
         assert_eq!(coded.code.as_deref(), Some("psc_x"));
         assert_eq!(coded.code_kind.as_deref(), Some("invite"));
@@ -265,6 +271,9 @@ mod tests {
             "https://x/y?v=1&user=a&token=b",
             "pass+server://x/y?v=2&user=a&token=b",
             "pass+server://x/y?v=1&user=a&token=%FF",
+            "pass+server://evil.example\\pass.example.com/dav/a/p.vault?v=1&user=a&token=b",
+            "pass+server://evil.example%2Fpass.example.com/dav/a/p.vault?v=1&user=a&token=b",
+            "pass+server://u@pass.example.com/dav/a/p.vault?v=1&user=a&token=b",
         ] {
             assert!(matches!(
                 parse_pairing_link(bad),

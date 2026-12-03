@@ -558,9 +558,10 @@ fn parse_1pux(v: &Value, c: &mut Collector) -> Result<()> {
 fn onepux_text(key: &str, val: &Value) -> Option<String> {
     match val {
         Value::String(t) => Some(t.clone()),
-        Value::Number(n) if key == "date" => {
-            n.as_i64().map(|secs| super::merge::ymd(epoch_to_ms(secs)))
-        }
+        // Unix seconds; negative before 1970 (birth dates), which `epoch_to_ms` would turn into 0.
+        Value::Number(n) if key == "date" => n
+            .as_i64()
+            .map(|secs| super::merge::ymd(secs.saturating_mul(1000))),
         Value::Number(n) => Some(n.to_string()),
         Value::Object(o) if key == "email" => o
             .get("email_address")

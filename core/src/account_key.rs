@@ -286,14 +286,19 @@ impl SecretKey {
         let compact: Zeroizing<String> = Zeroizing::new(
             text.chars()
                 .filter(|c| !c.is_whitespace() && *c != '-')
-                .collect::<String>()
-                .to_ascii_uppercase(),
+                .map(|c| c.to_ascii_uppercase())
+                .collect(),
         );
+        // A key typed without the prefix may itself start with `P1`: the prefix is only dropped
+        // when the whole text isn't a key.
+        if let Ok(secret) = crate::recovery::decode_in(SECRET_KEY_DOMAIN, &compact) {
+            return Ok(SecretKey::from_array(*secret));
+        }
         let body = compact.strip_prefix(SECRET_KEY_PREFIX).unwrap_or(&compact);
         match crate::recovery::decode_in(SECRET_KEY_DOMAIN, body) {
             Ok(secret) => Ok(SecretKey::from_array(*secret)),
             Err(e) => {
-                if crate::recovery::decode(body).is_ok() {
+                if crate::recovery::decode(body).is_ok() || crate::recovery::decode(&compact).is_ok() {
                     Err(PassError::InvalidInput(tr!("account_key.recovery_code_not_secret_key")))
                 } else {
                     Err(e)
@@ -1573,6 +1578,20 @@ mod tests {
         assert!(core_message_is_key(&SecretKey::read(&code).unwrap_err(), "account_key.recovery_code_not_secret_key"));
         assert!(crate::recovery::decode(&text[3..]).is_err());
         assert!(!secret_key_valid_format("P1-12345".into()));
+    }
+
+    #[test]
+    fn a_secret_key_that_starts_with_p1_reads_without_its_prefix() {
+        // 10110 00001...: the body's first two characters are `P` and `1`.
+        let mut raw = [0u8; SECRET_KEY_LEN];
+        raw[0] = 0xb0;
+        raw[1] = 0x40;
+        let k = SecretKey::from_array(raw);
+        let text = k.text();
+        assert!(text.starts_with("P1-P1"), "{text}");
+        assert_eq!(SecretKey::read(&text).unwrap().bytes(), k.bytes());
+        assert_eq!(SecretKey::read(&text[3..]).unwrap().bytes(), k.bytes());
+        assert_eq!(SecretKey::read(&text[3..].to_lowercase()).unwrap().bytes(), k.bytes());
     }
 
     fn core_message_is_key(e: &PassError, key: &str) -> bool {

@@ -438,7 +438,15 @@ fn https_upgrade(entry: &str) -> Option<String> {
     if !matches!(url.host(), Some(url::Host::Domain(_))) || url.port().is_some() {
         return None;
     }
-    Some(format!("https://{}", &trimmed[7..]))
+    // `url.port()` hides the default port: `http://example.com:80/` would become
+    // `https://example.com:80/`, TLS on port 80, which doesn't open. Any port written out stays http.
+    let rest = &trimmed[7..];
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if host_port.contains(':') {
+        return None;
+    }
+    Some(format!("https://{rest}"))
 }
 
 /// "Change to https": changes every `http://` address of item `item_id` that
@@ -1338,10 +1346,11 @@ mod tests {
             https_upgrade(" HTTP://Example.com ").as_deref(),
             Some("https://Example.com")
         );
-        // The default port is no port.
+        // The default port written out would mean TLS on port 80: left as it is.
+        assert_eq!(https_upgrade("http://example.com:80/"), None, "port 80");
         assert_eq!(
-            https_upgrade("http://example.com:80/").as_deref(),
-            Some("https://example.com:80/")
+            https_upgrade("http://user:pw@example.com/a").as_deref(),
+            Some("https://user:pw@example.com/a")
         );
         assert_eq!(https_upgrade("http://example.com:8080"), None, "port");
         assert_eq!(https_upgrade("http://8.8.8.8"), None, "IP address");

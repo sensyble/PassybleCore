@@ -1684,6 +1684,28 @@ fn onepassword_cards_identities_and_tags() {
     assert_eq!(find(&r, "Wifi").tags, ["Shared"]);
 }
 
+/// 1Password dates are Unix seconds, negative before 1970: a birth date in 1960 stays 1960.
+#[test]
+fn onepassword_dates_before_1970() {
+    let data = json!({"accounts": [{"attrs": {"name": "Me"}, "vaults": [
+        {"attrs": {"name": "Private"}, "items": [
+            {"uuid": "i", "state": "active", "categoryUuid": "004", "overview": {"title": "Ann"},
+             "details": {"sections": [{"title": "Identification", "fields": [
+                {"title": "first name", "id": "firstname", "value": {"string": "Ann"}},
+                {"title": "birth date", "id": "birthdate", "value": {"date": -315619200}},
+                {"title": "issued", "id": "issued", "value": {"date": -86400}}]}]}}
+        ]}
+    ]}]})
+    .to_string();
+    let r = parse(&data, "export.data");
+    let ann = find(&r, "Ann");
+    assert_eq!(ann.identity.as_ref().unwrap().birth_date, "1960-01-01");
+    assert!(ann
+        .fields
+        .iter()
+        .any(|f| f.name == "issued" && f.value == "1969-12-31"));
+}
+
 #[test]
 fn lastpass_card_and_address_notes() {
     let csv = "url,username,password,totp,extra,name,grouping,fav\n\
