@@ -57,6 +57,30 @@ fn write_message(out: &Mutex<impl Write>, message: &[u8]) -> io::Result<()> {
     out.flush()
 }
 
+/// Passes one line of the agent to the browser. A reply over the browser's limit is answered with
+/// an `internal` error for its request alone and an event over it is dropped, so the other
+/// requests in flight still get their answers. `Err` only when the browser can't be written to.
+fn forward(out: &Mutex<impl Write>, line: &str) -> io::Result<()> {
+    if line.len() <= MAX_OUT {
+        return write_message(out, line.as_bytes());
+    }
+    let has_id = serde_json::from_str::<Value>(line)
+        .ok()
+        .is_some_and(|v| v.get("id").is_some_and(|id| !id.is_null()));
+    if !has_id {
+        eprintln!("pass-native-host: dropped a message over the browser's 1 MB limit");
+        return Ok(());
+    }
+    write_message(
+        out,
+        &error_reply(
+            line.as_bytes(),
+            "internal",
+            "The answer is too large for the browser",
+        ),
+    )
+}
+
 fn error_reply(request: &[u8], code: &str, message: &str) -> Vec<u8> {
     let id = serde_json::from_slice::<Value>(request)
         .ok()
@@ -485,7 +509,7 @@ fn main() -> ExitCode {
     thread::spawn(move || {
         for line in BufReader::new(recv).lines() {
             let Ok(line) = line else { break };
-            if write_message(&out, line.as_bytes()).is_err() {
+            if forward(&out, &line).is_err() {
                 break;
             }
             time_reply(&line);
@@ -635,6 +659,25 @@ b",
             all.push(serde_json::from_slice(&m).unwrap());
         }
         all
+    }
+
+    #[test]
+    fn a_reply_over_the_limit_fails_only_its_own_request() {
+        let out = Mutex::new(Vec::new());
+        let big = "x".repeat(MAX_OUT);
+        forward(&out, &json!({ "id": 1, "result": { "items": [] } }).to_string()).unwrap();
+        forward(&out, &json!({ "id": 2, "result": { "blob": big } }).to_string()).unwrap();
+        forward(&out, &json!({ "event": "lock_state", "data": { "blob": big } }).to_string())
+            .unwrap();
+        forward(&out, &json!({ "id": 3, "result": {} }).to_string()).unwrap();
+        let replies = replies(out);
+        assert_eq!(replies.len(), 3, "the oversized event is dropped");
+        assert_eq!(replies[0]["id"], 1);
+        assert!(replies[0].get("error").is_none());
+        assert_eq!(replies[1]["id"], 2);
+        assert_eq!(replies[1]["error"]["code"], "internal");
+        assert_eq!(replies[2]["id"], 3);
+        assert!(replies[2].get("error").is_none());
     }
 
     #[test]
