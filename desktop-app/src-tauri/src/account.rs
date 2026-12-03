@@ -747,12 +747,24 @@ fn sign_in_now(app: &AppHandle) -> Res<Value> {
     signed_in_with(app, &ep, &tokens)
 }
 
+/// Whether a new session for `account` may become this PC's sign-in: never in place of another
+/// account's session.
+pub(crate) fn may_take_session(current: Option<&AccountSettings>, account: &str) -> bool {
+    current.is_none_or(|c| c.id.is_empty() || c.id == account)
+}
+
 /// Keeps a new app session's tokens as this PC's sign-in. A sign-in ends what the last sign-out chose
-/// for the browser extension ([`HandoffSettings::signed_in`]).
+/// for the browser extension ([`HandoffSettings::signed_in`]). The app signed in as another account
+/// keeps that session: the new one is ended and the answer is "Signed in as another account".
 pub(crate) fn signed_in_with(app: &AppHandle, ep: &Endpoints, tokens: &Tokens) -> Res<Value> {
     let state = app_state(app);
-    keep(ep, tokens)?;
     let previous = state.settings().passyble_account;
+    if !may_take_session(previous.as_ref(), &tokens.account_id) {
+        revoke(teams_api::transport(), ep, &tokens.refresh_token);
+        let email = previous.map(|p| p.email).unwrap_or_default();
+        return Err(tr!("account.other_account_signed_in", email = email));
+    }
+    keep(ep, tokens)?;
     state.update_settings(|s| {
         let cloud = previous
             .as_ref()
@@ -766,9 +778,6 @@ pub(crate) fn signed_in_with(app: &AppHandle, ep: &Endpoints, tokens: &Tokens) -
         HandoffSettings::update(&mut s.account_handoff, HandoffSettings::signed_in);
         Ok(())
     })?;
-    if let Some(p) = previous.filter(|p| p.id != tokens.account_id) {
-        store().delete(&cloud_token_name(&p.id));
-    }
     crate::teams::account_changed(app);
     Ok(json!({
         "signed_in": true,
@@ -1175,6 +1184,15 @@ pub fn extension_signed_out(app: &AppHandle) -> Result<(), pass_agent::AccountEr
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn another_accounts_session_never_replaces_this_one() {
+        assert!(may_take_session(None, "acc_1"));
+        assert!(may_take_session(Some(&ada()), "acc_1"));
+        assert!(!may_take_session(Some(&ada()), "acc_2"));
+        let blank = AccountSettings::default();
+        assert!(may_take_session(Some(&blank), "acc_2"));
+    }
 
     #[test]
     fn status_with_nothing_stored_is_signed_out() {

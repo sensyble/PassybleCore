@@ -2332,6 +2332,7 @@
   "account.sign_out_text": "Shared vaults of your Team or Family close on this PC until you sign in again. Your own vault stays as it is.",
   "account.sign_out_title": "Sign out of your Passyble account?",
   "account.signed_in": "Signed in as {email}",
+  "account.other_account_signed_in": "Signed in as another account. Passyble stays signed in as {email}.",
   "account.signed_out": "Not signed in",
   "account.signed_out_by_extension": "Signed out of your Passyble account from the browser extension",
   "account.signed_out_toast": "Signed out of your Passyble account",

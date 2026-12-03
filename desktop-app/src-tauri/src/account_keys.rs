@@ -300,7 +300,13 @@ fn online_open(
         account::revoke(t, &ep, &tokens.refresh_token);
         return Err(tr!("account_keys.other_account"));
     }
-    account::signed_in_with(app, &ep, &tokens)?;
+    if account::may_take_session(account::signed_in(app).as_ref(), account) {
+        account::signed_in_with(app, &ep, &tokens)?;
+    } else {
+        // The app is signed in as another account and stays so: this session only opened the
+        // key, and is ended.
+        account::revoke(t, &ep, &tokens.refresh_token);
+    }
     let ak = open_blobs(&derived, account, &blobs)?;
     Ok((ak, blobs, Some(tokens.email.clone())))
 }
