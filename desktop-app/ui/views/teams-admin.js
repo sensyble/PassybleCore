@@ -397,13 +397,14 @@ export class OrgAdminView {
       }
       const rows = csvInviteRows(csv);
       let service = null;
+      let failure = "";
       try {
         service = await invoke("org_invite_csv", { org: this.org.id, csv, dryRun: true });
       } catch (e) {
-        summary.textContent = errorText(e);
+        failure = errorText(e);
       }
       preview = csvPreview(rows, service);
-      summary.textContent = rows.length ? tn("admin.csv_will_invite", preview.invite, { total: String(rows.length) }) : t("admin.csv_empty");
+      summary.textContent = failure || (rows.length ? tn("admin.csv_will_invite", preview.invite, { total: String(rows.length) }) : t("admin.csv_empty"));
       mount(table, rows.length
         ? h("div", { class: "teams-table-wrap" }, h("table", { class: "teams-table" },
             h("thead", {}, h("tr", {},

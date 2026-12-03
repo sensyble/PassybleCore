@@ -110,7 +110,9 @@ pub fn hide_without_activation(window: &tauri::WebviewWindow) {
     }
 }
 
+/// Starts the session lock watcher; its problem reports go to the app log.
 pub fn watch_session_lock(on_lock: Box<dyn Fn() + Send + Sync>) {
+    session::set_log(|m| crate::applog::plog!("{m}"));
     session::watch_lock(on_lock)
 }
 

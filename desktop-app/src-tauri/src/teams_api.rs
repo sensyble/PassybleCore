@@ -1669,6 +1669,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn admin_changes_that_need_a_fresh_sign_in_say_so() {
+        const STALE: &str = r#"{"error":"reauth_required","message":"Sign in again."}"#;
+        let fake = Fake::with(vec![(403, STALE); 14]);
+        let api = AccountApi::new("https://a", "t", &fake);
+        let refused = [
+            api.create_department("g1", "Eng"),
+            api.rename_department("g1", "d1", "Ops"),
+            api.delete_department("g1", "d1"),
+            api.department_member("g1", "d1", "acc_1", true),
+            api.department_member("g1", "d1", "acc_1", false),
+            api.delete_vault("g1", "v1"),
+            api.set_access("g1", "v1", &[json!({ "everyone": true, "role": "view" })]),
+            api.set_policies("g1", &json!({ "min_password_score": 3 })),
+            api.set_member_password_mode("g1", "gm_1", Some("one_password")),
+            api.offboard("g1", "gm_1", None),
+            api.bulk_invite("g1", "a@example.com", true),
+            api.bulk_invite("g1", "a@example.com", false),
+            api.invite("g1", "a@example.com", "member", &[], false),
+            api.set_role("g1", "gm_1", "admin"),
+        ];
+        for (i, r) in refused.into_iter().enumerate() {
+            let e = r.expect_err("refused");
+            assert_eq!(e.code(), "reauth_required", "request {i}");
+            assert_eq!(e.status(), 403);
+            assert_eq!(
+                e.message(),
+                crate::i18n::tr!("errors.teams_reauth_required"),
+                "request {i} shows the same sign-in-again text as the member routes"
+            );
+        }
+        assert_eq!(fake.requests().len(), 14);
+    }
+
+    #[test]
     fn the_password_mode_routes() {
         let fake = Fake::with(vec![
             (200, r#"{"mode":"one_password","effective":"one_password"}"#),

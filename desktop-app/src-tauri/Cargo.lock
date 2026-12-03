@@ -4186,11 +4186,13 @@ name = "pass-macos"
 version = "0.1.4"
 dependencies = [
  "chacha20poly1305",
+ "core-foundation 0.10.1",
  "keyring",
  "libc",
  "p256 0.13.2",
  "rand",
  "security-framework 3.7.0",
+ "security-framework-sys",
  "serde_json",
  "sha2 0.10.9",
  "zeroize",
