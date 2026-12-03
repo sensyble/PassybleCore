@@ -92,10 +92,25 @@ pub fn base_url(settings: &crate::settings::Settings) -> String {
         .account_url
         .as_deref()
         .map(str::trim)
-        .filter(|u| u.starts_with("https://") || u.starts_with("http://127.0.0.1"))
+        .filter(|u| u.starts_with("https://") || loopback_http(u))
         .unwrap_or(teams_api::DEFAULT_ACCOUNT_URL)
         .trim_end_matches('/')
         .to_string()
+}
+
+/// `http://127.0.0.1` with at most a port: a local test service (never a host that only starts so).
+fn loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    match authority.strip_prefix("127.0.0.1") {
+        Some("") => true,
+        Some(port) => port
+            .strip_prefix(':')
+            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())),
+        None => false,
+    }
 }
 
 fn origin(url: &str) -> String {
@@ -1474,5 +1489,14 @@ pub(crate) mod tests {
         assert_eq!(base_url(&s), "https://staging.account.example");
         s.account_url = Some("http://127.0.0.1:8090".into());
         assert_eq!(base_url(&s), "http://127.0.0.1:8090");
+        // A host that only starts like the loopback address is not loopback.
+        s.account_url = Some("http://127.0.0.1.evil.example".into());
+        assert_eq!(base_url(&s), "https://account.passyble.com");
+        s.account_url = Some("http://127.0.0.1@evil.example".into());
+        assert_eq!(base_url(&s), "https://account.passyble.com");
+        s.account_url = Some("http://127.0.0.1:8090@evil.example/".into());
+        assert_eq!(base_url(&s), "https://account.passyble.com");
+        s.account_url = Some("http://127.0.0.1/".into());
+        assert_eq!(base_url(&s), "http://127.0.0.1");
     }
 }

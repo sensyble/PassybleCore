@@ -288,6 +288,8 @@ fn online_open(
     let (tokens, blobs) =
         api::session_password(t, &ep.base, email, &pre.nonce, &sig, &device_name).map_err(api_err)?;
     if tokens.account_id != account {
+        // The session the service just made is not kept here: end it rather than leave it open.
+        account::revoke(t, &ep, &tokens.refresh_token);
         return Err(tr!("account_keys.other_account"));
     }
     account::signed_in_with(app, &ep, &tokens)?;

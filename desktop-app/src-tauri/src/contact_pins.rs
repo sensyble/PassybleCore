@@ -128,10 +128,10 @@ pub fn check(
 /// A fingerprint as compared: no `sha256:` prefix, letters and digits only, upper case.
 fn norm(fp: &str) -> String {
     let fp = fp.trim();
-    let fp = if fp.len() > 7 && fp[..7].eq_ignore_ascii_case("sha256:") {
-        &fp[7..]
-    } else {
-        fp
+    // `get`: a fingerprint from the service may have a multi-byte character at byte 7.
+    let fp = match fp.get(..7) {
+        Some(prefix) if fp.len() > 7 && prefix.eq_ignore_ascii_case("sha256:") => &fp[7..],
+        _ => fp,
     };
     fp.chars()
         .filter(char::is_ascii_alphanumeric)
@@ -348,6 +348,9 @@ pub(crate) mod tests {
         assert_eq!(member_pin(&home, "acc_bob", &fp).0, NOT_VERIFIED);
         pin(&home, &bob);
         assert_eq!(member_pin(&home, "acc_bob", &format!("sha256:{fp}")).0, PINNED);
+        // A listed fingerprint with a multi-byte character across byte 7 is just another one.
+        assert_eq!(member_pin(&home, "acc_bob", "shaé€xyz").0, CHANGED);
+        assert!(!same_fingerprint("shaé€xyz", &fp));
         let other = UserKeyset::generate("acc_bob").unwrap().public_keys();
         let (status, pinned) =
             member_pin(&home, "acc_bob", &pass_core::public_keys_fingerprint(other));

@@ -1219,7 +1219,8 @@ impl<'a> AccountApi<'a> {
                 Ok(bytes)
             }
             Err(ureq::Error::Status(status, r)) => {
-                let code = r.header("X-Pass-Error").unwrap_or_default().to_string();
+                // Shown in texts like every other answer's code: letters, digits and `_` only.
+                let code = safe_code(r.header("X-Pass-Error").unwrap_or_default());
                 Err(ApiError::Refused {
                     status,
                     code,

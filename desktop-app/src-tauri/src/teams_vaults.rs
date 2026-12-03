@@ -259,12 +259,30 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
     let mut whoamis = Vec::new();
     let mut confirm_ids: Vec<String> = Vec::new();
     let mut since: Option<i64> = None;
+    let mut unanswered = false;
     for backend in backends(app) {
         let api = backend.api();
         let whoami = match api.whoami() {
             Ok(w) => w,
             Err(e) => {
+                // The account or this device is gone from the backend: its vaults go as before.
+                let gone = matches!(e, ApiError::Refused { status: 401 | 403 | 404, .. });
                 last_error = Some(e.message());
+                if gone {
+                    continue;
+                }
+                unanswered = true;
+                // Offline or down: the vaults already linked from this backend stay open
+                // (they are not "removed", nor closed until the backend answers again).
+                if let Some(agent) = agent.as_ref() {
+                    let prefix = format!("{}/", backend.base().trim_end_matches('/'));
+                    for c in agent.linked_configs() {
+                        if c.webdav.as_ref().is_some_and(|w| w.url.starts_with(&prefix)) {
+                            seen_keys.push(c.key.clone());
+                            configs.push(c);
+                        }
+                    }
+                }
                 continue;
             }
         };
@@ -307,6 +325,23 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
             }
         }
         whoamis.push((backend, whoami));
+    }
+    if unanswered {
+        // A backend that didn't answer: the policy seen last holds (going offline never relaxes
+        // it), and the shared vaults seen before aren't reported as removed.
+        let previous = state.settings().teams.unwrap_or_default();
+        if let Some(p) = previous
+            .policy
+            .as_deref()
+            .and_then(|p| serde_json::from_str::<Value>(p).ok())
+        {
+            hints.push(p);
+        }
+        for key in previous.seen_vaults {
+            if !seen_keys.contains(&key) {
+                seen_keys.push(key);
+            }
+        }
     }
     teams::remember(app, orgs.as_deref(), &hints);
     let rule = crate::password_mode::rule(app);
@@ -1353,6 +1388,12 @@ pub fn add_emergency_vault(app: &AppHandle, owner: &str, vault: Arc<Vault>) -> R
     teams::emit_changed(app);
     let _ = app.emit("vault-changed", ());
     Ok(())
+}
+
+/// The vault locked: the emergency access vaults opened in this session go with it (the agent
+/// drops its session vaults at a lock too), so nothing of the owner's vaults stays in memory.
+pub fn forget_emergency() {
+    guard(&EMERGENCY).clear();
 }
 
 pub fn emergency_vault(vault_id: &str) -> Option<(String, Arc<Vault>)> {

@@ -52,19 +52,29 @@ pub struct Status {
     pub error: Option<String>,
 }
 
+/// A Chromium extension ID: 32 letters a to p.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_extension_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
+
+/// An extra ID from settings (`abc...` or `chrome-extension://abc.../`) as its bare ID. Anything else
+/// is left out: Chromium refuses the whole manifest over one malformed `allowed_origins` entry (a
+/// missing trailing slash is enough), which would cut off the store extension too.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn extra_extension_id(entry: &str) -> Option<String> {
+    let id = entry.trim();
+    let id = id.strip_prefix("chrome-extension://").unwrap_or(id);
+    let id = id.strip_suffix('/').unwrap_or(id).to_ascii_lowercase();
+    is_extension_id(&id).then_some(id)
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 fn chromium_origins(extra: &[String]) -> Vec<String> {
     all_store_ids()
         .map(|s| s.to_string())
-        .chain(extra.iter().map(|s| s.trim().to_string()))
-        .filter(|id| !id.is_empty())
-        .map(|id| {
-            if id.starts_with("chrome-extension://") {
-                id
-            } else {
-                format!("chrome-extension://{id}/")
-            }
-        })
+        .chain(extra.iter().filter_map(|s| extra_extension_id(s)))
+        .map(|id| format!("chrome-extension://{id}/"))
         .collect()
 }
 
@@ -420,6 +430,33 @@ mod tests {
             origins.len(),
             all_store_ids().count() + 2
         );
+    }
+
+    #[test]
+    fn malformed_extra_ids_are_left_out() {
+        let origins = chromium_origins(&[
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop".into(),
+            "ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP".into(),
+            "chrome-extension://*/".into(),
+            "not an id".into(),
+            "abcdefghijklmnopabcdefghijklmnoz".into(),
+            "abcdefghijklmnop".into(),
+        ]);
+        assert_eq!(origins.len(), all_store_ids().count() + 2);
+        assert_eq!(
+            origins
+                .iter()
+                .filter(|o| *o == "chrome-extension://abcdefghijklmnopabcdefghijklmnop/")
+                .count(),
+            2
+        );
+        for origin in &origins {
+            let id = origin
+                .strip_prefix("chrome-extension://")
+                .and_then(|rest| rest.strip_suffix('/'))
+                .unwrap();
+            assert!(is_extension_id(id), "{origin}");
+        }
     }
 
     #[test]

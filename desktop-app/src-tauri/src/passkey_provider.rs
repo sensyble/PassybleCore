@@ -440,7 +440,11 @@ pub fn passkey_provider_open(page: String) -> Result<(), String> {
 /// <vault-id>` (whether this process sees that vault's Hello key; identity changes which keys an app
 /// sees; never creates or uses one).
 pub fn cli() -> Option<i32> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // `args()` would panic on an argument that isn't valid Unicode, and this runs first in every start.
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     if args.first().map(String::as_str) != Some(SETUP_ARG) {
         return None;
     }

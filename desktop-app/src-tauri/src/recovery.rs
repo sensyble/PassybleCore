@@ -226,6 +226,39 @@ fn from_sync_account(_: &AppHandle, _: &str, _: &str) -> Option<std::sync::Arc<p
     None
 }
 
+/// Switching to another vault, as `unlock` does for a password: the code is tried on its file
+/// before anything is locked, so a wrong code leaves the open vault as it was. Skipped when nothing
+/// is unlocked, for the active vault, for a WebDAV or Passyble Server vault (its server's copy may
+/// know a newer code) or when the file can't be read (the unlock below reports that).
+fn check_switch_code(app: &AppHandle, vault_id: Option<&str>, code: &str) -> Res<()> {
+    let Some(id) = vault_id.filter(|id| !id.is_empty()) else {
+        return Ok(());
+    };
+    let state = app_state(app);
+    let settings = state.settings();
+    if settings.active_vault.as_deref() == Some(id) || state.agent().is_none_or(|a| a.is_locked())
+    {
+        return Ok(());
+    }
+    let Some(entry) = settings.vault(id) else {
+        return Ok(());
+    };
+    if entry.webdav.is_some() {
+        return Ok(());
+    }
+    let Ok(bytes) = std::fs::read(&entry.path) else {
+        return Ok(());
+    };
+    match pass_core::Vault::unlock_with_recovery_code(
+        bytes,
+        code.to_string(),
+        settings.device_id.clone(),
+    ) {
+        Err(e @ (PassError::InvalidPassword | PassError::NotFound(_))) => Err(unlock_err(e)),
+        _ => Ok(()),
+    }
+}
+
 /// Unlocks vault `vault_id` (the active one without it) with `code`. Returns `{server: {host, username} | null}`:
 /// a Passyble Server vault gets its new password through the server's reset, any other through `recovery_set_password`.
 #[tauri::command]
@@ -238,6 +271,7 @@ pub async fn recovery_unlock(app: AppHandle, code: String, vault_id: Option<Stri
             return Err(pass_err(e));
         }
         let state = app_state(&app);
+        check_switch_code(&app, vault_id.as_deref(), &code)?;
         let (agent, id) = unlock_target(&app, vault_id)?;
         let device_id = state.settings().device_id;
         let path = agent.config().vault_path;

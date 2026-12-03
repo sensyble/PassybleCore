@@ -562,8 +562,17 @@ pub fn get_started_show(
     })
 }
 
+/// Async, like [`get_started`]: the process snapshot, the registry writes and the file checks stay
+/// off the main thread.
 #[tauri::command]
-pub fn extension_setup(app: AppHandle, state: AppState_<'_>) -> Value {
+pub async fn extension_setup(app: AppHandle) -> Value {
+    tauri::async_runtime::spawn_blocking(move || extension_setup_now(&app))
+        .await
+        .unwrap_or(Value::Null)
+}
+
+fn extension_setup_now(app: &AppHandle) -> Value {
+    let state = crate::commands::app_state(app);
     let settings = state.settings();
     let nh = native_messaging::register(&settings.extra_extension_ids);
     let default = win::default_prog_id()
@@ -593,8 +602,8 @@ pub fn extension_setup(app: AppHandle, state: AppState_<'_>) -> Value {
         .collect();
     json!({
         "browsers": browsers,
-        "folder": extension_dir(resources(&app).as_deref()),
-        "firefox_package": firefox_package(resources(&app).as_deref()),
+        "folder": extension_dir(resources(app).as_deref()),
+        "firefox_package": firefox_package(resources(app).as_deref()),
         "host_exists": nh.host_exists,
         "native_error": nh.error,
         "connected": connected_now(&state),

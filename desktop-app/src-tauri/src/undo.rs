@@ -143,10 +143,18 @@ pub fn take_vault(id: &str) -> Option<RemovedVault> {
 }
 
 /// The removed vault `id` once its undo window is over (to clean up), `None` if it was put back
-/// or replaced by a later removal (which cleaned it up).
+/// or replaced by a later removal (which cleaned it up). A removal of the same vault again after an
+/// Undo has its own window: the timer of the first removal leaves it alone.
 pub fn expire_vault(id: &str) -> Option<RemovedVault> {
     let mut slot = vault();
-    if slot.as_ref().is_some_and(|r| r.entry.id == id) {
+    if slot
+        .as_ref()
+        // A second's slack: the timer's sleep and `Instant` may not tick alike.
+        .is_some_and(|r| {
+            r.entry.id == id
+                && r.at.elapsed() + Duration::from_secs(1) >= VAULT_UNDO_WINDOW
+        })
+    {
         slot.take()
     } else {
         None
@@ -263,7 +271,15 @@ mod tests {
             None,
         );
         assert_eq!(replaced.unwrap().entry.id, "abc");
-        assert!(expire_vault("def").is_some());
+        // Removed just now: the window of an earlier removal of it doesn't end this one.
+        assert!(expire_vault("def").is_none());
+        let ago = Instant::now().checked_sub(VAULT_UNDO_WINDOW);
+        if let (Some(ago), Some(r)) = (ago, vault().as_mut()) {
+            r.at = ago;
+        }
+        if ago.is_some() {
+            assert!(expire_vault("def").is_some());
+        }
     }
 
     #[test]

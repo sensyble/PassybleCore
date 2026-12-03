@@ -1467,6 +1467,8 @@ impl Ui for AppUi {
             crate::import::clear_all();
             crate::screen_qr::clear();
             crate::undo::clear_items();
+            // Emergency access vaults are open until the next lock only.
+            crate::teams_vaults::forget_emergency();
             crate::site_icons::on_lock(&state);
             // A running breach check stops ("The vault locked"); finished results go.
             crate::health::on_lock(&self.app);

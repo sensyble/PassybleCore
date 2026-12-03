@@ -953,7 +953,9 @@ pub async fn admin_recovery_finish(
             .change_master_password(new_password.clone())
             .map_err(pass_err)?;
         let file = vault.serialize().map_err(pass_err)?;
-        std::fs::write(&path, file).map_err(crate::errors::file_not_saved)?;
+        // Temp file, flush, rename: a crash or a full disk never leaves half a vault.
+        pass_agent::store::write_file_atomically(&path, &file)
+            .map_err(crate::errors::file_not_saved)?;
         agent
             .unlock_with_key(vault.export_vault_key())
             .map_err(pass_err)?;

@@ -1343,8 +1343,12 @@ fn secret_of(item: &Item, field: &str) -> Res<Option<String>> {
                 }
             } else if let Some(index) = field.strip_prefix("field.") {
                 let index: usize = index.parse().map_err(|_| tr!("errors.unknown_field"))?;
+                // The index into the fields the window lists ([`ItemDto`] leaves the AI tools mark
+                // out, wherever another app put it).
                 item.fields
-                    .get(index)
+                    .iter()
+                    .filter(|f| !pass_core::is_ai_access_field(f))
+                    .nth(index)
                     .map(|f| f.value.clone())
                     .ok_or_else(|| tr!("errors.fields_changed"))?
             } else {
@@ -2910,6 +2914,21 @@ mod tests {
         assert_eq!(get("field.1").as_deref(), Some("hidden-field-secret"));
         assert!(secret_of(&item, "field.9").is_err());
         assert_eq!(get("password"), None);
+        // The AI tools mark first (another app kept it where it was): indexes are the window's.
+        let mut marked = card_item();
+        marked.fields.insert(
+            0,
+            CustomField {
+                name: pass_core::AI_ACCESS_FIELD.into(),
+                value: "allow".into(),
+                kind: FieldKind::Text,
+            },
+        );
+        assert_eq!(
+            secret_of(&marked, "field.1").unwrap().as_deref(),
+            Some("hidden-field-secret")
+        );
+        assert!(secret_of(&marked, "field.2").is_err());
         let identity = Item {
             kind: ItemKind::Identity,
             identity: Some(IdentityData {
