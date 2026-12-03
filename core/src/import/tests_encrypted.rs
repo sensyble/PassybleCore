@@ -762,12 +762,46 @@ fn encrypted_zip_members() {
 fn bitwarden_password_protected_inside_a_zip() {
     let file = testing::bitwarden(&bitwarden_plain(), "pw", pbkdf2_kdf());
     let data = zip_with(&[("bitwarden_export.json", file.as_bytes())], None);
+    // A plain ZIP holding the protected export asks for its password.
+    let info = import_encryption(data.clone(), "bw.zip".into()).unwrap();
+    assert_eq!(info.format, Some(ImportFormat::BitwardenJson));
     let r = open(&data, "bw.zip", "pw").unwrap();
     assert_eq!(r.items.len(), 2);
     assert_eq!(
         open(&data, "bw.zip", "x").unwrap_err(),
         PassError::InvalidPassword
     );
+}
+
+#[test]
+fn protected_json_exports_inside_a_plain_zip_are_detected() {
+    let aegis = testing::aegis(&aegis_db(), "aegis pw", 10);
+    let data = zip_with(
+        &[
+            ("readme.txt", b"exported"),
+            ("aegis-backup.json", aegis.as_bytes()),
+        ],
+        None,
+    );
+    let info = import_encryption(data.clone(), "aegis.zip".into()).unwrap();
+    assert_eq!(info.format, Some(ImportFormat::Aegis));
+    assert!(!open(&data, "aegis.zip", "aegis pw").unwrap().items.is_empty());
+
+    // Plain exports, an account-restricted Bitwarden export and members of other kinds don't.
+    let account = json!({"encrypted": true, "encKeyValidation_DO_NOT_EDIT": "x", "data": "y"});
+    for files in [
+        vec![("bitwarden.json", bitwarden_plain().into_bytes())],
+        vec![("bitwarden.json", account.to_string().into_bytes())],
+        vec![("notes.bin", aegis.clone().into_bytes())],
+        vec![("not json.json", b"{\"encrypted\": tru".to_vec())],
+    ] {
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+        assert!(
+            import_encryption(zip_with(&files, None), "x.zip".into()).is_none(),
+            "{:?}",
+            files[0].0
+        );
+    }
 }
 
 #[test]

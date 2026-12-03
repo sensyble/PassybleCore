@@ -6,7 +6,7 @@ use std::io::{Cursor, Read};
 use zeroize::Zeroizing;
 use zip::ZipArchive;
 
-use super::encrypted::{password_needed, Kind, Unlock};
+use super::encrypted::{has_marker, json_kind, password_needed, Kind, Unlock};
 use super::{invalid, json_formats, parse_json, Collector, ImportFormat, MAX_IMPORT_BYTES};
 use crate::i18n::tr;
 use crate::{PassError, Result};
@@ -88,14 +88,64 @@ fn is_pgp_member(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".pgp")
 }
 
-/// Whether a ZIP needs a password: Proton Pass' `data.pgp`, or encrypted members.
+/// 1Password's `.1pux` data.
+fn is_1pux_data(name: &str) -> bool {
+    name == "export.data" || name.ends_with("/export.data")
+}
+
+/// Proton Pass' unencrypted `data.json`.
+fn is_proton_json(name: &str) -> bool {
+    name == "data.json" || name.ends_with("/data.json")
+}
+
+/// Whether a ZIP needs a password: Proton Pass' `data.pgp`, encrypted members, or a plain member
+/// that is a password-protected Bitwarden, Aegis or 2FAS JSON export (a JSON or text member, as
+/// [`parse_zip`] reads them, within the same size caps).
 pub(crate) fn encryption(data: &[u8]) -> Option<Kind> {
     let mut archive = ZipArchive::new(Cursor::new(data)).ok()?;
     let names = members(&mut archive).ok()?;
     if names.iter().any(|(_, n, _)| is_pgp_member(n)) {
         return cfg!(feature = "import-pgp").then_some(Kind::ProtonZip);
     }
-    names.iter().any(|(_, _, enc)| *enc).then_some(Kind::Zip)
+    if names.iter().any(|(_, _, enc)| *enc) {
+        return Some(Kind::Zip);
+    }
+    // These are read as their own formats, never as exports of other apps.
+    if names
+        .iter()
+        .any(|(_, n, _)| is_1pux_data(n) || is_proton_json(n))
+    {
+        return None;
+    }
+    let mut total = 0usize;
+    for (index, name, _) in &names {
+        let lower = name.to_ascii_lowercase();
+        if !(lower.ends_with(".json") || lower.ends_with(".txt")) {
+            continue;
+        }
+        let Ok(bytes) = read_member(&mut archive, *index, MAX_IMPORT_BYTES, None) else {
+            continue;
+        };
+        let bytes = Zeroizing::new(bytes);
+        total += bytes.len();
+        if total > MAX_IMPORT_BYTES {
+            return None;
+        }
+        let Ok(text) = utf8(&bytes).map(Zeroizing::new) else {
+            continue;
+        };
+        let text = text.trim_start();
+        if !(text.starts_with('{') && has_marker(text)) {
+            continue;
+        }
+        let kind = serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .and_then(|v| json_kind(&v));
+        if let Some(kind) = kind.filter(|k| *k != Kind::BitwardenAccount) {
+            return Some(kind);
+        }
+    }
+    None
 }
 
 pub(crate) fn parse_zip(
@@ -126,7 +176,7 @@ pub(crate) fn parse_zip(
     };
 
     // 1Password .1pux
-    if let Some(entry) = find(&|n| n == "export.data" || n.ends_with("/export.data")) {
+    if let Some(entry) = find(&is_1pux_data) {
         if format.is_some_and(|f| f != ImportFormat::OnePassword) {
             return Err(wrong_format(format));
         }
@@ -151,7 +201,7 @@ pub(crate) fn parse_zip(
         json_formats::parse(&value, ImportFormat::ProtonPass, c)?;
         return Ok(ImportFormat::ProtonPass);
     }
-    if let Some(entry) = find(&|n| n == "data.json" || n.ends_with("/data.json")) {
+    if let Some(entry) = find(&is_proton_json) {
         if format.is_some_and(|f| f != ImportFormat::ProtonPass) {
             return Err(wrong_format(format));
         }

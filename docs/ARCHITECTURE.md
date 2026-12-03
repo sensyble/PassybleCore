@@ -250,7 +250,8 @@ account uses version 3, whose key is wrapped by the account key and opens with t
       edit, since no client removes a history entry: that also keeps the password of one of two processes
       of a device, an app and its AutoFill extension, which share a device id, so their context can't
       tell a stale copy's edit from a later one). **Lists** (websites, Android apps, passkeys by credential id, tags,
-      custom fields) are joined: what either side added stays. `favorite` and `trashed_at` keep the newer
+      custom fields) are joined: what either side added stays (tags that differ only in case are one tag, spelled
+      as the newer side has it). `favorite` and `trashed_at` keep the newer
       value. **Any other field** (title, username, notes, 2FA secret, kind, a card or identity field) keeps
       the newer value, and the version that lost is kept as a **conflict copy**: a new item titled
       "… (conflict)" (not translated: every device makes the same copy, so it can't depend on the device's

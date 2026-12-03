@@ -344,11 +344,16 @@ fn join_lists(name: &str, kept: Option<&Value>, other: Option<&Value>) -> Option
 }
 
 /// What tells two entries of list `name` apart: a passkey by its credential, a website's rule by
-/// its website, a linked app by its package and certificate (not whether it is hidden), anything
-/// else by its whole value.
+/// its website, a linked app by its package and certificate (not whether it is hidden), a tag by
+/// its letters in any case (as `normalize_tags` compares them, so the kept side's spelling, the
+/// newer one, stays), anything else by its whole value.
 fn entry_key(name: &str, v: &Value) -> Value {
     let field = |key: &str| v.get(key).cloned().unwrap_or(Value::Null);
     match name {
+        "tags" => match v {
+            Value::String(tag) => Value::String(tag.to_lowercase()),
+            other => other.clone(),
+        },
         "passkeys" => field("credential_id"),
         "url_rules" => field("url"),
         "android_apps" => Value::Array(vec![field("package"), field("cert_sha256")]),
@@ -641,6 +646,32 @@ mod tests {
             ..item.clone()
         };
         assert_eq!(rebuild("x", 1, 2, &parts(&empty)).unwrap(), empty);
+    }
+
+    #[test]
+    fn tags_that_differ_only_in_case_are_one_tag() {
+        let joined = |kept: Value, other: Value| join_lists("tags", Some(&kept), Some(&other));
+        assert_eq!(
+            joined(serde_json::json!(["Work"]), serde_json::json!(["work", "x"])),
+            Some(serde_json::json!(["Work", "x"]))
+        );
+        assert_eq!(
+            joined(serde_json::json!(["work", "x"]), serde_json::json!(["Work"])),
+            Some(serde_json::json!(["work", "x"]))
+        );
+        assert_eq!(
+            joined(serde_json::json!(["Ärzte"]), serde_json::json!(["ärzte", "Home"])),
+            Some(serde_json::json!(["Ärzte", "Home"]))
+        );
+        // Other lists still tell entries apart by their whole value.
+        assert_eq!(
+            join_lists(
+                "urls",
+                Some(&serde_json::json!(["https://a.example"])),
+                Some(&serde_json::json!(["https://A.example"]))
+            ),
+            Some(serde_json::json!(["https://a.example", "https://A.example"]))
+        );
     }
 
     #[test]

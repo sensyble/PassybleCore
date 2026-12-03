@@ -338,7 +338,7 @@ pub(crate) struct Plan {
     pub entries: Vec<ImportEntry>,
     pub groups: Vec<ImportGroup>,
     /// Items to upsert: merged existing items (with their id) and new ones (empty id).
-    pub writes: Vec<Item>,
+    pub writes: Vec<Write>,
     pub added: u32,
     pub merged: u32,
     /// New items added next to a matching one (Keep both).
@@ -347,6 +347,29 @@ pub(crate) struct Plan {
     pub duplicates: u32,
     /// Entries skipped by a decision.
     pub skipped: u32,
+}
+
+/// An item to upsert and its share of the plan's counts, so a write that fails is taken off the
+/// counts it stands for.
+pub(crate) struct Write {
+    pub item: Item,
+    /// Its share of [`Plan::added`] (1 for a new item, 0 for a merge into a vault item).
+    pub added: u32,
+    /// Its share of [`Plan::merged`]: the entries merged into it.
+    pub merged: u32,
+    /// Its share of [`Plan::kept_both`].
+    pub kept_both: u32,
+}
+
+impl Write {
+    fn new_item(item: Item) -> Self {
+        Self {
+            item,
+            added: 1,
+            merged: 0,
+            kept_both: 0,
+        }
+    }
 }
 
 fn entry(original: &Item, group: Option<&str>) -> ImportEntry {
@@ -404,7 +427,7 @@ pub(crate) fn plan(
     };
     for c in &clusters {
         if c.existing.is_none() && c.imports.len() == 1 {
-            plan.writes.push(clean[c.imports[0]].clone());
+            plan.writes.push(Write::new_item(clean[c.imports[0]].clone()));
             plan.added += 1;
             continue;
         }
@@ -461,9 +484,12 @@ pub(crate) fn plan(
             }
             ImportDecision::KeepBoth => {
                 for (n, &k) in c.imports.iter().enumerate() {
-                    plan.writes.push(clean[k].clone());
-                    plan.added += 1;
                     let separate = existing_item.is_some() || n > 0;
+                    plan.writes.push(Write {
+                        kept_both: separate as u32,
+                        ..Write::new_item(clean[k].clone())
+                    });
+                    plan.added += 1;
                     if separate {
                         plan.kept_both += 1;
                     } else {
@@ -492,7 +518,12 @@ pub(crate) fn plan(
                             plan.entries[k].action = ImportAction::Merge;
                             plan.entries[k].adds = adds.clone();
                         }
-                        plan.writes.push(merged);
+                        plan.writes.push(Write {
+                            item: merged,
+                            added: 0,
+                            merged: c.imports.len() as u32,
+                            kept_both: 0,
+                        });
                     }
                     None => {
                         plan.added += 1;
@@ -508,7 +539,10 @@ pub(crate) fn plan(
                                 e.target_title = Some(merged.title.clone());
                             }
                         }
-                        plan.writes.push(merged);
+                        plan.writes.push(Write {
+                            merged: c.imports.len() as u32 - 1,
+                            ..Write::new_item(merged)
+                        });
                     }
                 }
             }
@@ -560,20 +594,83 @@ pub(crate) fn commit(
 ) -> Result<ImportResult> {
     // Never into a quarantined copy (`Vault::is_quarantined`): a match there adds a new item.
     let plan = plan(&vault.usable_items(), &report.items, decisions, crate::now_ms());
-    let mut failed = 0u32;
-    for mut item in plan.writes {
+    Ok(write_all(plan, report.skipped.len() as u32, |mut item| {
         // Notes merged from several entries stay within the cap (or the stored copy's length).
         let stored = vault.get(item.id.clone()).map_or(0, |i| i.notes.chars().count());
         crate::limits::truncate_chars(&mut item.notes, crate::MAX_NOTES_CHARS.max(stored));
-        // Items were validated while parsing; a failure here only skips that item.
-        if vault.upsert_with(item, true).is_err() {
-            failed += 1;
-        }
-    }
-    Ok(ImportResult {
-        added: plan.added.saturating_sub(failed),
+        vault.upsert_with(item, true).is_ok()
+    }))
+}
+
+/// Writes `plan` with `write` and counts what happened. Items were validated while parsing; a
+/// write that fails only skips the entries it stands for, which then count as skipped, not as
+/// added, merged or kept. `unreadable`: entries of the file that couldn't be imported at all.
+fn write_all(plan: Plan, unreadable: u32, mut write: impl FnMut(Item) -> bool) -> ImportResult {
+    let mut result = ImportResult {
+        added: plan.added,
         merged: plan.merged,
         conflicts: plan.kept_both,
-        skipped: plan.duplicates + plan.skipped + report.skipped.len() as u32 + failed,
-    })
+        skipped: plan.duplicates + plan.skipped + unreadable,
+    };
+    for w in plan.writes {
+        if !write(w.item) {
+            result.added = result.added.saturating_sub(w.added);
+            result.merged = result.merged.saturating_sub(w.merged);
+            result.conflicts = result.conflicts.saturating_sub(w.kept_both);
+            result.skipped += w.added + w.merged;
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn login(id: &str, title: &str, password: &str) -> Item {
+        Item {
+            id: id.into(),
+            kind: ItemKind::Login,
+            title: title.into(),
+            username: "ann".into(),
+            password: password.into(),
+            urls: vec![format!("https://{}.example/", title.to_lowercase())],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_failed_write_is_taken_off_what_it_stands_for() {
+        let existing = [login("e1", "Mail", "old")];
+        // One entry merges into the vault's Mail login, two more make one new Shop login, and a
+        // Bank login is new.
+        let imported = [
+            login("", "Mail", "new"),
+            login("", "Shop", "s1"),
+            login("", "Shop", "s2"),
+            login("", "Bank", "b"),
+        ];
+        let plan_of = || plan(&existing, &imported, &HashMap::new(), 1_000);
+        let p = plan_of();
+        assert_eq!((p.added, p.merged, p.kept_both), (2, 2, 0));
+        let all = write_all(plan_of(), 3, |_| true);
+        assert_eq!((all.added, all.merged, all.skipped), (2, 2, 3));
+
+        // The merge into the vault item fails: merged, not added, goes down.
+        let r = write_all(plan_of(), 0, |item| item.id != "e1");
+        assert_eq!((r.added, r.merged, r.skipped), (2, 1, 1));
+        // The new Shop login made of two entries fails: one added and one merged go.
+        let r = write_all(plan_of(), 0, |item| item.title != "Shop");
+        assert_eq!((r.added, r.merged, r.skipped), (1, 1, 2));
+        // Keep both: a failed copy is no longer counted as kept.
+        let keep: HashMap<String, ImportDecision> = p
+            .groups
+            .iter()
+            .map(|g| (g.id.clone(), ImportDecision::KeepBoth))
+            .collect();
+        let kept = || plan(&existing, &imported, &keep, 1_000);
+        assert_eq!(kept().kept_both, 2);
+        let r = write_all(kept(), 0, |item| item.password != "new");
+        assert_eq!((r.added, r.conflicts, r.skipped), (3, 1, 1));
+    }
 }
