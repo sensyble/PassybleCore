@@ -615,7 +615,7 @@ export class Onboarding {
     url.focus();
   }
 
-  /** Restore from Google Drive: the local copy goes to %LOCALAPPDATA%\Passaults and keeps syncing. */
+  /** Restore from Google Drive: the local copy goes to %LOCALAPPDATA%\Pass\vaults and keeps syncing. */
   googleRestore() {
     const box = h("div", { class: "col" });
     const wait = h("div", { class: "col" });

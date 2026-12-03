@@ -30,6 +30,15 @@ test("Windows gets the window buttons, a Mac room for its traffic lights", () =>
   assert.match(css, /:root\.fullscreen \.tb-traffic \{ display: none; \}/);
 });
 
+test("the trash tells the vault after a restore, a delete for good and Empty trash", () => {
+  const trash = read("../views/trash.js");
+  for (const command of ["trash_restore", "trash_delete", "trash_empty"]) {
+    const after = trash.slice(trash.indexOf(`invoke("${command}"`));
+    assert.match(after, /^[^]*?this\.hooks\.onChanged\(\);\s*await this\.load\(\);/, command);
+    assert.ok(after.indexOf("this.hooks.onChanged();") < after.indexOf("catch (e)"), command);
+  }
+});
+
 test("the rail has every section, and Lock at its end", () => {
   for (const key of ["home", "favorites", "generator", "health", "trash", "teams", "more", "help", "settings", "sync", "lock"]) {
     assert.match(vault, new RegExp(`\\["${key}", (railButton|this\\.)`), key);

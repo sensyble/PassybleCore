@@ -98,6 +98,7 @@ export class TrashView {
     try {
       await invoke("trash_delete", { ids: [item.id] });
       toast(t("trash.deleted_for_good", { title: item.title }));
+      this.hooks.onChanged();
       await this.load();
     } catch (e) {
       this.hooks.onError(e, () => this.deleteForGood(item));
@@ -117,6 +118,7 @@ export class TrashView {
     try {
       const r = await invoke("trash_empty");
       toast(tn("trash.emptied", r.deleted));
+      this.hooks.onChanged();
       await this.load();
     } catch (e) {
       this.hooks.onError(e, () => this.emptyTrash());
