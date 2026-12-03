@@ -109,11 +109,8 @@ fn server_vault(webdav: &crate::settings::WebDavSettings) -> Option<(&str, &str)
     if !webdav.is_pass_server() {
         return None;
     }
-    let url = webdav.url.trim();
-    let i = url.rfind("/dav/")?;
-    let (base, rest) = (&url[..i], &url[i + "/dav/".len()..]);
-    let (user, file) = rest.split_once('/')?;
-    (!user.is_empty() && !file.is_empty()).then(|| (base.trim_end_matches('/'), user))
+    let (base, user, _) = pass_core::split_dav_url(webdav.url.trim())?;
+    Some((base.trim_end_matches('/'), user))
 }
 
 fn same_base(a: &str, b: &str) -> bool {
@@ -835,6 +832,10 @@ mod tests {
         assert!(!cloud_plan_live(None, &live));
         let no_file = server_vault_at("https://cloud.passyble.example/dav/u-abc/");
         assert!(!cloud_plan_live(Some(&no_file), &live));
+        // A user named "dav" keeps the server's base.
+        let dav = server_vault_at("https://cloud.passyble.example/dav/dav/personal.vault");
+        let dav_live = [cloud_whoami("https://cloud.passyble.example", "dav", Some("active"))];
+        assert!(cloud_plan_live(Some(&dav), &dav_live));
     }
 
     #[test]

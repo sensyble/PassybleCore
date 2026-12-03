@@ -37,9 +37,10 @@ fn pending() -> std::sync::MutexGuard<'static, Option<ServerSession>> {
 }
 
 /// The server's base URL from a vault file URL (`https://h:8443/dav/alice/personal.vault` →
-/// `https://h:8443`), keeping a reverse-proxy prefix.
+/// `https://h:8443`), keeping a reverse-proxy prefix. Read from the end, so an owner or vault
+/// named `dav` can't move the base.
 pub fn server_base(vault_url: &str) -> Option<String> {
-    vault_url.rfind("/dav/").map(|i| vault_url[..i].to_string())
+    pass_core::split_dav_url(vault_url).map(|(base, _, _)| base.to_string())
 }
 
 /// "Pass on <computer name>".
@@ -1121,6 +1122,14 @@ mod tests {
             Some("https://h/pass")
         );
         assert_eq!(server_base("https://cloud/remote.php/x.vault"), None);
+        assert_eq!(
+            server_base("https://h/dav/dav/personal.vault").as_deref(),
+            Some("https://h")
+        );
+        assert_eq!(
+            server_base("https://h/pass/dav/dav/dav.vault").as_deref(),
+            Some("https://h/pass")
+        );
         let info = server_signin_link(" pass+server://h:8443/?v=1&user=alice&pin=sha256:x ".into())
             .unwrap();
         assert_eq!(info["server_url"], "https://h:8443");

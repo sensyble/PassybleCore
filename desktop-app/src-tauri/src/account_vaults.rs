@@ -20,14 +20,9 @@ const HOME: &str = "personal";
 
 /// `(base, "<owner>/<vault>")` of a Passyble Server vault URL `<base>/dav/<owner>/<vault>.vault`.
 pub fn cloud_key(url: &str) -> Option<(String, String)> {
-    let url = url.trim();
-    let i = url.rfind("/dav/")?;
-    let rest = url[i + "/dav/".len()..].strip_suffix(".vault")?;
-    let (owner, name) = rest.split_once('/')?;
-    if owner.is_empty() || name.is_empty() || name.contains('/') {
-        return None;
-    }
-    Some((url[..i].trim_end_matches('/').to_string(), format!("{owner}/{name}")))
+    let (base, owner, file) = pass_core::split_dav_url(url.trim())?;
+    let name = file.strip_suffix(".vault").filter(|n| !n.is_empty())?;
+    Some((base.trim_end_matches('/').to_string(), format!("{owner}/{name}")))
 }
 
 /// `<owner>/<vault>` of a vault in the signed-in account on Passyble Cloud: made here, or a
@@ -172,7 +167,8 @@ pub fn check_deleted(app: &AppHandle) {
     let Some(path) = entry
         .webdav
         .as_ref()
-        .and_then(|w| w.url.rfind("/dav/").map(|i| w.url[i..].to_string()))
+        .and_then(|w| pass_core::split_dav_url(w.url.trim()))
+        .map(|(_, owner, file)| format!("/dav/{owner}/{file}"))
     else {
         return;
     };
@@ -340,6 +336,10 @@ mod tests {
         assert_eq!(cloud_key("https://x/dav/u-abc.vault"), None);
         assert_eq!(cloud_key("https://x/dav/u-abc/a/b.vault"), None);
         assert_eq!(cloud_key("https://x/files/pass.vault"), None);
+        assert_eq!(
+            cloud_key("https://x/dav/dav/dav.vault"),
+            Some(("https://x".into(), "dav/dav".into()))
+        );
     }
 
     #[test]
