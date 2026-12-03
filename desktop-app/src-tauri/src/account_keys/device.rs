@@ -215,14 +215,21 @@ pub fn load(account: &str) -> Cache {
     load_in(&dir(), account)
 }
 
-pub fn save(cache: &Cache) -> Result<(), String> {
-    save_in(&dir(), cache)
+/// One change to a cache file at a time in this process, so a change made meanwhile (the key
+/// watch, a recovery sync, an emergency grant) is never written over by an older copy.
+static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Reads the account's cache, changes it with `f` and saves it, under [`CHANGING`]. The only way
+/// to write the file: never save a copy read before a network call.
+pub fn update(account: &str, f: impl FnOnce(&mut Cache)) -> Result<Cache, String> {
+    update_in(&dir(), account, f)
 }
 
-pub fn update(account: &str, f: impl FnOnce(&mut Cache)) -> Result<Cache, String> {
-    let mut cache = load(account);
+pub fn update_in(dir: &Path, account: &str, f: impl FnOnce(&mut Cache)) -> Result<Cache, String> {
+    let _one = CHANGING.lock().unwrap_or_else(|p| p.into_inner());
+    let mut cache = load_in(dir, account);
     f(&mut cache);
-    save(&cache)?;
+    save_in(dir, &cache)?;
     Ok(cache)
 }
 
@@ -327,6 +334,26 @@ mod tests {
         assert!(cache.recovery.is_some() && cache.sk_wrap.is_some());
         cache.take_blobs(&KeyBlobs { ak_id: "AK2".into(), ..Default::default() });
         assert!(cache.recovery.is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changes_made_at_the_same_time_are_all_kept() {
+        let dir = tmp("concurrent");
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let dir = &dir;
+                s.spawn(move || {
+                    for i in 0..15 {
+                        update_in(dir, "acc_demo", |c| {
+                            c.old_keys.push(OldKeySet { ak_id: format!("AK-{t}-{i}"), ..Default::default() });
+                        })
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(load_in(&dir, "acc_demo").old_keys.len(), 8 * 15);
         let _ = fs::remove_dir_all(&dir);
     }
 

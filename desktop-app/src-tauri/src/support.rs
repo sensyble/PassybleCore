@@ -858,16 +858,55 @@ fn update<T>(app: &AppHandle, f: impl FnOnce(&mut SupportSettings) -> Res<T>) ->
     })
 }
 
-/// Runs `f` (network calls included) on a copy of the support settings, then keeps the copy:
-/// settings.json stays unlocked while the service answers.
+/// Runs `f` (network calls included) on a copy of the support settings, then merges what it
+/// changed into the settings as they are now: settings.json stays unlocked while the service
+/// answers, and what `poll()` or another command wrote meanwhile is kept.
 fn edit<T>(app: &AppHandle, f: impl FnOnce(&mut SupportSettings) -> Res<T>) -> Res<T> {
-    let mut copy = settings_of(app);
+    let before = settings_of(app);
+    let mut copy = before.clone();
     let out = f(&mut copy);
     update(app, |kept| {
-        *kept = copy;
+        merge_edit(kept, &before, &copy);
         Ok(())
     })?;
     out
+}
+
+/// Applies to `kept` only what changed from `before` to `after`: guests and notified entries
+/// added, changed or removed. Anything `after` left as it was in `before` keeps its stored value.
+pub(crate) fn merge_edit(
+    kept: &mut SupportSettings,
+    before: &SupportSettings,
+    after: &SupportSettings,
+) {
+    let old_guest = |r: &str| before.guests.iter().find(|g| g.reference == r);
+    let new_guest = |r: &str| after.guests.iter().any(|g| g.reference == r);
+    kept.guests
+        .retain(|k| old_guest(&k.reference).is_none() || new_guest(&k.reference));
+    for (i, g) in after.guests.iter().enumerate().rev() {
+        match old_guest(&g.reference) {
+            Some(old) if old == g => {}
+            Some(_) => {
+                if let Some(k) = kept.guests.iter_mut().find(|k| k.reference == g.reference) {
+                    *k = g.clone();
+                }
+            }
+            None => {
+                kept.guests.retain(|k| k.reference != g.reference);
+                kept.guests.insert(i.min(kept.guests.len()), g.clone());
+            }
+        }
+    }
+    for r in before.notified.keys() {
+        if !after.notified.contains_key(r) {
+            kept.notified.remove(r);
+        }
+    }
+    for (r, t) in &after.notified {
+        if before.notified.get(r) != Some(t) {
+            kept.notified.insert(r.clone(), *t);
+        }
+    }
 }
 
 fn is_guest(app: &AppHandle, reference: &str) -> bool {
@@ -1267,6 +1306,53 @@ fn poll(app: &AppHandle) {
 mod tests {
     use super::*;
     use crate::teams_api::tests::Fake;
+
+    fn guest(reference: &str, unread: i64) -> GuestTicket {
+        GuestTicket {
+            reference: reference.into(),
+            unread,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_edit_keeps_what_poll_wrote_meanwhile() {
+        let before = SupportSettings {
+            guests: vec![guest("PS-A", 0), guest("PS-B", 0)],
+            notified: BTreeMap::from([("PS-A".to_string(), 1)]),
+        };
+        // poll() announced a reply on PS-B and updated both guests while the edit ran.
+        let mut kept = SupportSettings {
+            guests: vec![guest("PS-A", 2), guest("PS-B", 1)],
+            notified: BTreeMap::from([("PS-A".to_string(), 1), ("PS-B".to_string(), 7)]),
+        };
+        // The edit created PS-C.
+        let mut after = before.clone();
+        after.guests.insert(0, guest("PS-C", 0));
+        merge_edit(&mut kept, &before, &after);
+        let refs: Vec<_> = kept.guests.iter().map(|g| g.reference.as_str()).collect();
+        assert_eq!(refs, ["PS-C", "PS-A", "PS-B"]);
+        assert_eq!(kept.guests[1].unread, 2);
+        assert_eq!(kept.guests[2].unread, 1);
+        assert_eq!(kept.notified.get("PS-B"), Some(&7));
+        assert_eq!(kept.notified.get("PS-A"), Some(&1));
+
+        // A removal and a claim made by two edits at the same time both stay.
+        let start = kept.clone();
+        let mut removed = start.clone();
+        removed.guests.retain(|g| g.reference != "PS-A");
+        removed.notified.remove("PS-A");
+        let mut claimed = start.clone();
+        claimed.guests[0].claimed = true;
+        let mut kept = start.clone();
+        merge_edit(&mut kept, &start, &removed);
+        merge_edit(&mut kept, &start, &claimed);
+        let refs: Vec<_> = kept.guests.iter().map(|g| g.reference.as_str()).collect();
+        assert_eq!(refs, ["PS-C", "PS-B"]);
+        assert!(kept.guests[0].claimed);
+        assert_eq!(kept.notified.get("PS-A"), None);
+        assert_eq!(kept.notified.get("PS-B"), Some(&7));
+    }
 
     #[test]
     fn diagnostics_keep_only_the_allowed_fields_and_values() {

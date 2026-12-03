@@ -521,6 +521,34 @@ pub fn migrate_legacy(
     Some(id)
 }
 
+/// How often, and how far apart, start-up reads a settings.json that exists but can't be read.
+const READ_TRIES: u32 = 10;
+const READ_RETRY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The settings file's bytes, or `None` when there is no file. Any other error is retried up to
+/// `tries` times, `wait` apart, then returned.
+fn read_existing(
+    path: &Path,
+    read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
+    tries: u32,
+    wait: std::time::Duration,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let mut tries = tries.max(1);
+    loop {
+        match read(path) {
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                tries -= 1;
+                if tries == 0 {
+                    return Err(e);
+                }
+                std::thread::sleep(wait);
+            }
+        }
+    }
+}
+
 impl Settings {
     pub fn from_json(
         bytes: &[u8],
@@ -535,10 +563,13 @@ impl Settings {
     }
 
     /// Loads the settings, creating the file (with a fresh device id) on first run.
-    /// The flag is `true` when a settings file already existed.
-    pub fn load() -> (Settings, bool) {
+    /// The flag is `true` when a settings file already existed. Only a missing file is a first
+    /// run: a file that can't be read (held by backup or antivirus software, access denied) is
+    /// tried again briefly, then the error is returned and nothing is written over the file.
+    pub fn load() -> Result<(Settings, bool), String> {
         let path = settings_path();
-        let original = fs::read(&path).ok();
+        let original = read_existing(&path, |p| fs::read(p), READ_TRIES, READ_RETRY)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         let existing = original
             .as_deref()
             .and_then(|bytes| Settings::from_json(bytes, Path::exists));
@@ -577,7 +608,7 @@ impl Settings {
         if dirty || existed && settings.needed_normalizing(original.as_deref()) {
             let _ = settings.save();
         }
-        (settings, existed)
+        Ok((settings, existed))
     }
 
     fn needed_normalizing(&self, original: Option<&[u8]>) -> bool {
@@ -929,6 +960,46 @@ pub fn delete_webdav_password(vault_id: &str, webdav: &WebDavSettings, legacy: b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_missing_settings_file_is_a_first_run() {
+        use std::cell::Cell;
+        use std::io::{Error, ErrorKind};
+        let wait = std::time::Duration::ZERO;
+        let p = Path::new("settings.json");
+        let missing = read_existing(p, |_| Err(ErrorKind::NotFound.into()), 3, wait);
+        assert!(missing.unwrap().is_none());
+        // Held by another program for a moment: read on a later try.
+        let calls = Cell::new(0);
+        let held_briefly = read_existing(
+            p,
+            |_| {
+                calls.set(calls.get() + 1);
+                if calls.get() < 3 {
+                    Err(Error::from_raw_os_error(32))
+                } else {
+                    Ok(b"{}".to_vec())
+                }
+            },
+            5,
+            wait,
+        );
+        assert_eq!(held_briefly.unwrap().as_deref(), Some(&b"{}"[..]));
+        assert_eq!(calls.get(), 3);
+        // Still held, or access denied: an error, never "no file".
+        calls.set(0);
+        let denied = read_existing(
+            p,
+            |_| {
+                calls.set(calls.get() + 1);
+                Err(ErrorKind::PermissionDenied.into())
+            },
+            4,
+            wait,
+        );
+        assert_eq!(denied.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        assert_eq!(calls.get(), 4);
+    }
 
     fn tmp_vault(name: &str) -> PathBuf {
         std::env::temp_dir().join("pass-settings-tests").join(name)

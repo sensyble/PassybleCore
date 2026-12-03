@@ -161,7 +161,14 @@ fn main() {
                 otpauth::scrub_command_line();
             }
             let handle = app.handle().clone();
-            let (settings, _existed) = Settings::load();
+            // A settings.json that exists but can't be read is never replaced by defaults: quit
+            // and leave it as it is.
+            let (settings, _existed) = Settings::load().unwrap_or_else(|e| {
+                applog::plog!(
+                    "start: settings could not be read, quitting without changing them: {e}"
+                );
+                std::process::exit(1)
+            });
             let locale = i18n::apply_preference(settings.language.as_deref());
             pass_core::set_language(Some(locale.to_string()));
             twofactor::server_language(&handle, locale, false);

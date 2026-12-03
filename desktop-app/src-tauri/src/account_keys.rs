@@ -182,7 +182,10 @@ fn open_with_password(
     email: Option<&str>,
 ) -> Res<(Arc<AccountKey>, Option<String>)> {
     let sk = secret_key_for(account, typed_secret_key)?;
-    let mut cache = device::load(account);
+    // Read only: what changes is written at the end with `device::update`, so a change made
+    // meanwhile (the key watch, a recovery sync) isn't lost.
+    let cache = device::load(account);
+    let mut fresh = None;
     let mut wrong = false;
     let cached = cache.offline_ready() && expected_ak_id.is_none_or(|id| id == cache.ak_id);
     let mut opened = None;
@@ -211,10 +214,7 @@ fn open_with_password(
                 if typed_secret_key.is_some() && !cache.ak_id.is_empty() && cache.ak_id != blobs.ak_id {
                     device::retire_secret_key(account, &cache.ak_id);
                 }
-                cache.take_blobs(&blobs);
-                if let Some(address) = address {
-                    cache.email = address;
-                }
+                fresh = Some((blobs, address));
                 ak
             }
             // The cached wrap said no and the service can't be asked (offline, not signed in):
@@ -231,10 +231,18 @@ fn open_with_password(
     if typed_secret_key.is_some() {
         device::keep_secret_key(account, &sk)?;
     }
-    if let Some(me) = account::signed_in(app).filter(|a| a.id == account) {
-        cache.email = me.email;
-    }
-    device::save(&cache)?;
+    let me = account::signed_in(app).filter(|a| a.id == account).map(|me| me.email);
+    device::update(account, |c| {
+        if let Some((blobs, address)) = &fresh {
+            c.take_blobs(blobs);
+            if let Some(address) = address {
+                c.email = address.clone();
+            }
+        }
+        if let Some(email) = me {
+            c.email = email;
+        }
+    })?;
     hello::account_password_used(account);
     let note = keep_on_device(app, &ak, false);
     Ok((ak, note))
