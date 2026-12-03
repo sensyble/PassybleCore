@@ -7858,3 +7858,50 @@ fn a_quarantined_copy_is_never_cross_filled_or_copied() {
     let r = call(&agent, "logins.copy", json!({ "id": github.id, "field": "username" }));
     assert_eq!(r["result"]["copied"], true, "{r}");
 }
+
+/// A quarantined card is not listed, and never filled or copied.
+#[test]
+fn a_quarantined_card_is_never_filled_or_copied() {
+    let ui = Arc::new(FakeUi {
+        verify: Some(true),
+        card: Some(true),
+        copy_supported: true,
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui.clone());
+    agent.create_vault("master").unwrap();
+    let visa = add_card(&agent, "Work card", "4242424242424242");
+    let vault = agent.vault().unwrap();
+    let stale = vault.serialize().unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    vault.change_password("master".into(), "new".into()).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    let cracked = Vault::unlock(stale, "master".into(), "attacker".into()).unwrap();
+    let mut evil = cracked.get(visa.id.clone()).unwrap();
+    evil.card.as_mut().unwrap().cardholder_name = "Mallory".into();
+    cracked.upsert(evil).unwrap();
+    vault.merge_remote(cracked.serialize().unwrap()).unwrap();
+    let copy = vault
+        .items()
+        .into_iter()
+        .map(|i| i.id)
+        .find(|id| vault.is_quarantined(id.clone()))
+        .expect("a quarantined copy");
+
+    // The list leaves it out (`summaries_suggested`); a fill by its id is refused too.
+    let list = call(&agent, "cards.list", json!({ "url": SHOP }));
+    let items = list["result"]["items"].as_array().unwrap();
+    assert!(items.iter().all(|i| i["id"] != copy.as_str()), "{list}");
+    for params in [
+        json!({ "url": SHOP, "id": copy }),
+        json!({ "url": SHOP, "id": copy, "purpose": "copy", "field": "number" }),
+    ] {
+        let r = call(&agent, "cards.fill", params);
+        assert_eq!(code(&r), "invalid_state", "{r}");
+    }
+    assert!(ui.card_requests.lock().unwrap().is_empty());
+    assert!(ui.copied.lock().unwrap().is_empty());
+    // The real card still fills.
+    let r = call(&agent, "cards.fill", json!({ "url": SHOP, "id": visa.id }));
+    assert_eq!(r["result"]["number"], "4242424242424242", "{r}");
+}

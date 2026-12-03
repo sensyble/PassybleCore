@@ -1935,7 +1935,7 @@ impl Agent {
         let Some(at) = state
             .cross_fills
             .iter()
-            .position(|f| !token.is_empty() && f.token.as_bytes() == token.as_bytes())
+            .position(|f| !token.is_empty() && pass_core::secrets_equal(&f.token, token))
         else {
             return false;
         };

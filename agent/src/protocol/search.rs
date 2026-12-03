@@ -532,7 +532,7 @@ mod tests {
 
 /// A quarantined copy (`Vault::is_quarantined`) is never filled or copied, not even on request:
 /// the user keeps it in the app first.
-fn unverified_copy() -> RpcError {
+pub(super) fn unverified_copy() -> RpcError {
     RpcError::new(
         ErrorCode::InvalidState,
         "This is an unverified copy. Review it in Passyble first",

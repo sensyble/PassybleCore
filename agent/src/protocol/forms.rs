@@ -10,6 +10,7 @@ use pass_core::{summaries_suggested, ItemKind, ItemSummary};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::search::unverified_copy;
 use super::{fill_only, vaults_json, ErrorCode, RpcError, RpcResult};
 use crate::{Agent, CardFillRequest, Reason};
 
@@ -149,6 +150,10 @@ impl Agent {
             .get(p.id.clone())
             .filter(|i| !i.is_trashed())
             .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such card"))?;
+        // A quarantined copy (`Vault::is_quarantined`) is never filled or copied.
+        if vault.is_quarantined(item.id.clone()) {
+            return Err(unverified_copy());
+        }
         // A fill-only member's card is filled, never copied.
         if !vault_ref.can_reveal && p.purpose.as_deref() == Some("copy") {
             return Err(fill_only());
@@ -241,10 +246,17 @@ impl Agent {
     pub(super) fn rpc_identities_fill(&self, p: IdentityFillParams) -> RpcResult {
         secure_page_host(&p.url)?;
         self.unlocked()?;
-        let item = self
-            .any_item(&p.id)
+        let no_identity = || RpcError::new(ErrorCode::NotFound, "no such identity");
+        let opened = self.opened_or_locked()?;
+        let (_, vault) = opened.holding(&p.id).cloned().ok_or_else(no_identity)?;
+        let item = vault
+            .get(p.id.clone())
             .filter(|i| !i.is_trashed())
-            .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such identity"))?;
+            .ok_or_else(no_identity)?;
+        // A quarantined copy (`Vault::is_quarantined`) is never filled.
+        if vault.is_quarantined(item.id.clone()) {
+            return Err(unverified_copy());
+        }
         let identity = match (&item.kind, &item.identity) {
             (ItemKind::Identity, Some(identity)) => identity.clone(),
             _ => {

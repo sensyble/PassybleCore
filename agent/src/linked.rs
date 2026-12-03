@@ -1212,10 +1212,15 @@ impl Agent {
             crate::kept_list::remove(&kept);
         }
         if let Some(path) = path {
+            // One write of a local copy at a time: a save that picked this vault up before it
+            // was removed must not write the same file (and its temporary file) alongside.
+            let _one = self.shared_lock.lock().unwrap_or_else(|p| p.into_inner());
             if delete_file {
                 let _ = self.store.remove(&path);
             } else if let Some(o) = gone.first() {
-                let _ = self.write_shared(&path, &o.vault);
+                if let Err(e) = self.write_shared(&path, &o.vault) {
+                    eprintln!("pass-agent: could not save a shared vault: {e}");
+                }
             }
         }
         self.ui.vault_changed();
