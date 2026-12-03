@@ -9,6 +9,7 @@
 use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -244,11 +245,20 @@ fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Windows paths compare case-insensitively, and `canonicalize` adds a `\\?\` prefix that
-/// `QueryFullProcessImageNameW` doesn't. (macOS volumes are usually case-insensitive too.)
+/// How paths of executables are compared on this system: see [`path_key`].
 #[cfg(any(windows, target_os = "macos", test))]
-fn path_key(path: &Path) -> String {
+const FOLD_CASE: bool = cfg!(windows);
+
+/// Windows paths compare case-insensitively, and `canonicalize` adds a `\\?\` prefix that
+/// `QueryFullProcessImageNameW` doesn't. macOS paths (`fold_case` false) compare exactly: both
+/// sides come from the kernel and `realpath`, and on a case-sensitive volume a case variant of
+/// the allowed path is another file.
+#[cfg(any(windows, target_os = "macos", test))]
+fn path_key(path: &Path, fold_case: bool) -> String {
     let path = path.to_string_lossy();
+    if !fold_case {
+        return path.into_owned();
+    }
     let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
     path.replace('/', "\\").to_lowercase()
 }
@@ -256,11 +266,27 @@ fn path_key(path: &Path) -> String {
 /// Whether the executable `exe` is one of `allowed`.
 #[cfg(any(windows, target_os = "macos", test))]
 fn is_allowed_client(exe: &Path, allowed: &[PathBuf]) -> bool {
-    let exe = path_key(exe);
-    !exe.is_empty() && allowed.iter().any(|a| path_key(a) == exe)
+    is_allowed_client_with(exe, allowed, FOLD_CASE)
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+fn is_allowed_client_with(exe: &Path, allowed: &[PathBuf], fold_case: bool) -> bool {
+    let exe = path_key(exe, fold_case);
+    !exe.is_empty() && allowed.iter().any(|a| path_key(a, fold_case) == exe)
 }
 
 type Writer = Arc<Mutex<SendHalf>>;
+
+/// Events waiting for a host that hasn't read the ones before: a host this far behind has stopped
+/// reading, and gets no more events.
+const EVENT_QUEUE: usize = 64;
+
+/// A connected host: its writer, and the queue its own thread writes pushed events from, so
+/// [`Server::notify`] never waits on a host while it holds the list of clients.
+struct Client {
+    writer: Writer,
+    events: SyncSender<Arc<str>>,
+}
 
 /// Whether the process at the other end of a connection may use the browser protocol
 /// ([`Server::listen_app_group`]).
@@ -302,7 +328,7 @@ enum Role {
 /// The IPC server. Keeps track of connected hosts so events can be pushed to them.
 #[derive(Default)]
 pub struct Server {
-    clients: Mutex<Vec<Writer>>,
+    clients: Mutex<Vec<Client>>,
     /// Executables allowed to connect, with what they may ask for (checked on Windows, macOS and
     /// Linux); `None` allows any process ([`Role::Any`]).
     #[cfg_attr(
@@ -496,10 +522,25 @@ impl Server {
         let client_pid: Option<u32> = None;
         let (recv, send) = conn.split();
         let writer: Writer = Arc::new(Mutex::new(send));
+        let (events, queued) = mpsc::sync_channel::<Arc<str>>(EVENT_QUEUE);
+        let event_writer = writer.clone();
+        // Ends when the client is dropped from the list (the queue closes) or a write fails.
+        let _ = thread::Builder::new()
+            .name("pass-ipc-events".into())
+            .spawn(move || {
+                for line in queued {
+                    if write_line(&event_writer, &line).is_err() {
+                        break;
+                    }
+                }
+            });
         self.clients
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .push(writer.clone());
+            .push(Client {
+                writer: writer.clone(),
+                events,
+            });
         for line in BufReader::new(recv).lines() {
             let Ok(line) = line else { break };
             if line.trim().is_empty() {
@@ -524,7 +565,7 @@ impl Server {
         self.clients
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|w| !Arc::ptr_eq(w, &writer));
+            .retain(|c| !Arc::ptr_eq(&c.writer, &writer));
     }
 
     /// A connection of the connector for AI tools: `ai.*` requests only, each on its own thread
@@ -605,13 +646,24 @@ impl Server {
         Ok(())
     }
 
-    /// Pushes an event (`{"event": name, "data": data}`) to every connected host.
+    /// Pushes an event (`{"event": name, "data": data}`) to every connected host. Never waits on
+    /// a host: each has a queue written by a thread of its own. A host whose queue is full (it
+    /// stopped reading) or whose connection broke gets no more events.
     pub fn notify(&self, event: &str, data: Value) {
-        let line = serde_json::json!({ "event": event, "data": data }).to_string();
+        let line: Arc<str> = serde_json::json!({ "event": event, "data": data })
+            .to_string()
+            .into();
         self.clients
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|w| write_line(w, &line).is_ok());
+            .retain(|c| match c.events.try_send(line.clone()) {
+                Ok(()) => true,
+                Err(mpsc::TrySendError::Full(_)) => {
+                    eprintln!("pass-agent: a host stopped reading its events; it gets no more");
+                    false
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => false,
+            });
     }
 }
 
@@ -959,7 +1011,7 @@ mod tests {
     #[test]
     fn allowed_client_paths() {
         let allowed = [PathBuf::from(r"C:\Program Files\Pass\pass-native-host.exe")];
-        let ok = |p: &str| is_allowed_client(Path::new(p), &allowed);
+        let ok = |p: &str| is_allowed_client_with(Path::new(p), &allowed, true);
         assert!(ok(r"C:\Program Files\Pass\pass-native-host.exe"));
         assert!(ok(r"c:\program files\pass\PASS-NATIVE-HOST.EXE"));
         assert!(ok(r"\\?\C:\Program Files\Pass\pass-native-host.exe"));
@@ -978,12 +1030,19 @@ mod tests {
         let allowed = [PathBuf::from(
             "/Applications/Passyble.app/Contents/MacOS/pass-native-host",
         )];
-        let ok = |p: &str| is_allowed_client(Path::new(p), &allowed);
+        let ok = |p: &str| is_allowed_client_with(Path::new(p), &allowed, false);
         assert!(ok(
             "/Applications/Passyble.app/Contents/MacOS/pass-native-host"
         ));
         assert!(!ok(
             "/Users/me/Downloads/Passyble.app/Contents/MacOS/pass-native-host"
+        ));
+        // Compared exactly: on a case-sensitive volume this is another file.
+        assert!(!ok(
+            "/Applications/passyble.app/Contents/MacOS/pass-native-host"
+        ));
+        assert!(!ok(
+            "/Applications/Passyble.app/Contents/MacOS/PASS-NATIVE-HOST"
         ));
 
         let moved = Path::new(

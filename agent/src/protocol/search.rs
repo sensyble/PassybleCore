@@ -455,7 +455,9 @@ impl Agent {
             result["cross"] = json!(false);
             return Ok(result);
         }
-        if !self.search_hit(&item.id) {
+        // A fill-only member's login is filled into its own sites only: filled into a page the
+        // member controls, its password could be read there.
+        if !vault_ref.can_reveal || !self.search_hit(&item.id) {
             return Err(RpcError::new(
                 ErrorCode::UrlMismatch,
                 "item does not belong to this site",

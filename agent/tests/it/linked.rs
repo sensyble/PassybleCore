@@ -312,6 +312,35 @@ fn a_fill_only_login_is_filled_but_never_shown_or_copied() {
 }
 
 #[test]
+fn a_fill_only_login_is_cross_filled_into_its_own_sites_only() {
+    let t = setup();
+    let answer = found(&t.agent);
+    let deploy = id_in(&answer, &t.deploy.1);
+    let eng = id_in(&answer, &t.eng.1);
+    let fill = |url: &str, id: &str| {
+        call(
+            &t.agent,
+            "logins.fill_cross",
+            json!({ "url": url, "id": id }),
+        )
+    };
+    // On a page of one of its sites it fills as `logins.fill` does.
+    let own = fill(SITE, &deploy);
+    assert_eq!(own["result"]["password"], "shared-secret-1", "{own}");
+    assert_eq!(own["result"]["cross"], false);
+    // Anywhere else it is refused like any login of another site, even as a search hit, and
+    // before any prompt.
+    let hits = call(&t.agent, "logins.search", json!({ "query": "Deploy" }));
+    assert!(hits["result"]["items"].as_array().unwrap().len() >= 2, "{hits}");
+    let page = "http://localhost:8000/";
+    let r = fill(page, &deploy);
+    assert_eq!(code(&r), "url_mismatch", "{r}");
+    assert!(r.get("result").is_none());
+    // An edit member's login found the same way goes on to the prompt (this UI has none).
+    assert_eq!(code(&fill(page, &eng)), "not_supported");
+}
+
+#[test]
 fn view_and_fill_members_change_nothing() {
     let t = setup();
     let answer = found(&t.agent);

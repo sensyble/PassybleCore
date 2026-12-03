@@ -1261,6 +1261,61 @@ fn ipc_roundtrip() {
     assert_eq!(event["event"], "lock_state");
 }
 
+/// A host that stopped reading holds up neither `notify` nor the other hosts.
+#[test]
+fn ipc_notify_never_waits_on_a_host_that_stopped_reading() {
+    use interprocess::local_socket::traits::Stream as _;
+    use std::io::{BufRead, BufReader, Write};
+
+    let _env = crate::ipc_env_lock();
+    let runtime = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    std::env::set_var(
+        "USERNAME",
+        format!("pass-ipc-stalled-{}", std::process::id()),
+    );
+    #[cfg(unix)]
+    std::env::set_var("XDG_RUNTIME_DIR", runtime.path());
+    let (_dir, agent) = setup(Arc::default());
+    let server = pass_agent::ipc::Server::start(agent).unwrap();
+    let status = |send: &mut interprocess::local_socket::SendHalf,
+                  lines: &mut std::io::Lines<BufReader<interprocess::local_socket::RecvHalf>>| {
+        send.write_all(b"{\"id\":1,\"method\":\"status\",\"params\":{}}\n")
+            .unwrap();
+        let reply: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(reply["id"], 1);
+    };
+
+    // Connected (one answer read, so the server has it), then it never reads again.
+    let (recv, mut stalled) = pass_agent::ipc::connect().unwrap().split();
+    let mut stalled_lines = BufReader::new(recv).lines();
+    status(&mut stalled, &mut stalled_lines);
+
+    // Far more than any pipe or socket buffer holds.
+    let pusher = server.clone();
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let blob = "x".repeat(64 * 1024);
+        for _ in 0..400 {
+            pusher.notify("lock_state", json!({ "locked": true, "blob": blob }));
+        }
+        let _ = done.send(());
+    });
+    finished
+        .recv_timeout(Duration::from_secs(60))
+        .expect("notify waited on a host that stopped reading");
+
+    // Another host connects and gets its answers and events.
+    let (recv, mut send) = pass_agent::ipc::connect().unwrap().split();
+    let mut lines = BufReader::new(recv).lines();
+    status(&mut send, &mut lines);
+    server.notify("lock_state", json!({ "locked": false }));
+    let event: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+    assert_eq!(event["event"], "lock_state");
+    assert_eq!(event["data"]["locked"], false);
+    drop((stalled, stalled_lines, runtime));
+}
+
 #[test]
 fn server_pair_shows_the_dialog_without_applying_anything() {
     const LINK: &str = "pass+server://pass.example.com:8443/dav/alice/personal.vault?v=1&user=alice&token=pst_t&name=Laptop&pin=sha256:novcWsacBi2IRLwBIN7QCQVpLOAGPBXRFHKFijjSE-g";
