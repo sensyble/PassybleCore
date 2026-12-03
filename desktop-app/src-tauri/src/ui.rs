@@ -1183,6 +1183,7 @@ impl Ui for AppUi {
         // The main window takes the link with `server_pair_take` and shows the "Connect to Pass
         // Server" dialog; nothing is stored until the user confirms there.
         *lock(&self.state().server_pair) = Some(link.to_string());
+        crate::webview_memory::wake(&self.app, "main");
         let _ = self.app.emit_to("main", "server-pair-requested", ());
         popups::show_main(&self.app);
         true
@@ -1218,6 +1219,7 @@ impl Ui for AppUi {
     fn show_item(&self, item_id: &str) -> bool {
         // "Open in Passyble" from the extension popup: the main window opens that item when it
         // handles `show-item` (payload `{ id }`); it is brought up either way.
+        crate::webview_memory::wake(&self.app, "main");
         let _ = self
             .app
             .emit_to("main", "show-item", json!({ "id": item_id }));

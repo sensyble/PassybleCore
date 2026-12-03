@@ -943,6 +943,7 @@ pub fn open_link(app: &AppHandle, link: &str) -> bool {
         }
         SupportLink::Open => false,
     };
+    crate::webview_memory::wake(app, "main");
     let _ = app.emit_to("main", "show-support", json!({ "claim": claim }));
     crate::popups::show_main(app);
     true

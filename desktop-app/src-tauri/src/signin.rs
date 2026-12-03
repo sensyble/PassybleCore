@@ -119,6 +119,7 @@ fn open_link(app: &AppHandle, link: &str) {
         return;
     }
     *crate::state::lock(&crate::commands::app_state(app).server_pair) = Some(link.to_string());
+    crate::webview_memory::wake(app, "main");
     let _ = app.emit_to("main", "server-pair-requested", ());
     crate::popups::show_main(app);
 }

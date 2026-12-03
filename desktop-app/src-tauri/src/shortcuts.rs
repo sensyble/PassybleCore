@@ -394,6 +394,8 @@ fn run(app: &AppHandle, action: Action) {
         Action::SyncNow => crate::tray::sync_now(app),
         Action::GeneratePassword => crate::tray::generate_and_copy(app),
         Action::NewNote => {
+            // A main window suspended while locked might not run an event sent before it resumes.
+            crate::webview_memory::wake(app, "main");
             let _ = tauri::Emitter::emit_to(app, "main", "new-item", json!({ "kind": "note" }));
             crate::popups::open_main(app);
         }

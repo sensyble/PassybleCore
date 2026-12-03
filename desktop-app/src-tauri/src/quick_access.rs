@@ -38,6 +38,7 @@ pub fn open(app: &AppHandle) {
 #[tauri::command]
 pub fn quick_access_open(app: AppHandle, id: String) {
     popups::hide(&app, "quickaccess");
+    crate::webview_memory::wake(&app, "main");
     let _ = app.emit_to("main", "show-item", json!({ "id": id }));
     popups::open_main(&app);
 }

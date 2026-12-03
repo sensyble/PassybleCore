@@ -283,4 +283,31 @@ mod tests {
             }
         }
     }
+
+    /// The same for an event that opens something in the main window, which is suspended while
+    /// hidden and locked.
+    #[test]
+    fn main_window_events_wake_it_first() {
+        for (file, event) in [
+            (include_str!("shortcuts.rs"), "new-item"),
+            (include_str!("quick_access.rs"), "show-item"),
+            (include_str!("signin.rs"), "server-pair-requested"),
+            (include_str!("support.rs"), "show-support"),
+            (include_str!("ui.rs"), "server-pair-requested"),
+            (include_str!("ui.rs"), "show-item"),
+        ] {
+            let emit = format!("\"main\", \"{event}\"");
+            assert!(file.contains(&emit), "{event}");
+            for (at, _) in file.match_indices(&emit) {
+                // The statement just before the one that sends the event.
+                let end = file[..at].rfind(';').unwrap();
+                let start = file[..end].rfind([';', '{']).unwrap();
+                let previous = &file[start..end];
+                assert!(
+                    previous.contains("webview_memory::wake(") && previous.contains("\"main\""),
+                    "{event}: {previous}"
+                );
+            }
+        }
+    }
 }
