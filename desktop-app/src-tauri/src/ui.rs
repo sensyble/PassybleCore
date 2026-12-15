@@ -587,8 +587,15 @@ impl AppUi {
         };
         let owner = platform::browser_window(client_pid);
         pass_agent::timing::mark("hello: owner window found");
+        // Bounded like every other prompt, and called off when the extension's card goes away
+        // (unlock.cancel): a Hello finished after the page gave up must not save anything.
+        let asked = Instant::now();
+        let given_up = || {
+            asked.elapsed() >= PROMPT_TIMEOUT
+                || lock(&self.unlock_cancelled).is_some_and(|t| t >= asked)
+        };
         let verified = matches!(
-            self.over_window(owner, false, &|| false, run),
+            self.over_window(owner, false, &given_up, run),
             HelloOver::Done(true)
         );
         if verified {
