@@ -2577,6 +2577,21 @@ impl Vault {
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
+/// The title a login created for a passkey gets: the whole host of the page the passkey was made
+/// on, without a leading `www.` (`accounts.google.com`), as a password saved there would get, so
+/// the logins of two subdomains are told apart. Falls back to the RP ID.
+fn passkey_title(site: &str, rp_id: &str) -> String {
+    let host = url::Url::parse(site)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| rp_id.to_string());
+    match host.strip_prefix("www.") {
+        Some(rest) if rest.contains('.') => rest.to_string(),
+        _ => host,
+    }
+}
+
 impl Vault {
     /// Creates a new, empty vault protected by `master_password`.
     #[cfg_attr(feature = "uniffi", uniffi::constructor)]
@@ -3104,11 +3119,7 @@ impl Vault {
         };
         let mut item = target.unwrap_or_else(|| Item {
             kind: ItemKind::Login,
-            title: passkey
-                .rp_name
-                .clone()
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| passkey.rp_id.clone()),
+            title: passkey_title(&site, &passkey.rp_id),
             username: passkey.user_name.clone(),
             urls: vec![site],
             ..Default::default()

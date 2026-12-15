@@ -336,6 +336,28 @@ fn passkeys_attach_to_matching_login() {
     let bob_item = vault.add_passkey(None, bob.passkey, None).unwrap();
     assert_ne!(bob_item.id, existing.id);
     assert_eq!(bob_item.urls, ["https://example.com"]);
+    assert_eq!(bob_item.title, "example.com");
+
+    // A login made for a passkey is titled with the page's whole host (no `www.`), not the
+    // site's display name, as a password saved on that page would be.
+    let carol = passkey_create(
+        "accounts.example.com".into(),
+        Some("Example".into()),
+        vec![7],
+        "carol".into(),
+        "Carol".into(),
+        vec![0; 32],
+        vec![-7],
+    )
+    .unwrap();
+    let carol_item = vault
+        .add_passkey(
+            None,
+            carol.passkey,
+            Some("https://www.accounts.example.com/signup".into()),
+        )
+        .unwrap();
+    assert_eq!(carol_item.title, "accounts.example.com");
 
     assert_eq!(vault.find_passkeys("example.com".into(), vec![]).len(), 2);
     assert_eq!(
