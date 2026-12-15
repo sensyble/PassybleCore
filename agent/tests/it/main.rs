@@ -15,6 +15,8 @@ mod hosted;
 #[cfg(feature = "native")]
 mod linked;
 #[cfg(feature = "native")]
+mod lists_changed;
+#[cfg(feature = "native")]
 mod platform_passkey;
 #[cfg(feature = "native")]
 mod protocol;

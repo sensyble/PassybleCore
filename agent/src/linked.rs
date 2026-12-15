@@ -1364,6 +1364,7 @@ impl Agent {
         if result.is_ok() {
             self.ui.vault_changed();
         }
+        self.announce_changes();
         result
     }
 

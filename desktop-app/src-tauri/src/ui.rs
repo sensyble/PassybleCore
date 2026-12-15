@@ -1195,6 +1195,14 @@ impl Ui for AppUi {
         crate::passkey_provider::kick_sync();
     }
 
+    fn lists_changed(&self) {
+        // An edit here or from a browser, or a merged sync: the extension's open menus and lists ask
+        // again at once (`vault_changed`). Never waits on a host.
+        if let Some(server) = self.state().server.get() {
+            server.notify("vault_changed", json!({}));
+        }
+    }
+
     fn vault_name(&self) -> Option<String> {
         let settings = self.state().settings();
         if settings.vaults.len() < 2 {

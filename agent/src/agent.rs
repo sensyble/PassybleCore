@@ -287,6 +287,10 @@ pub struct Agent {
     pub(crate) update_required: AtomicBool,
     /// One write of a shared vault's local copy at a time (`linked.rs`).
     shared_lock: Mutex<()>,
+    /// The open vaults and their [`Vault::revision`] when [`Ui::lists_changed`] was last
+    /// considered ([`Agent::announce_changes`]). Empty while locked. Lock order: taken last, never
+    /// while holding `state`.
+    announced: Mutex<Vec<(Weak<Vault>, u64)>>,
     /// The connector for AI tools: grants, the log of recent requests, denials (`ai.rs`).
     /// Lock order: never held while taking `state`.
     pub(crate) ai: Mutex<crate::ai::AiState>,
@@ -540,6 +544,7 @@ impl Agent {
                 linked: Default::default(),
             }),
             shared_lock: Mutex::new(()),
+            announced: Mutex::new(Vec::new()),
             sync_lock: Mutex::new(()),
             keep_list: AtomicBool::new(true),
             icon_cache_dir: RwLock::new(None),
@@ -1419,6 +1424,8 @@ impl Agent {
 
     /// Persists the vault if it changed, merging in changes a sync client wrote first. Holds the
     /// state lock only to encrypt, not for the write, so other requests don't wait for the disk.
+    /// Every edit is saved, from the app's windows and from the extension alike, so this is where
+    /// the extension hears of it ([`Agent::announce_changes`]).
     pub fn save(&self) -> Result<(), PassError> {
         // The home vault's records of changed shared vaults go into this write; the shared
         // vaults' own copies are written after it (`linked.rs`).
@@ -1428,6 +1435,7 @@ impl Agent {
             self.save_with_file_lock(|_| true)
         };
         self.write_dirty_linked();
+        self.announce_changes();
         result
     }
 
@@ -1554,8 +1562,55 @@ impl Agent {
 
     /// If OneDrive/Dropbox/Syncthing replaced the vault file, merge the new copy in.
     pub fn reload_if_changed(&self) -> Result<(), PassError> {
-        let mut state = self.state();
-        self.reload_locked(&mut state).map(|_| ())
+        let merged = {
+            let mut state = self.state();
+            let before = state.file_mtime;
+            self.reload_locked(&mut state)
+                .map(|_| state.file_mtime != before)
+        };
+        if merged? {
+            self.announce_changes();
+        }
+        Ok(())
+    }
+
+    /// Tells the UI ([`Ui::lists_changed`]) when an open vault's contents changed since the last
+    /// call: an edit (in a window or from the extension), a merge of a synced or replaced file, or
+    /// another set of open vaults. Event-driven, so the extension asks again at once instead of
+    /// polling. Usage counts and sync bookkeeping don't move [`Vault::revision`] and are not
+    /// told. Nothing while locked (`lock_state` says that). Call without holding `state`.
+    pub(crate) fn announce_changes(&self) {
+        let vaults: Vec<Arc<Vault>> = {
+            let state = self.state();
+            match &state.vault {
+                Some(home) => std::iter::once(home.clone())
+                    .chain(state.linked.open.iter().map(|o| o.vault.clone()))
+                    .chain(state.linked.session.iter().map(|(_, v)| v.clone()))
+                    .collect(),
+                None => Vec::new(),
+            }
+        };
+        // Outside the state lock: each vault takes its own.
+        let now: Vec<(Weak<Vault>, u64)> = vaults
+            .iter()
+            .map(|v| (Arc::downgrade(v), v.revision()))
+            .collect();
+        let changed = {
+            let mut last = self.announced.lock().unwrap_or_else(|p| p.into_inner());
+            let same = last.len() == now.len()
+                && last
+                    .iter()
+                    .zip(&now)
+                    .all(|((a, ra), (b, rb))| Weak::ptr_eq(a, b) && ra == rb);
+            if same {
+                return;
+            }
+            *last = now;
+            !vaults.is_empty()
+        };
+        if changed {
+            self.ui.lists_changed();
+        }
     }
 
     /// Merges the vault file in if it changed since it was last read or written. Returns the
@@ -1731,10 +1786,15 @@ impl Agent {
     /// Saves, unless `vault` was locked or replaced while it synced.
     #[cfg(feature = "webdav")]
     fn save_if_current(&self, vault: &Arc<Vault>) -> Result<(), PassError> {
-        let _file = self.file_lock();
-        self.save_with_file_lock(|state| {
-            state.vault.as_ref().is_some_and(|v| Arc::ptr_eq(v, vault))
-        })
+        let result = {
+            let _file = self.file_lock();
+            self.save_with_file_lock(|state| {
+                state.vault.as_ref().is_some_and(|v| Arc::ptr_eq(v, vault))
+            })
+        };
+        // What the sync merged in from other devices.
+        self.announce_changes();
+        result
     }
 
     /// Syncs with the Google Drive app folder and saves. Blocking. A refused token is

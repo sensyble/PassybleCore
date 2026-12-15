@@ -410,6 +410,11 @@ pub trait Ui: Send + Sync {
     }
     /// The extension changed the vault; open windows should reload.
     fn vault_changed(&self) {}
+    /// An open vault's contents changed, from any side: an edit in a window or from the
+    /// extension, or a merged sync (checked after every save and merge). A host tells the browser
+    /// extension (`vault_changed` event), whose open menus and lists then ask again. Must not
+    /// block. Default: nothing.
+    fn lists_changed(&self) {}
     /// The open vault's name when the user has several, for `passkey.create_options`.
     fn vault_name(&self) -> Option<String> {
         None
