@@ -2548,24 +2548,31 @@ impl Vault {
     }
 
     /// Item lookup by a matching rule shared by the url- and app-based finders: best match
-    /// first, then favorites, then the most used ([`crate::usage`]), then by title.
+    /// first, then the one saved, edited or used last (`summary::last_touched`), then favorites,
+    /// then the most used ([`crate::usage`]), then by title.
     fn logins_where(&self, mut score: impl FnMut(&Item) -> MatchQuality) -> Vec<Item> {
         let inner = self.lock();
-        let mut found: Vec<(MatchQuality, i64, Item)> = inner
+        let mut found: Vec<(MatchQuality, i64, i64, Item)> = inner
             .usable_items()
             .filter(|i| i.kind == ItemKind::Login)
             .filter_map(|i| {
                 let q = score(i);
-                (q > MatchQuality::None).then(|| (q, inner.usage_of(&i.id).rank, i.clone()))
+                (q > MatchQuality::None).then(|| {
+                    let usage = inner.usage_of(&i.id);
+                    let touched =
+                        crate::summary::last_touched(i.created_at, i.updated_at, usage.last_used);
+                    (q, touched, usage.rank, i.clone())
+                })
             })
             .collect();
-        found.sort_by(|(qa, ra, a), (qb, rb, b)| {
+        found.sort_by(|(qa, ta, ra, a), (qb, tb, rb, b)| {
             qb.cmp(qa)
+                .then(tb.cmp(ta))
                 .then(b.favorite.cmp(&a.favorite))
                 .then(rb.cmp(ra))
                 .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
         });
-        found.into_iter().map(|(_, _, i)| i).collect()
+        found.into_iter().map(|(_, _, _, i)| i).collect()
     }
 }
 
@@ -2931,9 +2938,10 @@ impl Vault {
         .collect()
     }
 
-    /// Logins for a web page: the same host first, then other subdomains of the site; within
-    /// each, favorites, the most used and by title (a stored path that matches doesn't rank
-    /// higher, so it can't hide the most used login of the host).
+    /// Logins for a web page: the page's own host first (`www.` or not, http or https), then the
+    /// site itself and its other subdomains; within each, the one saved, edited or used last,
+    /// then favorites, the most used and by title (a stored path that matches doesn't rank
+    /// higher, so it can't hide the latest login of the host).
     pub fn find_for_url(&self, url: String) -> Vec<Item> {
         let Some(page) = parse_loose(&url) else {
             return Vec::new();

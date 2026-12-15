@@ -308,10 +308,12 @@ fn the_most_used_logins_come_first() {
     use_n(&vault, &recent.id, 1, NOW);
     let _ = (&never, &exact);
 
+    // A page's logins: within a match, the one saved, edited or used last first. Every use here is
+    // older than the saves, so the saves decide.
     let found = titles(vault.find_for_url("https://login.example.com/x".into()));
-    assert_eq!(found, ["Zulu", "Beta", "Gamma", "Alpha", "Aardvark"]);
+    assert_eq!(found, ["Zulu", "Gamma", "Aardvark", "Beta", "Alpha"]);
 
-    // Favorites still come first.
+    // Marking a favorite is an edit: it comes first.
     vault
         .upsert(Item {
             favorite: true,
@@ -319,8 +321,7 @@ fn the_most_used_logins_come_first() {
         })
         .unwrap();
     let found = titles(vault.find_for_url("https://example.com".into()));
-    assert_eq!(found[0], "Aardvark");
-    assert_eq!(&found[1..3], ["Beta", "Gamma"]);
+    assert_eq!(found, ["Aardvark", "Gamma", "Beta", "Alpha", "Zulu"]);
 
     // The locked list ranks the same, and carries the counts.
     let index = vault.summaries();
@@ -348,7 +349,7 @@ fn the_most_used_logins_come_first() {
 }
 
 #[test]
-fn a_stored_path_does_not_outrank_the_most_used_login_of_the_host() {
+fn a_stored_path_does_not_outrank_the_latest_login_of_the_host() {
     let vault = new_vault("laptop");
     // Imported from a browser: the sign-in page's path. Saved by Passyble: the origin only.
     let imported = vault
@@ -363,7 +364,7 @@ fn a_stored_path_does_not_outrank_the_most_used_login_of_the_host() {
     use_n(&vault, &imported.id, 1, NOW - 40 * DAY);
 
     let page = "https://example.com/login?next=/home";
-    // The most used login of the host first, wherever each was saved; another subdomain after.
+    // The latest login of the host first, wherever each was saved; another subdomain after.
     let expected = ["Saved", "Imported", "Other subdomain"];
     assert_eq!(titles(vault.find_for_url(page.into())), expected);
     let locked: Vec<String> = summaries_for_url(vault.summaries(), page.into())
@@ -372,12 +373,104 @@ fn a_stored_path_does_not_outrank_the_most_used_login_of_the_host() {
         .collect();
     assert_eq!(locked, expected);
 
-    // Used more now, the imported login comes first.
-    use_n(&vault, &imported.id, 20, NOW);
+    // Used now, the imported login comes first.
+    vault
+        .record_use(imported.id.clone(), real_now() + 60_000)
+        .unwrap();
     assert_eq!(
         titles(vault.find_for_url(page.into())),
         ["Imported", "Saved", "Other subdomain"]
     );
+}
+
+/// This device's clock (Unix ms), as saves are stamped with it.
+fn real_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+#[test]
+fn a_login_saved_or_used_last_comes_first_for_its_page() {
+    let vault = new_vault("laptop");
+    let favorite = vault
+        .upsert(Item {
+            favorite: true,
+            ..login("Favorite", "https://login.example.com")
+        })
+        .unwrap();
+    use_n(&vault, &favorite.id, 20, NOW - DAY);
+    let site = vault.upsert(login("Site", "https://example.com")).unwrap();
+    vault
+        .upsert(login("Other", "https://accounts.example.com"))
+        .unwrap();
+    vault
+        .upsert(login("Elsewhere", "https://example.org"))
+        .unwrap();
+    let page = "https://login.example.com/signin";
+    let in_every_list = |expected: &[&str]| {
+        assert_eq!(titles(vault.find_for_url(page.into())), expected, "vault");
+        let summaries = vault.summaries();
+        let names = |found: Vec<&ItemSummary>| -> Vec<String> {
+            found.into_iter().map(|s| s.title.clone()).collect()
+        };
+        assert_eq!(
+            names(summaries_for_url_in(summaries.iter(), page)),
+            expected,
+            "locked list"
+        );
+        let kept = KeptMatcher::new(summaries.clone());
+        let kept: Vec<String> = kept
+            .for_url(page.into())
+            .into_iter()
+            .map(|p| summaries[p as usize].title.clone())
+            .collect();
+        assert_eq!(kept, expected, "kept list");
+        let index = SearchIndex::new(
+            vec![VaultSummaries {
+                summaries: summaries.clone(),
+                ..Default::default()
+            }],
+            Default::default(),
+        );
+        let multi: Vec<String> = index
+            .for_url(page.into())
+            .into_iter()
+            .map(|v| v.summary.title)
+            .collect();
+        assert_eq!(multi, expected, "several vaults");
+    };
+    // The page's host first, then the site and its other subdomains, each newest first.
+    in_every_list(&["Favorite", "Other", "Site"]);
+
+    // Saved a moment ago for this host: first, ahead of a favorite used more.
+    let new = vault
+        .upsert(login("New", "https://login.example.com"))
+        .unwrap();
+    in_every_list(&["New", "Favorite", "Other", "Site"]);
+
+    // `www.` and plain http count as the page's own host.
+    vault
+        .upsert(login("Www", "https://www.login.example.com"))
+        .unwrap();
+    vault
+        .upsert(login("Plain", "http://login.example.com"))
+        .unwrap();
+    in_every_list(&["Plain", "Www", "New", "Favorite", "Other", "Site"]);
+
+    // A use counts like a save: the login used last comes first again.
+    vault
+        .record_use(favorite.id.clone(), real_now() + 60_000)
+        .unwrap();
+    in_every_list(&["Favorite", "Plain", "Www", "New", "Other", "Site"]);
+
+    // An edit of the site's login moves it up within the site's logins only.
+    let mut edited = vault.get(site.id.clone()).unwrap();
+    edited.username = "kim".into();
+    vault.upsert(edited).unwrap();
+    in_every_list(&["Favorite", "Plain", "Www", "New", "Site", "Other"]);
+    let _ = new;
 }
 
 #[test]

@@ -251,13 +251,15 @@ fn every_open_vault_is_listed_with_its_vault() {
         ),
         (Some("fill"), Some(false))
     );
-    // In one order as if they were one vault (by title here), each with its vault.
-    let titles: Vec<&str> = answer["items"]
+    // In one order as if they were one vault (the one saved last first: Core's order, tested
+    // there), each with its vault.
+    let mut titles: Vec<&str> = answer["items"]
         .as_array()
         .unwrap()
         .iter()
         .map(|i| i["title"].as_str().unwrap())
         .collect();
+    titles.sort();
     assert_eq!(
         titles,
         [

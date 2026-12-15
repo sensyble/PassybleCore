@@ -167,9 +167,10 @@ fn upsert_keeps_only_rules_that_change_something() {
 #[test]
 fn each_rule_decides_where_a_login_is_suggested() {
     let vault = site_vault();
+    // Both on the page's host: the one saved last first.
     assert_eq!(
         titles(&vault.find_for_url("https://example.com/login".into())),
-        ["Default", "Host"]
+        ["Host", "Default"]
     );
     assert_eq!(
         titles(&vault.find_for_url("https://app.example.com/".into())),
@@ -230,7 +231,7 @@ fn locked_list_and_matchers_honour_the_rules() {
             summaries.clone(),
             "https://example.com/".into()
         )),
-        ["Default", "Host"]
+        ["Host", "Default"]
     );
     assert_eq!(
         names(summaries_for_url(
@@ -248,7 +249,7 @@ fn locked_list_and_matchers_honour_the_rules() {
     };
     assert_eq!(
         at(kept.for_url("https://example.com/".into())),
-        ["Default", "Host"]
+        ["Host", "Default"]
     );
     assert_eq!(
         at(kept.for_url("https://app.example.com/".into())),

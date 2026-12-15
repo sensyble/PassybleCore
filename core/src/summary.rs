@@ -252,6 +252,22 @@ pub(crate) fn suggested_order(a: &ItemSummary, b: &ItemSummary) -> std::cmp::Ord
         .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
 }
 
+/// When a login was last saved, edited or used on any device (Unix milliseconds): the newest of
+/// these comes first among the logins suggested for a page or an app.
+pub(crate) fn last_touched(created_at: i64, updated_at: i64, last_used: i64) -> i64 {
+    created_at.max(updated_at).max(last_used)
+}
+
+/// How the logins of one match tier are suggested for a page or an app: the one saved, edited or
+/// used last first ([`last_touched`]), so a login saved a moment ago is the first one offered,
+/// then [`suggested_order`].
+pub(crate) fn page_order(a: &ItemSummary, b: &ItemSummary) -> std::cmp::Ordering {
+    let touched = |i: &ItemSummary| last_touched(i.created_at, i.updated_at, i.last_used);
+    touched(b)
+        .cmp(&touched(a))
+        .then_with(|| suggested_order(a, b))
+}
+
 /// URL entry prefixes that pin a login to a desktop app for auto-type: `windows:<exe>` and
 /// `macos:<bundle id>`.
 pub const APP_PIN_PREFIXES: &[&str] = &["windows:", "macos:"];
@@ -309,8 +325,8 @@ fn primary_domain(urls: &[String]) -> String {
         .unwrap_or_default()
 }
 
-/// Logins of `index` with the given match quality, best first, then favorites, the most used and
-/// by title (as `Vault::find_for_url`).
+/// Logins of `index` with the given match quality, best first, then the one saved, edited or used
+/// last, favorites, the most used and by title ([`page_order`], as `Vault::find_for_url`).
 fn logins_where(
     index: Vec<ItemSummary>,
     mut score: impl FnMut(&ItemSummary) -> MatchQuality,
@@ -323,7 +339,7 @@ fn logins_where(
             (q > MatchQuality::None).then_some((q, i))
         })
         .collect();
-    found.sort_by(|(qa, a), (qb, b)| qb.cmp(qa).then_with(|| suggested_order(a, b)));
+    found.sort_by(|(qa, a), (qb, b)| qb.cmp(qa).then_with(|| page_order(a, b)));
     found.into_iter().map(|(_, i)| i).collect()
 }
 
@@ -353,7 +369,7 @@ pub fn summaries_for_url_in<'a>(
             (q > MatchQuality::None).then_some((q, i))
         })
         .collect();
-    found.sort_by(|(qa, a), (qb, b)| qb.cmp(qa).then_with(|| suggested_order(a, b)));
+    found.sort_by(|(qa, a), (qb, b)| qb.cmp(qa).then_with(|| page_order(a, b)));
     found.into_iter().map(|(_, i)| i).collect()
 }
 

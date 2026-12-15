@@ -141,9 +141,14 @@ pub(crate) fn url_match_parsed(stored: &Url, page: &Url) -> MatchQuality {
 
 /// A host as compared for saving: lowercase, without a trailing dot or leading `www.`.
 fn save_host(host: &str) -> String {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    bare_host(&host.to_ascii_lowercase()).to_string()
+}
+
+/// [`save_host`] of a host in lower case already, borrowed.
+fn bare_host(host: &str) -> &str {
+    let host = host.trim_end_matches('.');
     match host.strip_prefix("www.") {
-        Some(rest) if rest.contains('.') => rest.to_string(),
+        Some(rest) if rest.contains('.') => rest,
         _ => host,
     }
 }
@@ -158,12 +163,31 @@ pub(crate) fn same_login_host(stored: &str, rule: UrlMatch, page: &Url) -> bool 
     if ruled_match(stored, rule, page) == MatchQuality::None {
         return false;
     }
+    same_save_host(stored, page)
+}
+
+/// Whether the entry `stored` names the page's own host, `www.` or not ([`save_host`]), whatever
+/// its scheme, port and path. Says nothing about whether it matches the page.
+fn same_save_host(stored: &str, page: &Url) -> bool {
     match (
         parse_loose(stored).as_ref().and_then(Url::host_str),
         page.host_str(),
     ) {
         (Some(a), Some(b)) => save_host(a) == save_host(b),
         _ => false,
+    }
+}
+
+/// [`ruled_match`] of one entry as a page's logins are ordered ([`url_suggestion_tier`]): a
+/// matching path ([`MatchQuality::Exact`]) counts as the same host, and so does the page's host
+/// with or without `www.` (`www.example.com` for `example.com`), which [`ruled_match`] calls
+/// another host of the site. Only the order changes: what matches at all is [`ruled_match`]'s.
+fn suggestion_match(stored: &str, rule: UrlMatch, page: &Url) -> MatchQuality {
+    let quality = ruled_match(stored, rule, page).min(MatchQuality::Host);
+    if quality == MatchQuality::Domain && same_save_host(stored, page) {
+        MatchQuality::Host
+    } else {
+        quality
     }
 }
 
@@ -179,11 +203,10 @@ pub(crate) fn save_tier(urls: &[String], rules: &[UrlRule], page: &Url) -> Match
                 UrlMatch::Never => UrlMatch::Subdomains,
                 rule => rule,
             };
-            same_login_host(u, rule, page).then(|| ruled_match(u, rule, page))
+            same_login_host(u, rule, page).then(|| suggestion_match(u, rule, page))
         })
         .max()
         .unwrap_or(MatchQuality::None)
-        .min(MatchQuality::Host)
 }
 
 /// The canonical address a page names (`<link rel="canonical">`, read by the browser extension)
@@ -283,7 +306,7 @@ impl MatchUrl {
         })
     }
 
-    /// [`url_match`] capped at [`MatchQuality::Host`], as [`url_suggestion_tier`] reads it.
+    /// [`url_suggestion_tier`] of this one entry.
     pub(crate) fn tier(&self, page: &MatchPage) -> MatchQuality {
         if !page.web || (self.https && page.plain_http && !page.local) {
             return MatchQuality::None;
@@ -298,6 +321,10 @@ impl MatchUrl {
             return MatchQuality::None;
         }
         match (&self.domain, &page.domain) {
+            // The page's host with or without `www.` ranks as the same host ([`suggestion_match`]).
+            (Some(a), Some(b)) if **a == **b && bare_host(&self.host) == bare_host(&page.host) => {
+                MatchQuality::Host
+            }
             (Some(a), Some(b)) if **a == **b => MatchQuality::Domain,
             _ => MatchQuality::None,
         }
@@ -319,20 +346,17 @@ pub(crate) fn tier_of(urls: &[MatchUrl], page: &MatchPage) -> MatchQuality {
         .unwrap_or(MatchQuality::None)
 }
 
-pub(crate) fn urls_match(urls: &[String], rules: &[UrlRule], page: &Url) -> MatchQuality {
+/// How a page's logins are ordered (`Vault::find_for_url`, `summaries_for_url`): the best match of
+/// its entries ([`suggestion_match`]). The page's own host comes first ([`MatchQuality::Host`]),
+/// `www.` or not, http or https, and whatever path each login was saved with (an imported login
+/// keeps the sign-in page's path, one Passyble saved keeps only the origin), so recency and usage
+/// decide between the logins of one host. The site itself or another of its subdomains
+/// ([`MatchQuality::Domain`]) ranks below.
+pub(crate) fn url_suggestion_tier(urls: &[String], rules: &[UrlRule], page: &Url) -> MatchQuality {
     urls.iter()
-        .map(|u| ruled_match(u, url_rule_of(rules, u), page))
+        .map(|u| suggestion_match(u, url_rule_of(rules, u), page))
         .max()
         .unwrap_or(MatchQuality::None)
-}
-
-/// How a page's logins are ordered (`Vault::find_for_url`, `summaries_for_url`): the best match of
-/// [`urls_match`], with a matching path ([`MatchQuality::Exact`]) ranked like the same host, so
-/// usage decides between the logins of one host whatever path each was saved with (an imported
-/// login keeps the sign-in page's path, one Passyble saved keeps only the origin). Another
-/// subdomain of the site ([`MatchQuality::Domain`]) still ranks below.
-pub(crate) fn url_suggestion_tier(urls: &[String], rules: &[UrlRule], page: &Url) -> MatchQuality {
-    urls_match(urls, rules, page).min(MatchQuality::Host)
 }
 
 /// How an item's linked Android apps (or legacy `androidapp://` URLs) match `package`, signed with
@@ -555,12 +579,106 @@ mod tests {
             rule: UrlMatch::Host,
         }];
         let bare = Url::parse("https://example.com/").unwrap();
-        assert_eq!(save_tier(&urls, &[], &bare), MatchQuality::Domain);
+        assert_eq!(save_tier(&urls, &[], &bare), MatchQuality::Host);
         assert_eq!(save_tier(&urls, &host, &bare), MatchQuality::None);
         let www = Url::parse("https://www.example.com/login").unwrap();
         assert_eq!(save_tier(&urls, &host, &www), MatchQuality::Host);
         let other = Url::parse("https://app.example.com/").unwrap();
         assert_eq!(save_tier(&urls, &[], &other), MatchQuality::None);
+    }
+
+    /// The tier of one entry for a page, read both ways (`url_suggestion_tier` and `tier_of`),
+    /// which must agree.
+    fn tier(stored: &str, rule: UrlMatch, page: &str) -> MatchQuality {
+        let page = Url::parse(page).unwrap();
+        let urls = [stored.to_string()];
+        let rules = [UrlRule {
+            url: stored.into(),
+            rule,
+        }];
+        let slow = url_suggestion_tier(&urls, &rules, &page);
+        let fast = tier_of(&match_urls(&urls, &rules), &MatchPage::of(&page));
+        assert_eq!(slow, fast, "{stored} on {page}");
+        slow
+    }
+
+    #[test]
+    fn the_page_host_ranks_first_www_or_not_then_the_rest_of_the_site() {
+        use MatchQuality::{Domain, Host, None};
+        let sub = UrlMatch::Subdomains;
+        let page = "https://login.example.com/signin";
+        // The page's own host: any scheme the page may take, `www.` or not, any path or port.
+        for stored in [
+            "https://login.example.com",
+            "http://login.example.com",
+            "login.example.com",
+            "https://www.login.example.com",
+            "https://LOGIN.example.com/signin/step",
+            "https://login.example.com:8443",
+        ] {
+            assert_eq!(tier(stored, sub, page), Host, "{stored}");
+        }
+        // The site itself and its other subdomains come next.
+        for stored in [
+            "https://example.com",
+            "https://www.example.com",
+            "https://accounts.example.com",
+            "https://a.login.example.com",
+        ] {
+            assert_eq!(tier(stored, sub, page), Domain, "{stored}");
+        }
+        // `www.` both ways, for the site's main host.
+        assert_eq!(
+            tier("https://www.example.com", sub, "https://example.com/"),
+            Host
+        );
+        assert_eq!(
+            tier("https://example.com", sub, "https://www.example.com/"),
+            Host
+        );
+        // What matches at all is unchanged: another site, a public suffix's other names, https
+        // to plain http, and the host-only and never rules.
+        assert_eq!(tier("https://example.org", sub, page), None);
+        assert_eq!(
+            tier("https://bob.github.io", sub, "https://alice.github.io/"),
+            None
+        );
+        assert_eq!(
+            tier("https://www.github.io", sub, "https://github.io/"),
+            None
+        );
+        assert_eq!(
+            tier(
+                "https://login.example.com",
+                sub,
+                "http://login.example.com/"
+            ),
+            None
+        );
+        assert_eq!(
+            tier(
+                "https://www.example.com",
+                UrlMatch::Host,
+                "https://example.com/"
+            ),
+            None
+        );
+        assert_eq!(
+            tier(
+                "https://example.com",
+                UrlMatch::Host,
+                "https://www.example.com/"
+            ),
+            None
+        );
+        assert_eq!(
+            tier("https://login.example.com", UrlMatch::Never, page),
+            None
+        );
+        assert_eq!(
+            tier("https://login.example.com", UrlMatch::Host, page),
+            Host
+        );
     }
 
     #[test]

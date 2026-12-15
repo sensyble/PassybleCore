@@ -1162,8 +1162,7 @@ impl Agent {
                 let page = url::Url::parse(&p.url)
                     .map_err(|_| RpcError::new(ErrorCode::InvalidParams, "invalid url"))?;
                 let target = self.save_target(&opened, p.vault.as_deref(), &p.url)?;
-                let host = page.host_str().unwrap_or_default().to_string();
-                let title = pass_core::registrable_domain(host.clone()).unwrap_or(host);
+                let title = edit::login_title(&page);
                 let urls = canonical
                     .iter()
                     .cloned()

@@ -527,6 +527,107 @@ fn save_creates_then_updates() {
 }
 
 #[test]
+fn a_new_login_is_named_by_the_pages_whole_host() {
+    let (_dir, agent) = setup(Arc::default());
+    agent.create_vault("master").unwrap();
+    let title = |res: &Value| {
+        let id = res["result"]["id"].as_str().unwrap().to_string();
+        agent.vault().unwrap().get(id).unwrap().title
+    };
+    // Saved from the banner: the whole host, without `www.`.
+    for (url, expected) in [
+        (
+            "https://accounts.example.com/signin",
+            "accounts.example.com",
+        ),
+        ("https://www.shop.example.co.uk/login", "shop.example.co.uk"),
+        ("https://www.example.org/", "example.org"),
+        ("http://localhost:8080/login", "localhost"),
+    ] {
+        let res = call(
+            &agent,
+            "logins.save",
+            json!({ "url": url, "username": "kim", "password": "pw" }),
+        );
+        assert_eq!(title(&res), expected, "{url}");
+    }
+    // Added from the extension's editor without a title.
+    let res = call(
+        &agent,
+        "logins.create",
+        json!({ "url": "https://login.example.net/x", "fields": { "username": "kim" } }),
+    );
+    assert_eq!(title(&res), "login.example.net");
+    // An update keeps the title it has.
+    let res = call(
+        &agent,
+        "logins.save",
+        json!({ "url": "https://accounts.example.com/settings", "username": "kim", "password": "new" }),
+    );
+    assert_eq!(title(&res), "accounts.example.com");
+    let mut item = agent
+        .vault()
+        .unwrap()
+        .get(res["result"]["id"].as_str().unwrap().into())
+        .unwrap();
+    item.title = "Mine".into();
+    agent.vault().unwrap().upsert(item).unwrap();
+    let res = call(
+        &agent,
+        "logins.save",
+        json!({ "url": "https://accounts.example.com/settings", "username": "kim", "password": "newer" }),
+    );
+    assert_eq!(title(&res), "Mine");
+}
+
+#[test]
+fn logins_find_puts_the_page_host_and_the_latest_login_first() {
+    let (_dir, agent) = setup(Arc::default());
+    agent.create_vault("master").unwrap();
+    let vault = agent.vault().unwrap();
+    let add = |title: &str, url: &str| {
+        vault
+            .upsert(Item {
+                title: title.into(),
+                username: title.to_lowercase(),
+                password: "pw".into(),
+                urls: vec![url.into()],
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    add("Old", "https://login.example.com");
+    add("Site", "https://example.com");
+    add("Www", "https://www.login.example.com");
+    add("Other", "https://accounts.example.com");
+    let titles = || -> Vec<String> {
+        let found = call(
+            &agent,
+            "logins.find",
+            json!({ "url": "https://login.example.com/signin" }),
+        );
+        found["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(titles(), ["Www", "Old", "Other", "Site"]);
+    // A login saved from the page just now is the first one offered.
+    let saved = call(
+        &agent,
+        "logins.save",
+        json!({ "url": "https://login.example.com/signin", "username": "new", "password": "pw2" }),
+    );
+    assert!(saved["result"]["id"].is_string(), "{saved}");
+    assert_eq!(
+        titles(),
+        ["login.example.com", "Www", "Old", "Other", "Site"]
+    );
+}
+
+#[test]
 fn passkey_register_then_sign_in() {
     use p256::ecdsa::signature::Verifier;
     use p256::pkcs8::DecodePublicKey;
@@ -5178,8 +5279,8 @@ fn fills_are_counted_and_the_most_used_login_comes_first() {
     });
     let (dir, agent) = setup(ui.clone());
     agent.create_vault("master").unwrap();
-    let alpha = add_used_login(&agent, "Alpha", "https://example.com");
     let beta = add_used_login(&agent, "Beta", "https://example.com");
+    let alpha = add_used_login(&agent, "Alpha", "https://example.com");
     agent.save().unwrap();
     let find = || {
         call(
@@ -5188,6 +5289,7 @@ fn fills_are_counted_and_the_most_used_login_comes_first() {
             json!({ "url": "https://example.com/login" }),
         )
     };
+    // The one saved last first.
     assert_eq!(listed_titles(&find()), ["Alpha", "Beta"]);
 
     // A fill counts as a use: Beta is suggested first now. Nothing about the item changes.
@@ -5226,7 +5328,7 @@ fn fills_are_counted_and_the_most_used_login_comes_first() {
 
     // Search orders the same way (after titles starting with the query).
     assert_eq!(listed_titles(&search(&agent, "example")), ["Beta", "Alpha"]);
-    // Favorites still come first.
+    // Favorites come first in a search; for the page, marking one is an edit, so it is the latest.
     vault
         .upsert(Item {
             favorite: true,
@@ -5237,16 +5339,11 @@ fn fills_are_counted_and_the_most_used_login_comes_first() {
     assert_eq!(listed_titles(&search(&agent, "example")), ["Alpha", "Beta"]);
 
     // The soft-locked list keeps the order.
-    vault
-        .upsert(Item {
-            favorite: false,
-            ..alpha.clone()
-        })
-        .unwrap();
+    let unlocked = listed_titles(&find());
     agent.lock_as(LockKind::Soft);
     let locked = find();
     assert_eq!(locked["result"]["locked"], true);
-    assert_eq!(listed_titles(&locked), ["Beta", "Alpha"]);
+    assert_eq!(listed_titles(&locked), unlocked);
 }
 
 #[test]
@@ -5254,8 +5351,8 @@ fn a_fill_moves_a_login_above_one_saved_with_the_page_path() {
     let (_dir, agent) = setup(Arc::default());
     agent.create_vault("master").unwrap();
     // Imported from a browser with the sign-in page's path, and one Passyble saved (origin only).
-    add_used_login(&agent, "Imported", "https://example.com/login");
     let saved = add_used_login(&agent, "Saved", "https://example.com");
+    add_used_login(&agent, "Imported", "https://example.com/login");
     let find = || {
         call(
             &agent,

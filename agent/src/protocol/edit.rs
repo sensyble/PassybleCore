@@ -398,6 +398,17 @@ pub(super) fn site(page: &url::Url) -> String {
     registrable_domain(host.clone()).unwrap_or(host)
 }
 
+/// The title a new login saved from `page` gets: the page's whole host without a leading `www.`
+/// (`accounts.google.com`, `example.com` for `www.example.com`), so the logins of two subdomains
+/// of a site are told apart.
+pub(super) fn login_title(page: &url::Url) -> String {
+    let host = page.host_str().unwrap_or_default();
+    match host.strip_prefix("www.") {
+        Some(rest) if rest.contains('.') => rest.to_string(),
+        _ => host.to_string(),
+    }
+}
+
 impl Fields {
     fn apply(self, item: &mut Item) -> Result<(), RpcError> {
         if let Some(title) = &self.title {
@@ -539,7 +550,7 @@ impl Agent {
         Ok(with_vault(summary(&saved), &vault_ref))
     }
 
-    /// `logins.create`: a new login for this site, defaulting to the page's origin and site name.
+    /// `logins.create`: a new login for this site, defaulting to the page's origin and host name.
     pub(super) fn rpc_create(&self, p: CreateParams) -> RpcResult {
         let opened = self.opened_or_locked()?;
         self.edit_rate()?;
@@ -547,12 +558,12 @@ impl Agent {
         let (vault_ref, vault) = self.save_target(&opened, p.vault.as_deref(), &p.url)?;
         let mut item = Item {
             kind: ItemKind::Login,
-            title: site(&page),
+            title: login_title(&page),
             ..Default::default()
         };
         p.fields.apply(&mut item)?;
         if item.title.is_empty() {
-            item.title = site(&page);
+            item.title = login_title(&page);
         }
         if item.urls.is_empty() {
             item.urls = vec![page.origin().ascii_serialization()];

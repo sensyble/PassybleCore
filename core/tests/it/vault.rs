@@ -123,9 +123,10 @@ fn url_and_app_matching() {
         titles(vault.find_for_url("https://mail.google.com/".into())),
         ["Google"]
     );
+    // Both for the page's host: the one saved last first.
     assert_eq!(
         titles(vault.find_for_url("https://github.com/login".into())),
-        ["GitHub", "GitHub app"]
+        ["GitHub app", "GitHub"]
     );
     assert!(vault
         .find_for_url("https://github.com.evil.example/".into())
@@ -172,10 +173,10 @@ fn logins_to_update_are_the_page_hosts_only() {
     // Another subdomain of the site: nothing to update (a new login is saved) ...
     assert!(save("https://c.example.com/").is_empty());
     assert!(save("https://new.app.example.com/").is_empty());
-    // ... though its logins are still offered for filling.
+    // ... though its logins are still offered for filling, the one saved last first.
     assert_eq!(
         titles(vault.find_for_url("https://c.example.com/".into())),
-        ["App", "Bare", "Www B"]
+        ["Www B", "App", "Bare"]
     );
     assert!(save("https://example.net/").is_empty());
     assert!(save("not a url at all").is_empty());

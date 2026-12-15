@@ -315,7 +315,8 @@ impl SearchIndex {
             .collect()
     }
 
-    /// As `summary::logins_where`: logins with a match, best first, then in suggestion order.
+    /// As `summary::logins_where`: logins with a match, best first, then in page order
+    /// (`summary::page_order`).
     fn logins_where(&self, score: impl Fn(&IndexEntry) -> MatchQuality) -> Vec<VaultItemSummary> {
         let mut found: Vec<(MatchQuality, usize)> = self
             .entries
@@ -329,10 +330,7 @@ impl SearchIndex {
             .collect();
         found.sort_by(|(qa, a), (qb, b)| {
             qb.cmp(qa).then_with(|| {
-                crate::summary::suggested_order(
-                    &self.entries[*a].summary,
-                    &self.entries[*b].summary,
-                )
+                crate::summary::page_order(&self.entries[*a].summary, &self.entries[*b].summary)
             })
         });
         self.results(found.into_iter().map(|(_, i)| i))
@@ -355,6 +353,8 @@ type LinkedApp = (Box<str>, Option<Box<str>>);
 struct KeptEntry {
     place: u32,
     login: bool,
+    /// `summary::last_touched`: when it was last saved, edited or used.
+    touched: i64,
     favorite: bool,
     rank: i64,
     /// The title in lower case, as the suggestion order compares titles.
@@ -389,6 +389,7 @@ impl KeptMatcher {
             .map(|(place, s)| KeptEntry {
                 place: place as u32,
                 login: s.kind == ItemKind::Login,
+                touched: crate::summary::last_touched(s.created_at, s.updated_at, s.last_used),
                 favorite: s.favorite,
                 rank: s.rank,
                 title_key: s.title.to_lowercase().into_boxed_str(),
@@ -496,8 +497,8 @@ impl KeptMatcher {
 }
 
 impl KeptMatcher {
-    /// As `summary::logins_where`: logins with a match, best first, then favorites, the most
-    /// used and by title.
+    /// As `summary::logins_where`: logins with a match, best first, then the one saved, edited or
+    /// used last, favorites, the most used and by title.
     fn logins_where(&self, score: impl Fn(&KeptEntry) -> MatchQuality) -> Vec<u32> {
         let mut found: Vec<(MatchQuality, &KeptEntry)> = self
             .entries
@@ -510,6 +511,7 @@ impl KeptMatcher {
             .collect();
         found.sort_by(|(qa, a), (qb, b)| {
             qb.cmp(qa)
+                .then(b.touched.cmp(&a.touched))
                 .then(b.favorite.cmp(&a.favorite))
                 .then(b.rank.cmp(&a.rank))
                 .then_with(|| a.title_key.cmp(&b.title_key))
