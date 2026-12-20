@@ -5398,7 +5398,10 @@ fn a_fill_moves_a_login_above_one_saved_with_the_page_path() {
     agent.create_vault("master").unwrap();
     // Imported from a browser with the sign-in page's path, and one Passyble saved (origin only).
     let saved = add_used_login(&agent, "Saved", "https://example.com");
+    // Recency is compared in milliseconds: keep each step in its own millisecond.
+    std::thread::sleep(Duration::from_millis(5));
     add_used_login(&agent, "Imported", "https://example.com/login");
+    std::thread::sleep(Duration::from_millis(5));
     let find = || {
         call(
             &agent,
