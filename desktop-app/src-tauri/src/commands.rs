@@ -17,9 +17,9 @@ use std::thread;
 
 use pass_core::{
     b64url_encode, card_brand, card_brand_name, card_number_valid, generate_passphrase,
-    generate_password as core_generate_password, totp_generate, totp_parse, CardData, CustomField,
-    FieldKind, IdentityData, Item, ItemKind, PassError, PasswordOptions, UrlRule,
-    PASSPHRASE_DEFAULT_WORDS,
+    generate_password as core_generate_password, generate_pin, totp_generate, totp_parse, CardData,
+    CustomField, FieldKind, IdentityData, Item, ItemKind, PassError, PasswordOptions, PinOptions,
+    UrlRule, PASSPHRASE_DEFAULT_WORDS, PIN_DEFAULT_LENGTH,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1885,11 +1885,22 @@ pub struct GenerateOptions {
     passphrase: bool,
     words: Option<u32>,
     separator: Option<String>,
+    /// A PIN of `pin_length` digits (4 to 12), weak ones skipped unless `avoid_weak` is false.
+    pin: bool,
+    pin_length: Option<u32>,
+    avoid_weak: Option<bool>,
 }
 
 #[tauri::command]
 pub fn generate_password(options: Option<GenerateOptions>) -> Res<String> {
     let o = options.unwrap_or_default();
+    if o.pin {
+        return generate_pin(PinOptions {
+            length: o.pin_length.unwrap_or(PIN_DEFAULT_LENGTH),
+            avoid_weak: o.avoid_weak.unwrap_or(true),
+        })
+        .map_err(pass_err);
+    }
     if o.passphrase {
         return Ok(generate_passphrase(
             o.words.unwrap_or(PASSPHRASE_DEFAULT_WORDS),
@@ -2654,6 +2665,17 @@ mod tests {
     #[test]
     fn the_footer_link_is_the_https_sensyble_site() {
         assert_eq!(SENSYBLE_URL, "https://www.sensyble.net");
+    }
+
+    #[test]
+    fn generate_password_makes_a_pin_when_asked() {
+        let opts = |len: Option<u32>| GenerateOptions { pin: true, pin_length: len, ..Default::default() };
+        let pin = generate_password(Some(opts(None))).unwrap();
+        assert_eq!(pin.len(), 6);
+        assert!(pin.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(generate_password(Some(opts(Some(12)))).unwrap().len(), 12);
+        assert!(generate_password(Some(opts(Some(3)))).is_err());
+        assert!(generate_password(Some(opts(Some(13)))).is_err());
     }
 
     fn secret_login() -> Item {
