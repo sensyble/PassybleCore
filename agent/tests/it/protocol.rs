@@ -3751,7 +3751,7 @@ fn search_lists_logins_without_secrets() {
     assert_eq!(
         plain(found["result"]["items"][1].clone()),
         json!({ "id": github.id, "title": "GitHub", "username": "octo", "domain": "github.com", "has_totp": true,
-            "favorite": false })
+            "favorite": false, "attachments": 0 })
     );
     assert_eq!(found["result"]["items"][3]["domain"], "gitlab.com");
     assert_eq!(found["result"]["items"][0]["domain"], "");

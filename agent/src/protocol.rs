@@ -924,7 +924,7 @@ impl Agent {
                 json!({
                     "id": i.id, "title": i.title, "username": i.username,
                     "has_totp": i.has_totp, "has_passkey": !i.passkeys.is_empty(),
-                    "favorite": i.favorite,
+                    "favorite": i.favorite, "attachments": i.attachment_count,
                     "vault_id": listed.ref_of(&i.id).map(|r| r.id.clone()),
                 })
             })
