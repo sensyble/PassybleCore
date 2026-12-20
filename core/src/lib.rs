@@ -212,8 +212,9 @@ pub use vault::{
 // access and admin-assisted recovery.
 pub use share::emergency::EMERGENCY_MAX_WAIT_HOURS;
 pub use share::{
-    admin_recovery_approve, admin_recovery_request, org_recovery_create, org_recovery_rewrap,
-    org_recovery_verify, public_keys_fingerprint, public_keys_verify, recovery_request_code,
+    admin_recovery_approve, admin_recovery_request, all_have_kem, hybrid_open, hybrid_seal,
+    org_recovery_create, org_recovery_rewrap, org_recovery_verify, public_keys_fingerprint,
+    public_keys_has_kem, public_keys_verify, recovery_request_code, HybridWrap, WrapSuite,
     AdminRecoveryUse, AdminWrap,
     ContactPin, PinProblem, PinSource, PinStatus, ORG_SCOPE_PREFIX, PERSONAL_SCOPE,
     EmergencyAccess, EmergencyGrant, EmergencyGrantCreated, GroupMember, MemberChange,

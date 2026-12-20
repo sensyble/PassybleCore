@@ -773,11 +773,18 @@ vault where this device's role is `view` or `fill`, or in a vault opened read-on
 object UserKeyset { constructor new(account: &str) -> Result<UserKeyset>;   // Rust also: UserKeyset::generate
                     fn account_id() -> String; fn created_at() -> i64; fn public_keys() -> PublicKeys;
                     fn fingerprint() -> String /* "7K3QD-…", six groups of five */;
-                    fn public_keys_for(account: &str) -> Result<PublicKeys> /* same keys, signed for another backend's id */ }
+                    fn public_keys_for(account: &str) -> Result<PublicKeys> /* same keys, signed for another backend's id */;
+                    fn needs_publish(published: Option<PublicKeys>) -> bool /* missing, other keys or not the current kem_pub */ }
 record PublicKeys { account: String, enc_pub: String /* b64 X25519 */, sig_pub: String /* b64 Ed25519 */,
-                    created_at: i64, sig: String /* self-signature */ }
+                    created_at: i64, sig: String /* self-signature */,
+                    kem_pub: Option<String> = None /* b64 X-Wing, 0.2+ */, sig2: Option<String> = None /* covers kem_pub */ }
 fn public_keys_verify(keys: PublicKeys) -> Result<()>
 fn public_keys_fingerprint(keys: PublicKeys) -> String
+fn public_keys_has_kem(keys: PublicKeys) -> bool   // verifies and has a kem_pub with a valid sig2: wraps can be quantum-resistant
+// Rust only, for the 0.2 wraps (device approval v2, shared vault v4, emergency v2, org recovery v2):
+// hybrid_seal(&PublicKeys, info, aad, plaintext) -> Result<HybridWrap>   X-Wing when has_kem, else X25519
+// hybrid_open(&UserKeyset, &HybridWrap, info, aad) -> Option<plaintext>; all_have_kem(&[PublicKeys]) -> bool
+// HybridWrap { v: 1, suite: "x25519" | "xwing", enc: b64, ct: b64 }
 enum MemberRole { Manage, Edit, View, Fill }
 enum SharedKind { Org /* department or family vault */, Direct /* "Shared with Bob" */ }
 record MemberInfo { account, role: MemberRole, group: Option<String> /* "via Engineering" */, fingerprint, added_by, added_at }
@@ -793,6 +800,7 @@ record MembersNotice { reapplied: Vec<MemberChange>, dropped: Vec<MemberChange>,
 // Home vault (a personal vault): the keyset and the trust records, as vault settings.
 fn Vault::ensure_user_keyset(account: &str) -> Result<UserKeyset>      // made (or the keys of another id reused); save after
 fn Vault::publish_keys_for(account: &str) -> Result<PublicKeys>         // the backend's own account id: Cloud acc_…, server user name
+fn Vault::keys_need_publish(account: &str, published: Option<PublicKeys>) -> Result<bool>   // after each sync of the home vault
 fn Vault::user_keyset(account: &str) -> Result<Option<UserKeyset>>
 fn Vault::store_user_keyset(keyset: &UserKeyset) -> Result<()>
 fn Vault::remember_trust_of(shared: &Vault) -> Result<bool>   // after each sync of and member change in `shared`; save the home vault

@@ -571,7 +571,7 @@ pub fn multi_default_save_vault(
     envelope(teams::multi_default_save_vault_json(groups, url, preferred))
 }
 
-/// `{"result": {"valid", "fingerprint"}}` of public keys from the account service.
+/// `{"result": {"valid", "fingerprint", "kem"}}` of public keys from the account service.
 #[wasm_bindgen(js_name = publicKeysCheck)]
 pub fn public_keys_check(keys: &str) -> String {
     envelope(teams::public_keys_check(keys))
@@ -584,6 +584,13 @@ impl BrowserAgent {
     #[wasm_bindgen(js_name = ensureKeyset)]
     pub fn ensure_keyset(&self, account: &str) -> String {
         envelope(self.host.ensure_keyset(account))
+    }
+
+    /// `{"result": {"needed"}}`: whether the keys the account service has for `account`
+    /// (`published`, its JSON; `undefined` if none) need uploading again after a sync.
+    #[wasm_bindgen(js_name = keysNeedPublish)]
+    pub fn keys_need_publish(&self, account: &str, published: Option<String>) -> String {
+        envelope(self.host.keys_need_publish(account, published.as_deref()))
     }
 
     /// `{"result": VaultSummaries}` of this browser's vault, for `multiSearch` and friends.

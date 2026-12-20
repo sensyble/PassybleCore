@@ -1553,6 +1553,8 @@ pub(crate) mod tests {
             sig_pub: "s".into(),
             created_at: 5,
             sig: "g".into(),
+            kem_pub: None,
+            sig2: None,
         };
         api.put_keys(&keys).unwrap();
         let r = fake.requests();

@@ -1326,6 +1326,19 @@ groups belong to the account service and the server; the apps turn their lists i
 * Crypto suite: HPKE (RFC 9180) base mode with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305
   (crate `hpke` 0.12.0); Ed25519 with strict verification (crate `ed25519-dalek` 2.2.0). Nothing else is new:
   the commitments are HMAC-SHA256 and the digests SHA-256.
+* **Post-quantum keys (0.2, `share/xwing.rs`).** A keyset also keeps X-Wing seeds (ML-KEM-768 + X25519,
+  draft-connolly-cfrg-xwing-kem; ML-KEM from `libcrux-ml-kem`, SHA-3 from `libcrux-sha3`): 32 random bytes each,
+  never derived from enc_sk or sig_sk, in the stored keyset as `"kem_seeds": [{"at", "seed"}]` (still `"v":1`;
+  0.1 ignores the field). The list is append-only: a settings merge keeps the later version of the keyset with the
+  seeds of both copies, sorted by time then bytes, the newest 16, so seeds two devices added at once both stay
+  and every device stores the same text. The newest seed is the current one. Public keys gain `kem_pub` (1216
+  bytes, base64) and `sig2`, the Ed25519 signature of `"pass/userkeys/v2:" + account id + enc_pub + sig_pub +
+  kem_pub + created_at`; `sig` and the fingerprint stay as in 0.1, and a `kem_pub` without a valid `sig2` is
+  ignored. `ensure_user_keyset` gives a 0.1 keyset its seed (after a sync); `keys_need_publish` says when to
+  upload again (the merged current seed differs from the published `kem_pub`). `hybrid_seal` wraps with HPKE base
+  mode, X-Wing (KEM 0x647A of draft-ietf-hpke-pq), HKDF-SHA256 and ChaCha20-Poly1305 when the recipient has a
+  `kem_pub`, else with the X25519 suite above; the wrap names its suite. Tested with the X-Wing draft's vectors,
+  the HPKE-PQ vector for this suite and NIST's ACVP ML-KEM-768 vectors (`core/tests/xwing_vectors.json`).
 
 ### 15.3 File format (version 2)
 

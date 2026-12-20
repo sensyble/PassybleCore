@@ -916,6 +916,8 @@ mod tests {
             sig_pub: String::new(),
             created_at: 0,
             sig: String::new(),
+            kem_pub: None,
+            sig2: None,
         };
         let notice = MembersNotice {
             reapplied: vec![MemberChange::Add {

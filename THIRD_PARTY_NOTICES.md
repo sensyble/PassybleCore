@@ -239,6 +239,10 @@ library and the browser extension's WebAssembly).
 | [ed25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek) | 2.2.0 | BSD-3-Clause | signatures of members lists and of each user's public keys |
 | [x25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek) | 2.0.1 | BSD-3-Clause | X25519 inside HPKE (named for its `zeroize` feature) |
 | [curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek) | 4.1.3 | BSD-3-Clause | the curve arithmetic of both (pulled in) |
+| [libcrux-ml-kem](https://github.com/cryspen/libcrux) | 0.0.13 | Apache-2.0 | ML-KEM-768 (FIPS 203) inside X-Wing, the post-quantum hybrid KEM of the 0.2 wraps (formally verified, pure Rust) |
+| [libcrux-sha3](https://github.com/cryspen/libcrux) | 0.0.13 | Apache-2.0 | SHA3-256 and SHAKE256 of X-Wing (also ML-KEM's Keccak) |
+| libcrux-intrinsics, libcrux-platform, libcrux-secrets, libcrux-traits | 0.0.11, 0.0.5, 0.0.9, 0.0.11 | Apache-2.0 | pulled in by libcrux-ml-kem: SIMD wrappers, CPU feature detection (through `libc`), secret-type markers, shared traits |
+| [rand](https://github.com/rust-random/rand) / rand_core | 0.10 | MIT OR Apache-2.0 | trait definitions libcrux-traits names (no default features; Passyble draws its randomness from the OS) |
 
 Everything else they use was already in the tree (RustCrypto `aead`, `aes-gcm`, `chacha20poly1305`, `hkdf`, `hmac`,
 `sha2`, `digest`, `generic-array`, `subtle`, `zeroize`, `rand_core`; `fiat-crypto`). The BSD-3-Clause crates ask for

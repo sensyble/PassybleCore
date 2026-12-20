@@ -183,11 +183,13 @@ fn pin_status_json(status: &PinStatus) -> Value {
     }
 }
 
-/// `{"valid", "fingerprint"}` of public keys from the account service.
+/// `{"valid", "fingerprint", "kem"}` of public keys from the account service; `kem`: they carry a
+/// signed X-Wing key, so wraps to them can be quantum-resistant.
 pub fn public_keys_check(keys: &str) -> HostResult {
     let keys: PublicKeys = parse("keys", keys)?;
     Ok(json!({
         "valid": keys.verify().is_ok(),
+        "kem": keys.has_kem(),
         "fingerprint": public_keys_fingerprint(keys),
     }))
 }
@@ -212,6 +214,17 @@ impl BrowserHost {
             "public_keys": keyset.public_keys(),
             "fingerprint": keyset.fingerprint(),
         }))
+    }
+
+    /// `{"needed"}`: whether `published` (the account service's JSON for `account`, `None` or
+    /// empty if it has none) must be uploaded again: missing, other keys, or not the current
+    /// X-Wing key. Ask after each sync of this browser's vault, then `ensureKeyset` and upload.
+    pub fn keys_need_publish(&self, account: &str, published: Option<&str>) -> HostResult {
+        let published = published
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| parse::<PublicKeys>("published", p))
+            .transpose()?;
+        Ok(json!({ "needed": self.home()?.keys_need_publish(account, published)? }))
     }
 
     /// This browser's vault's list, for searching across vaults with the shared ones.
