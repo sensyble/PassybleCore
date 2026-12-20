@@ -44,14 +44,14 @@ struct Remote {
 }
 
 /// An HTTP agent for one operation, with the pin verifier when the config has pins.
-struct Client {
-    agent: ureq::Agent,
+pub(crate) struct Client {
+    pub(crate) agent: ureq::Agent,
     pins: Option<Arc<PinVerifier>>,
     /// The vault's URL, for the host in "can't connect" messages.
     url: String,
 }
 
-fn client(config: &WebDavConfig) -> Result<Client> {
+pub(crate) fn client(config: &WebDavConfig) -> Result<Client> {
     // Plain http:// only to this device or a private network (same rule as Passyble Server addresses),
     // so the app password and the vault never cross the internet unencrypted.
     crate::server::check_plain_http(&config.url)?;
@@ -73,7 +73,7 @@ fn client(config: &WebDavConfig) -> Result<Client> {
     })
 }
 
-fn auth(config: &WebDavConfig) -> String {
+pub(crate) fn auth(config: &WebDavConfig) -> String {
     format!(
         "Basic {}",
         b64_encode(format!("{}:{}", config.username, config.password).as_bytes())
@@ -81,7 +81,7 @@ fn auth(config: &WebDavConfig) -> String {
 }
 
 impl Client {
-    fn error(&self, action: &str, err: ureq::Error) -> PassError {
+    pub(crate) fn error(&self, action: &str, err: ureq::Error) -> PassError {
         // Passyble Server's shared vault and Passyble Cloud codes (a viewer's upload, a plan that
         // ended, a removed member): their own words, not "authentication failed".
         if let ureq::Error::Status(_, response) = &err {
@@ -240,9 +240,26 @@ fn is_weak(etag: &str) -> bool {
 /// only when this vault has something the remote lacks. A `412` downloads, merges and retries. Servers
 /// that ignore `If-None-Match` are handled by recognising already merged contents. Leaves the vault dirty
 /// after a merge or sync-state change so the caller persists it.
+///
+/// File attachments waiting for upload go first, to `<vault file URL>.files/`, then the vault file
+/// (see [`crate::attachments`]); once a day after a sync, blobs no item has used for 30 days are
+/// deleted there.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn webdav_sync(vault: Arc<Vault>, config: WebDavConfig) -> Result<SyncResult> {
-    let client = client(&config)?;
+    let files = crate::attachments::webdav::WebDavBlobs::new(&config);
+    crate::attachments::ready(crate::attachments::upload_pending(&vault, &files))?;
+    let result = sync_vault(&vault, &config)?;
+    crate::attachments::ready(crate::attachments::gc::after_sync(
+        &vault,
+        &files,
+        crate::now_ms(),
+    ));
+    Ok(result)
+}
+
+/// [`webdav_sync`] of the vault file alone.
+fn sync_vault(vault: &Vault, config: &WebDavConfig) -> Result<SyncResult> {
+    let client = client(config)?;
     let key = url_key(&config.url);
     let mut known = vault.sync_state(&key);
     let mut total = MergeStats::default();
@@ -257,7 +274,7 @@ pub fn webdav_sync(vault: Arc<Vault>, config: WebDavConfig) -> Result<SyncResult
     };
     for _ in 0..MAX_ATTEMPTS {
         let known_etag = known.as_ref().and_then(|k| k.etag.clone());
-        let (etag, create) = match fetch(&client, &config, known_etag.as_deref())? {
+        let (etag, create) = match fetch(&client, config, known_etag.as_deref())? {
             Fetched::NotModified => {
                 let Some(state) = &known else {
                     return Err(PassError::Network(tr!(
@@ -308,7 +325,7 @@ pub fn webdav_sync(vault: Arc<Vault>, config: WebDavConfig) -> Result<SyncResult
             etag
         };
         let (bytes, fingerprint) = vault.snapshot()?;
-        match upload(&client, &config, &bytes, etag.as_deref(), create)? {
+        match upload(&client, config, &bytes, etag.as_deref(), create)? {
             Uploaded::Stored(new_etag) => {
                 vault.set_sync_state(SyncState {
                     url: key,

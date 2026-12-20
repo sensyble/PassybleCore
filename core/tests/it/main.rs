@@ -1,6 +1,8 @@
 //! The integration tests in one binary, one module per area: `cargo test -p pass-core --test it vault::`.
 
 mod account_vaults;
+#[cfg(feature = "webdav")]
+mod attachments;
 mod items;
 mod merge_safety;
 mod no_plaintext;
