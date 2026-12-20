@@ -110,6 +110,9 @@ pub fn changes_for(
     role: Option<MemberRole>,
 ) -> Vec<MemberChange> {
     let current = info.members.iter().find(|m| m.account == account);
+    // A quantum-resistant vault takes new keys only with an X-Wing key: someone still on an
+    // older Passyble is added (or re-keyed) once they update and publish one.
+    let keys = keys.filter(|k| !info.quantum_resistant || pass_core::public_keys_has_kem((*k).clone()));
     match (current, role, keys) {
         (None, Some(role), Some(keys)) => vec![MemberChange::Add {
             keys: keys.clone(),

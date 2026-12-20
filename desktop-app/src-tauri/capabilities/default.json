@@ -284,6 +284,7 @@
         "allow-shared-vault-info",
         "allow-shared-vault-rename",
         "allow-shared-vault-leave",
+        "allow-shared-vault-pq-upgrade",
         "allow-shared-trust-confirm",
         "allow-shared-signer-pin",
         "allow-item-share",

@@ -64,6 +64,7 @@ mod teams;
 mod support;
 mod sync_schedule;
 mod teams_admin;
+mod teams_pq;
 mod teams_api;
 mod teams_send;
 mod teams_vaults;
@@ -609,6 +610,7 @@ fn main() {
             teams_vaults::shared_vault_info,
             teams_vaults::shared_vault_rename,
             teams_vaults::shared_vault_leave,
+            teams_pq::shared_vault_pq_upgrade,
             teams_vaults::shared_trust_confirm,
             teams_vaults::shared_signer_pin,
             teams_vaults::item_share,
