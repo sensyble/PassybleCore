@@ -186,6 +186,12 @@ symmetric (password) decryption is used from `pgp`; its public-key code, includi
 side channel in RSA decryption), is never called. `zip` 9 also pulls in `typed-path` (MIT OR Apache-2.0) and, on
 Unix-like systems (Android, iOS, macOS, Linux), `nix` and `cfg_aliases` (MIT).
 
+## Rust crate for Wi-Fi QR codes
+
+The core draws the QR code that shares a Wi-Fi item's network (`Core/core/src/wifi.rs`) with
+[qrcode](https://github.com/kennytm/qrcode-rust) 0.14 from crates.io, under MIT OR Apache-2.0, without its default
+features (no image or SVG output, so it pulls in no other crate). Its full licence texts ship with the crate's sources.
+
 ## UniFFI (Android and iOS bindings)
 
 The Android and iOS apps call the core through bindings made with [UniFFI](https://github.com/mozilla/uniffi-rs)

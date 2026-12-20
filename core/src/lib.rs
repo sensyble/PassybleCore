@@ -60,6 +60,7 @@ mod usage;
 mod vault;
 #[cfg(feature = "webdav")]
 mod webdav;
+mod wifi;
 mod words;
 
 pub use ai::{is_ai_access_field, item_ai_access, item_with_ai_access, AiAccess, AI_ACCESS_FIELD};
@@ -249,6 +250,7 @@ pub use model::{
     item_kind_label, ApiCredentialData, AttachmentRef, BankAccountData, CryptoWalletData,
     DriverLicenceData, IdDocument, SoftwareLicenceData, SshKeyData, WifiData, WIFI_SECURITY,
 };
+pub use wifi::{qr_matrix, wifi_qr_payload, wifi_qr_text, QrMatrix};
 pub use password_check::{
     check_master_password, master_password_check, password_issues, password_issues_in,
     require_master_password, strength_label, IssueSeverity, MasterPasswordCheck,
