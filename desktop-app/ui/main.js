@@ -53,6 +53,8 @@ let pendingTeams = null;
 let pendingNew = null;
 // Settings at a section (`{ section }`) asked for while no vault was open.
 let pendingSettings = null;
+// Password health asked for (a breach alert) while no vault was open.
+let pendingHealth = null;
 // Open Settings again once the vault view is up: after a language change reloaded the window, or
 // (with options) after "Set up sync" switched vault.
 let reopenSettings = false;
@@ -157,6 +159,11 @@ function flushPendingItem() {
     const { kind, at } = pendingNew;
     pendingNew = null;
     if (Date.now() - at < 5 * 60 * 1000) view.newItem(kind);
+  }
+  if (pendingHealth && viewName === "vault" && view && view.showHealth) {
+    const { at } = pendingHealth;
+    pendingHealth = null;
+    if (Date.now() - at < 5 * 60 * 1000) view.showHealth();
   }
   if (pendingTeams && viewName === "vault" && view && view.showTeams) {
     const { section, at } = pendingTeams;
@@ -338,6 +345,21 @@ listen("new-item", (p) => {
   pendingNew = { kind, at: Date.now() };
   flushPendingItem();
 });
+/** Password health, now or once the vault view is up. */
+function openHealth() {
+  pendingHealth = { at: Date.now() };
+  flushPendingItem();
+}
+// An automatic breach check found a saved password in a breach (the tray notification says it too).
+listen("breach-alert", (p) => {
+  const title = p && p.title ? String(p.title) : "";
+  const text = p && p.text ? String(p.text) : "";
+  const message = title && text ? `${title.replace(/[.!?。！？]$/, "")}. ${text}` : title || text;
+  if (!message) return;
+  toast(message, "", 15000, { action: { label: t("breach_watch.open_health"), icon: "health", onClick: openHealth } });
+});
+// The breach notification was clicked.
+listen("show-health", openHealth);
 listen("lock-state", refresh);
 listen("vaults-changed", refresh);
 // Hidden in the tray, the window may have slept through an unlock.

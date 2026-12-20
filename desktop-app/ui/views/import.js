@@ -276,6 +276,7 @@ export class ImportView {
         this.message,
         group(t("import.from_file"),
           h("p", { class: "hint", text: t("import.from_file_hint") }),
+          h("p", { class: "hint", text: t("import.from_file_more") }),
           h("div", { class: "row" },
             h("button", { class: "btn primary", type: "button", on: { click: () => this.pickFile() } }, icon("folder"), t("import.choose_file"))),
           h("p", { class: "note-line" }, icon("alert"), t("import.delete_exports"))),
@@ -393,8 +394,11 @@ export class ImportView {
     pw.focus();
   }
 
-  renderPreview({ source, preview: p, hidden_rows: hidden, hidden_groups: hiddenGroups = 0 }) {
+  renderPreview({ source, preview: p, hidden_rows: hidden, hidden_groups: hiddenGroups = 0, files: stagedFiles = 0 }) {
     const groups = p.groups || [];
+    // Files the import brings (a Passyble export with files, a CXF file with files): "Also N files".
+    const files = Math.max(0, Number(p.files ?? stagedFiles) || 0);
+    const alsoFiles = (text) => (files ? `${text} · ${tn("import.also_files", files)}` : text);
     // New items that clash with nothing: under the defaults each in-file group adds one item too.
     const plainAdds = Math.max(0, p.to_add - groups.filter((g) => g.kind === "in_file_duplicate").length);
     const tile = (label) => {
@@ -423,7 +427,7 @@ export class ImportView {
       tiles.added.n.textContent = formatNumber(added);
       tiles.merged.n.textContent = formatNumber(merged);
       tiles.skipped.n.textContent = formatNumber(skipped);
-      summary.textContent = t("import.summary", { added: formatNumber(added), merged: formatNumber(merged), skipped: formatNumber(skipped) });
+      summary.textContent = alsoFiles(t("import.summary", { added: formatNumber(added), merged: formatNumber(merged), skipped: formatNumber(skipped) }));
       importBtn.disabled = added + merged === 0;
       importBtn.textContent = added + merged ? t("import.import") : t("import.nothing");
     };
@@ -453,6 +457,7 @@ export class ImportView {
         h("div", { class: "faint", text: [p.format_name, source].filter(Boolean).join(" · ") }),
         this.message = h("div", { class: "col" }),
         h("div", { class: "import-stats" }, tiles.added.el, tiles.merged.el, tiles.skipped.el, tiles.cant.el),
+        files ? h("p", { class: "note-line" }, icon("fileText"), h("span", { class: "grow", text: tn("import.files_note", files) })) : null,
         p.warnings.map((w) => h("div", { class: "banner warn", text: w })),
         review
           ? h("section", { class: "set-group" },
@@ -482,7 +487,7 @@ export class ImportView {
       tiles.added.n.textContent = formatNumber(p.to_add);
       tiles.merged.n.textContent = formatNumber(p.to_merge);
       tiles.skipped.n.textContent = formatNumber(p.duplicates);
-      summary.textContent = t("import.summary", { added: formatNumber(p.to_add), merged: formatNumber(p.to_merge), skipped: formatNumber(p.duplicates) });
+      summary.textContent = alsoFiles(t("import.summary", { added: formatNumber(p.to_add), merged: formatNumber(p.to_merge), skipped: formatNumber(p.duplicates) }));
       const n = p.to_add + p.to_merge;
       importBtn.disabled = n === 0;
       importBtn.textContent = n ? t("import.import") : t("import.nothing");

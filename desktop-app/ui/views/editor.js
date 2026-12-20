@@ -14,6 +14,7 @@ import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_
 import { CLASSIC_KINDS, formValues, isTypedKind, KIND_ICONS, kindLabel, selectOptions, sshCanSign, sshFileName, TYPED_KINDS, titleFromFields, typedForm, typedHeading, typedSave, typedTitlePlaceholder } from "./item-types-model.js";
 import { checkContext, passwordFeedback } from "./password-issues-model.js";
 import { roleLabel, saveVaultChoices } from "./teams-model.js";
+import { AttachmentsSection } from "./attachments.js";
 import { hidden, isMac, platformName } from "../platform.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 
@@ -343,6 +344,8 @@ export class Editor {
     this.saveVault = options.vault || (this.saveChoices[0] && this.saveChoices[0].id) || null;
     this.detailsShown = detailsOpen(this.item);
     this.dirty = false;
+    // Files added, renamed or removed here: they are saved at once (not with Save), so Cancel shows them too.
+    this.filesChanged = false;
     this.pwSeq = 0;
     this.pwTimer = null;
     this.genSeq = 0;
@@ -507,6 +510,14 @@ export class Editor {
     this.renderFieldRows();
     this.tags = tagEditor(it.tags, mark);
 
+    // An item's files: Add file once the item is saved (a new one says to save first).
+    this.files = new AttachmentsSection(it, {
+      caps: { edit: true, reveal: true, readOnly: false, fillOnly: false },
+      editor: true,
+      onChanged: () => { this.filesChanged = true; },
+      onError: (e) => toast(errorText(e), "error"),
+    });
+
     const detailsId = nextId("e-more");
     this.detailsToggle = h("button", {
       class: "more-toggle",
@@ -548,6 +559,7 @@ export class Editor {
           h("label", { class: "check" }, this.aiShare, t("editor.ai_share"),
             infoTip(t("editor.ai_share_info"), t("editor.ai_share"))),
           this.aiModeRow)),
+      this.files.el ? h("div", { class: "card editor-card editor-files" }, this.files.el) : null,
       it.passkeys && it.passkeys.length ? (this.passkeySection = h("div", { class: "col" }, h("div", { class: "section-title", text: t("field.passkeys") }), this.passkeyList)) : null),
       this.error,
       h("div", { class: "row sticky-actions" },
