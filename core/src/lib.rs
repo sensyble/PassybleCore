@@ -219,7 +219,7 @@ pub use share::{
     AdminRecoveryUse, AdminWrap,
     ContactPin, PinProblem, PinSource, PinStatus, ORG_SCOPE_PREFIX, PERSONAL_SCOPE,
     EmergencyAccess, EmergencyGrant, EmergencyGrantCreated, GroupMember, MemberChange,
-    MemberInfo, MemberRole, MembersNotice, OrgKind, OrgRecoveryKey, PublicKeys,
+    MemberInfo, MemberRole, MembersNotice, OrgKind, OrgRecoveryKey, PublicKeys, QuantumStatus,
     RecoveryApproval, RecoveryEnrollment, RecoveryRequest, RecoveryRequestPublic, ShareTrust,
     SharedInfo, SharedKind, UserKeyset,
 };

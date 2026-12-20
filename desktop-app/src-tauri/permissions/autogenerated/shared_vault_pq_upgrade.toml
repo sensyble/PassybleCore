@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shared-vault-pq-upgrade"
+description = "Enables the shared_vault_pq_upgrade command without any pre-configured scope."
+commands.allow = ["shared_vault_pq_upgrade"]
+
+[[permission]]
+identifier = "deny-shared-vault-pq-upgrade"
+description = "Denies the shared_vault_pq_upgrade command without any pre-configured scope."
+commands.deny = ["shared_vault_pq_upgrade"]

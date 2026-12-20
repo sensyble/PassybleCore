@@ -348,6 +348,7 @@ pub const BLOCKED: &[&str] = &[
     "teams_invite_answer",
     "shared_vault_rename",
     "shared_vault_leave",
+    "shared_vault_pq_upgrade",
     "shared_trust_confirm",
     "shared_signer_pin",
     "item_share",

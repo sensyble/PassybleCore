@@ -2,17 +2,30 @@
 //! list before it, back to the vault's creator (the genesis); the file keeps earlier certificates
 //! (the chain) so a device that missed changes can check every step. Unknown fields are dropped on
 //! parse, so a list from a later format fails to verify instead of being half understood.
+//!
+//! Two list formats: v1 (file version 2) wraps the vault key with HPKE X25519 for each member;
+//! v2 (file version 4, quantum-resistant) carries each member's X-Wing public key and wraps the
+//! vault key with X-Wing only, signed under `pass/members/v2`. A chain only ever goes from v1 to
+//! v2, never back.
 
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::keys::{key_bytes, valid_id, verify_signature, UserKeyset, WrappedKey, KEY_BYTES};
-use super::MemberRole;
-use crate::crypto::Key;
-use crate::encoding::b64_encode;
+use super::keys::{
+    hybrid_open, key_bytes, unwrap_vault_key, valid_id, verify_signature, wrap_vault_key,
+    HybridWrap, UserKeyset, WrapSuite, WrappedKey, KEY_BYTES,
+};
+use super::{xwing, MemberRole};
+use crate::crypto::{Key, KEY_LEN};
+use crate::encoding::{b64_decode, b64_encode};
 use crate::i18n::tr;
 use crate::{PassError, Result};
+
+/// `CertFile::v` of a quantum-resistant list (file version 4).
+pub(crate) const MEMBERS_V2: u32 = 2;
+/// `MemberWrap::v` of an X-Wing wrap (the [`HybridWrap`] format).
+const MEMBER_WRAP_V: u32 = 1;
 
 /// Certificates of earlier lists kept in the file.
 pub(crate) const MAX_CHAIN: usize = 64;
@@ -38,21 +51,60 @@ pub(crate) struct GenesisFile {
     pub sig: String,
 }
 
+/// A member's wrapped vault key. v1 lists: `{"enc", "ct"}`, HPKE X25519 to `enc_pub`
+/// ([`wrap_vault_key`]). v2 lists: `{"v": 1, "suite": "xwing", "enc", "ct"}` (a [`HybridWrap`]),
+/// X-Wing to `kem_pub` ([`wrap_member_key_pq`]); no other suite is accepted there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct MemberWrap {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<WrapSuite>,
+    pub enc: String,
+    pub ct: String,
+}
+
+impl MemberWrap {
+    fn classic(w: WrappedKey) -> MemberWrap {
+        MemberWrap {
+            v: None,
+            suite: None,
+            enc: w.enc,
+            ct: w.ct,
+        }
+    }
+
+    fn is_classic(&self) -> bool {
+        self.v.is_none() && self.suite.is_none()
+    }
+
+    fn is_xwing(&self) -> bool {
+        self.v == Some(MEMBER_WRAP_V) && self.suite == Some(WrapSuite::Xwing)
+    }
+}
+
 /// One member of a list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MemberFile {
     pub account: String,
     /// `manage`, `edit`, `view` or `fill` ([`MemberRole`]); kept as written.
     pub role: String,
-    /// X25519 public key the vault key is wrapped for, base64.
+    /// X25519 public key (v1: the vault key is wrapped for it), base64.
     pub enc_pub: String,
     /// Ed25519 public key, base64: the member's signatures count only if the member manages.
     pub sig_pub: String,
+    /// v2 lists only: the member's X-Wing public key (1216 bytes), base64, which the vault key is
+    /// wrapped for. Absent for a member who is waiting for access: they used an older Passyble
+    /// when a manager upgraded the vault, and get a wrap once they publish one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kem_pub: Option<String>,
     /// The group (a department) the member was added through, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
-    /// The vault key wrapped for `enc_pub` ([`super::keys::wrap_vault_key`]).
-    pub wrapped_key: WrappedKey,
+    /// The vault key wrapped for this member ([`MemberWrap`]); always there in a v1 list, absent
+    /// in a v2 list exactly when `kem_pub` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped_key: Option<MemberWrap>,
     pub added_by: String,
     pub added_at: i64,
 }
@@ -60,6 +112,11 @@ pub(crate) struct MemberFile {
 impl MemberFile {
     pub(crate) fn role(&self) -> MemberRole {
         MemberRole::parse(&self.role)
+    }
+
+    /// In a v2 list: listed, but without a wrap until they publish post-quantum keys.
+    pub(crate) fn waiting(&self) -> bool {
+        self.wrapped_key.is_none()
     }
 }
 
@@ -73,6 +130,10 @@ pub(crate) struct ManagerFile {
 /// The signed part of a list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CertFile {
+    /// The list format: absent for v1, [`MEMBERS_V2`] for a quantum-resistant list. Covered by the
+    /// signature through its domain (`pass/members/v1:` or `pass/members/v2:`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v: Option<u32>,
     /// 1 for the vault's first list, one more with every change.
     pub epoch: u64,
     /// 1 for the vault's first key, one more with every key rotation.
@@ -103,26 +164,52 @@ pub(crate) struct MembersFile {
     pub chain: Vec<CertFile>,
 }
 
+impl CertFile {
+    /// A quantum-resistant (v2) list.
+    pub(crate) fn is_pq(&self) -> bool {
+        self.v == Some(MEMBERS_V2)
+    }
+
+    /// A format this version knows: v1 or v2.
+    fn known_format(&self) -> bool {
+        self.v.is_none() || self.is_pq()
+    }
+}
+
 impl MembersFile {
     pub(crate) fn entry(&self, account: &str) -> Option<&MemberFile> {
         self.entries.iter().find(|e| e.account == account)
     }
+
+    /// A quantum-resistant (v2) list: file version 4.
+    pub(crate) fn is_pq(&self) -> bool {
+        self.cert.is_pq()
+    }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// One accepted list, as a device remembers it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct CertRef {
+    /// A quantum-resistant (v2) list. Older versions ignore the field.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pq: bool,
     pub key_epoch: u64,
     pub epoch: u64,
     pub digest: String,
 }
 
 impl CertRef {
-    /// The order in which concurrent lists win: a later key first (a removal is never undone by
-    /// a concurrent change that didn't rotate the key), then the later epoch, then the greater
-    /// digest, so every device picks the same one.
-    pub(crate) fn order(&self) -> (u64, u64, &str) {
-        (self.key_epoch, self.epoch, &self.digest)
+    /// The order in which concurrent lists win: a quantum-resistant list first (once a vault is
+    /// version 4, no v1 list ever replaces it, whatever its epochs: no downgrade, no rollback to
+    /// classic wraps), then a later key (a removal is never undone by a concurrent change that
+    /// didn't rotate the key), then the later epoch, then the greater digest, so every device
+    /// picks the same one.
+    pub(crate) fn order(&self) -> (bool, u64, u64, &str) {
+        (self.pq, self.key_epoch, self.epoch, &self.digest)
     }
 }
 
@@ -200,10 +287,89 @@ pub(crate) fn sign_genesis(
     Ok(g)
 }
 
-/// `SHA-256("pass/members-entries/v1:" + JSON(entries))`, base64.
-pub(crate) fn entries_digest(entries: &[MemberFile]) -> Result<String> {
+/// `SHA-256("pass/members-entries/v1:" + JSON(entries))`, base64; with `pq` (a v2 list),
+/// `"pass/members-entries/v2:"`.
+pub(crate) fn entries_digest(entries: &[MemberFile], pq: bool) -> Result<String> {
     let json = serde_json::to_vec(entries).map_err(|_| internal())?;
-    Ok(sha256_b64(&[b"pass/members-entries/v1:", &json]))
+    let domain: &[u8] = if pq {
+        b"pass/members-entries/v2:"
+    } else {
+        b"pass/members-entries/v1:"
+    };
+    Ok(sha256_b64(&[domain, &json]))
+}
+
+/// HPKE `info` of a member's X-Wing wrap: `"pass/member-vk/v2:" + JSON[vault_id, account,
+/// key_epoch]`, binding it to the vault, the member and the key generation like v1's.
+fn member_vk_info_v2(vault_id: &str, account: &str, key_epoch: u64) -> Vec<u8> {
+    let mut info = b"pass/member-vk/v2:".to_vec();
+    info.extend(serde_json::to_vec(&(vault_id, account, key_epoch)).expect("strings and a number"));
+    info
+}
+
+/// Wraps `vk` for a member of a v2 list: HPKE base mode with X-Wing (MLKEM768-X25519),
+/// HKDF-SHA256 and ChaCha20-Poly1305 to `kem_pub`, empty AAD.
+pub(crate) fn wrap_member_key_pq(
+    kem_pub: &[u8],
+    vault_id: &str,
+    account: &str,
+    key_epoch: u64,
+    vk: &Key,
+) -> Result<MemberWrap> {
+    let info = member_vk_info_v2(vault_id, account, key_epoch);
+    let (enc, ct) = xwing::seal(kem_pub, &info, b"", vk.as_slice())
+        .ok_or_else(|| PassError::Crypto(tr!("crypto.encryption_failed")))?;
+    Ok(MemberWrap {
+        v: Some(MEMBER_WRAP_V),
+        suite: Some(WrapSuite::Xwing),
+        enc: b64_encode(&enc),
+        ct: b64_encode(&ct),
+    })
+}
+
+/// Wraps `vk` for a member of a v1 list (HPKE X25519 to `enc_pub`).
+pub(crate) fn wrap_member_key_classic(
+    enc_pub: &[u8; KEY_BYTES],
+    vault_id: &str,
+    account: &str,
+    key_epoch: u64,
+    vk: &Key,
+) -> Result<MemberWrap> {
+    wrap_vault_key(enc_pub, vault_id, account, key_epoch, vk).map(MemberWrap::classic)
+}
+
+/// Opens the vault key wrapped for `keyset` in a list of format `pq`: an X-Wing wrap (and nothing
+/// else) in a v2 list, an X25519 one in a v1 list. `None` if it doesn't open.
+pub(crate) fn unwrap_member_key(
+    keyset: &UserKeyset,
+    wrap: &MemberWrap,
+    vault_id: &str,
+    key_epoch: u64,
+    pq: bool,
+) -> Option<Key> {
+    if !pq {
+        if !wrap.is_classic() {
+            return None;
+        }
+        let classic = WrappedKey {
+            enc: wrap.enc.clone(),
+            ct: wrap.ct.clone(),
+        };
+        return unwrap_vault_key(keyset, &classic, vault_id, key_epoch);
+    }
+    if !wrap.is_xwing() {
+        return None;
+    }
+    let hybrid = HybridWrap {
+        v: MEMBER_WRAP_V,
+        suite: WrapSuite::Xwing,
+        enc: wrap.enc.clone(),
+        ct: wrap.ct.clone(),
+    };
+    let info = member_vk_info_v2(vault_id, keyset.account(), key_epoch);
+    let plain = hybrid_open(keyset, &hybrid, &info, b"")?;
+    let key: [u8; KEY_LEN] = plain.as_slice().try_into().ok()?;
+    Some(Key::from_array(key))
 }
 
 /// `HMAC-SHA256(vk, "pass/vk-commit/v1:" + JSON[vault_id, key_epoch])`, base64.
@@ -215,9 +381,16 @@ pub(crate) fn vk_commitment(vk: &Key, vault_id: &str, key_epoch: u64) -> String 
 }
 
 /// `"pass/members/v1:" + JSON[vault_id, genesis_digest, epoch, key_epoch, prev, managers,
-/// entries_digest, vk_commitment, signed_by]`.
+/// entries_digest, vk_commitment, signed_by]`; a v2 list the same under `"pass/members/v2:"`.
 pub(crate) fn cert_message(vault_id: &str, genesis: &str, c: &CertFile) -> Result<Vec<u8>> {
-    let mut msg = b"pass/members/v1:".to_vec();
+    if !c.known_format() {
+        return Err(invalid());
+    }
+    let mut msg = if c.is_pq() {
+        b"pass/members/v2:".to_vec()
+    } else {
+        b"pass/members/v1:".to_vec()
+    };
     msg.extend(
         serde_json::to_vec(&(
             vault_id,
@@ -247,6 +420,7 @@ pub(crate) fn cert_digest(vault_id: &str, genesis: &str, c: &CertFile) -> Result
 
 pub(crate) fn cert_ref(vault_id: &str, genesis: &str, c: &CertFile) -> Result<CertRef> {
     Ok(CertRef {
+        pq: c.is_pq(),
         key_epoch: c.key_epoch,
         epoch: c.epoch,
         digest: cert_digest(vault_id, genesis, c)?,
@@ -292,12 +466,15 @@ fn signed_by_manager(
 }
 
 /// Structural checks of the current list: entries sorted by account and unique, ids and keys
-/// well-formed, the digest and the managers matching the certificate, at least one manager.
+/// well-formed, the digest and the managers matching the certificate, at least one manager. A v1
+/// list has an X25519 wrap for everyone and no X-Wing keys; a v2 list has an X-Wing key and an
+/// X-Wing wrap for every member who isn't waiting, nothing classic, and a manager with a wrap.
 fn check_entries(m: &MembersFile) -> Result<()> {
     let entries = &m.entries;
-    if entries.is_empty() || entries.len() > MAX_MEMBERS {
+    if entries.is_empty() || entries.len() > MAX_MEMBERS || !m.cert.known_format() {
         return Err(invalid());
     }
+    let pq = m.is_pq();
     for w in entries.windows(2) {
         if w[0].account >= w[1].account {
             return Err(invalid());
@@ -313,8 +490,29 @@ fn check_entries(m: &MembersFile) -> Result<()> {
         }
         let _: [u8; KEY_BYTES] = key_bytes(&e.enc_pub).map_err(|_| invalid())?;
         let _: [u8; KEY_BYTES] = key_bytes(&e.sig_pub).map_err(|_| invalid())?;
+        let wrap_ok = match (pq, &e.kem_pub, &e.wrapped_key) {
+            (false, None, Some(w)) => w.is_classic(),
+            (true, Some(kem), Some(w)) => {
+                w.is_xwing()
+                    && b64_decode(kem)
+                        .ok()
+                        .is_some_and(|k| xwing::valid_public_key(&k))
+            }
+            (true, None, None) => true,
+            _ => false,
+        };
+        if !wrap_ok {
+            return Err(invalid());
+        }
     }
-    if entries_digest(entries)? != m.cert.entries_digest {
+    if pq
+        && !entries
+            .iter()
+            .any(|e| e.role() == MemberRole::Manage && !e.waiting())
+    {
+        return Err(invalid());
+    }
+    if entries_digest(entries, pq)? != m.cert.entries_digest {
         return Err(invalid());
     }
     let managers = managers_of(entries);
@@ -376,11 +574,15 @@ pub(crate) fn verify_members(
     certs.push((&m.cert, digest(&m.cert)?));
     for parent in m.chain.iter().take(MAX_CHAIN) {
         let (child, _) = certs.last().expect("not empty");
-        let d = digest(parent)?;
+        let Ok(d) = digest(parent) else {
+            break;
+        };
+        // Formats only go up: a v1 list never follows a v2 one.
         let links = child.prev.as_deref() == Some(d.as_str())
             && parent.epoch.checked_add(1) == Some(child.epoch)
             && parent.key_epoch <= child.key_epoch
-            && (parent.epoch == 1) == parent.prev.is_none();
+            && (parent.epoch == 1) == parent.prev.is_none()
+            && (child.is_pq() || !parent.is_pq());
         if !links {
             break;
         }
@@ -438,6 +640,7 @@ pub(crate) fn verify_members(
     }
     for (c, d) in certs[..=anchor].iter().rev() {
         path.push(CertRef {
+            pq: c.is_pq(),
             key_epoch: c.key_epoch,
             epoch: c.epoch,
             digest: d.clone(),
@@ -455,7 +658,9 @@ pub(crate) fn verify_members(
 
 /// Signs a new list with `keyset` after `prev` (or the vault's first list without one): sorts
 /// the entries, derives the managers and the digests, and keeps `prev`'s certificate in the
-/// chain. The caller checks that `keyset` may sign (a manager of `prev`, or the creator).
+/// chain. `pq` makes a v2 (quantum-resistant) list; the entries must then carry X-Wing wraps.
+/// The caller checks that `keyset` may sign (a manager of `prev`, or the creator).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sign_members(
     vault_id: &str,
     genesis_digest: &str,
@@ -464,7 +669,11 @@ pub(crate) fn sign_members(
     mut entries: Vec<MemberFile>,
     key_epoch: u64,
     vk: &Key,
+    pq: bool,
 ) -> Result<MembersFile> {
+    if prev.is_some_and(|p| p.is_pq() && !pq) {
+        return Err(internal());
+    }
     entries.sort_by(|a, b| a.account.cmp(&b.account));
     let (epoch, prev_digest, chain) = match prev {
         Some(p) => {
@@ -480,11 +689,12 @@ pub(crate) fn sign_members(
         None => (1, None, Vec::new()),
     };
     let mut cert = CertFile {
+        v: pq.then_some(MEMBERS_V2),
         epoch,
         key_epoch,
         prev: prev_digest,
         managers: managers_of(&entries),
-        entries_digest: entries_digest(&entries)?,
+        entries_digest: entries_digest(&entries, pq)?,
         vk_commitment: vk_commitment(vk, vault_id, key_epoch),
         signed_by: keyset.account().to_string(),
         sig: String::new(),

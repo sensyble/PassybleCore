@@ -374,6 +374,30 @@ impl SharedVault {
         Ok(value(&self.vault.change_members_pinned(changes, &self.home)?))
     }
 
+    /// `QuantumStatus` (`{"quantum_resistant", "behind", "can_upgrade", "can_grant"}`) with
+    /// `directory`, a JSON array of the members' `PublicKeys` from the account service (a
+    /// manager fetches them; `[]` otherwise). `null` for a personal vault.
+    pub fn pq_status(&self, directory: &str) -> HostResult {
+        let directory: Vec<PublicKeys> = parse("directory", directory)?;
+        Ok(value(&self.vault.pq_status(directory)))
+    }
+
+    /// After every open and sync (a manager), with the members' `PublicKeys` (JSON array): makes
+    /// the vault quantum-resistant once every member has updated, and gives waiting members
+    /// access once they have. `{"changed"}`: upload `save()` when `true`.
+    pub fn pq_maintain(&self, directory: &str) -> HostResult {
+        let directory: Vec<PublicKeys> = parse("directory", directory)?;
+        Ok(json!({ "changed": self.vault.pq_maintain(directory)? }))
+    }
+
+    /// "Upgrade now" (a manager): quantum-resistant at once; members without published X-Wing
+    /// keys in `directory` lose access until they update. The new `SharedInfo`; then upload
+    /// `save()`.
+    pub fn pq_upgrade_now(&self, directory: &str) -> HostResult {
+        let directory: Vec<PublicKeys> = parse("directory", directory)?;
+        Ok(value(&self.vault.pq_upgrade_now(directory)?))
+    }
+
     /// What this user's pins say about the manager who signed the current members list
     /// ([`pin_status_json`]), `null` when that manager left: show it with
     /// `SharedInfo.signer_fingerprint` on a first open.

@@ -385,6 +385,8 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
                 .map(|n| teams::notice_json(&n.vault_id, &n.name, &n.notice))
                 .collect();
             cache().notices.extend(notices);
+            // Quantum-resistant shared vaults (version 4) once every member has updated.
+            crate::teams_pq::maintain_all(app, agent);
         }
     }
     let names: Vec<(String, String)> = configs
@@ -575,7 +577,7 @@ fn put_signer_status(v: &mut Value, status: Option<&pass_core::PinStatus>) {
 /// A person's keys from the backend a shared vault lives on (Passyble Cloud's key directory of
 /// the vault's organisation, or the self-hosted server's), verified. Not trusted on their own:
 /// callers check them against a fingerprint the user compared.
-fn backend_keys(
+pub(crate) fn backend_keys(
     app: &AppHandle,
     config: &LinkedVaultConfig,
     org: Option<&str>,
@@ -599,7 +601,7 @@ fn backend_keys(
     Ok(keys)
 }
 
-fn agent_of(app: &AppHandle) -> Res<Arc<Agent>> {
+pub(crate) fn agent_of(app: &AppHandle) -> Res<Arc<Agent>> {
     let agent = app_state(app).require_agent()?;
     if agent.is_locked() {
         return Err(tr!("errors.teams_unlock_first"));
@@ -607,7 +609,7 @@ fn agent_of(app: &AppHandle) -> Res<Arc<Agent>> {
     Ok(agent)
 }
 
-fn open_shared(agent: &Agent, vault_id: &str) -> Res<(Arc<Vault>, LinkedVaultConfig, VaultRef)> {
+pub(crate) fn open_shared(agent: &Agent, vault_id: &str) -> Res<(Arc<Vault>, LinkedVaultConfig, VaultRef)> {
     let vault = agent
         .shared_vault(vault_id)
         .ok_or_else(|| tr!("errors.teams_vault_not_open"))?;
@@ -723,6 +725,7 @@ pub async fn shared_vault_info(app: AppHandle, vault_id: String) -> Res<Value> {
             .peek_vault()
             .and_then(|home| home.shared_signer_status(&vault));
         put_signer_status(&mut answer, signer.as_ref());
+        answer["pq"] = crate::teams_pq::page_status(&app, &agent, &vault, &config);
         Ok(answer)
     })
     .await

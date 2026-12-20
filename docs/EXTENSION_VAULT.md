@@ -1435,6 +1435,9 @@ snake_case strings (`"edit"`, `"org"`).
 | `shared.changeMembers(json)` | `[{"op": "add", "keys", "role", "group"?}, {"op": "set_role", "account", "role"}, {"op": "set_group", "account", "group"}, {"op": "replace_keys", "keys"}, {"op": "remove", "account"}]` | `SharedInfo` | A manager only |
 | `shared.leave()` | | `{}` | A manager while another remains; upload `save()`, then delete the file |
 | `shared.takeNotice()` | | `MembersNotice` or `null` | Lost member changes applied again or dropped, a key replaced after a manager left |
+| `shared.pqStatus(json)` | the members' `PublicKeys` from the account service (a JSON array; `[]` for a member who doesn't manage) | `QuantumStatus` or `null` | Whether the vault is quantum-resistant (file version 4) and who holds it back (ARCHITECTURE.md §15.17) |
+| `shared.pqMaintain(json)` | the same | `{"changed"}` | A manager, after every open and merge: upgrades once every member has X-Wing keys, gives waiting members access; upload `save()` when `changed` |
+| `shared.pqUpgradeNow(json)` | the same | `SharedInfo` | A manager's "Upgrade now": members without X-Wing keys lose access until they update; upload `save()` |
 | `shared.transfer(id, direction, remove)` | `"to_home"` or `"from_home"`, `true` to move | `{"id"}` of the new item | Store both files |
 | `multiSearch(groups, query)`, `multiForUrl(groups, url)` | `groups`: a JSON array of `VaultSummaries` | `[{"vault_id", "summary"}]` | One order across vaults |
 | `new SearchIndex(groups)`: `search(query)`, `searchPositions(query)`, `forUrl(url)`, `free()` | as `multiSearch` | as `multiSearch`; `searchPositions`: a `Uint32Array` of places in the groups' summaries, one after the other | The lists read once for many keystrokes and pages; build it when they change, `free()` the old one |

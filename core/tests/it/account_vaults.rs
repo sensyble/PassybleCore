@@ -210,7 +210,7 @@ fn readers_refuse_versions_they_dont_know() {
     let doc = json(&file);
     assert_eq!(doc["version"], 3);
     assert_eq!(doc["kdf"]["alg"], "none");
-    let later = tampered(&file, |d| d["version"] = 4.into());
+    let later = tampered(&file, |d| d["version"] = 5.into());
     let err = Vault::unlock_with_account_key(later, &ak, "x".into()).unwrap_err();
     assert!(err.to_string().contains("newer version"), "{err}");
     let broken = tampered(&file, |d| {

@@ -2,7 +2,7 @@
 //! list in the file and its merge, member changes (with a key rotation when someone leaves), moving
 //! and copying items between vaults, and the home vault's keyset and trust records.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
@@ -15,17 +15,16 @@ use crate::crypto;
 use crate::encoding::{b64_encode, hex};
 use crate::i18n::tr;
 use crate::now_ms;
-use crate::share::keys::{
-    fingerprint, key_bytes, unwrap_vault_key, valid_id, wrap_vault_key, PublicKeys, UserKeyset,
-};
+use crate::share::keys::{fingerprint, key_bytes, valid_id, PublicKeys, UserKeyset};
 use crate::share::members::{
-    self, cert_ref, sign_genesis, sign_members, verify_genesis, verify_members, CertRef,
-    GenesisFile, MemberFile, MembersFile, Rejected, MAX_MEMBERS,
+    self, cert_ref, sign_genesis, sign_members, unwrap_member_key, verify_genesis, verify_members,
+    wrap_member_key_classic, wrap_member_key_pq, CertRef, GenesisFile, MemberFile, MembersFile,
+    Rejected, MAX_MEMBERS,
 };
 use crate::share::contacts::PERSONAL_SCOPE;
 use crate::share::{
-    GroupMember, MemberChange, MemberInfo, MemberRole, MembersNotice, ShareTrust, SharedInfo,
-    SharedKind,
+    GroupMember, MemberChange, MemberInfo, MemberRole, MembersNotice, QuantumStatus, ShareTrust,
+    SharedInfo, SharedKind,
 };
 
 /// `access` of a shared vault's file.
@@ -157,9 +156,11 @@ impl SharedState {
                     },
                     added_by: e.added_by.clone(),
                     added_at: e.added_at,
+                    waiting: self.members.is_pq() && e.waiting(),
                 })
                 .collect(),
             anchored: self.anchored,
+            quantum_resistant: self.members.is_pq(),
             signer_fingerprint: self.members.entry(&cert.signed_by).and_then(|e| {
                 Some(fingerprint(
                     &key_bytes(&e.enc_pub).ok()?,
@@ -184,12 +185,14 @@ fn classify_lost(
     let mut dropped = Vec::new();
     let same_keys =
         |e: &MemberFile, k: &PublicKeys| e.enc_pub == k.enc_pub && e.sig_pub == k.sig_pub;
+    // A quantum-resistant winner takes new keys only with an X-Wing key.
+    let usable = |k: &PublicKeys| !members.is_pq() || k.verified_kem_pub().is_some();
     for change in lost {
         // `None`: already so in the winning list; `Some(true)`: apply again; `Some(false)`: no
         // longer possible.
         let verdict = match &change {
             MemberChange::Add { keys, .. } => match members.entry(&keys.account) {
-                None => Some(true),
+                None => Some(usable(keys)),
                 Some(e) if same_keys(e, keys) => None,
                 Some(_) => Some(false),
             },
@@ -206,7 +209,7 @@ fn classify_lost(
             MemberChange::ReplaceKeys { keys } => match members.entry(&keys.account) {
                 None => Some(false),
                 Some(e) if same_keys(e, keys) => None,
-                Some(_) => Some(true),
+                Some(_) => Some(usable(keys)),
             },
             MemberChange::Remove { account } => members.entry(account).map(|_| true),
         };
@@ -272,7 +275,8 @@ pub(super) fn refuse_password(inner: &Inner) -> Result<()> {
 }
 
 /// Opens the vault key wrapped for `keyset` in `members` and checks it against the list's
-/// commitment.
+/// commitment. In a quantum-resistant list only an X-Wing wrap opens; a member who is waiting
+/// for access (no wrap yet, or no X-Wing keys on this device) gets `share.waiting_update`.
 fn open_own_key(vault_id: &str, members: &MembersFile, keyset: &UserKeyset) -> Result<Key> {
     let entry = members
         .entry(keyset.account())
@@ -282,9 +286,15 @@ fn open_own_key(vault_id: &str, members: &MembersFile, keyset: &UserKeyset) -> R
     {
         return Err(PassError::Crypto(tr!("share.keys_mismatch")));
     }
+    let pq = members.is_pq();
+    let waiting = || PassError::Crypto(tr!("share.waiting_update"));
+    let wrap = entry.wrapped_key.as_ref().ok_or_else(waiting)?;
+    if pq && keyset.kem_pub().is_none() {
+        return Err(waiting());
+    }
     let key_epoch = members.cert.key_epoch;
     let vk =
-        unwrap_vault_key(keyset, &entry.wrapped_key, vault_id, key_epoch).ok_or_else(invalid)?;
+        unwrap_member_key(keyset, wrap, vault_id, key_epoch, pq).ok_or_else(invalid)?;
     let commitment = members::vk_commitment(&vk, vault_id, key_epoch);
     if !crypto::ct_eq(commitment.as_bytes(), members.cert.vk_commitment.as_bytes()) {
         return Err(invalid());
@@ -307,6 +317,47 @@ fn rejection(r: Rejected, theirs: &MembersFile, trusted: &[CertRef]) -> PassErro
             }
         }
     }
+}
+
+/// What [`Inner::change_members_pq`] does about the list's format.
+#[derive(Default)]
+struct PqPlan {
+    /// Make a quantum-resistant (v2) list from a v1 one: rotates the key.
+    upgrade: bool,
+    /// X-Wing public keys (base64) by account, from [`directory_kem`], for members whose entry
+    /// has none.
+    kem: BTreeMap<String, String>,
+}
+
+/// The X-Wing public keys (base64) the account service's `directory` has for the members of
+/// `shared`'s list, by account, and this device's own. A key counts only when its keys verify,
+/// name the member, have the very enc_pub and sig_pub the signed list has for them (the person
+/// the managers already vouch for) and carry a `kem_pub` signed by that sig_pub (`sig2`). So no
+/// pin is needed and the host can't slip in a key of its own.
+fn directory_kem(shared: &SharedState, directory: &[PublicKeys]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for e in &shared.members.entries {
+        let (Ok(enc), Ok(sig)) = (key_bytes(&e.enc_pub), key_bytes(&e.sig_pub)) else {
+            continue;
+        };
+        let kem = if e.account == shared.account {
+            (enc == *shared.keyset.enc_pub() && sig == *shared.keyset.sig_pub())
+                .then(|| shared.keyset.kem_pub().map(|k| k.to_vec()))
+                .flatten()
+        } else {
+            directory
+                .iter()
+                .filter(|k| k.account == e.account && k.verify().is_ok())
+                .filter(|k| {
+                    key_bytes(&k.enc_pub).ok() == Some(enc) && key_bytes(&k.sig_pub).ok() == Some(sig)
+                })
+                .find_map(PublicKeys::verified_kem_pub)
+        };
+        if let Some(kem) = kem {
+            out.insert(e.account.clone(), b64_encode(&kem));
+        }
+    }
+    out
 }
 
 impl Inner {
@@ -527,11 +578,45 @@ impl Inner {
 
     /// Applies `changes` to the members list as a new list signed by this device's keyset,
     /// with a new vault key when `rotate` or any change needs one.
-    fn change_members(&mut self, changes: Vec<MemberChange>, mut rotate: bool) -> Result<()> {
+    fn change_members(&mut self, changes: Vec<MemberChange>, rotate: bool) -> Result<()> {
+        self.change_members_pq(changes, rotate, PqPlan::default())
+    }
+
+    /// [`Inner::change_members`] with `plan`: an upgrade to a quantum-resistant list (a new key
+    /// wrapped with X-Wing for everyone `plan.kem` has a key for; the others wait), and X-Wing
+    /// keys for waiting members of a quantum-resistant list (the current key wrapped for them).
+    fn change_members_pq(
+        &mut self,
+        changes: Vec<MemberChange>,
+        mut rotate: bool,
+        plan: PqPlan,
+    ) -> Result<()> {
         let requested = changes.clone();
         let vault_id = self.vault_id.clone();
         let shared = self.shared.as_ref().ok_or_else(not_shared)?;
         let me = shared.account.clone();
+        let was_pq = shared.members.is_pq();
+        let pq = was_pq || plan.upgrade;
+        if plan.upgrade && !was_pq {
+            rotate = true;
+        }
+        let own_kem = shared.keyset.kem_pub().map(|k| b64_encode(k.as_slice()));
+        if pq && own_kem.is_none() {
+            return Err(PassError::InvalidInput(tr!("share.pq_keys_missing")));
+        }
+        // An X-Wing key for an added or re-keyed person in a quantum-resistant list.
+        let kem_of = |keys: &PublicKeys| -> Result<Option<String>> {
+            if !pq {
+                return Ok(None);
+            }
+            match keys.verified_kem_pub() {
+                Some(kem) => Ok(Some(b64_encode(&kem))),
+                None => Err(PassError::InvalidInput(tr!(
+                    "share.needs_update",
+                    account = keys.account.clone()
+                ))),
+            }
+        };
         let mine = shared
             .members
             .entry(&me)
@@ -565,18 +650,17 @@ impl Inner {
                     if entries.iter().any(|e| e.account == keys.account) {
                         return Err(PassError::InvalidInput(tr!("share.member_exists")));
                     }
+                    let kem_pub = kem_of(&keys)?;
                     rewrap.insert(keys.account.clone());
                     entries.push(MemberFile {
                         account: keys.account,
                         role: role.as_str().into(),
                         enc_pub: keys.enc_pub,
                         sig_pub: keys.sig_pub,
+                        kem_pub,
                         group,
                         // Wrapped below.
-                        wrapped_key: crate::share::keys::WrappedKey {
-                            enc: String::new(),
-                            ct: String::new(),
-                        },
+                        wrapped_key: None,
                         added_by: me.clone(),
                         added_at: now,
                     });
@@ -595,9 +679,11 @@ impl Inner {
                     if keys.account == me {
                         return Err(PassError::InvalidInput(tr!("share.not_yourself")));
                     }
+                    let kem_pub = kem_of(&keys)?;
                     let i = find(&entries, &keys.account)?;
                     entries[i].enc_pub = keys.enc_pub;
                     entries[i].sig_pub = keys.sig_pub;
+                    entries[i].kem_pub = kem_pub;
                     rotate = true;
                 }
                 MemberChange::Remove { account } => {
@@ -608,7 +694,26 @@ impl Inner {
                 }
             }
         }
-        if !entries.iter().any(|e| e.role() == MemberRole::Manage) {
+        if pq {
+            // X-Wing keys: this device's own, then those the plan brings for members without one
+            // (everyone on an upgrade, waiting members later). Whoever has none waits.
+            for e in entries.iter_mut().filter(|e| e.kem_pub.is_none()) {
+                let kem = if e.account == me {
+                    own_kem.clone()
+                } else {
+                    plan.kem.get(&e.account).cloned()
+                };
+                if let Some(kem) = kem {
+                    e.kem_pub = Some(kem);
+                    rewrap.insert(e.account.clone());
+                }
+            }
+        }
+        // A list keeps a manager who can open it.
+        if !entries
+            .iter()
+            .any(|e| e.role() == MemberRole::Manage && (!pq || e.kem_pub.is_some()))
+        {
             return Err(PassError::InvalidInput(tr!("share.last_manager")));
         }
         if entries.len() > MAX_MEMBERS {
@@ -626,13 +731,22 @@ impl Inner {
         };
         for e in entries.iter_mut() {
             if rotate || rewrap.contains(&e.account) {
-                e.wrapped_key = wrap_vault_key(
-                    &key_bytes(&e.enc_pub)?,
-                    &vault_id,
-                    &e.account,
-                    key_epoch,
-                    &vk,
-                )?;
+                e.wrapped_key = if !pq {
+                    Some(wrap_member_key_classic(
+                        &key_bytes(&e.enc_pub)?,
+                        &vault_id,
+                        &e.account,
+                        key_epoch,
+                        &vk,
+                    )?)
+                } else if let Some(kem) = &e.kem_pub {
+                    let kem = crate::encoding::b64_decode(kem)
+                        .map_err(|_| PassError::Crypto(tr!("share.bad_keys")))?;
+                    Some(wrap_member_key_pq(&kem, &vault_id, &e.account, key_epoch, &vk)?)
+                } else {
+                    // Waiting: no wrap until they publish X-Wing keys (never a classic one).
+                    None
+                };
             }
         }
         let signed = sign_members(
@@ -643,6 +757,7 @@ impl Inner {
             entries,
             key_epoch,
             &vk,
+            pq,
         )?;
         // What every other member's device will check.
         let verified = verify_members(
@@ -694,17 +809,27 @@ impl Vault {
         let genesis = sign_genesis(&vault_id, keyset, now, kind.as_str(), org)?;
         let genesis_digest = verify_genesis(&vault_id, &genesis)?;
         let account = keyset.account().to_string();
+        // Quantum-resistant from the start (file version 4) when the creator has X-Wing keys,
+        // as every keyset of Passyble 0.2 has.
+        let kem = keyset.kem_pub();
+        let pq = kem.is_some();
+        let wrapped_key = match kem {
+            Some(kem) => wrap_member_key_pq(kem.as_slice(), &vault_id, &account, 1, &vk)?,
+            None => wrap_member_key_classic(keyset.enc_pub(), &vault_id, &account, 1, &vk)?,
+        };
         let me = MemberFile {
             account: account.clone(),
             role: MemberRole::Manage.as_str().into(),
             enc_pub: b64_encode(keyset.enc_pub()),
             sig_pub: b64_encode(keyset.sig_pub()),
+            kem_pub: kem.map(|k| b64_encode(k.as_slice())),
             group: None,
-            wrapped_key: wrap_vault_key(keyset.enc_pub(), &vault_id, &account, 1, &vk)?,
+            wrapped_key: Some(wrapped_key),
             added_by: account.clone(),
             added_at: now,
         };
-        let members = sign_members(&vault_id, &genesis_digest, keyset, None, vec![me], 1, &vk)?;
+        let members =
+            sign_members(&vault_id, &genesis_digest, keyset, None, vec![me], 1, &vk, pq)?;
         let path = vec![cert_ref(&vault_id, &genesis_digest, &members.cert)?];
         let inner = Inner {
             vault_id,
@@ -891,6 +1016,110 @@ impl Vault {
         info.ok_or_else(not_shared)
     }
 
+    /// Whether this shared vault is quantum-resistant (file version 4) and who holds it back.
+    /// `directory`: the members' public keys as the account service hands them out (a manager's
+    /// app fetches them; others may pass none). Before the upgrade, `behind` lists the members
+    /// without published X-Wing keys there (they use an older Passyble); after it, the members
+    /// still waiting for access. `None` for a personal vault.
+    pub fn pq_status(&self, directory: Vec<PublicKeys>) -> Option<QuantumStatus> {
+        let inner = self.lock();
+        let shared = inner.shared.as_ref()?;
+        let manager = shared.role() == Some(MemberRole::Manage);
+        let own_kem = shared.keyset.kem_pub().is_some();
+        if shared.members.is_pq() {
+            let behind: Vec<String> = shared
+                .members
+                .entries
+                .iter()
+                .filter(|e| e.waiting())
+                .map(|e| e.account.clone())
+                .collect();
+            return Some(QuantumStatus {
+                quantum_resistant: true,
+                can_grant: manager
+                    && own_kem
+                    && directory_kem(shared, &directory)
+                        .keys()
+                        .any(|a| behind.contains(a)),
+                behind,
+                can_upgrade: false,
+            });
+        }
+        let kem = directory_kem(shared, &directory);
+        Some(QuantumStatus {
+            quantum_resistant: false,
+            behind: shared
+                .members
+                .entries
+                .iter()
+                .filter(|e| !kem.contains_key(&e.account))
+                .map(|e| e.account.clone())
+                .collect(),
+            can_upgrade: manager && own_kem,
+            can_grant: false,
+        })
+    }
+
+    /// What a manager's app calls after every open and sync of a shared vault, with the members'
+    /// public keys from the account service (`directory`): once every member has published
+    /// X-Wing keys, upgrades the vault to version 4 ([`Vault::pq_upgrade_now`], nobody waits);
+    /// in a version 4 vault, wraps the current key for waiting members who have published X-Wing
+    /// keys since. `true` when the list changed: save and upload. `false` (nothing to do) for a
+    /// member who doesn't manage the vault, a personal vault, or members still on older apps.
+    pub fn pq_maintain(&self, directory: Vec<PublicKeys>) -> Result<bool> {
+        let mut inner = self.lock();
+        let Some(shared) = inner.shared.as_ref() else {
+            return Ok(false);
+        };
+        if shared.role() != Some(MemberRole::Manage) || shared.keyset.kem_pub().is_none() {
+            return Ok(false);
+        }
+        let kem = directory_kem(shared, &directory);
+        let plan = if shared.members.is_pq() {
+            let waiting: BTreeMap<String, String> = kem
+                .into_iter()
+                .filter(|(a, _)| shared.members.entry(a).is_some_and(MemberFile::waiting))
+                .collect();
+            if waiting.is_empty() {
+                return Ok(false);
+            }
+            PqPlan {
+                upgrade: false,
+                kem: waiting,
+            }
+        } else {
+            if shared
+                .members
+                .entries
+                .iter()
+                .any(|e| !kem.contains_key(&e.account))
+            {
+                return Ok(false);
+            }
+            PqPlan { upgrade: true, kem }
+        };
+        inner.change_members_pq(Vec::new(), false, plan)?;
+        Ok(true)
+    }
+
+    /// "Upgrade now" (a manager): makes the vault quantum-resistant (file version 4) at once. A
+    /// new vault key, every item re-encrypted on the next save (the old key kept as an earlier
+    /// key), the key wrapped with X-Wing for every member with published X-Wing keys in
+    /// `directory`. Members without them stay listed with their role but get no wrap: they lose
+    /// access until they update Passyble, and a manager's [`Vault::pq_maintain`] gives it back
+    /// once they have published. Save and upload afterwards. Nothing changes in a vault that is
+    /// already version 4.
+    pub fn pq_upgrade_now(&self, directory: Vec<PublicKeys>) -> Result<SharedInfo> {
+        let mut inner = self.lock();
+        let shared = inner.shared.as_ref().ok_or_else(not_shared)?;
+        if !shared.members.is_pq() {
+            let kem = directory_kem(shared, &directory);
+            inner.change_members_pq(Vec::new(), true, PqPlan { upgrade: true, kem })?;
+        }
+        let info = inner.shared.as_ref().map(|s| s.info(&inner.vault_id));
+        info.ok_or_else(not_shared)
+    }
+
     /// Brings the members added through `group` (a department) in line with the group's members as
     /// the account service lists them, with the keys the manager confirmed: adds the missing ones,
     /// updates their role, removes those who left the group (which rotates the key). Members added
@@ -910,9 +1139,13 @@ impl Vault {
             let inner = self.lock();
             let shared = inner.shared.as_ref().ok_or_else(not_shared)?;
             let current = &shared.members.entries;
+            let pq = shared.members.is_pq();
             let mut changes = Vec::new();
             for GroupMember { keys, role } in &members {
                 match current.iter().find(|e| e.account == keys.account) {
+                    // A quantum-resistant vault adds them once they publish X-Wing keys (they
+                    // use an older Passyble): a later sync of the group does.
+                    None if pq && keys.verified_kem_pub().is_none() => {}
                     None => changes.push(MemberChange::Add {
                         keys: keys.clone(),
                         role: *role,
@@ -1049,7 +1282,9 @@ impl Vault {
         let verified = verify_members(&vault_id, &genesis, &genesis_digest, &members, trusted)
             .map_err(|r| rejection(r, &members, trusted))?;
         if let Some(last) = trusted.last() {
-            if verified.current.order() < last.order() {
+            // A classic list after a quantum-resistant one was seen is a rollback too, however
+            // its epochs compare ([`CertRef::order`] puts every v2 list after every v1 list).
+            if verified.current.order() < last.order() || (last.pq && !members.is_pq()) {
                 return Err(PassError::Conflict(tr!("share.members_rollback")));
             }
         }
@@ -1296,3 +1531,7 @@ impl Vault {
 #[cfg(test)]
 #[path = "shared_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "shared_pq_tests.rs"]
+mod pq_tests;

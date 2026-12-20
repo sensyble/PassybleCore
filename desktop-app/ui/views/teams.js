@@ -54,6 +54,7 @@ import {
   violationText,
   waitText,
 } from "./teams-model.js";
+import { quantumLine, upgradeConfirm } from "./teams-pq-model.js";
 
 const openedEmergency = new Map();
 
@@ -713,6 +714,7 @@ export class TeamsView {
     const memberRows = members.map((m) => settingsRow(m.group ? "users" : "user", [
       h("span", { class: "ellipsis", text: m.account }),
       m.account === (this.overview && this.overview.account_id) ? h("span", { class: "chip", text: t("teams.you") }) : null,
+      m.waiting ? h("span", { class: "chip warn", text: t("teams.pq_member_waiting") }) : null,
     ], {
       value: [roleLabel(m.role), m.group ? t("teams.via_group", { group: m.group }) : "", m.added_by ? t("teams.added_by", { person: m.added_by }) : ""].filter(Boolean).join(" · "),
       valueTitle: m.added_at ? formatDateTime(m.added_at) : null,
@@ -724,6 +726,15 @@ export class TeamsView {
     }));
 
     const signer = signerState(info);
+    // Quantum resistance: the status line, and "Upgrade now" for a manager while members are behind.
+    const pq = quantumLine(info.pq);
+    const pqRow = pq
+      ? settingsRow(pq.icon, pq.label, {
+          value: pq.value,
+          valueClass: pq.cls,
+          control: pq.upgrade && info.can_manage ? rowButton(t("teams.pq_upgrade"), () => this.pqUpgrade(ref, name, info.pq), "tonal") : null,
+        })
+      : null;
     const signerChanged = signer.state === "changed" && !(needsTrust(row) || i.anchored === false)
       ? settingsRow("shieldAlert", t("contacts.signer_changed_title", { person: i.signed_by || "" }), {
           value: t("contacts.signer_changed_sub", { vault: name, person: i.signed_by || "" }),
@@ -762,6 +773,7 @@ export class TeamsView {
           value: [org ? org.name : "", roleLabel(vault.role || row.my_role) ? t("teams.your_role", { role: roleLabel(vault.role || row.my_role) }) : ""].filter(Boolean).join(" · "),
         }),
         settingsRow("sync", t("teams.sync_state"), { value: state.text, valueClass: state.cls }),
+        pqRow,
         this.hooks.onPin ? this.pinRow(ref) : null,
         i.signed_by ? settingsRow(signer.state === "changed" ? "shieldAlert" : "shield", t("teams.signed_by", { person: i.signed_by }), {
           value: [i.signer_fingerprint ? fingerprintText(i.signer_fingerprint) : "", signer.text].filter(Boolean).join(" · ") || null,
@@ -812,6 +824,27 @@ export class TeamsView {
       control: h("button", { class: "btn small", type: "button", on: { click: () => this.hooks.onPin(ref.id, !pinned) } },
         icon(pinned ? "pinOff" : "pin"), t(pinned ? "vault.unpin" : "vault.pin")),
     });
+  }
+
+  /** "Upgrade now": quantum-resistant at once, after a confirmation naming the members who lose access. */
+  async pqUpgrade(ref, name, pq) {
+    const c = upgradeConfirm(name, pq);
+    const ok = await confirmDialog({
+      title: c.title,
+      text: c.text,
+      confirm: t("teams.pq_upgrade"),
+      iconName: "shield",
+      danger: ((pq && pq.behind) || []).length > 0,
+    });
+    if (!ok) return;
+    try {
+      await invoke("shared_vault_pq_upgrade", { vaultId: ref.id });
+      toast(t("teams.pq_upgraded", { vault: name }));
+      this.afterChange();
+      if (this.page === "vault" && this.vaultRef === ref) this.showVault(ref, { quiet: true });
+    } catch (e) {
+      this.failed(e, () => this.pqUpgrade(ref, name, pq));
+    }
   }
 
   async leaveVault(ref, name) {
