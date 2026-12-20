@@ -1015,7 +1015,7 @@ Binary values are **base64url without padding**.
 
 | method | params | result |
 |---|---|---|
-| `status` | `{}` | `{ "locked": bool, "soft_locked": bool, "version": "0.1.0", "features": ["edit", "totp.from_image"] }`. `features` names what this agent can do beyond the original methods: `edit` (the editing methods below), `totp.from_image` (QR decoding, builds with `import-qr`), `icons.get` (website icons, builds with `icons`), `logins.search` (vault search from the popup, with `logins.copy` and `logins.fill_cross`), `logins.similar` (similar sites for a page without logins), `logins.add_url` (after a cross fill, its page added to the login), `locked.list` (soft lock: `soft_locked` below), `unlock.inline` (`unlock.options`, `unlock.password`, `unlock.hello`: the extension's own unlock form), `unlock.hello_browser` (`unlock.hello` shows Windows Hello over the browser window without a Passyble window, and `unlock.cancel` exists; Windows desktop app only), `lock` (the popup's Lock button), `generate.username` and `generate.email` (with `generate.options`: the username and e-mail generator), `generate.pin` (`generate` with `mode: "pin"`: PINs), `password.check` (local checks of a password about to be saved), `sites.suggest` (`sites.suggest` and `sites.name_for`: popular sites for the editors), `url_rules` (the editor's websites carry their rules: `url_rules` in `logins.get_for_edit` and `logins.update`, and `sites.rule_hint`), `sync.now` (the popup's Sync button, "Sync now in app mode"), `items.favorite` (`favorite` on the items of `logins.find`, `logins.search`, `logins.similar`, `cards.list` and `identities.list`), `notes.list` (`notes.list` and `notes.get`: the popup's secure notes), `notes.create` (the popup's New note), `notes.append` (the context menu's "Save selection to Passyble note"). `soft_locked`: `true` while the vault is locked but the agent kept its list (see "Soft lock"); missing in older builds. `update_required: true` only while the desktop app is read-only (below the minimum version; "Update required" below), absent otherwise. Desktop builds from before have no `features` and answer `invalid_params` "unknown method …" to new methods; the extension shows "Update Passyble to edit logins here." |
+| `status` | `{}` | `{ "locked": bool, "soft_locked": bool, "version": "0.1.0", "features": ["edit", "totp.from_image"] }`. `features` names what this agent can do beyond the original methods: `edit` (the editing methods below), `totp.from_image` (QR decoding, builds with `import-qr`), `icons.get` (website icons, builds with `icons`), `logins.search` (vault search from the popup, with `logins.copy` and `logins.fill_cross`), `logins.similar` (similar sites for a page without logins), `logins.add_url` (after a cross fill, its page added to the login), `locked.list` (soft lock: `soft_locked` below), `unlock.inline` (`unlock.options`, `unlock.password`, `unlock.hello`: the extension's own unlock form), `unlock.hello_browser` (`unlock.hello` shows Windows Hello over the browser window without a Passyble window, and `unlock.cancel` exists; Windows desktop app only), `lock` (the popup's Lock button), `generate.username` and `generate.email` (with `generate.options`: the username and e-mail generator), `generate.pin` (`generate` with `mode: "pin"`: PINs), `password.check` (local checks of a password about to be saved), `sites.suggest` (`sites.suggest` and `sites.name_for`: popular sites for the editors), `url_rules` (the editor's websites carry their rules: `url_rules` in `logins.get_for_edit` and `logins.update`, and `sites.rule_hint`), `sync.now` (the popup's Sync button, "Sync now in app mode"), `items.favorite` (`favorite` on the items of `logins.find`, `logins.search`, `logins.similar`, `cards.list` and `identities.list`), `notes.list` (`notes.list` and `notes.get`: the popup's secure notes), `items.typed` (`items.list`, `items.get` and `items.reveal`: every kind but logins), `notes.create` (the popup's New note), `notes.append` (the context menu's "Save selection to Passyble note"). `soft_locked`: `true` while the vault is locked but the agent kept its list (see "Soft lock"); missing in older builds. `update_required: true` only while the desktop app is read-only (below the minimum version; "Update required" below), absent otherwise. Desktop builds from before have no `features` and answer `invalid_params` "unknown method …" to new methods; the extension shows "Update Passyble to edit logins here." |
 | `unlock` | `{ for? }` | brings up the unlock prompt (Windows Hello when it is on for the vault, else the master-password window), resolves `{ "locked": false }` after unlock, or error `cancelled`. `for` (also on `unlock.hello` and `unlock.password`): the id of the login whose fill waits for this unlock; with "Confirm each fill: Every time" the unlock is that one fill's verification (see "Per-fill verification"). Anything that isn't a string of 1 to 128 characters is ignored |
 | `lock` | `{}` | `{ "locked": true }`: same as the app's tray **Lock**. Saves first, then locks softly or completely according to "Keep list visible when locked" (the `lock_state` event follows; it never forces "Lock completely"). Idempotent: when already locked it answers `{ "locked": true }` again, without a new event. If the vault file can't be written the edits go to a `-unsaved-` copy (below) and it still answers `{ "locked": true }`; error `internal` ("Passyble is locked, but your latest changes could not be saved: …") only when even that copy couldn't be written, so the edits are lost, though the vault is locked either way. Advertised as `lock` in `status.features`; older desktop apps answer "unknown method" (the extension shows "Update the Passyble desktop app") |
 | `unlock.options` | `{}` | `{ "locked": bool, "password": true, "hello": bool }`: what the extension's own unlock form may offer. `hello`: Windows Hello can unlock the active vault right now (turned on and set up for it, available on this PC, and the vault's policy doesn't ask for the master password first, e.g. "every 7 days"); always `false` while unlocked. Not activity; never prompts |
@@ -1252,6 +1252,45 @@ apps answer "unknown method", and the extension shows no Notes filter without th
 |---|---|---|
 | `notes.list` | `{ query?, limit? }` | `{ "items": [ { "id", "title", "favorite", "updated", "vault_id" } ], "truncated": bool, "locked": bool, "vaults": [ VaultRef ] }`. Every open vault's live notes (trash left out) in suggestion order: favorites, the most used, then by title. `updated`: when the note last changed (Unix milliseconds). `query`: words the title must hold, in any order, case ignored (at most 128 characters, else `invalid_params`; empty or missing: every note). `limit` default 100, clamped to 1-200; `truncated` when more matched. Never the text. Soft-locked: from the kept lists, `locked: true`; fully locked: `locked`. `rate_limited` after 120 a minute |
 | `notes.get` | `{ id, copy? }` | `{ "id", "title", "notes", "favorite", "updated", "vault": VaultRef }`: the note's text, after the checks above. `copy: true`: the app copies the text itself (`Ui::copy_to_clipboard`: cleared after 45 s, kept out of clipboard history and the cloud clipboard) and answers `{ "copied": true }` without it (`{ "copied": false }` for a note without text; `not_supported` for a UI without a clipboard). `not_found`: no such note (or the item is not a note, or is in the trash). `rate_limited` after 30 a minute |
+
+**Every kind but logins** (`status.features` contains `items.typed`; `pass_agent` `protocol/items.rs`). Besides
+logins, notes, cards and identities a vault holds SSH keys, API credentials, bank accounts, passports, driver's
+licences, Wi-Fi networks, software licences and crypto wallets (pass-core `ItemKind`, kept in nested objects, see
+`core/src/model.rs`). The popup's type filter lists them with `items.list` and opens one with `items.get`. Logins keep
+their own requests: they are read only from a page they belong to, so `items.*` never list or open one. The list has
+titles and each item's public line only (pass-core `ItemSummary::detail`: a Wi-Fi network's name, a bank account's
+bank and `•••• 1234`, an SSH key's type and fingerprint; a card's `•••• 1234`; an identity's name). An item's fields
+leave the vault only through `items.get`, checked like `notes.get` (vault unlocked, soft-locked: `locked`; never a
+fill-only member's item: `fill_only`; `Ui::verify_user` every time, `Reason::ShowItem`, "Show your {title} item";
+declined: `cancelled`). Its secret fields come without a value: each one leaves the vault only through
+`items.reveal`, verified again (`Reason::ShowItem`, or `Reason::CopyFromItem`, "Copy from your {title} item", with
+`copy`). `items.list` is a background method (no activity); `items.get` and `items.reveal` are uses of the item. All
+three work in read-only mode. Editing these kinds happens in the apps (the desktop app's editor, `save_item`); the
+protocol has no request that changes them, and the requests that change any item (`notes.append`, `items.move`,
+favorites) keep the typed data, unknown keys (pass-core `Item::extra`) and attachments of what they don't change.
+
+Field names (`fields[].name`), in display order, each only with a value: `username` and `password` (secret; an API
+credential's key id and secret, a software licence's registered email, a Wi-Fi network's or wallet's password);
+a card's `card.cardholder_name`, `card.number` (secret), `card.expiry` (`MM/YYYY`), `card.security_code` and
+`card.pin` (secret); an identity's `identity.<field>` (`first_name`, `email`, `address1`, `birth_date`...); then the
+typed kinds' fields as pass-core `item_named_fields` names them: `ssh_key.private_key` (secret), `ssh_key.public_key`,
+`ssh_key.fingerprint`, `ssh_key.key_type`, `ssh_key.comment`, `ssh_key.agent` (`"true"`); `api.credential_type`,
+`api.valid_from`, `api.expires`; `bank.bank_name`, `bank.holder`, `bank.account_type`, `bank.account_number`
+(secret), `bank.routing_number`, `bank.iban` (secret), `bank.bic`, `bank.branch`, `bank.pin` (secret);
+`passport.number`, `passport.full_name`, `passport.nationality`, `passport.issuing_country`,
+`passport.issuing_authority`, `passport.birth_date`, `passport.birth_place`, `passport.sex`, `passport.issued_on`,
+`passport.expires_on` (the same for `driver_licence.*`, plus `driver_licence.licence_class` and
+`driver_licence.region`); `wifi.ssid`, `wifi.security` (`wpa3`, `wpa2`, `wpa`, `wep`, `none`), `wifi.hidden`
+(`"true"`); `licence.product`, `licence.version`, `licence.license_key` (secret), `licence.licensed_to`,
+`licence.company`, `licence.order_number`, `licence.purchase_date`, `licence.expires`; `wallet.wallet_type`,
+`wallet.recovery_phrase` (secret), `wallet.address`, `wallet.network`, `wallet.derivation_path`. Dates are
+`YYYY-MM-DD`. A field name the extension doesn't know is shown with its name.
+
+| method | params | result |
+|---|---|---|
+| `items.list` | `{ query?, kinds?, limit? }` | `{ "items": [ { "id", "kind", "title", "detail", "favorite", "updated", "attachments", "vault_id" } ], "truncated": bool, "locked": bool, "vaults": [ VaultRef ] }`. Every open vault's live items of `kinds` (kind names as in pass-core `ItemKind`: `note`, `card`, `identity`, `ssh_key`, `api_credential`, `bank_account`, `passport`, `driver_licence`, `wifi`, `software_licence`, `crypto_wallet`; missing or empty: all of them; `login` or an unknown kind: `invalid_params`) in suggestion order. `detail`: the public line (`""` without one). `attachments`: how many files are attached. `query`: words the title or public line must hold, in any order, case ignored (at most 128 characters). `limit` default 100, clamped to 1-200. Soft-locked: from the kept lists, `locked: true`; fully locked: `locked`. `rate_limited` after 120 a minute |
+| `items.get` | `{ id }` | `{ "id", "kind", "title", "detail", "urls", "notes", "fields": [ { "name", "value"?, "secret" } ], "attachments": [ { "id", "name", "mime", "size", "created" } ], "favorite", "updated", "vault": VaultRef }`, after the checks above. A secret field has no `value`. `attachments`: the files' names, types, sizes (bytes) and times (Unix milliseconds), never their keys. `not_found`: no such item, a login, or in the trash. `rate_limited` after 30 a minute |
+| `items.reveal` | `{ id, field, copy? }` | `{ "name", "value" }`: one field of `items.get` (a secret one too), after the checks above. `copy: true`: the app copies it itself (`Ui::copy_to_clipboard`) and answers `{ "copied": true }` (`not_supported` for a UI without a clipboard). `not_found`: no such item, or no such field with a value. `rate_limited` after 30 a minute |
 
 **Saving cards** (`status.features` contains `cards.save`). After a checkout form with a card number was
 submitted on a secure page (`https://`, or `http://` on this device), the extension asks whether the card is saved
@@ -1532,7 +1571,7 @@ updated (`pass_agent` `read_only.rs`, `Agent::set_update_required`). Nobody is l
 
 * Still answered: `status` (with `"update_required": true`), `unlock`, `unlock.options`, `unlock.password`,
   `unlock.hello`, `unlock.cancel`, `lock`, `logins.search`, `logins.copy`, `cards.list`, `identities.list`,
-  `notes.list`, `notes.get`, `cards.fill` only as the popup's copy (`purpose: "copy"` with a `field`), `app.show_item`, `icons.get`,
+  `notes.list`, `notes.get`, `items.list`, `items.get`, `items.reveal`, `cards.fill` only as the popup's copy (`purpose: "copy"` with a `field`), `app.show_item`, `icons.get`,
   `password.check`, `generate`, `generate.options`, `generate.username`, `generate.copy`,
   `vaults.list`, `app.show_teams`, `account.status`, `app.show_account` and the sign-in handoff (`account.peer`,
   `account.handoff_to_extension`, `account.handoff_begin`, `account.handoff_finish`, `account.sign_out`,
@@ -1574,13 +1613,16 @@ from the OS. Grants are bound to `name|process` (lower case); prompts and the lo
 
 Fields, as `ai.list` names them and `ai.run` / `ai.reveal` take them: `username`, `password`, `totp` (the current
 2FA code), `notes`, `website` (the first URL), for cards `card_number`, `card_security_code`, `card_pin`,
-`card_expiry` (`MM/YYYY`), `cardholder_name`, then custom fields by name (`custom:<name>` when a built-in has that
-name), each only when it has a value; the mark itself never.
+`card_expiry` (`MM/YYYY`), `cardholder_name`, for the other typed kinds their fields as pass-core
+`item_named_fields` names them (`ssh_key.private_key`, `bank.iban`, `wifi.ssid`, `licence.license_key`... the list
+under "Every kind but logins"), then custom fields by name (`custom:<name>` when a built-in has that name), each only
+when it has a value; the mark itself never.
 
 Linked vaults: marked items of every open vault take part (an id is unique across them; a title must be unique across
 all of them). A shared vault's item always asks (`access: "ask"`, whatever the mark says: another member may have set
 it). A fill-only member's item (`can_reveal: false`) has no `password`, `totp`, `card_number`, `card_security_code`,
-`card_pin` or hidden custom field; naming one answers `fill_only`. A vault opened through emergency access, and a shared
+`card_pin`, hidden custom field or typed secret (`ssh_key.private_key`, `bank.account_number`, `bank.iban`,
+`bank.pin`, `licence.license_key`, `wallet.recovery_phrase`); naming one answers `fill_only`. A vault opened through emergency access, and a shared
 vault `Ui::ai_allows_vault` refuses (the desktop app: while the organisations' policy has `export_allowed: false`),
 don't exist for these methods. A vault that was locked, reopened or closed while a prompt waited answers `locked`. In
 read-only mode (update required) `ai.run` and `ai.reveal` answer `update_required`.
@@ -1588,7 +1630,7 @@ read-only mode (update required) `ai.run` and `ai.reveal` answer `update_require
 | method | params | result |
 |---|---|---|
 | `ai.status` | none | `{ "locked", "version" }`. Never prompts. |
-| `ai.list` | `{ client }` | `{ "items": [ { "id", "title", "kind", "websites", "username", "fields": [names], "access": "ask" \| "allow", "vault"? } ] }`. No values. `vault` (`{ "name", "kind", "shared", "fill_only" }`) only while more than one vault is open. |
+| `ai.list` | `{ client }` | `{ "items": [ { "id", "title", "kind", "detail", "websites", "username", "fields": [names], "access": "ask" \| "allow", "vault"? } ] }`. No values. `detail`: a typed item's public line (pass-core `item_detail`, `""` for other kinds). `vault` (`{ "name", "kind", "shared", "fill_only" }`) only while more than one vault is open. |
 | `ai.run` | `{ client, "env": [ { "name", "item", "field" (default `password`) } ], "command", "program", "args", "cwd", "timeout_secs"? }` | `{ "request", "approval", "timeout_secs", "env": { NAME: value } }` |
 | `ai.run_done` | `{ "request", "outcome": "finished" \| "timed_out" \| "cancelled" \| "failed", "exit_code"? }` | `{}`; `not_found` unless `request` is a running command |
 | `ai.reveal` | `{ client, "item", "field" (default `password`), "reason"? }` | `{ "field", "value" }` |

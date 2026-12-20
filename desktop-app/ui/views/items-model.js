@@ -1,6 +1,7 @@
 // Pure helpers of the vault view (item kinds, tags, trash, health, security activity); no DOM, no Tauri.
 
 import { formatNumber, t, tn } from "../i18n.js";
+import { matchesKindFilter, typedSubtitle } from "./item-types-model.js";
 
 export function initials(name) {
   const words = String(name || "").trim().split(/\s+/).filter(Boolean);
@@ -75,6 +76,8 @@ export function tagTree(items) {
 }
 
 export function matchesFilter(item, filter) {
+  const kind = matchesKindFilter(item, filter);
+  if (kind !== null) return kind;
   switch (filter) {
     case "favorites": return !!item.favorite;
     case "used": return item.rank > 0;
@@ -100,6 +103,8 @@ export function rowSubtitle(item) {
     return [name !== item.title ? name : "", id.email, id.company].filter(Boolean)[0] || t("kind.identity");
   }
   if (item.kind === "note") return t("kind.note");
+  const typed = typedSubtitle(item);
+  if (typed !== null) return typed;
   return item.username || item.url || "";
 }
 

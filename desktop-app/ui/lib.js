@@ -530,11 +530,24 @@ export function liveTotp(fetchCode, { onCode, onError, shouldRefresh = () => tru
 }
 
 /** The letter avatar for a title. `kind`: a note or card shows its icon; `letters` replaces the first letter. */
+// The typed kinds' avatars show the kind's icon (item-types-model.js KIND_ICONS).
+const TYPED_AVATARS = {
+  ssh_key: "terminal",
+  api_credential: "code",
+  bank_account: "landmark",
+  passport: "bookUser",
+  driver_licence: "car",
+  wifi: "wifi",
+  software_licence: "package",
+  crypto_wallet: "wallet",
+};
+
 export function avatar(title, kind, letters = null) {
   const text = (title || "?").trim();
   const el = h("div", { class: `avatar${kind === "card" ? " card-avatar" : ""}`, "aria-hidden": "true" });
   if (kind === "note") el.append(icon("note"));
   else if (kind === "card") el.append(icon("creditCard"));
+  else if (TYPED_AVATARS[kind]) el.append(icon(TYPED_AVATARS[kind]));
   else if (letters) el.textContent = letters;
   else el.textContent = (Array.from(text)[0] || "?").toUpperCase();
   return el;

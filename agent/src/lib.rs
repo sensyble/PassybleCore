@@ -292,6 +292,10 @@ pub enum Reason {
     ShowNote { title: String },
     /// `notes.get` with `copy`: "Copy your {title} note".
     CopyNote { title: String },
+    /// `items.get`, or `items.reveal` of a secret field: "Show your {title} item".
+    ShowItem { title: String },
+    /// `items.reveal` with `copy`: "Copy from your {title} item".
+    CopyFromItem { title: String },
     /// `passkey.create`: "Save a passkey for {site}" (the relying party ID).
     SavePasskey { site: String },
     /// `passkey.get`: "Sign in to {site} with a passkey" (the relying party ID).
@@ -317,6 +321,8 @@ impl std::fmt::Display for Reason {
             Reason::CopyCard { title } => write!(f, "Copy from your {title} card"),
             Reason::ShowNote { title } => write!(f, "Show your {title} note"),
             Reason::CopyNote { title } => write!(f, "Copy your {title} note"),
+            Reason::ShowItem { title } => write!(f, "Show your {title} item"),
+            Reason::CopyFromItem { title } => write!(f, "Copy from your {title} item"),
             Reason::SavePasskey { site } => write!(f, "Save a passkey for {site}"),
             Reason::PasskeySignIn { site } => write!(f, "Sign in to {site} with a passkey"),
         }
