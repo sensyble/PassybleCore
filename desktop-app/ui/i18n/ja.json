@@ -3610,6 +3610,7 @@
   "typed.ssh_agent": "SSH エージェントで使用",
   "typed.ssh_agent_hint": "エージェントがオンのとき、Passyble の SSH エージェントがこのキーを ssh と git に提供します。",
   "typed.ssh_agent_cannot": "まだ SSH エージェントでは使用できません",
+  "typed.ssh_agent_rsa": "RSA キーは SSH エージェントでは使用できません。代わりに Ed25519 キーを生成してください",
   "typed.ssh_copy_public": "公開鍵をコピー",
   "typed.ssh_export": "秘密鍵をエクスポート",
   "typed.ssh_import": "キーをインポート",
@@ -3705,5 +3706,7 @@
   "export.cxf_skipped": {"other": "{count} 件のエントリは CXF に書き出せなかったため、含まれていません。"},
   "import.from_file_more": "Credential Exchange（CXF）ファイル（.json または .zip）や、ファイル付きの Passyble エクスポートも読み込めます。",
   "import.also_files": {"other": "ファイル {count} 件も"},
-  "import.files_note": {"other": "このインポートでは、ファイル {count} 件も読み込まれます。"}
+  "import.files_note": {"other": "このインポートでは、ファイル {count} 件も読み込まれます。"},
+  "errors.ssh_rsa_cannot_sign": "RSA キーは SSH エージェントでは使用できません。代わりに Ed25519 キーを生成してください。",
+  "editor.generate_pin": "PIN を生成"
 }

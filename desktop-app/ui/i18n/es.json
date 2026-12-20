@@ -3792,6 +3792,7 @@
   "typed.ssh_agent": "Usar con el agente SSH",
   "typed.ssh_agent_hint": "El agente SSH de Passyble ofrece esta clave a ssh y git cuando el agente está activado.",
   "typed.ssh_agent_cannot": "Aún no se puede usar con el agente SSH",
+  "typed.ssh_agent_rsa": "Las claves RSA no se pueden usar con el agente SSH. Genera una clave Ed25519 en su lugar",
   "typed.ssh_copy_public": "Copiar clave pública",
   "typed.ssh_export": "Exportar clave privada",
   "typed.ssh_import": "Importar clave",
@@ -3887,5 +3888,7 @@
   "export.cxf_skipped": {"one": "{count} entrada no se pudo escribir en CXF y se omitió.", "other": "{count} entradas no se pudieron escribir en CXF y se omitieron."},
   "import.from_file_more": "También sirven los archivos de Credential Exchange (CXF, .json o .zip) y las exportaciones de Passyble con archivos.",
   "import.also_files": {"one": "Además, {count} archivo", "other": "Además, {count} archivos"},
-  "import.files_note": {"one": "Esta importación también trae {count} archivo.", "other": "Esta importación también trae {count} archivos."}
+  "import.files_note": {"one": "Esta importación también trae {count} archivo.", "other": "Esta importación también trae {count} archivos."},
+  "errors.ssh_rsa_cannot_sign": "Las claves RSA no se pueden usar con el agente SSH. Genera una clave Ed25519 en su lugar.",
+  "editor.generate_pin": "Generar PIN"
 }

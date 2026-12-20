@@ -724,7 +724,11 @@ export class Editor {
     const known = this.sshSigns !== undefined ? this.sshSigns : this.item.ssh_can_sign === true || sshCanSign(key.key_type || "");
     const canSign = has && known;
     if (this.agentRow) this.agentRow.hidden = !canSign;
-    if (this.agentCannot) this.agentCannot.hidden = canSign || !has;
+    if (this.agentCannot) {
+      this.agentCannot.hidden = canSign || !has;
+      // Passyble uses no RSA: the hint says so and points to Ed25519.
+      this.agentCannot.textContent = t(String(key.key_type || "").startsWith("rsa-") ? "typed.ssh_agent_rsa" : "typed.ssh_agent_cannot");
+    }
   }
 
   /** A key pasted into the field is read once typing stops: its public key shows, and whether the agent can use it. */

@@ -5,8 +5,9 @@
 //! The vault keeps a key decrypted ([`SshKeyData::private_key`], OpenSSH format): the passphrase
 //! of an imported key is asked once, at import. Parsing and the file format come from the
 //! `ssh-key` crate without its crypto features; signing is done here with ed25519-dalek 2.2 and
-//! p256 0.14, the versions the rest of the core uses. P-384, P-521 and RSA keys are read, shown
-//! and exported, but not signed with (RSA waits for a stable rsa 0.10).
+//! p256 0.14, the versions the rest of the core uses. P-384 and P-521 keys are read, shown and
+//! exported, but not signed with. RSA keys are kept the same way, as the user's own data, but
+//! Passyble uses no RSA: it never generates an RSA key or signs with one, and has no RSA code.
 //!
 //! Nothing here puts a private key or a passphrase into an error or `Debug` output.
 
@@ -47,9 +48,18 @@ pub enum SshKeyError {
     /// DSA, security-key (`sk-...`) and other key types.
     #[error("{key_type} SSH keys aren't supported")]
     UnsupportedType { key_type: String },
-    /// A key that is stored and shown but not used by the SSH agent (P-384, P-521, RSA).
-    #[error("Passyble's SSH agent can't sign with {key_type} keys yet")]
+    /// A key that is stored and shown but not used by the SSH agent (P-384, P-521, RSA). An RSA
+    /// key (`key_type` `rsa-<bits>`) never will be: apps suggest an Ed25519 key instead.
+    #[error("{}", cannot_sign_text(key_type))]
     UnsupportedForSigning { key_type: String },
+}
+
+fn cannot_sign_text(key_type: &str) -> String {
+    if ssh_key_is_rsa(key_type) {
+        "RSA keys can't be used with Passyble's SSH agent. Generate an Ed25519 key instead".into()
+    } else {
+        format!("Passyble's SSH agent can't sign with {key_type} keys yet")
+    }
 }
 
 impl SshKeyError {
@@ -87,7 +97,7 @@ const SEVERAL_KEYS: &str = "files with more than one key aren't supported";
 const UNKNOWN_CIPHER: &str =
     "the key is encrypted in a way Passyble doesn't know; re-encrypt it with ssh-keygen -p -f <file>";
 
-/// The kinds of key [`ssh_key_generate`] makes.
+/// The kinds of key [`ssh_key_generate`] makes. Never RSA: Passyble uses no RSA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum SshKeyAlgorithm {
@@ -616,6 +626,13 @@ pub fn ssh_can_sign(key_type: &str) -> bool {
     matches!(key_type, "ed25519" | "ecdsa-p256")
 }
 
+/// Whether a [`SshKeyData::key_type`] is RSA (`rsa-<bits>`). Passyble uses no RSA: it never
+/// generates an RSA key or signs with one, so apps say so and suggest an Ed25519 key instead.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn ssh_key_is_rsa(key_type: &str) -> bool {
+    key_type.starts_with("rsa-")
+}
+
 // ---------------------------------------------------------------------------------------------
 // Signing (the SSH agent; Rust only)
 
@@ -644,7 +661,7 @@ impl std::fmt::Debug for SshSigner {
 
 impl SshSigner {
     /// Loads a stored key ([`SshKeyData::private_key`]). P-384, P-521 and RSA keys give
-    /// [`SshKeyError::UnsupportedForSigning`].
+    /// [`SshKeyError::UnsupportedForSigning`]: only Ed25519 and P-256 keys are signed with.
     pub fn from_private_key(private_key: &str) -> Result<Self, SshKeyError> {
         let key = load_private(private_key, None)?;
         let public = key.public_key();
@@ -697,7 +714,7 @@ impl SshSigner {
 
     /// Signs `data` and returns the signature in SSH wire format: `string algorithm, string
     /// signature`, where an ECDSA signature is `mpint r, mpint s` (SHA-256, RFC 6979 nonces).
-    /// The agent's `flags` only matter for RSA, which isn't signed here.
+    /// The agent's `flags` only matter for RSA, which Passyble never signs with.
     pub fn sign(&self, data: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(112);
         match &self.key {
@@ -1108,6 +1125,16 @@ mod tests {
                 }
             );
             assert_eq!(err.code(), "unsupported_for_signing");
+            // RSA is never used: the text says so and points to Ed25519.
+            assert_eq!(ssh_key_is_rsa(key_type), file.starts_with("rsa"));
+            if ssh_key_is_rsa(key_type) {
+                assert_eq!(
+                    err.to_string(),
+                    "RSA keys can't be used with Passyble's SSH agent. Generate an Ed25519 key instead"
+                );
+            } else {
+                assert!(err.to_string().ends_with("keys yet"), "{err}");
+            }
             // Exported unchanged.
             let exported = ssh_key_export_private(&data.private_key, None).unwrap();
             assert_eq!(ssh_key_data_from_private(&exported, None).unwrap(), data);

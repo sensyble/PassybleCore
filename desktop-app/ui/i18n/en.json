@@ -3689,6 +3689,7 @@
   "typed.ssh_agent": "Use with SSH agent",
   "typed.ssh_agent_hint": "Passyble's SSH agent offers this key to ssh and git when the agent is on.",
   "typed.ssh_agent_cannot": "Can't be used with the SSH agent yet",
+  "typed.ssh_agent_rsa": "RSA keys can't be used with the SSH agent. Generate an Ed25519 key instead",
   "typed.ssh_copy_public": "Copy public key",
   "typed.ssh_export": "Export private key",
   "typed.ssh_import": "Import key",
@@ -3784,5 +3785,7 @@
   "export.cxf_skipped": {"one": "{count} entry couldn't be written as CXF and was left out.", "other": "{count} entries couldn't be written as CXF and were left out."},
   "import.from_file_more": "Credential Exchange (CXF) files (.json or .zip) and Passyble exports with files work too.",
   "import.also_files": {"one": "Also {count} file", "other": "Also {count} files"},
-  "import.files_note": {"one": "This import also brings {count} file.", "other": "This import also brings {count} files."}
+  "import.files_note": {"one": "This import also brings {count} file.", "other": "This import also brings {count} files."},
+  "errors.ssh_rsa_cannot_sign": "RSA keys can't be used with the SSH agent. Generate an Ed25519 key instead.",
+  "editor.generate_pin": "Generate PIN"
 }

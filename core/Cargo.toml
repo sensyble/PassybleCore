@@ -33,8 +33,9 @@ icons = ["webdav", "dep:image", "image/png", "image/jpeg", "image/ico", "image/w
 import-qr = ["dep:image", "dep:rqrr"]
 # Password-protected KeePass databases (.kdbx and .kdb) through the `keepass` crate.
 import-kdbx = ["dep:keepass"]
-# Passphrase-encrypted OpenPGP messages (Proton Pass export) through rPGP.
-import-pgp = ["dep:pgp"]
+# Passphrase-encrypted OpenPGP messages (Proton Pass export), read by src/import/pgp.rs: symmetric
+# only, so no OpenPGP library and no public-key (RSA) code. OCB and EAX for v2 SEIPD (RFC 9580).
+import-pgp = ["dep:ocb3", "dep:eax"]
 
 [dependencies]
 # Encrypted exports of other apps: Bitwarden, Aegis and 2FAS. Same RustCrypto generation as the rest.
@@ -43,10 +44,12 @@ aes-gcm = { version = "=0.10.3", default-features = false, features = ["aes", "a
 argon2 = "0.5"
 base64 = "0.22"
 cbc = { version = "=0.1.2", features = ["alloc"] }
+# OpenPGP v2 SEIPD with EAX (feature `import-pgp`). Same RustCrypto generation as aes-gcm.
+eax = { version = "=0.5.0", optional = true, default-features = false, features = ["alloc"] }
 chacha20poly1305 = "0.10"
 csv = "1"
-# Shared vaults: Ed25519 signatures of the member list and of each user's public keys. The same
-# version `pgp` brings in. No `fast` tables: a few signatures per change don't need them.
+# Shared vaults: Ed25519 signatures of the member list and of each user's public keys. No `fast`
+# tables: a few signatures per change don't need them.
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize", "pkcs8"] }
 hkdf = "=0.12.4"
 # Shared vaults: the vault key is wrapped for each member with HPKE (RFC 9180), X25519 and
@@ -65,8 +68,8 @@ p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
 pbkdf2 = { version = "=0.12.2", default-features = false, features = ["hmac"] }
 # Pairing links (`pass+server://`); already in the tree through `url`.
 percent-encoding = "2"
-# Proton Pass' passphrase-encrypted export (feature `import-pgp`): rPGP, MIT OR Apache-2.0.
-pgp = { version = "=0.21.0", optional = true, default-features = false }
+# OpenPGP v2 SEIPD with OCB (feature `import-pgp`), the mode OpenPGP.js and GopenPGP use.
+ocb3 = { version = "=0.1.0", optional = true, default-features = false, features = ["alloc"] }
 psl = "2"
 # The QR code of a Wi-Fi network (src/wifi.rs) and the test QR code of the image import. MIT OR
 # Apache-2.0, no default features (no image or SVG rendering).

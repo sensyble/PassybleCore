@@ -3702,6 +3702,7 @@
   "typed.ssh_agent": "Mit SSH-Agent verwenden",
   "typed.ssh_agent_hint": "Der SSH-Agent von Passyble bietet ssh und git diesen Schlüssel an, wenn der Agent eingeschaltet ist.",
   "typed.ssh_agent_cannot": "Kann noch nicht mit dem SSH-Agent verwendet werden",
+  "typed.ssh_agent_rsa": "RSA-Schlüssel können nicht mit dem SSH-Agent verwendet werden. Erzeuge stattdessen einen Ed25519-Schlüssel",
   "typed.ssh_copy_public": "Öffentlichen Schlüssel kopieren",
   "typed.ssh_export": "Privaten Schlüssel exportieren",
   "typed.ssh_import": "Schlüssel importieren",
@@ -3797,5 +3798,7 @@
   "export.cxf_skipped": {"one": "{count} Eintrag ließ sich nicht als CXF schreiben und fehlt.", "other": "{count} Einträge ließen sich nicht als CXF schreiben und fehlen."},
   "import.from_file_more": "Credential-Exchange-Dateien (CXF, .json oder .zip) und Passyble-Exporte mit Dateien funktionieren auch.",
   "import.also_files": {"one": "Dazu {count} Datei", "other": "Dazu {count} Dateien"},
-  "import.files_note": {"one": "Dieser Import bringt auch {count} Datei mit.", "other": "Dieser Import bringt auch {count} Dateien mit."}
+  "import.files_note": {"one": "Dieser Import bringt auch {count} Datei mit.", "other": "Dieser Import bringt auch {count} Dateien mit."},
+  "errors.ssh_rsa_cannot_sign": "RSA-Schlüssel können nicht mit dem SSH-Agent verwendet werden. Erzeuge stattdessen einen Ed25519-Schlüssel.",
+  "editor.generate_pin": "PIN erzeugen"
 }

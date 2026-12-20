@@ -3610,6 +3610,7 @@
   "typed.ssh_agent": "SSH 에이전트에서 사용",
   "typed.ssh_agent_hint": "에이전트가 켜져 있으면 Passyble의 SSH 에이전트가 이 키를 ssh와 git에 제공해요.",
   "typed.ssh_agent_cannot": "아직 SSH 에이전트에서 사용할 수 없어요",
+  "typed.ssh_agent_rsa": "RSA 키는 SSH 에이전트에서 사용할 수 없어요. 대신 Ed25519 키를 생성하세요",
   "typed.ssh_copy_public": "공개 키 복사",
   "typed.ssh_export": "개인 키 내보내기",
   "typed.ssh_import": "키 가져오기",
@@ -3705,5 +3706,7 @@
   "export.cxf_skipped": {"other": "항목 {count}개는 CXF로 쓸 수 없어서 빠졌어요."},
   "import.from_file_more": "Credential Exchange(CXF) 파일(.json 또는 .zip)과 파일 포함 Passyble 내보내기도 가져올 수 있어요.",
   "import.also_files": {"other": "파일 {count}개도 포함"},
-  "import.files_note": {"other": "이번 가져오기로 파일 {count}개도 함께 가져와요."}
+  "import.files_note": {"other": "이번 가져오기로 파일 {count}개도 함께 가져와요."},
+  "errors.ssh_rsa_cannot_sign": "RSA 키는 SSH 에이전트에서 사용할 수 없어요. 대신 Ed25519 키를 생성하세요.",
+  "editor.generate_pin": "PIN 생성"
 }

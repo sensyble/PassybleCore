@@ -3610,6 +3610,7 @@
   "typed.ssh_agent": "配合 SSH 代理使用",
   "typed.ssh_agent_hint": "SSH 代理开启时，Passyble 的 SSH 代理会把此密钥提供给 ssh 和 git。",
   "typed.ssh_agent_cannot": "暂时无法配合 SSH 代理使用",
+  "typed.ssh_agent_rsa": "RSA 密钥无法用于 SSH 代理。请改为生成 Ed25519 密钥",
   "typed.ssh_copy_public": "复制公钥",
   "typed.ssh_export": "导出私钥",
   "typed.ssh_import": "导入密钥",
@@ -3705,5 +3706,7 @@
   "export.cxf_skipped": {"other": "有 {count} 个条目无法写入 CXF，未包含在内。"},
   "import.from_file_more": "也支持 Credential Exchange（CXF）文件（.json 或 .zip）以及含文件的 Passyble 导出。",
   "import.also_files": {"other": "另含 {count} 个文件"},
-  "import.files_note": {"other": "此次导入还会带入 {count} 个文件。"}
+  "import.files_note": {"other": "此次导入还会带入 {count} 个文件。"},
+  "errors.ssh_rsa_cannot_sign": "RSA 密钥无法用于 SSH 代理。请改为生成 Ed25519 密钥。",
+  "editor.generate_pin": "生成 PIN"
 }

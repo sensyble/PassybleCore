@@ -1825,6 +1825,12 @@ fn ssh_err(e: pass_core::ssh::SshKeyError) -> String {
         SshKeyError::UnsupportedType { key_type } => {
             tr!("errors.ssh_unsupported_type", key_type = key_type)
         }
+        // Passyble uses no RSA: say so, and point to Ed25519.
+        SshKeyError::UnsupportedForSigning { key_type }
+            if pass_core::ssh::ssh_key_is_rsa(&key_type) =>
+        {
+            tr!("errors.ssh_rsa_cannot_sign")
+        }
         SshKeyError::UnsupportedForSigning { .. } => tr!("errors.ssh_cannot_sign"),
     }
 }

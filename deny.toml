@@ -20,26 +20,23 @@ yanked = "deny"
 # Each ignore says why the advisory can't reach Passyble's code and when to look again. Keep this list
 # short: an advisory that does apply is fixed by updating, never ignored.
 ignore = [
-    # rsa (Marvin timing attack on RSA decryption), pulled in by pgp. Passyble only decrypts
-    # passphrase-protected OpenPGP messages (symmetric); pgp's public-key code, including rsa, is never
-    # called (THIRD_PARTY_NOTICES.md, "Rust crates for encrypted imports"). No fixed rsa 0.9 exists.
-    # ssh-key (SSH keys, core/src/ssh.rs) is built without its `rsa` feature: RSA SSH keys are read
-    # and shown, never used for signing, so it adds no path to rsa.
-    { id = "RUSTSEC-2023-0071", reason = "rsa decryption is never called: only symmetric OpenPGP decryption is used" },
-    # crypto-bigint 0.5 (timing variability in operations meant to be constant-time), now only pulled in
-    # by pgp's elliptic-curve code (p256/p384/p521/k256 0.13, cx448). Passkey signing moved to p256 0.14
-    # (crypto-bigint 0.7, fixed); pgp's public-key code is never called (see rsa above). No pgp release
-    # uses elliptic-curve 0.14 yet: look again then. ssh-key is built without its `p256`, `p384` and
-    # `p521` features, so SSH keys add no path to crypto-bigint 0.5; the SSH agent signs with p256 0.14.
-    # The desktop app's lockfile also has it through pass-macos (p256 0.13 hash_to_curve), whose only
-    # input is the vault's stored Touch ID challenge, not a secret; the secret side of that key
-    # agreement runs in the Secure Enclave.
-    { id = "RUSTSEC-2026-0387", reason = "only through pgp, whose public-key code is never called, and pass-macos hash_to_curve of a non-secret challenge; passkeys use the fixed crypto-bigint 0.7", expiry = "2027-03-01" },
+    # No RSA: Passyble has no RSA code, and nothing built depends on the rsa crate (the OpenPGP import
+    # is Passyble's own symmetric-only reader, and ssh-key is built without its `rsa` feature), so
+    # RUSTSEC-2023-0071 is not ignored here. cargo audit, which reads only the lockfile, still sees rsa
+    # as ssh-key's optional dependency and ignores it in .cargo/audit.toml.
+    # crypto-bigint 0.5 (timing variability in operations meant to be constant-time). Nothing in this
+    # workspace builds it any more: passkeys sign with p256 0.14 (crypto-bigint 0.7, fixed), ssh-key is
+    # built without its `p256`, `p384` and `p521` features, and the SSH agent signs with p256 0.14. The
+    # lockfile still lists it through ssh-key's optional curves, and the desktop app's lockfile through
+    # pass-macos (p256 0.13 hash_to_curve), whose only input is the vault's stored Touch ID challenge,
+    # not a secret; the secret side of that key agreement runs in the Secure Enclave. Kept here so the
+    # list matches .cargo/audit.toml.
+    { id = "RUSTSEC-2026-0387", reason = "not built in this workspace; lockfile-only through ssh-key's optional curves, and pass-macos hash_to_curve of a non-secret challenge; passkeys use the fixed crypto-bigint 0.7", expiry = "2027-03-01" },
     # curve25519-dalek 4.1.3 (wrong scalar multiplication in the AVX-512 backend), through
-    # ed25519-dalek, x25519-dalek, hpke and pgp. In 4.x that backend is compiled only by a nightly
+    # ed25519-dalek, x25519-dalek and hpke. In 4.x that backend is compiled only by a nightly
     # compiler; every Passyble build uses stable Rust (no rustflags pick a backend), so the serial or
-    # AVX2 backends run, which are not affected. The fix is 5.1, which ed25519-dalek, x25519-dalek
-    # and pgp do not use yet: look again then.
+    # AVX2 backends run, which are not affected. The fix is 5.1, which ed25519-dalek and x25519-dalek
+    # do not use yet: look again then.
     { id = "RUSTSEC-2026-0620", reason = "the AVX-512 backend of curve25519-dalek 4.1.3 needs a nightly compiler; Passyble builds with stable Rust", expiry = "2027-03-01" },
 ]
 

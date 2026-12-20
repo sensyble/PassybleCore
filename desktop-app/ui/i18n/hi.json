@@ -3702,6 +3702,7 @@
   "typed.ssh_agent": "SSH एजेंट के साथ इस्तेमाल करें",
   "typed.ssh_agent_hint": "एजेंट चालू होने पर Passyble का SSH एजेंट यह कुंजी ssh और git को देता है।",
   "typed.ssh_agent_cannot": "अभी SSH एजेंट के साथ इस्तेमाल नहीं हो सकती",
+  "typed.ssh_agent_rsa": "RSA कुंजियां SSH एजेंट के साथ इस्तेमाल नहीं हो सकतीं। इसके बजाय Ed25519 कुंजी बनाएं",
   "typed.ssh_copy_public": "पब्लिक कुंजी कॉपी करें",
   "typed.ssh_export": "प्राइवेट कुंजी एक्सपोर्ट करें",
   "typed.ssh_import": "कुंजी इंपोर्ट करें",
@@ -3797,5 +3798,7 @@
   "export.cxf_skipped": {"one": "{count} एंट्री CXF में नहीं लिखी जा सकी, इसलिए छोड़ दी गई।", "other": "{count} एंट्री CXF में नहीं लिखी जा सकीं, इसलिए छोड़ दी गईं।"},
   "import.from_file_more": "Credential Exchange (CXF) फ़ाइलें (.json या .zip) और फ़ाइलों वाले Passyble एक्सपोर्ट भी चलते हैं।",
   "import.also_files": {"one": "साथ में {count} फ़ाइल", "other": "साथ में {count} फ़ाइलें"},
-  "import.files_note": {"one": "इस इंपोर्ट के साथ {count} फ़ाइल भी आएगी।", "other": "इस इंपोर्ट के साथ {count} फ़ाइलें भी आएंगी।"}
+  "import.files_note": {"one": "इस इंपोर्ट के साथ {count} फ़ाइल भी आएगी।", "other": "इस इंपोर्ट के साथ {count} फ़ाइलें भी आएंगी।"},
+  "errors.ssh_rsa_cannot_sign": "RSA कुंजियां SSH एजेंट के साथ इस्तेमाल नहीं हो सकतीं। इसके बजाय Ed25519 कुंजी बनाएं।",
+  "editor.generate_pin": "PIN बनाएं"
 }

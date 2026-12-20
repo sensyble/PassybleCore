@@ -181,7 +181,7 @@ fn offers_marked_signable_keys_only_and_none_while_locked() {
     let ed = add_key(&agent, "Work laptop", SshKeyAlgorithm::Ed25519, true);
     let p256 = add_key(&agent, "Build server", SshKeyAlgorithm::EcdsaP256, true);
     add_key(&agent, "Not for the agent", SshKeyAlgorithm::Ed25519, false);
-    // RSA can't be signed with yet: stored and shown, never offered.
+    // RSA is never used: stored and shown as the user's data, never offered.
     let mut rsa = key_item("Old RSA", SshKeyAlgorithm::Ed25519, true);
     rsa.ssh_key.as_mut().unwrap().key_type = "rsa-4096".into();
     agent.vault().unwrap().upsert(rsa).unwrap();
