@@ -279,6 +279,7 @@ const COMMANDS: &[&str] = &[
     "admin_recovery_finish",
     "org_admin_recovery_requests",
     "org_admin_recovery_approve",
+    "org_admin_recovery_quantum",
     "teams_overview",
     "teams_refresh",
     "teams_publish_keys",

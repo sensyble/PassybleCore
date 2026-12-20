@@ -3947,5 +3947,17 @@
   "import.also_files": {"one": "Además, {count} archivo", "other": "Además, {count} archivos"},
   "import.files_note": {"one": "Esta importación también trae {count} archivo.", "other": "Esta importación también trae {count} archivos."},
   "errors.ssh_rsa_cannot_sign": "Las claves RSA no se pueden usar con el agente SSH. Genera una clave Ed25519 en su lugar.",
-  "editor.generate_pin": "Generar PIN"
+  "editor.generate_pin": "Generar PIN",
+  "quantum.resistant": "Resistente a la computación cuántica",
+  "emergency.quantum_waiting": "Será resistente a la computación cuántica cuando {contact} actualice Passyble",
+  "emergency.quantum_pending": "Será resistente a la computación cuántica la próxima vez que desbloquees",
+  "admin.recovery_quantum": "Clave de recuperación: resistente a la computación cuántica",
+  "admin.recovery_quantum_progress": "Clave de recuperación resistente a la computación cuántica: {done} de {total} miembros ya la usan. Los demás pasan a ella al desbloquear Passyble",
+  "admin.recovery_quantum_waiting": "La clave de recuperación será resistente a la computación cuántica cuando estos administradores actualicen Passyble: {admins}",
+  "admin.recovery_quantum_ready": "Todos los administradores actualizaron Passyble. Crea ahora la clave de recuperación resistente a la computación cuántica: los miembros pasan a ella al desbloquear",
+  "admin.recovery_quantum_ready_other": "Todos los administradores actualizaron Passyble. Quien configuró la recuperación crea la nueva clave la próxima vez que abra esta página",
+  "admin.recovery_quantum_upgrade": "Actualizar ahora",
+  "admin.recovery_quantum_done": "La clave de recuperación ya es resistente a la computación cuántica",
+  "admin.recovery_quantum_compare": "Compara las claves de los otros administradores para crear la clave de recuperación resistente a la computación cuántica",
+  "recoveryadmin.quantum_pending": "Será resistente a la computación cuántica la próxima vez que desbloquees"
 }

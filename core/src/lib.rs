@@ -213,8 +213,11 @@ pub use vault::{
 // access and admin-assisted recovery.
 pub use share::emergency::EMERGENCY_MAX_WAIT_HOURS;
 pub use share::{
-    admin_recovery_approve, admin_recovery_request, all_have_kem, hybrid_open, hybrid_seal,
-    org_recovery_create, org_recovery_rewrap, org_recovery_verify, public_keys_fingerprint,
+    admin_recovery_approve, admin_recovery_request, all_have_kem, emergency_grant_needs_upgrade,
+    emergency_grant_quantum_resistant, hybrid_open, hybrid_seal, org_recovery_create,
+    org_recovery_quantum_resistant, org_recovery_rewrap, org_recovery_upgrade_ready,
+    org_recovery_verify, public_keys_fingerprint, recovery_approval_quantum_resistant,
+    EMERGENCY_GRANT_V1, EMERGENCY_GRANT_V2, ORG_RECOVERY_V1, ORG_RECOVERY_V2,
     public_keys_has_kem, public_keys_verify, recovery_request_code, HybridWrap, WrapSuite,
     AdminRecoveryUse, AdminWrap,
     ContactPin, PinProblem, PinSource, PinStatus, ORG_SCOPE_PREFIX, PERSONAL_SCOPE,

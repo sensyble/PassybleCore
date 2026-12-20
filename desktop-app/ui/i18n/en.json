@@ -3844,5 +3844,17 @@
   "import.also_files": {"one": "Also {count} file", "other": "Also {count} files"},
   "import.files_note": {"one": "This import also brings {count} file.", "other": "This import also brings {count} files."},
   "errors.ssh_rsa_cannot_sign": "RSA keys can't be used with the SSH agent. Generate an Ed25519 key instead.",
-  "editor.generate_pin": "Generate PIN"
+  "editor.generate_pin": "Generate PIN",
+  "quantum.resistant": "Quantum-resistant",
+  "emergency.quantum_waiting": "Becomes quantum-resistant once {contact} updates Passyble",
+  "emergency.quantum_pending": "Becomes quantum-resistant the next time you unlock",
+  "admin.recovery_quantum": "Recovery key: quantum-resistant",
+  "admin.recovery_quantum_progress": "Quantum-resistant recovery key: {done} of {total} members moved to it. The others move when they next unlock Passyble",
+  "admin.recovery_quantum_waiting": "The recovery key becomes quantum-resistant once these admins update Passyble: {admins}",
+  "admin.recovery_quantum_ready": "Every admin updated Passyble. Make the quantum-resistant recovery key now: members move to it when they next unlock",
+  "admin.recovery_quantum_ready_other": "Every admin updated Passyble. The admin who set up recovery makes the quantum-resistant key when they next open this page",
+  "admin.recovery_quantum_upgrade": "Upgrade now",
+  "admin.recovery_quantum_done": "The recovery key is now quantum-resistant",
+  "admin.recovery_quantum_compare": "Compare the other admins' keys to make the quantum-resistant recovery key",
+  "recoveryadmin.quantum_pending": "Becomes quantum-resistant the next time you unlock"
 }

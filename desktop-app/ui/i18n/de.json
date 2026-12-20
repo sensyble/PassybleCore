@@ -3857,5 +3857,17 @@
   "import.also_files": {"one": "Dazu {count} Datei", "other": "Dazu {count} Dateien"},
   "import.files_note": {"one": "Dieser Import bringt auch {count} Datei mit.", "other": "Dieser Import bringt auch {count} Dateien mit."},
   "errors.ssh_rsa_cannot_sign": "RSA-Schlüssel können nicht mit dem SSH-Agent verwendet werden. Erzeuge stattdessen einen Ed25519-Schlüssel.",
-  "editor.generate_pin": "PIN erzeugen"
+  "editor.generate_pin": "PIN erzeugen",
+  "quantum.resistant": "Quantenresistent",
+  "emergency.quantum_waiting": "Wird quantenresistent, sobald {contact} Passyble aktualisiert",
+  "emergency.quantum_pending": "Wird beim nächsten Entsperren quantenresistent",
+  "admin.recovery_quantum": "Wiederherstellungsschlüssel: quantenresistent",
+  "admin.recovery_quantum_progress": "Quantenresistenter Wiederherstellungsschlüssel: {done} von {total} Mitgliedern umgestellt. Die anderen folgen, wenn sie Passyble das nächste Mal entsperren",
+  "admin.recovery_quantum_waiting": "Der Wiederherstellungsschlüssel wird quantenresistent, sobald diese Admins Passyble aktualisieren: {admins}",
+  "admin.recovery_quantum_ready": "Alle Admins haben Passyble aktualisiert. Erstelle jetzt den quantenresistenten Wiederherstellungsschlüssel: Mitglieder wechseln beim nächsten Entsperren",
+  "admin.recovery_quantum_ready_other": "Alle Admins haben Passyble aktualisiert. Der Admin, der die Wiederherstellung eingerichtet hat, erstellt den quantenresistenten Schlüssel beim nächsten Öffnen dieser Seite",
+  "admin.recovery_quantum_upgrade": "Jetzt umstellen",
+  "admin.recovery_quantum_done": "Der Wiederherstellungsschlüssel ist jetzt quantenresistent",
+  "admin.recovery_quantum_compare": "Vergleiche die Schlüssel der anderen Admins, um den quantenresistenten Wiederherstellungsschlüssel zu erstellen",
+  "recoveryadmin.quantum_pending": "Wird beim nächsten Entsperren quantenresistent"
 }

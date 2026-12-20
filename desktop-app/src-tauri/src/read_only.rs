@@ -344,6 +344,7 @@ pub const BLOCKED: &[&str] = &[
     "admin_recovery_enroll",
     "admin_recovery_withdraw",
     "org_admin_recovery_approve",
+    "org_admin_recovery_quantum",
     "teams_publish_keys",
     "teams_invite_answer",
     "shared_vault_rename",

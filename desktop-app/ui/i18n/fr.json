@@ -3949,5 +3949,17 @@
   "import.also_files": {"one": "Et {count} fichier", "other": "Et {count} fichiers"},
   "import.files_note": {"one": "Cette importation apporte aussi {count} fichier.", "other": "Cette importation apporte aussi {count} fichiers."},
   "errors.ssh_rsa_cannot_sign": "Les clés RSA ne peuvent pas être utilisées avec l’agent SSH. Générez plutôt une clé Ed25519.",
-  "editor.generate_pin": "Générer un code PIN"
+  "editor.generate_pin": "Générer un code PIN",
+  "quantum.resistant": "Résistant aux ordinateurs quantiques",
+  "emergency.quantum_waiting": "Deviendra résistant aux ordinateurs quantiques quand {contact} aura mis à jour Passyble",
+  "emergency.quantum_pending": "Deviendra résistant aux ordinateurs quantiques au prochain déverrouillage",
+  "admin.recovery_quantum": "Clé de récupération : résistante aux ordinateurs quantiques",
+  "admin.recovery_quantum_progress": "Clé de récupération résistante aux ordinateurs quantiques : {done} membres sur {total} l'utilisent. Les autres passeront à elle au prochain déverrouillage de Passyble",
+  "admin.recovery_quantum_waiting": "La clé de récupération deviendra résistante aux ordinateurs quantiques quand ces admins auront mis à jour Passyble : {admins}",
+  "admin.recovery_quantum_ready": "Tous les admins ont mis à jour Passyble. Créez maintenant la clé de récupération résistante aux ordinateurs quantiques : les membres y passent au prochain déverrouillage",
+  "admin.recovery_quantum_ready_other": "Tous les admins ont mis à jour Passyble. L'admin qui a configuré la récupération créera la nouvelle clé en ouvrant cette page",
+  "admin.recovery_quantum_upgrade": "Mettre à niveau",
+  "admin.recovery_quantum_done": "La clé de récupération est maintenant résistante aux ordinateurs quantiques",
+  "admin.recovery_quantum_compare": "Comparez les clés des autres admins pour créer la clé de récupération résistante aux ordinateurs quantiques",
+  "recoveryadmin.quantum_pending": "Deviendra résistant aux ordinateurs quantiques au prochain déverrouillage"
 }

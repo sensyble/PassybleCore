@@ -85,6 +85,11 @@ fn held(state: &AppState, account: &str) -> Option<Arc<AccountKey>> {
     }
 }
 
+/// The account key when it is in memory now (no prompt): for background steps after an unlock.
+pub(crate) fn held_now(app: &AppHandle, account: &str) -> Option<Arc<AccountKey>> {
+    held(&app_state(app), account)
+}
+
 fn signed_in(app: &AppHandle) -> Res<AccountSettings> {
     account::signed_in(app).ok_or_else(|| tr!("errors.teams_sign_in_first"))
 }

@@ -91,6 +91,10 @@ pub fn org_row(org: &str, name: &str, kind: &str, info: &Value, current: &str) -
         "required": info.get("required").and_then(Value::as_bool).unwrap_or(false),
         "enrolled": mine,
         "enrolled_at": if mine { info.pointer("/enrollment/created_at").cloned() } else { None },
+        // The key is quantum-resistant; `upgrade_pending`: this enrolment still names the classic key
+        // it replaced, and is made again at the next unlock (crate::teams_send).
+        "quantum": crate::teams_send::quantum_enrollment(info).0,
+        "upgrade_pending": mine && crate::teams_send::quantum_enrollment(info).1,
         // Enrolled with a vault key or another account key: enrol the current key again.
         "enrol_again": !enrolled.is_empty() && !mine,
         "enrolment": Some(enrolled).filter(|e| !e.is_empty()),

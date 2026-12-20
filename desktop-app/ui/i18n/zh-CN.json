@@ -3765,5 +3765,17 @@
   "import.also_files": {"other": "另含 {count} 个文件"},
   "import.files_note": {"other": "此次导入还会带入 {count} 个文件。"},
   "errors.ssh_rsa_cannot_sign": "RSA 密钥无法用于 SSH 代理。请改为生成 Ed25519 密钥。",
-  "editor.generate_pin": "生成 PIN"
+  "editor.generate_pin": "生成 PIN",
+  "quantum.resistant": "抗量子",
+  "emergency.quantum_waiting": "{contact} 更新 Passyble 后将变为抗量子",
+  "emergency.quantum_pending": "下次解锁时将变为抗量子",
+  "admin.recovery_quantum": "恢复密钥：抗量子",
+  "admin.recovery_quantum_progress": "抗量子恢复密钥：{total} 名成员中已有 {done} 名切换。其他成员会在下次解锁 Passyble 时切换",
+  "admin.recovery_quantum_waiting": "以下管理员更新 Passyble 后，恢复密钥将变为抗量子：{admins}",
+  "admin.recovery_quantum_ready": "所有管理员都已更新 Passyble。立即创建抗量子恢复密钥：成员会在下次解锁时切换",
+  "admin.recovery_quantum_ready_other": "所有管理员都已更新 Passyble。设置恢复的管理员下次打开此页面时会创建新密钥",
+  "admin.recovery_quantum_upgrade": "立即升级",
+  "admin.recovery_quantum_done": "恢复密钥现已抗量子",
+  "admin.recovery_quantum_compare": "请比对其他管理员的密钥以创建抗量子恢复密钥",
+  "recoveryadmin.quantum_pending": "下次解锁时将变为抗量子"
 }

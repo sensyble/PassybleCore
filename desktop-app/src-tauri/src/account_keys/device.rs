@@ -99,6 +99,11 @@ pub struct Cache {
     pub emergency: Vec<KeptGrant>,
     /// A grant couldn't be renewed without a fresh sign-in: Emergency access says so.
     pub emergency_pending: bool,
+    /// Emergency records whose contact showed a quantum-resistant key (an X-Wing key, or a
+    /// quantum-resistant grant): a classic grant is never made for them again here, so a service
+    /// that strips the key gets nothing a quantum computer opens.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub emergency_kem: Vec<String>,
 }
 
 impl Cache {

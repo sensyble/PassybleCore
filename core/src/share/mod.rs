@@ -12,15 +12,20 @@ pub(crate) mod xwing;
 use serde::{Deserialize, Serialize};
 
 pub use contacts::{ContactPin, PinProblem, PinSource, PinStatus, ORG_SCOPE_PREFIX, PERSONAL_SCOPE};
-pub use emergency::{EmergencyAccess, EmergencyGrant, EmergencyGrantCreated};
+pub use emergency::{
+    emergency_grant_needs_upgrade, emergency_grant_quantum_resistant, EmergencyAccess,
+    EmergencyGrant, EmergencyGrantCreated, EMERGENCY_GRANT_V1, EMERGENCY_GRANT_V2,
+};
 pub use keys::{
     all_have_kem, hybrid_open, hybrid_seal, public_keys_fingerprint, public_keys_has_kem,
     public_keys_verify, HybridWrap, PublicKeys, UserKeyset, WrapSuite,
 };
 pub(crate) use members::CertRef;
 pub use org_recovery::{
-    admin_recovery_approve, admin_recovery_request, org_recovery_create, org_recovery_rewrap,
-    org_recovery_verify, recovery_request_code, AdminRecoveryUse, AdminWrap, OrgKind,
+    admin_recovery_approve, admin_recovery_request, org_recovery_create,
+    org_recovery_quantum_resistant, org_recovery_rewrap, org_recovery_upgrade_ready,
+    org_recovery_verify, recovery_approval_quantum_resistant, recovery_request_code,
+    AdminRecoveryUse, AdminWrap, OrgKind, ORG_RECOVERY_V1, ORG_RECOVERY_V2,
     OrgRecoveryKey, RecoveryApproval,
     RecoveryEnrollment, RecoveryRequest, RecoveryRequestPublic,
 };

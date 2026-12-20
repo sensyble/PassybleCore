@@ -603,6 +603,7 @@ fn main() {
             teams_send::admin_recovery_finish,
             teams_send::org_admin_recovery_requests,
             teams_send::org_admin_recovery_approve,
+            teams_send::org_admin_recovery_quantum,
             teams_vaults::teams_overview,
             teams_vaults::teams_refresh,
             teams_vaults::teams_publish_keys,

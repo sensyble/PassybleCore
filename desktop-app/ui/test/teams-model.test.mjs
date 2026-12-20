@@ -206,3 +206,40 @@ test("pinned contact keys: who to compare, changed keys first, and what the vaul
   const overview = { visible: true, vaults: [{ signer_status: "changed" }, { signer_status: "pinned" }] };
   assert.equal(attentionCount(overview), 1);
 });
+
+test("emergency access: quantum-resistant, waiting for the contact, or made again at the next unlock", async () => {
+  const { emergencyQuantum } = await import("../views/teams-model.js");
+  const all = { contact: "carol@example.com", vault_ids: ["v1", "v2"], quantum_vault_ids: ["v1", "v2"], contact_kem: true };
+  assert.equal(emergencyQuantum(all, "owner").cls, "ok");
+  assert.equal(emergencyQuantum(all, "contact").cls, "ok");
+  const waiting = emergencyQuantum({ ...all, quantum_vault_ids: [], contact_kem: false }, "owner");
+  assert.ok(waiting.text.includes("carol@example.com"));
+  const pending = emergencyQuantum({ ...all, quantum_vault_ids: ["v1"] }, "owner");
+  assert.ok(pending && pending.text && pending.cls === "");
+  assert.notEqual(pending.text, waiting.text);
+  assert.equal(emergencyQuantum({ ...all, quantum_vault_ids: ["v1"] }, "contact"), null);
+  // Nothing granted yet, or an older service: no line.
+  assert.equal(emergencyQuantum({ ...all, vault_ids: [] }, "owner"), null);
+  assert.equal(emergencyQuantum({ contact: "c", vault_ids: ["v1"] }, "owner"), null);
+});
+
+test("admin recovery: the quantum-resistant key's status for admins and members", async () => {
+  const { recoveryQuantum, recoveryMemberQuantum } = await import("../views/teams-model.js");
+  assert.equal(recoveryQuantum(null), null);
+  assert.equal(recoveryQuantum({ state: "none" }), null);
+  assert.equal(recoveryQuantum({ state: "classic" }), null);
+  const waiting = recoveryQuantum({ state: "waiting", admins: ["bob@example.com", "dee@example.com"] });
+  assert.ok(waiting.text.includes("bob@example.com, dee@example.com"));
+  assert.equal(waiting.action, null);
+  assert.equal(recoveryQuantum({ state: "ready" }).action, "upgrade");
+  assert.equal(recoveryQuantum({ state: "ready", holder: false }).action, null);
+  assert.equal(recoveryQuantum({ state: "ready", needs_compare: [{ account: "acc_bob" }] }).action, "compare");
+  const moving = recoveryQuantum({ state: "quantum", upgrade: { re_enrolled: 3, waiting: 1, locked_waiting: 1 } });
+  assert.ok(moving.text.includes("3") && moving.text.includes("5"));
+  assert.equal(recoveryQuantum({ state: "quantum", upgrade: { re_enrolled: 5, waiting: 0, locked_waiting: 0 } }).cls, "ok");
+  assert.equal(recoveryQuantum({ state: "quantum", upgrade: null }).cls, "ok");
+  assert.equal(recoveryMemberQuantum({ enrolled: false, quantum: true }), "");
+  assert.equal(recoveryMemberQuantum({ enrolled: true, quantum: false }), "");
+  assert.ok(recoveryMemberQuantum({ enrolled: true, quantum: true }));
+  assert.notEqual(recoveryMemberQuantum({ enrolled: true, quantum: true, upgrade_pending: true }), recoveryMemberQuantum({ enrolled: true, quantum: true }));
+});
