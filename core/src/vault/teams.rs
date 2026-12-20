@@ -54,12 +54,29 @@ impl Vault {
     /// the owner confirmed (fingerprint), with `access` after `wait_hours` (1 hour to 90 days)
     /// without a refusal. `owner` is this user's account id. Send the grant and its release
     /// secret to the account service; nothing changes in the vault, and nothing needs saving.
+    /// Quantum-resistant (version 2, X-Wing) when the contact's keys carry an X-Wing key; prefer
+    /// [`Vault::emergency_grant_checked`], which refuses to go back to a classic grant.
     pub fn emergency_grant(
         &self,
         owner: &str,
         contact: PublicKeys,
         access: EmergencyAccess,
         wait_hours: u32,
+    ) -> Result<EmergencyGrantCreated> {
+        self.emergency_grant_checked(owner, contact, access, wait_hours, false)
+    }
+
+    /// [`Vault::emergency_grant`] with downgrade protection: `kem_seen` says the app saw an X-Wing
+    /// key for this contact before (a quantum-resistant grant it made or the service listed, or
+    /// the contact's keys with one). Then keys without a signed X-Wing key are refused (`Crypto`,
+    /// `emergency.kem_downgrade`): a breached service could strip the key to get a classic grant.
+    pub fn emergency_grant_checked(
+        &self,
+        owner: &str,
+        contact: PublicKeys,
+        access: EmergencyAccess,
+        wait_hours: u32,
+        kem_seen: bool,
     ) -> Result<EmergencyGrantCreated> {
         personal_only(self)?;
         let (vk, vault_id) = {
@@ -75,6 +92,7 @@ impl Vault {
             access,
             wait_hours,
             now_ms(),
+            kem_seen,
         )
     }
 

@@ -1584,8 +1584,26 @@ owner refuses in that time, the contact gets **view** or **full** access, as the
   holds the vault key on their device, like a shared vault's viewer: "view" is kept by the apps and by the server
   (which refuses the contact's uploads), not by the key. Only personal vaults: a shared vault's members already
   have it, and the core refuses (`emergency.personal_only`).
+* **Quantum-resistant grants (version 2, Passyble 0.2)**: when the contact's published keys carry a signed X-Wing key
+  (`kem_pub` with `sig2`, §15.2), the inner seal is HPKE with X-Wing (ML-KEM-768 + X25519, KEM 0x647A) instead of
+  X25519: `info` `"pass/emergency-vk/v2:" + JSON[grant_id, vault_id, owner, contact]`, empty AAD, the plaintext
+  `{"v":2, ...}`; the inner bytes are the 1120-byte encapsulation then the ciphertext. The outer layer is the same,
+  with AAD prefix `"pass/emergency/v2:"`, so a version 2 grant passed off as version 1 (or the reverse) doesn't open.
+  `EmergencyGrant.v` is `2` (left out of the JSON for 1, as 0.1.4 writes it); the blob is about 1.5 KB.
+  `emergency_grant_quantum_resistant(grant)`, `emergency_grant_needs_upgrade(grant, contact_keys)`.
+* **Upgrade and downgrade protection**: a contact who publishes an X-Wing key later gets a version 2 grant the next
+  time the owner's app opens the vault (the desktop: `teams_send::renew` after an unlock, from the service's
+  `contact_kem` and `quantum_vault_ids` or the kept grant); the service replaces the classic grant and its release
+  secret (one row per record and vault). `Vault::emergency_grant_checked(owner, contact, access, wait, kem_seen)`
+  refuses a classic grant (`emergency.kem_downgrade`) once the app saw an X-Wing key for that contact (a version 2
+  grant it made or the service listed, or the contact's keys with one; the desktop remembers it per record in the
+  account's device cache), so a breached service that strips the key gets no grant a quantum computer opens. The
+  service also refuses a version 1 grant over a version 2 one (409 `grant_downgrade`). A 0.1.4 owner keeps making
+  classic grants; a 0.1.4 device of a contact can't open a version 2 grant ("damaged": update Passyble).
 * Tests: `share::emergency` unit tests (`the_contact_opens_a_released_grant_and_nobody_else_does`,
-  `the_service_cannot_change_what_the_owner_chose`, `grants_check_their_inputs`) and `core/tests/it/teams.rs`
+  `the_service_cannot_change_what_the_owner_chose`, `grants_check_their_inputs`,
+  `a_contact_with_an_x_wing_key_gets_a_quantum_resistant_grant`, `classic_grants_still_work_until_the_contact_updates`,
+  `once_an_x_wing_key_was_seen_no_classic_grant_is_made`) and `core/tests/it/teams.rs`
   (`emergency_access_opens_after_release_with_the_access_the_owner_chose`).
 
 ### 15.13 Admin-assisted recovery (`share/org_recovery.rs`, `vault/teams.rs`)
@@ -1632,9 +1650,33 @@ linked vault. A member with a Passyble account enrolls the **account key** inste
   copy of the file, outside the service, leaves no trace in either. The vault key is the same after a recovery
   (like a recovery code): the member may also choose a new key (any `change_password`), which then
   needs a new enrollment.
+* **Quantum-resistant recovery key (version 2, Passyble 0.2)**: `org_recovery_create` makes an X-Wing key pair (a
+  random 32-byte seed, a 1216-byte public key) when every admin, the creator included, published a signed X-Wing key,
+  and a classic key otherwise. Every version 2 label ends in `v2:` instead of `v1:` (`org-recovery-id`,
+  `org-recovery`, `org-recovery-sk`, `org-recovery-vk`, `org-recovery-ak`). The seed is wrapped to each admin with
+  X-Wing only (`enc` 1120 bytes, `ct` 48); `org_recovery_rewrap` refuses an admin without an X-Wing key
+  (`recovery.admin_needs_update`). Enrollments are sealed to the key with X-Wing (`enc` 1120, `ct` 48).
+  `OrgRecoveryKey.v` is `2` (left out of the JSON for 1).
+* **The move**: while an admin of the classic key is still on 0.1, the classic key stays and admins see who has to
+  update (the service lists `admins_without_kem`). Once `org_recovery_upgrade_ready(key, admins)` holds, the first
+  admin's app that holds the key and has pinned the other admins makes the new key (the desktop:
+  `org_admin_recovery_quantum`, in the background or with "Upgrade now" after a fresh sign-in). The service keeps
+  the classic key as `previous_key` (not retired, pending requests kept) while any active member's enrollment names
+  it; approvals use the key the enrollment names. Members' apps enroll again under the new key after an unlock
+  (signed with the account key, `teams_send::recovery_reenroll`), with the admin they pinned; the service replaces
+  their enrollment, reports the progress to admins (`upgrade`: re-enrolled and waiting), and retires the classic key
+  (deleting what still names it) once no active member's enrollment does. A key holder who left means a plain new
+  key instead: the old one is retired at once.
+* **Requests (Passyble 0.2)** also carry a one-time X-Wing key (`kem_pub`); the request id is then base64url of
+  SHA-256(`"pass/org-recovery-kem/v1:"` + `kem_pub`), so the comparison code, which covers the id, covers that key
+  too, also on a 0.1 admin's screen. An upgraded admin checks the id and seals the approval with X-Wing (`v: 2`,
+  `"pass/org-recovery-grant/v2:"`, signed under `"pass/org-recovery-use/v2:"`); a 0.1 admin seals it classic, which
+  the member's app still opens (`recovery_approval_quantum_resistant` says which). The request's secret is the
+  X25519 key then the X-Wing seed (64 bytes; 0.1.4 secrets are 32).
 * Tests: `share::org_recovery` unit tests (`a_family_can_never_set_up_admin_recovery`,
   `an_enrolled_member_is_recovered_by_any_admin_and_the_use_is_signed`,
-  `approvals_check_who_asks_and_who_approves`) and `core/tests/it/teams.rs`
+  `approvals_check_who_asks_and_who_approves`, `quantum_tests::*`: the version 2 gate, re-enrollment and stale old
+  enrollments, the request's X-Wing key and code, a 0.1.4 classic setup) and `core/tests/it/teams.rs`
   (`admin_assisted_recovery_restores_a_teams_member_and_shows_who_did_it`).
 
 ### 15.14 Several open vaults (`multi.rs`)
