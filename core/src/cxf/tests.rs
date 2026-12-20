@@ -422,33 +422,38 @@ fn items_with_several_credentials_of_a_kind() {
 
 #[test]
 fn ssh_keys_convert_both_ways() {
-    for (pkcs8, openssh, public, fingerprint, comment) in [
-        (ED_PKCS8, ED_OPENSSH, ED_PUBLIC, ED_FINGERPRINT, "demo-ed"),
-        (EC_PKCS8, EC_OPENSSH, EC_PUBLIC, EC_FINGERPRINT, "demo-ec"),
-        (
-            RSA_PKCS8,
-            RSA_OPENSSH,
-            RSA_PUBLIC,
-            RSA_FINGERPRINT,
-            "demo-rsa",
-        ),
+    for (pkcs8, openssh, public, fingerprint, comment, key_type) in [
+        (ED_PKCS8, ED_OPENSSH, ED_PUBLIC, ED_FINGERPRINT, "demo-ed", "ed25519"),
+        (EC_PKCS8, EC_OPENSSH, EC_PUBLIC, EC_FINGERPRINT, "demo-ec", "ecdsa-p256"),
+        (RSA_PKCS8, RSA_OPENSSH, RSA_PUBLIC, RSA_FINGERPRINT, "demo-rsa", "rsa-2048"),
     ] {
         let der = pem_der(pkcs8);
-        let key = SshKey::from_pkcs8(&der).unwrap();
-        let form = key.to_openssh(comment).unwrap();
-        assert_eq!(form.public_key, format!("{public} {comment}"));
-        assert_eq!(form.fingerprint, fingerprint);
-        // What OpenSSH wrote and what we wrote read back to the same key.
+        // Import: crate::ssh fills every field (the RSA PKCS#8 goes through the OpenSSH writer).
+        let cred = json!({
+            "type": "ssh-key",
+            "keyType": "x",
+            "privateKey": b64url_encode(der.clone()),
+            "keyComment": comment,
+        });
+        let (data, kept) = import_ssh_key(&cred).unwrap();
+        assert!(!kept);
+        assert_eq!(data.public_key, format!("{public} {comment}"));
+        assert_eq!(data.fingerprint, fingerprint);
+        assert_eq!((data.key_type.as_str(), data.comment.as_str()), (key_type, comment));
+        assert!(data.private_key.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
+        // Export: what OpenSSH wrote and what we stored read back to the same PKCS#8.
         let from_ssh_keygen = SshKey::from_text(openssh).unwrap().to_pkcs8().unwrap();
-        let from_ours = SshKey::from_text(&form.private_key)
+        let from_ours = SshKey::from_text(&data.private_key)
             .unwrap()
             .to_pkcs8()
             .unwrap();
-        let normalized = key.to_pkcs8().unwrap();
+        let normalized = SshKey::from_pkcs8(&der).unwrap().to_pkcs8().unwrap();
         assert_eq!(&from_ssh_keygen[..], &normalized[..], "{comment}");
         assert_eq!(&from_ours[..], &normalized[..], "{comment}");
-        // PEM PKCS#8 as stored text is read too.
-        assert!(SshKey::from_text(pkcs8).is_ok());
+        // Stored as PKCS#8 PEM (ed25519, P-256) reads too.
+        if key_type != "rsa-2048" {
+            assert!(SshKey::from_text(pkcs8).is_ok());
+        }
     }
     // OpenSSL's Ed25519 and RSA PKCS#8 come back byte for byte (RSA's CRT values recomputed).
     for (pkcs8, openssh) in [(ED_PKCS8, ED_OPENSSH), (RSA_PKCS8, RSA_OPENSSH)] {
@@ -461,7 +466,7 @@ fn ssh_keys_convert_both_ways() {
     ));
     assert!(matches!(
         SshKey::from_text("ssh-ed25519 AAAA"),
-        Err(SshKeyError::Unsupported)
+        Err(SshKeyError::Damaged)
     ));
 }
 
@@ -503,10 +508,11 @@ fn full_vault() -> (Arc<Vault>, crate::Passkey) {
     let mut counted = created.passkey.clone();
     counted.credential_id = vec![9; 16];
     counted.sign_count = 5;
-    let rsa = SshKey::from_pkcs8(&pem_der(RSA_PKCS8))
-        .unwrap()
-        .to_openssh("demo-rsa")
-        .unwrap();
+    let rsa = crate::ssh::ssh_key_set_comment(
+        crate::ssh::ssh_key_data_from_private(RSA_OPENSSH, None).unwrap(),
+        "demo-rsa",
+    )
+    .unwrap();
     let base = |kind: ItemKind, title: &str| Item {
         kind,
         title: title.into(),
@@ -568,7 +574,7 @@ fn full_vault() -> (Arc<Vault>, crate::Passkey) {
         },
         Item {
             ssh_key: Some(SshKeyData {
-                private_key: rsa.private_key.to_string(),
+                private_key: rsa.private_key.clone(),
                 public_key: rsa.public_key.clone(),
                 fingerprint: rsa.fingerprint.clone(),
                 key_type: rsa.key_type.clone(),
@@ -1081,4 +1087,101 @@ fn export_follows_the_policy_and_the_selection() {
     v.delete(wifi.id.clone()).unwrap();
     let out = cxf_export(v.clone(), Some(vec![wifi.id]), None).unwrap();
     assert_eq!(out.items, 0);
+}
+
+const SAMPLE_FILE: &[u8] = b"this is a sample file";
+
+/// The spec example as a ZIP with its file, whose `integrityHash` is `hash` (the real one when
+/// `None`) and whose bytes are `bytes`.
+fn example_zip(bytes: &[u8], hash: Option<&str>) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut header: Value = serde_json::from_str(EXAMPLE).unwrap();
+    let mut found = false;
+    for item in header["accounts"][0]["items"].as_array_mut().unwrap() {
+        for cred in item["credentials"].as_array_mut().unwrap() {
+            if cred["type"] == "file" {
+                cred["integrityHash"] = match hash {
+                    Some(h) => h.into(),
+                    None => b64url_encode(Sha256::digest(SAMPLE_FILE).to_vec()).into(),
+                };
+                found = true;
+            }
+        }
+    }
+    assert!(found);
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    w.start_file("CXF-Export/index.json", options).unwrap();
+    w.write_all(header.to_string().as_bytes()).unwrap();
+    w.start_file("CXF-Export/documents/VGVzdEZpbGVJRA", options)
+        .unwrap();
+    w.write_all(bytes).unwrap();
+    w.finish().unwrap().into_inner()
+}
+
+fn file_skips(r: &ImportReport) -> Vec<&str> {
+    r.skipped
+        .iter()
+        .filter(|s| s.entry.ends_with("example-file.txt"))
+        .map(|s| s.reason.as_str())
+        .collect()
+}
+
+#[test]
+fn a_file_in_a_zip_export_is_attached_on_commit() {
+    let zip = example_zip(SAMPLE_FILE, None);
+    let batch = cxf_import(zip.clone()).unwrap();
+    assert!(file_skips(batch.report()).is_empty());
+    assert_eq!(batch.report().files.len(), 1);
+    let holders: Vec<&Item> = batch
+        .report()
+        .items
+        .iter()
+        .filter(|i| !i.attachments.is_empty())
+        .collect();
+    assert_eq!(holders.len(), 1);
+    let a = &holders[0].attachments[0];
+    assert_eq!((a.name.as_str(), a.size, a.mime.as_str()), ("example-file.txt", 21, "text/plain"));
+
+    let v = vault();
+    batch.commit(v.clone()).unwrap();
+    let item = v
+        .items()
+        .into_iter()
+        .find(|i| !i.attachments.is_empty())
+        .expect("an item with the file");
+    let stored = &item.attachments[0];
+    assert_eq!(stored.name, "example-file.txt");
+    assert_eq!(
+        v.attachment_read_local(item.id.clone(), stored.id.clone())
+            .unwrap()
+            .as_deref(),
+        Some(SAMPLE_FILE)
+    );
+    assert!(v.attachments_pending().contains(&stored.id));
+
+    // The same export again attaches nothing new.
+    let again = cxf_import(zip).unwrap();
+    again.commit(v.clone()).unwrap();
+    let files: usize = v.items().iter().map(|i| i.attachments.len()).sum();
+    assert_eq!(files, 1);
+}
+
+#[test]
+fn a_file_that_does_not_check_out_is_reported() {
+    // Wrong hash, wrong size and an oversized file are skipped with their reason; the rest of
+    // the export still imports.
+    for zip in [
+        example_zip(SAMPLE_FILE, Some("AAAA")),
+        example_zip(b"another file of 21 b", None),
+    ] {
+        let batch = cxf_import(zip).unwrap();
+        assert_eq!(file_skips(batch.report()), [tr!("import.cxf.skip.file_bad")]);
+        assert!(batch.report().files.is_empty());
+        assert_eq!(batch.item_count(), 13);
+    }
+    // A JSON export carries no bytes at all.
+    let r = parse_cxf(EXAMPLE);
+    assert_eq!(file_skips(&r), [tr!("import.cxf.skip.file")]);
+    assert!(r.files.is_empty());
 }

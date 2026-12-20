@@ -208,8 +208,10 @@ pub(crate) fn analyse(members: &[Member]) -> Analysis {
         let mut probe = base.clone();
         for m in &members[1..] {
             absorb_details(&mut probe, m.item);
+            absorb_files(&mut probe, m.item);
         }
         probe.tags != base.tags
+            || probe.attachments != base.attachments
             || probe.fields != base.fields
             || probe.card != base.card
             || probe.identity != base.identity
@@ -341,11 +343,30 @@ pub(crate) fn merge(members: &[Member], decision: &ImportDecision, now: i64) -> 
         }
         append_notes(&mut out.notes, &m.item.notes);
         absorb_details(&mut out, m.item);
+        absorb_files(&mut out, m.item);
     }
     if !totp_lines.is_empty() {
         append_notes(&mut out.notes, &totp_lines.join("\n"));
     }
     out
+}
+
+/// Adds the files `other` has and `out` lacks (same name and size counts as the same file, so an
+/// import run twice attaches nothing new), up to [`crate::attachments::MAX_ITEM_FILES`]. The blobs
+/// of the imported files are kept on commit ([`super::ImportBatch::commit_with`]).
+pub(crate) fn absorb_files(out: &mut Item, other: &Item) {
+    for file in &other.attachments {
+        if out.attachments.len() >= crate::attachments::MAX_ITEM_FILES {
+            break;
+        }
+        if !out
+            .attachments
+            .iter()
+            .any(|a| a.id == file.id || (a.name == file.name && a.size == file.size))
+        {
+            out.attachments.push(file.clone());
+        }
+    }
 }
 
 /// Adds what `other` has and `out` lacks: tags and custom fields `out` doesn't have (same name

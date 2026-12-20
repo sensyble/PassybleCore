@@ -240,6 +240,49 @@ fn keep_local(vault: &Vault, id: &str, blob: Option<Vec<u8>>) {
     });
 }
 
+/// A new reference for `data` and its encrypted blob (a new id and key), within the size limit.
+/// The caller adds the reference to an item and hands the blob to [`keep_local`].
+pub(crate) fn prepare_file(
+    name: &str,
+    mime: &str,
+    data: &[u8],
+) -> Result<(AttachmentRef, Vec<u8>)> {
+    if data.len() as u64 > MAX_FILE_BYTES {
+        return Err(blob::too_large());
+    }
+    let id = blob::new_id();
+    let key = crate::crypto::random_bytes::<32>();
+    let blob = blob::seal(&id, &key, data)?;
+    let attachment = AttachmentRef {
+        id,
+        name: clean_name(name),
+        mime: mime.trim().chars().take(MAX_NAME_CHARS).collect(),
+        size: data.len() as u64,
+        key: key.to_vec(),
+        created_at: now_ms(),
+    };
+    Ok((attachment, blob))
+}
+
+/// After an import was written: keeps the blobs of the imported files that live items now
+/// reference (an entry skipped as a duplicate or whose write failed leaves its blob out), to be
+/// uploaded at the next sync like any new attachment.
+pub(crate) fn keep_imported(vault: &Vault, blobs: &[(String, Vec<u8>)]) {
+    if blobs.is_empty() {
+        return;
+    }
+    let referenced: std::collections::HashSet<String> = vault
+        .items()
+        .iter()
+        .flat_map(|i| i.attachments.iter().map(|a| a.id.clone()))
+        .collect();
+    for (id, blob) in blobs {
+        if referenced.contains(id) {
+            keep_local(vault, id, Some(blob.clone()));
+        }
+    }
+}
+
 /// After item `item` was copied from `source` into `target` (`Vault::copy_item_to`,
 /// `Vault::move_item_to`): `target` uploads its files to its own storage at its next sync, from
 /// the blobs `source` has on this device. The others are listed by
@@ -351,17 +394,8 @@ impl Vault {
         if item.attachments.len() >= MAX_ITEM_FILES {
             return Err(too_many());
         }
-        let id = blob::new_id();
-        let key = crate::crypto::random_bytes::<32>();
-        let blob = blob::seal(&id, &key, &data)?;
-        let attachment = AttachmentRef {
-            id: id.clone(),
-            name: clean_name(&name),
-            mime: mime.trim().chars().take(MAX_NAME_CHARS).collect(),
-            size: data.len() as u64,
-            key: key.to_vec(),
-            created_at: now_ms(),
-        };
+        let (attachment, blob) = prepare_file(&name, &mime, &data)?;
+        let id = attachment.id.clone();
         item.attachments.push(attachment.clone());
         let item = self.upsert(item)?;
         // Marked pending after the item is saved: a sync in between uploads the vault file

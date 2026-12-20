@@ -1,14 +1,15 @@
 //! SSH private keys between the two forms the Credential Exchange Format and Passyble use: CXF
 //! carries PKCS#8 DER, Passyble stores the OpenSSH text form (`-----BEGIN OPENSSH PRIVATE KEY-----`).
-//! Ed25519, ECDSA P-256 and RSA, unencrypted only. Also the public key line and the `SHA256:`
-//! fingerprint, as `ssh-keygen -y` and `ssh-keygen -l` print them.
 //!
-//! TODO(A3): once `crate::ssh` parses and writes OpenSSH keys, use it here and drop the copy.
+//! Reading the stored text and building [`crate::model::SshKeyData`] (public key line,
+//! fingerprint, key type) is `crate::ssh`'s job. What it doesn't do and this module does: write a
+//! PKCS#8 `PrivateKeyInfo` (export), read an RSA PKCS#8 key (import) and turn it into OpenSSH text
+//! for `crate::ssh` to read back.
 
-use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey};
-use sha2::{Digest, Sha256};
+use ssh_key::private::{EcdsaKeypair, KeypairData};
 use zeroize::Zeroizing;
 
 const OPENSSH_MAGIC: &[u8] = b"openssh-key-v1\0";
@@ -51,15 +52,6 @@ pub(crate) enum SshKeyError {
     Damaged,
 }
 
-/// What Passyble stores for a key ([`crate::model::SshKeyData`]).
-pub(crate) struct OpenSshForm {
-    pub private_key: Zeroizing<String>,
-    pub public_key: String,
-    pub fingerprint: String,
-    /// `ed25519`, `ecdsa-p256`, `rsa-2048`...
-    pub key_type: String,
-}
-
 impl SshKey {
     /// The SSH algorithm name: `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ssh-rsa`.
     pub fn algorithm(&self) -> &'static str {
@@ -70,38 +62,42 @@ impl SshKey {
         }
     }
 
-    /// Passyble's [`crate::model::SshKeyData::key_type`].
-    pub fn key_type(&self) -> String {
-        match self {
-            SshKey::Ed25519 { .. } => "ed25519".into(),
-            SshKey::P256 { .. } => "ecdsa-p256".into(),
-            SshKey::Rsa { n, .. } => format!("rsa-{}", bit_len(n)),
+    /// Reads Passyble's stored text (or any private key text `crate::ssh` reads: OpenSSH, PKCS#8
+    /// PEM, SEC1 PEM). Encrypted keys are refused, other algorithms and curves are `Unsupported`.
+    pub fn from_text(text: &str) -> Result<Self, SshKeyError> {
+        use crate::ssh::SshKeyError as Ssh;
+        let openssh = crate::ssh::ssh_key_export_private(text, None).map_err(|e| match e {
+            Ssh::NeedsPassphrase | Ssh::WrongPassphrase => SshKeyError::Encrypted,
+            Ssh::UnsupportedType { .. } | Ssh::UnsupportedForSigning { .. } => {
+                SshKeyError::Unsupported
+            }
+            Ssh::Invalid { .. } => SshKeyError::Damaged,
+        })?;
+        let openssh = Zeroizing::new(openssh);
+        let key = ssh_key::PrivateKey::from_openssh(openssh.as_str())
+            .map_err(|_| SshKeyError::Damaged)?;
+        let mpint = |m: &ssh_key::Mpint| {
+            m.as_positive_bytes()
+                .map(<[u8]>::to_vec)
+                .ok_or(SshKeyError::Damaged)
+        };
+        match key.key_data() {
+            KeypairData::Ed25519(pair) => Ok(SshKey::Ed25519 {
+                seed: Zeroizing::new(pair.private.to_bytes()),
+            }),
+            KeypairData::Ecdsa(EcdsaKeypair::NistP256 { private, .. }) => Ok(SshKey::P256 {
+                scalar: Zeroizing::new(private.as_slice().to_vec()),
+            }),
+            KeypairData::Rsa(pair) => Ok(SshKey::Rsa {
+                n: mpint(&pair.public.n)?,
+                e: mpint(&pair.public.e)?,
+                d: Zeroizing::new(mpint(&pair.private.d)?),
+                p: Zeroizing::new(mpint(&pair.private.p)?),
+                q: Zeroizing::new(mpint(&pair.private.q)?),
+                iqmp: Zeroizing::new(mpint(&pair.private.iqmp)?),
+            }),
+            _ => Err(SshKeyError::Unsupported),
         }
-    }
-
-    /// The SSH public key blob.
-    pub fn public_blob(&self) -> Result<Vec<u8>, SshKeyError> {
-        let mut out = Vec::new();
-        match self {
-            SshKey::Ed25519 { seed } => {
-                let public = ed25519_dalek::SigningKey::from_bytes(seed)
-                    .verifying_key()
-                    .to_bytes();
-                put_string(&mut out, b"ssh-ed25519");
-                put_string(&mut out, &public);
-            }
-            SshKey::P256 { scalar } => {
-                put_string(&mut out, b"ecdsa-sha2-nistp256");
-                put_string(&mut out, b"nistp256");
-                put_string(&mut out, &p256_point(scalar)?);
-            }
-            SshKey::Rsa { n, e, .. } => {
-                put_string(&mut out, b"ssh-rsa");
-                put_mpint(&mut out, e);
-                put_mpint(&mut out, n);
-            }
-        }
-        Ok(out)
     }
 
     /// PKCS#8 `PrivateKeyInfo` DER (RFC 5208 / RFC 8410), as CXF's `ssh-key.privateKey` holds it.
@@ -189,126 +185,31 @@ impl SshKey {
         Err(SshKeyError::Unsupported)
     }
 
-    /// Reads Passyble's stored text: the OpenSSH form, a PKCS#8 PEM (`PRIVATE KEY`) or a PKCS#1
-    /// RSA PEM (`RSA PRIVATE KEY`). Encrypted forms are refused.
-    pub fn from_text(text: &str) -> Result<Self, SshKeyError> {
-        let text = text.trim();
-        if text.contains("ENCRYPTED PRIVATE KEY") || text.contains("Proc-Type: 4,ENCRYPTED") {
-            return Err(SshKeyError::Encrypted);
-        }
-        if let Some(body) = pem_body(text, "OPENSSH PRIVATE KEY") {
-            return Self::from_openssh(&body);
-        }
-        if let Some(body) = pem_body(text, "PRIVATE KEY") {
-            return Self::from_pkcs8(&body);
-        }
-        if let Some(body) = pem_body(text, "RSA PRIVATE KEY") {
-            return rsa_from_pkcs1(&body);
-        }
-        Err(SshKeyError::Unsupported)
-    }
-
-    /// Reads the binary OpenSSH private key container (one key).
-    fn from_openssh(data: &[u8]) -> Result<Self, SshKeyError> {
-        let mut r = data
-            .strip_prefix(OPENSSH_MAGIC)
-            .ok_or(SshKeyError::Damaged)?;
-        let cipher = get_string(&mut r)?;
-        let _kdf = get_string(&mut r)?;
-        let _kdf_options = get_string(&mut r)?;
-        if cipher != b"none" {
-            return Err(SshKeyError::Encrypted);
-        }
-        if get_u32(&mut r)? != 1 {
+    /// The OpenSSH text form of an RSA key, with `comment`, for `crate::ssh` to read (it reads
+    /// RSA OpenSSH keys but not RSA PKCS#8). Other key types go through `crate::ssh` directly.
+    pub fn rsa_to_openssh(&self, comment: &str) -> Result<Zeroizing<String>, SshKeyError> {
+        let SshKey::Rsa {
+            n,
+            e,
+            d,
+            p,
+            q,
+            iqmp,
+        } = self
+        else {
             return Err(SshKeyError::Unsupported);
-        }
-        let _public = get_string(&mut r)?;
-        let mut s = get_string(&mut r)?;
-        if get_u32(&mut s)? != get_u32(&mut s)? {
-            return Err(SshKeyError::Damaged);
-        }
-        let algorithm = get_string(&mut s)?;
-        match algorithm {
-            b"ssh-ed25519" => {
-                let _public = get_string(&mut s)?;
-                let private = get_string(&mut s)?;
-                let seed: [u8; 32] = private
-                    .get(..32)
-                    .and_then(|b| b.try_into().ok())
-                    .ok_or(SshKeyError::Damaged)?;
-                Ok(SshKey::Ed25519 {
-                    seed: Zeroizing::new(seed),
-                })
-            }
-            b"ecdsa-sha2-nistp256" => {
-                if get_string(&mut s)? != b"nistp256" {
-                    return Err(SshKeyError::Damaged);
-                }
-                let _point = get_string(&mut s)?;
-                let d = unsigned(get_string(&mut s)?);
-                if d.len() > 32 {
-                    return Err(SshKeyError::Damaged);
-                }
-                let mut scalar = Zeroizing::new(vec![0u8; 32 - d.len()]);
-                scalar.extend_from_slice(d);
-                Ok(SshKey::P256 { scalar })
-            }
-            b"ssh-rsa" => {
-                let mut next = || get_string(&mut s).map(|v| unsigned(v).to_vec());
-                let n = next()?;
-                let e = next()?;
-                let d = Zeroizing::new(next()?);
-                let iqmp = Zeroizing::new(next()?);
-                let p = Zeroizing::new(next()?);
-                let q = Zeroizing::new(next()?);
-                Ok(SshKey::Rsa {
-                    n,
-                    e,
-                    d,
-                    p,
-                    q,
-                    iqmp,
-                })
-            }
-            _ => Err(SshKeyError::Unsupported),
-        }
-    }
-
-    /// The OpenSSH text form with `comment`, plus the public key line and fingerprint.
-    pub fn to_openssh(&self, comment: &str) -> Result<OpenSshForm, SshKeyError> {
-        let public = self.public_blob()?;
+        };
+        let mut public = Vec::new();
+        put_string(&mut public, b"ssh-rsa");
+        put_mpint(&mut public, e);
+        put_mpint(&mut public, n);
         let mut private = Zeroizing::new(Vec::new());
         let check = crate::crypto::random_bytes::<4>();
         private.extend_from_slice(&check);
         private.extend_from_slice(&check);
-        put_string(&mut private, self.algorithm().as_bytes());
-        match self {
-            SshKey::Ed25519 { seed } => {
-                let public_key = ed25519_dalek::SigningKey::from_bytes(seed)
-                    .verifying_key()
-                    .to_bytes();
-                put_string(&mut private, &public_key);
-                let mut both = Zeroizing::new(seed.to_vec());
-                both.extend_from_slice(&public_key);
-                put_string(&mut private, &both);
-            }
-            SshKey::P256 { scalar } => {
-                put_string(&mut private, b"nistp256");
-                put_string(&mut private, &p256_point(scalar)?);
-                put_mpint(&mut private, scalar);
-            }
-            SshKey::Rsa {
-                n,
-                e,
-                d,
-                p,
-                q,
-                iqmp,
-            } => {
-                for v in [&n[..], &e[..], &d[..], &iqmp[..], &p[..], &q[..]] {
-                    put_mpint(&mut private, v);
-                }
-            }
+        put_string(&mut private, b"ssh-rsa");
+        for v in [&n[..], &e[..], &d[..], &iqmp[..], &p[..], &q[..]] {
+            put_mpint(&mut private, v);
         }
         put_string(&mut private, comment.as_bytes());
         let mut pad = 1u8;
@@ -331,23 +232,8 @@ impl SshKey {
         }
         pem.push_str(OPENSSH_END);
         pem.push('\n');
-        let mut public_key = format!("{} {}", self.algorithm(), STANDARD.encode(&public));
-        if !comment.trim().is_empty() {
-            public_key.push(' ');
-            public_key.push_str(comment.trim());
-        }
-        Ok(OpenSshForm {
-            private_key: pem,
-            public_key,
-            fingerprint: fingerprint(&public),
-            key_type: self.key_type(),
-        })
+        Ok(pem)
     }
-}
-
-/// `SHA256:` and the unpadded base64 of the blob's SHA-256, as `ssh-keygen -l` prints it.
-pub(crate) fn fingerprint(blob: &[u8]) -> String {
-    format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(blob)))
 }
 
 /// The DER of a PKCS#8 key as PEM (`PRIVATE KEY`), for a key kept as it came.
@@ -362,19 +248,6 @@ pub(crate) fn pkcs8_pem(der: &[u8]) -> Zeroizing<String> {
     pem
 }
 
-fn pem_body(text: &str, label: &str) -> Option<Zeroizing<Vec<u8>>> {
-    let begin = format!("-----BEGIN {label}-----");
-    let end = format!("-----END {label}-----");
-    let start = text.find(&begin)? + begin.len();
-    let stop = start + text[start..].find(&end)?;
-    let body: Zeroizing<String> = Zeroizing::new(
-        text[start..stop]
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect(),
-    );
-    STANDARD.decode(body.as_bytes()).ok().map(Zeroizing::new)
-}
 
 fn rsa_from_pkcs1(der: &[u8]) -> Result<SshKey, SshKeyError> {
     let (tag, body, _) = read_tlv(der).ok_or(SshKeyError::Damaged)?;
@@ -411,11 +284,6 @@ fn rsa_from_pkcs1(der: &[u8]) -> Result<SshKey, SshKeyError> {
     })
 }
 
-/// The uncompressed SEC1 point of a P-256 private scalar.
-fn p256_point(scalar: &[u8]) -> Result<Vec<u8>, SshKeyError> {
-    let key = p256::ecdsa::SigningKey::from_slice(scalar).map_err(|_| SshKeyError::Damaged)?;
-    Ok(key.verifying_key().to_sec1_point(false).as_bytes().to_vec())
-}
 
 fn private_key_info(algorithm: &[u8], private: &[u8]) -> Vec<u8> {
     let mut body = Zeroizing::new(Vec::new());
@@ -521,21 +389,6 @@ fn put_mpint(out: &mut Vec<u8>, v: &[u8]) {
     out.extend_from_slice(v);
 }
 
-fn get_u32(r: &mut &[u8]) -> Result<u32, SshKeyError> {
-    let (head, rest) = r.split_first_chunk::<4>().ok_or(SshKeyError::Damaged)?;
-    *r = rest;
-    Ok(u32::from_be_bytes(*head))
-}
-
-fn get_string<'a>(r: &mut &'a [u8]) -> Result<&'a [u8], SshKeyError> {
-    let len = get_u32(r)? as usize;
-    if r.len() < len {
-        return Err(SshKeyError::Damaged);
-    }
-    let (v, rest) = r.split_at(len);
-    *r = rest;
-    Ok(v)
-}
 
 // ---- Big integers (only what RSA's CRT exponents need) --------------------------------------
 
@@ -543,14 +396,6 @@ fn get_string<'a>(r: &mut &'a [u8]) -> Result<&'a [u8], SshKeyError> {
 fn unsigned(v: &[u8]) -> &[u8] {
     let skip = v.iter().take_while(|b| **b == 0).count();
     &v[skip..]
-}
-
-fn bit_len(v: &[u8]) -> usize {
-    let v = unsigned(v);
-    match v.first() {
-        Some(b) => v.len() * 8 - b.leading_zeros() as usize,
-        None => 0,
-    }
 }
 
 /// `v - 1` for `v >= 1`.
@@ -624,6 +469,5 @@ mod tests {
             assert_eq!(got, want, "{a} mod {m}");
         }
         assert_eq!(&minus_one(&[1, 0, 0])[..], &[0, 0xff, 0xff]);
-        assert_eq!(bit_len(&[0, 0x80, 0]), 16);
     }
 }
