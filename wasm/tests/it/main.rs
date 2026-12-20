@@ -6,5 +6,6 @@ mod account;
 mod drive;
 mod host;
 mod teams;
+mod typed;
 #[cfg(target_arch = "wasm32")]
 mod web;

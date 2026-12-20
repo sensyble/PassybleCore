@@ -87,6 +87,11 @@ impl BrowserUi {
         self.state().verify_each_fill = on;
     }
 
+    /// Whether "Confirm it's you before each fill" is on.
+    pub fn verify_each_fill(&self) -> bool {
+        self.state().verify_each_fill
+    }
+
     /// What the extension decided for the request about to be handled; reset with
     /// [`BrowserUi::end_request`].
     pub fn begin_request(&self, grants: RequestGrants) {
