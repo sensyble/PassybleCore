@@ -209,6 +209,23 @@ pub(crate) fn parse_zip(
         json_formats::parse(&value, ImportFormat::ProtonPass, c)?;
         return Ok(ImportFormat::ProtonPass);
     }
+    // The files of a Credential Exchange export (`documents/<id>`), by id, for the entries that
+    // point at them. A file that can't be read or is too large is left out: its entry is reported.
+    let mut documents = std::collections::HashMap::new();
+    for entry in &names {
+        let Some(id) = document_id(&entry.1) else {
+            continue;
+        };
+        if let Ok(bytes) = read_member(
+            &mut archive,
+            entry.0,
+            crate::attachments::MAX_FILE_BYTES as usize,
+            password_for(entry).ok().flatten(),
+        ) {
+            documents.insert(id.to_string(), bytes);
+        }
+    }
+    c.documents = documents;
     // Anything else: a ZIP of CSV / JSON exports (Dashlane, or a zipped export). Read each.
     let mut detected = None;
     let mut errors = Vec::new();
@@ -224,9 +241,12 @@ pub(crate) fn parse_zip(
             return Err(invalid(tr!("import.zip_too_large")));
         }
         let mut sub = Collector::default();
+        sub.documents = std::mem::take(&mut c.documents);
         // A member may be an encrypted export of its own (say a Bitwarden JSON with a file
         // password): it is opened with the same password.
-        match super::parse_text(&text, &entry.1, format, &mut sub, unlock) {
+        let parsed = super::parse_text(&text, &entry.1, format, &mut sub, unlock);
+        c.documents = std::mem::take(&mut sub.documents);
+        match parsed {
             Ok(f) => {
                 detected.get_or_insert(f);
                 c.merge(sub);
@@ -248,6 +268,14 @@ pub(crate) fn parse_zip(
             None => tr!("import.zip_unknown"),
         })),
     }
+}
+
+/// `<id>` of a member `documents/<id>` or `<folder>/documents/<id>`.
+fn document_id(name: &str) -> Option<&str> {
+    let id = name
+        .strip_prefix("documents/")
+        .or_else(|| name.rsplit_once("/documents/").map(|(_, id)| id))?;
+    (!id.is_empty() && !id.contains('/')).then_some(id)
 }
 
 fn wrong_format(format: Option<ImportFormat>) -> crate::PassError {

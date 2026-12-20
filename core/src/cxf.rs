@@ -252,6 +252,7 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
     let mut notes: Vec<String> = Vec::new();
     let mut fields: Vec<CustomField> = Vec::new();
     let mut reported = false;
+    let mut files: Vec<(crate::model::AttachmentRef, Vec<u8>)> = Vec::new();
 
     for cred in arr(v, "credentials") {
         let kind = s(cred, "type");
@@ -524,18 +525,28 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
                 FieldKind::Hidden,
             ),
             "file" => {
-                // TODO(A4): import the file as an attachment when its bytes come with the
-                // document (`documents/<id>` of the ZIP, checked against `integrityHash`).
-                reported = true;
                 let name = s(cred, "name").trim();
-                c.skip(
-                    if name.is_empty() {
-                        label.clone()
-                    } else {
-                        format!("{label}: {name}")
+                let entry = if name.is_empty() {
+                    label.clone()
+                } else {
+                    format!("{label}: {name}")
+                };
+                // The bytes come only with a ZIP export (`documents/<id>`): a JSON file alone has
+                // none, and the file is reported. Exporting writes no `file` credentials for the
+                // same reason (see `export_item`).
+                match c.documents.get(s(cred, "id")) {
+                    None => {
+                        reported = true;
+                        c.skip(entry, tr!("import.cxf.skip.file"));
+                    }
+                    Some(bytes) => match seal_document(cred, name, bytes, files.len()) {
+                        Some(sealed) => files.push(sealed),
+                        None => {
+                            reported = true;
+                            c.skip(entry, tr!("import.cxf.skip.file_bad"));
+                        }
                     },
-                    tr!("import.cxf.skip.file"),
-                );
+                }
             }
             // A link to another item: nothing to keep.
             "item-reference" => {}
@@ -557,7 +568,7 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
         .collect::<Vec<_>>()
         .join("\n\n");
     if units.is_empty() {
-        if notes.is_empty() && fields.is_empty() {
+        if notes.is_empty() && fields.is_empty() && files.is_empty() {
             if !reported {
                 c.skip(label, tr!("import.skip.empty_entry"));
             }
@@ -583,8 +594,18 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
     let first = &mut units[0].item;
     first.notes = notes;
     first.fields.extend(fields);
-    for unit in units {
+    for (n, unit) in units.into_iter().enumerate() {
+        let before = c.items.len();
         finish(unit.item, c);
+        // The files go with the first item.
+        if n == 0 && c.items.len() > before {
+            for (attachment, blob) in files.drain(..) {
+                c.blobs.push((attachment.id.clone(), blob));
+                if let Some(item) = c.items.last_mut() {
+                    item.attachments.push(attachment);
+                }
+            }
+        }
     }
 }
 
@@ -803,41 +824,95 @@ fn prf_secret_in(cred: &Value) -> Option<zeroize::Zeroizing<[u8; crate::prf::PRF
 
 /// An `ssh-key` credential in Passyble's form. `true` when the key could not be converted to the
 /// OpenSSH form and is kept as the PKCS#8 it came as.
+///
+/// `crate::ssh` reads PKCS#8 for ed25519 and P-256 and fills the public key, fingerprint and key
+/// type. An RSA PKCS#8 key is first written as OpenSSH text by [`openssh`] (`crate::ssh` has no
+/// RSA PKCS#8 reader), then read by `crate::ssh` like the others.
 fn import_ssh_key(cred: &Value) -> std::result::Result<(SshKeyData, bool), String> {
+    let bad = || tr!("import.cxf.skip.ssh_key");
     let der = zeroize::Zeroizing::new(
         b64url_decode(s(cred, "privateKey").to_string())
             .ok()
             .filter(|k| !k.is_empty())
-            .ok_or_else(|| tr!("import.cxf.skip.ssh_key"))?,
+            .ok_or_else(bad)?,
     );
     let comment = s(cred, "keyComment").trim().to_string();
-    match SshKey::from_pkcs8(&der) {
-        Ok(key) => {
-            let form = key
-                .to_openssh(&comment)
-                .map_err(|_| tr!("import.cxf.skip.ssh_key"))?;
-            Ok((
-                SshKeyData {
-                    private_key: form.private_key.to_string(),
-                    public_key: form.public_key,
-                    fingerprint: form.fingerprint,
-                    key_type: form.key_type,
-                    comment,
-                    agent: false,
-                },
-                false,
-            ))
+    let with_comment = |data: SshKeyData| {
+        if comment.is_empty() {
+            Ok(data)
+        } else {
+            crate::ssh::ssh_key_set_comment(data, &comment)
         }
+    };
+    let pem = openssh::pkcs8_pem(&der);
+    match crate::ssh::ssh_key_data_from_private(&pem, None) {
+        Ok(data) => return with_comment(data).map(|d| (d, false)).map_err(|_| bad()),
+        Err(crate::ssh::SshKeyError::Invalid { .. }) => {}
+        Err(_) => return Err(bad()),
+    }
+    match SshKey::from_pkcs8(&der) {
+        Ok(key @ SshKey::Rsa { .. }) => {
+            let text = key.rsa_to_openssh(&comment).map_err(|_| bad())?;
+            crate::ssh::ssh_key_data_from_private(&text, None)
+                .map(|d| (d, false))
+                .map_err(|_| bad())
+        }
+        Ok(_) => Err(bad()),
         Err(SshKeyError::Unsupported) => Ok((
             SshKeyData {
-                private_key: openssh::pkcs8_pem(&der).to_string(),
+                private_key: pem.to_string(),
                 key_type: s(cred, "keyType").trim().to_string(),
                 comment,
                 ..Default::default()
             },
             true,
         )),
-        Err(_) => Err(tr!("import.cxf.skip.ssh_key")),
+        Err(_) => Err(bad()),
+    }
+}
+
+/// A `file` credential's bytes as an attachment: checked against `decryptedSize` and
+/// `integrityHash` (base64url of the SHA-256) when the export gives them, within the file limits
+/// ([`crate::attachments::MAX_FILE_BYTES`], [`crate::attachments::MAX_ITEM_FILES`] with `have`
+/// already read). `None` when any check fails.
+fn seal_document(
+    cred: &Value,
+    name: &str,
+    bytes: &[u8],
+    have: usize,
+) -> Option<(crate::model::AttachmentRef, Vec<u8>)> {
+    use sha2::{Digest, Sha256};
+    if have >= crate::attachments::MAX_ITEM_FILES {
+        return None;
+    }
+    if let Some(size) = cred.get("decryptedSize").and_then(Value::as_u64) {
+        if size != bytes.len() as u64 {
+            return None;
+        }
+    }
+    let hash = s(cred, "integrityHash");
+    if !hash.is_empty() && b64url_decode(hash.to_string()).ok()? != Sha256::digest(bytes).as_slice()
+    {
+        return None;
+    }
+    crate::attachments::prepare_file(name, mime_of(name), bytes).ok()
+}
+
+/// The media type for the usual file extensions, `""` for the rest.
+fn mime_of(name: &str) -> &'static str {
+    match name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("txt") => "text/plain",
+        Some("pdf") => "application/pdf",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("json") => "application/json",
+        Some("zip") => "application/zip",
+        _ => "",
     }
 }
 
@@ -1285,7 +1360,9 @@ fn export_item(item: &Item, skipped: &mut Vec<ImportSkip>) -> Value {
         creds.push(c);
     }
     if !item.attachments.is_empty() {
-        // TODO(A4): export attachments as `file` credentials (with their bytes in the ZIP form).
+        // A `file` credential needs the bytes (`documents/<id>`, `decryptedSize`, `integrityHash`),
+        // and `cxf_export` writes JSON only: a credential without them would be a broken link
+        // in the importing app, so the files are reported instead.
         skipped.push(ImportSkip {
             entry: entry.clone(),
             reason: tr!("export.cxf.skip.files"),

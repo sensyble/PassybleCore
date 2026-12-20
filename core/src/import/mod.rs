@@ -170,6 +170,9 @@ pub struct ImportReport {
     pub items: Vec<Item>,
     pub skipped: Vec<ImportSkip>,
     pub warnings: Vec<String>,
+    /// Encrypted blobs `(attachment id, blob)` of the files the items reference (CXF `file`
+    /// credentials read from a ZIP), kept by [`ImportBatch::commit_with`].
+    pub files: Vec<(String, Vec<u8>)>,
 }
 
 /// What the import will do with one parsed entry.
@@ -522,7 +525,9 @@ impl ImportBatch {
             .into_iter()
             .map(|d| (d.group_id, d.decision))
             .collect();
-        apply::commit(&vault, &self.report, &decisions)
+        let result = apply::commit(&vault, &self.report, &decisions)?;
+        crate::attachments::keep_imported(&vault, &self.report.files);
+        Ok(result)
     }
 }
 
@@ -585,6 +590,7 @@ fn parse_import_inner(
         items: c.items,
         skipped: c.skipped,
         warnings: c.warnings,
+        files: c.blobs,
     })
 }
 
@@ -937,6 +943,10 @@ pub(crate) struct Collector {
     pub items: Vec<Item>,
     pub skipped: Vec<ImportSkip>,
     pub warnings: Vec<String>,
+    /// Files of a ZIP export by their name (CXF `documents/<id>`), for the entries that point at them.
+    pub documents: HashMap<String, Vec<u8>>,
+    /// Blobs of the files attached to `items`, as [`ImportReport::files`].
+    pub blobs: Vec<(String, Vec<u8>)>,
     seen: usize,
     capped: bool,
 }
@@ -988,6 +998,7 @@ impl Collector {
         self.skipped
             .extend(other.skipped.into_iter().take(skipped_room));
         self.seen += items + skipped;
+        self.blobs.extend(other.blobs);
         for w in other.warnings {
             self.warn(w);
         }

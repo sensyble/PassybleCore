@@ -1003,6 +1003,7 @@ fn batch_of(items: Vec<Item>) -> ImportBatch {
         items,
         skipped: Vec::new(),
         warnings: Vec::new(),
+        files: Vec::new(),
     })
 }
 
@@ -1795,6 +1796,7 @@ fn identities_match_by_name_and_merge_tags_and_fields() {
         items: vec![item.clone()],
         skipped: vec![],
         warnings: vec![],
+        files: vec![],
     };
     let result = ImportBatch::new(report.clone()).commit(v.clone()).unwrap();
     assert_eq!(result.merged, 1);
@@ -1809,6 +1811,7 @@ fn identities_match_by_name_and_merge_tags_and_fields() {
         items: vec![item],
         skipped: vec![],
         warnings: vec![],
+        files: vec![],
     };
     assert_eq!(ImportBatch::new(other).commit(v.clone()).unwrap().added, 1);
     let blank = Item {
@@ -1823,6 +1826,7 @@ fn identities_match_by_name_and_merge_tags_and_fields() {
         items: vec![blank],
         skipped: vec![],
         warnings: vec![],
+        files: vec![],
     };
     assert_eq!(ImportBatch::new(report).preview(v).duplicates, 1);
 }
