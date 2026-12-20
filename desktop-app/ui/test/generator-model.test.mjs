@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { aliasConfig, emailSources, generatorSummary, serviceState, siteOf } from "../views/generator-model.js";
+import { aliasConfig, emailSources, generatorSummary, pinLength, serviceState, siteOf } from "../views/generator-model.js";
 
 const service = (id, name, extra = {}) => ({ id, name, configured: false, default: false, self_hostable: false, uses_domain: false, ...extra });
 
@@ -58,4 +58,13 @@ test("aliasConfig: the saved token stays unless one is typed; fields only where 
     base_url: "",
     domain: "",
   });
+});
+
+test("pinLength: kept between 4 and 12, 6 when unusable", () => {
+  assert.equal(pinLength(6), 6);
+  assert.equal(pinLength(2), 4);
+  assert.equal(pinLength(40), 12);
+  assert.equal(pinLength("8"), 8);
+  assert.equal(pinLength(undefined), 6);
+  assert.equal(pinLength(NaN), 6);
 });

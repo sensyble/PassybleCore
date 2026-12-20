@@ -14,6 +14,8 @@ const CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
 /// breaks the apps.
 pub(crate) const APP_MATCHED_KEYS: &[&str] = &[
     "alias.*",
+    // "File not available yet": its blob hasn't reached the storage; the apps offer a retry.
+    "attachments.not_available",
     "gdrive.*",
     "gdrive.api_disabled",
     "gdrive.app_folder_denied",

@@ -922,6 +922,8 @@ fn reason_text(reason: &Reason) -> String {
         Reason::CopyCard { title } => tr!("reason.copy_card", title = title),
         Reason::ShowNote { title } => tr!("reason.show_note", title = title),
         Reason::CopyNote { title } => tr!("reason.copy_note", title = title),
+        Reason::ShowItem { title } => tr!("reason.show_item", title = title),
+        Reason::CopyFromItem { title } => tr!("reason.copy_from_item", title = title),
         Reason::SavePasskey { site } => tr!("reason.save_passkey", site = site),
         Reason::PasskeySignIn { site } => tr!("reason.passkey_sign_in", site = site),
     }

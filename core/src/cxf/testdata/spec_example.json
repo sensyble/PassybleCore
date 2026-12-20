@@ -1,0 +1,521 @@
+{
+  "version": {
+    "major": 1,
+    "minor": 0
+  },
+  "exporterRpId": "exporter.example.com",
+  "exporterDisplayName": "Example Exporter",
+  "timestamp": 1706745600,
+  "accounts": [
+    {
+      "id": "DZSXp7iBQY-Fg-OofakQtQ",
+      "username": "jane",
+      "email": "jane@example.com",
+      "fullName": "Jane Doe",
+      "collections": [
+        {
+          "id": "cGVyc29uYWw",
+          "creationAt": 1706745600,
+          "modifiedAt": 1706745600,
+          "title": "Personal",
+          "subtitle": "Home things",
+          "items": [
+            {
+              "item": "d2lmaQ",
+              "account": "DZSXp7iBQY-Fg-OofakQtQ"
+            },
+            {
+              "item": "aG9tZS1hbGFybQ"
+            },
+            {
+              "item": "aG91c2UtYWRkcmVzcw"
+            }
+          ]
+        }
+      ],
+      "items": [
+        {
+          "id": "Z2l0aHViLWxvZ2lu",
+          "creationAt": 1706745600,
+          "modifiedAt": 1706832000,
+          "title": "GitHub Login",
+          "subtitle": "jane@example.com",
+          "favorite": true,
+          "scope": {
+            "urls": [
+              "https://github.com"
+            ],
+            "androidApps": [
+              {
+                "bundleId": "com.github.android",
+                "certificate": {
+                  "fingerprint": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+                  "hashAlg": "sha256"
+                }
+              }
+            ]
+          },
+          "credentials": [
+            {
+              "type": "basic-auth",
+              "username": {
+                "fieldType": "string",
+                "value": "jane@example.com",
+                "id": "dXNlcm5hbWU"
+              },
+              "password": {
+                "fieldType": "concealed-string",
+                "value": "demo-password-1",
+                "id": "cGFzc3dvcmQ"
+              }
+            },
+            {
+              "type": "totp",
+              "secret": "JBSWY3DPEHPK3PXP",
+              "period": 30,
+              "digits": 6,
+              "username": "jane@example.com",
+              "algorithm": "sha1",
+              "issuer": "GitHub"
+            }
+          ],
+          "tags": [
+            "Work"
+          ]
+        },
+        {
+          "id": "d2ViYXV0aG4taW8",
+          "creationAt": 1706745600,
+          "modifiedAt": 1706745600,
+          "title": "WebAuthn.io",
+          "subtitle": "janedoe",
+          "credentials": [
+            {
+              "type": "passkey",
+              "credentialId": "ZGVmZ2hpamtsbW5vcHFycw",
+              "rpId": "webauthn.io",
+              "username": "janedoe",
+              "userDisplayName": "Jane Doe",
+              "userHandle": "yMnKy8zNzs_Q0dLT1NXW1w",
+              "key": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgJyxxrKq-NwYWBKRhiUINjc2DqWDK27nmGMoA15ODRsShRANCAAQ333SaXblfuiI4nwmnA_D0uefanjJ8isxr7kZCHUBttmthkcsPIeJKWiqXnt1ICb2q7l2PQxAJm6mrkfo-8-ut",
+              "fido2Extensions": {
+                "hmacCredentials": {
+                  "algorithm": "hmac-sha256",
+                  "credWithUV": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+                  "credWithoutUV": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+                },
+                "credBlob": "ZGVtbyBibG9i",
+                "largeBlob": {
+                  "uncompressedSize": 4,
+                  "data": "AQI"
+                },
+                "payments": true
+              }
+            }
+          ]
+        },
+        {
+          "id": "dmlzYS1jYXJk",
+          "title": "Visa Credit Card",
+          "subtitle": "Jane Doe",
+          "credentials": [
+            {
+              "type": "credit-card",
+              "number": {
+                "fieldType": "concealed-string",
+                "value": "4111111111111111",
+                "id": "bnVtYmVy"
+              },
+              "fullName": {
+                "fieldType": "string",
+                "value": "Jane Doe"
+              },
+              "cardType": {
+                "fieldType": "string",
+                "value": "Visa"
+              },
+              "verificationNumber": {
+                "fieldType": "concealed-string",
+                "value": "123"
+              },
+              "pin": {
+                "fieldType": "concealed-string",
+                "value": "4321"
+              },
+              "expiryDate": {
+                "fieldType": "year-month",
+                "value": "2027-08"
+              },
+              "validFrom": {
+                "fieldType": "year-month",
+                "value": "2022-08"
+              }
+            }
+          ]
+        },
+        {
+          "id": "d2lmaQ",
+          "title": "Wifi",
+          "subtitle": "Home",
+          "credentials": [
+            {
+              "type": "wifi",
+              "ssid": {
+                "fieldType": "string",
+                "value": "Demo Home"
+              },
+              "networkSecurityType": {
+                "fieldType": "wifi-network-security-type",
+                "value": "wpa2-personal"
+              },
+              "passphrase": {
+                "fieldType": "concealed-string",
+                "value": "demo-wifi-pass"
+              },
+              "hidden": {
+                "fieldType": "boolean",
+                "value": "false"
+              }
+            }
+          ]
+        },
+        {
+          "id": "aG9tZS1hbGFybQ",
+          "title": "Home alarm",
+          "subtitle": "Code",
+          "credentials": [
+            {
+              "type": "note",
+              "content": {
+                "fieldType": "string",
+                "value": "Alarm code is 0000 (demo)"
+              }
+            }
+          ]
+        },
+        {
+          "id": "ZHJpdmVycy1saWNlbnNl",
+          "title": "Driver License",
+          "subtitle": "CA",
+          "credentials": [
+            {
+              "type": "drivers-license",
+              "fullName": {
+                "fieldType": "string",
+                "value": "Jane Doe"
+              },
+              "birthDate": {
+                "fieldType": "date",
+                "value": "1990-05-15"
+              },
+              "issueDate": {
+                "fieldType": "date",
+                "value": "2020-06-01"
+              },
+              "expiryDate": {
+                "fieldType": "date",
+                "value": "2030-06-01"
+              },
+              "issuingAuthority": {
+                "fieldType": "string",
+                "value": "Department of Motor Vehicles"
+              },
+              "territory": {
+                "fieldType": "subdivision-code",
+                "value": "US-CA"
+              },
+              "country": {
+                "fieldType": "country-code",
+                "value": "US"
+              },
+              "licenseNumber": {
+                "fieldType": "string",
+                "value": "D1234567"
+              },
+              "licenseClass": {
+                "fieldType": "string",
+                "value": "C"
+              }
+            }
+          ]
+        },
+        {
+          "id": "aG91c2UtYWRkcmVzcw",
+          "title": "House Address",
+          "subtitle": "Home",
+          "credentials": [
+            {
+              "type": "address",
+              "streetAddress": {
+                "fieldType": "string",
+                "value": "123 Demo Street\nApt 4"
+              },
+              "postalCode": {
+                "fieldType": "string",
+                "value": "94016"
+              },
+              "city": {
+                "fieldType": "string",
+                "value": "San Francisco"
+              },
+              "territory": {
+                "fieldType": "subdivision-code",
+                "value": "US-CA"
+              },
+              "country": {
+                "fieldType": "country-code",
+                "value": "US"
+              },
+              "tel": {
+                "fieldType": "string",
+                "value": "+1 555 0100"
+              }
+            }
+          ]
+        },
+        {
+          "id": "c3NoLWtleQ",
+          "title": "SSH Key",
+          "subtitle": "Work",
+          "credentials": [
+            {
+              "type": "ssh-key",
+              "keyType": "ssh-rsa",
+              "privateKey": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDX8fKeummNJ2SDjDhE24TNZ1VK-eU-s68kM9hb2xgLpkU7trkaq3prj2JH20g8VuvFwcElavjfKzD3ekis3fh4NkpM3MtKlt9Qres6ROiLPVAGIHChjVSkbvxJcxRrxGKthRiZtZ7tjZZ7cvbzrdgXGzc_gOLe6HPcTcYejLcWagdTjfe65NvBC8BpVmw4EGrgfZs4I56T6c5cJjPXvc5L5S4GJPuwX394mUA7ftvZ20ibZmY6_hh5DnnoeV96L4OPAC64BretLV4BoA2GsCyIbOSEwDMQoyDr8tvQNSGKZEdRmKhDTmLWmcnSOsopINZ6ltBc1wLYKFJgY6FPeqBJAgMBAAECggEAR1awOrzFkvKhE442ppTInhzVghPlJl4w7WpNPyc1nd-bfpsiMovUwQTYyHlKN1jVwfp8xtI8jmlT32Xf7W_VHk19JUBJzoXiF2KlU5YhJqKmNafw3YX1oO7jXJZueB2kJcPS-TCVZNACFx1HNQBI43VDvrBjApXTdMOiwEPnVjksT8xUdviP3NRNrUK5ofd_02xL7vgGG5P_jio1CZqJktTVDKJR7Zz1QmWjbwVLF9o9w4bbcXTOcDsFiIH6EDNY5kqejm56OAgSKfVw9W8aH_JDcwpzULhV2RvCLNzd5HAPm3-SYM1luLYImMQiDONvheEtC0m7RzOp4jW-plzHKwKBgQD3O7ey-fSUaykqWFnJO3BZ8V9iAnZ3BJAVOA_SDqydB-rGIto-1dOdgiztrHq50WgveIArlLOAmBz93H8b75PYlZdXsYxdgnYWILvoWt20lQlGO0vJCfAvsooHvwejQ_Xbu8EciTdWSSjLUecIdvAYvroBCwSgp9SMb-qrPm2O-wKBgQDfmjWCa1S9NNWgdYX54XIdIzbNQecy21ZmJp1dXw5saWop6WOM0ZK8fk7h2TLTTL-Izo_Oaz0DsP2edfa4vaqDEN_buY4e2cIRa_ddzgCTjED5gE1xerRavoBigARvxOXPCbwdd7kxsOk2j-0vDU7Srr9EmTOHy-Si724yaQGaiwKBgAP_r0TxzgbohM3uh-U9VN_fi49mQsxCAqKVOYxIOHqBukZiIe2KP9X4WQmvFH0U6f56kHgj-5NE4pMokdW91kJWiRAeCwsoJQjOlrt3XMai8nd0VhF2W7Apzxm4-UKmwr8_FiyD-6UlocdIF9iHM_LygsepifWfQUzUMpN6ewMpAoGABYU3IPspYmp1g7qjDiJEwPdnmPWxkY3cujTl2bJJFuAbYOGENavO5Zxwsh68pH7Wk7gV0NDQ9tBd0pWy-6ijFw1JmZEhMx3JLsjtmIFHfl0OFZrXTp_q5_qgDM6ATYoc6lmhLVERX2qwt0oiXvEDKyxpSHZH0Wh1QpiKre_tvDUCgYEAtgoF86rYJUxN8jgSlI0MbT560R_4jA2RW1cOTqm_77jqj7jvI0yn5a6_RF6zy-IR_MRUy_K_o2-6hgmJUrWek17lhXOd1H5g7SCND_s4iZtz7ivrj1HiJc10Y-4p55DRPycOgMNaDmTPLdKpSl1jYNb8f2LFCSrTR0n67KQzmAc",
+              "keyComment": "Work SSH Key",
+              "creationDate": {
+                "fieldType": "date",
+                "value": "2024-01-01"
+              },
+              "expiryDate": {
+                "fieldType": "date",
+                "value": "2026-01-01"
+              },
+              "keyGenerationSource": {
+                "fieldType": "string",
+                "value": "ssh-keygen"
+              }
+            }
+          ]
+        },
+        {
+          "id": "aWQtY2FyZC1maWxl",
+          "title": "ID card",
+          "subtitle": "Scan",
+          "credentials": [
+            {
+              "type": "file",
+              "id": "VGVzdEZpbGVJRA",
+              "name": "example-file.txt",
+              "decryptedSize": 21,
+              "integrityHash": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+            }
+          ]
+        },
+        {
+          "id": "aWQtY2FyZA",
+          "title": "ID card",
+          "subtitle": "National ID",
+          "credentials": [
+            {
+              "type": "identity-document",
+              "issuingCountry": {
+                "fieldType": "country-code",
+                "value": "US"
+              },
+              "documentNumber": {
+                "fieldType": "string",
+                "value": "X9876543"
+              },
+              "identificationNumber": {
+                "fieldType": "string",
+                "value": "123-45-6789"
+              },
+              "nationality": {
+                "fieldType": "string",
+                "value": "American"
+              },
+              "fullName": {
+                "fieldType": "string",
+                "value": "Jane Doe"
+              },
+              "birthDate": {
+                "fieldType": "date",
+                "value": "1990-05-15"
+              },
+              "birthPlace": {
+                "fieldType": "string",
+                "value": "San Francisco"
+              },
+              "sex": {
+                "fieldType": "string",
+                "value": "F"
+              },
+              "issueDate": {
+                "fieldType": "date",
+                "value": "2021-01-01"
+              },
+              "expiryDate": {
+                "fieldType": "date",
+                "value": "2031-01-01"
+              },
+              "issuingAuthority": {
+                "fieldType": "string",
+                "value": "Demo Authority"
+              }
+            }
+          ]
+        },
+        {
+          "id": "cGFzc3BvcnQ",
+          "title": "Passport",
+          "subtitle": "US",
+          "credentials": [
+            {
+              "type": "passport",
+              "issuingCountry": {
+                "fieldType": "country-code",
+                "value": "US"
+              },
+              "passportType": {
+                "fieldType": "string",
+                "value": "PP"
+              },
+              "passportNumber": {
+                "fieldType": "string",
+                "value": "P1234567"
+              },
+              "nationalIdentificationNumber": {
+                "fieldType": "string",
+                "value": "N-555"
+              },
+              "nationality": {
+                "fieldType": "string",
+                "value": "American"
+              },
+              "fullName": {
+                "fieldType": "string",
+                "value": "Jane Doe"
+              },
+              "birthDate": {
+                "fieldType": "date",
+                "value": "1990-05-15"
+              },
+              "birthPlace": {
+                "fieldType": "string",
+                "value": "San Francisco"
+              },
+              "sex": {
+                "fieldType": "string",
+                "value": "F"
+              },
+              "issueDate": {
+                "fieldType": "date",
+                "value": "2019-03-01"
+              },
+              "expiryDate": {
+                "fieldType": "date",
+                "value": "2029-03-01"
+              },
+              "issuingAuthority": {
+                "fieldType": "string",
+                "value": "Demo Passport Agency"
+              }
+            }
+          ]
+        },
+        {
+          "id": "am9obi1kb2U",
+          "title": "John Doe",
+          "subtitle": "Name",
+          "credentials": [
+            {
+              "type": "person-name",
+              "title": {
+                "fieldType": "string",
+                "value": "Dr"
+              },
+              "given": {
+                "fieldType": "string",
+                "value": "John"
+              },
+              "givenInformal": {
+                "fieldType": "string",
+                "value": "Johnny"
+              },
+              "given2": {
+                "fieldType": "string",
+                "value": "Q"
+              },
+              "surnamePrefix": {
+                "fieldType": "string",
+                "value": "van"
+              },
+              "surname": {
+                "fieldType": "string",
+                "value": "Doe"
+              },
+              "surname2": {
+                "fieldType": "string",
+                "value": "Smith"
+              },
+              "credentials": {
+                "fieldType": "string",
+                "value": "PhD"
+              },
+              "generation": {
+                "fieldType": "string",
+                "value": "Jr."
+              }
+            }
+          ]
+        },
+        {
+          "id": "YXBpLWtleQ",
+          "title": "API key",
+          "subtitle": "Demo service",
+          "credentials": [
+            {
+              "type": "api-key",
+              "key": {
+                "fieldType": "concealed-string",
+                "value": "demo-api-secret"
+              },
+              "username": {
+                "fieldType": "string",
+                "value": "demo-client"
+              },
+              "keyType": {
+                "fieldType": "string",
+                "value": "Bearer"
+              },
+              "url": {
+                "fieldType": "string",
+                "value": "https://api.example.com"
+              },
+              "validFrom": {
+                "fieldType": "date",
+                "value": "2025-01-01"
+              },
+              "expiryDate": {
+                "fieldType": "date",
+                "value": "2026-01-01"
+              }
+            }
+          ]
+        },
+        {
+          "id": "Z2VuZXJhdGVkLXBhc3N3b3Jk",
+          "title": "Generated Password",
+          "subtitle": "Saved",
+          "credentials": [
+            {
+              "type": "generated-password",
+              "password": "demo-generated-1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

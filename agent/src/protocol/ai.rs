@@ -194,8 +194,10 @@ struct FieldValue {
 }
 
 /// The fields of `item` an AI tool may use, by name: built-in fields with a value, then custom
-/// fields (`custom:<name>` when a built-in has that name). Without `can_reveal` (a fill-only
-/// member) no password, 2FA code, card number, security code, PIN or hidden field.
+/// fields (`custom:<name>` when a built-in has that name). A typed item's fields are named as
+/// [`pass_core::item_named_fields`] names them (`wifi.ssid`, `bank.iban`). Without `can_reveal` (a
+/// fill-only member) no password, 2FA code, card number, security code, PIN, hidden field or
+/// typed secret (private key, account number, IBAN, licence key, recovery phrase).
 fn item_fields(item: &Item, now_secs: i64, can_reveal: bool) -> Vec<FieldValue> {
     const SECRETS: &[&str] = &["password", "totp", "card_number", "card_security_code", "card_pin"];
     let mut out: Vec<FieldValue> = Vec::new();
@@ -235,6 +237,13 @@ fn item_fields(item: &Item, now_secs: i64, can_reveal: bool) -> Vec<FieldValue> 
             );
         }
         push(&mut out, "cardholder_name", card.cardholder_name.clone());
+    }
+    // A typed item's fields by their names (`wifi.ssid`, `bank.iban`, `ssh_key.private_key`...);
+    // a fill-only member gets none of the secret ones.
+    for field in pass_core::item_named_fields(item) {
+        if can_reveal || !field.secret {
+            push(&mut out, &field.name, field.value);
+        }
     }
     for field in item
         .fields
@@ -527,6 +536,7 @@ impl Agent {
                         "id": item.id,
                         "title": item.title,
                         "kind": item.kind.as_str(),
+                        "detail": pass_core::item_detail(&item),
                         "websites": item.urls,
                         "username": item.username,
                         "fields": fields,
@@ -903,5 +913,30 @@ mod tests {
         assert_eq!(get("card_expiry").as_deref(), Some("03/2031"));
         assert_eq!(get("empty"), None);
         assert_eq!(get(pass_core::AI_ACCESS_FIELD), None);
+    }
+
+    #[test]
+    fn typed_fields_by_name() {
+        let item = Item {
+            kind: pass_core::ItemKind::BankAccount,
+            title: "Bank".into(),
+            bank: Some(pass_core::BankAccountData {
+                bank_name: "Demo Bank".into(),
+                iban: "DE89370400440532013000".into(),
+                pin: "1234".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let names = |reveal: bool| -> Vec<String> {
+            item_fields(&item, 0, reveal)
+                .into_iter()
+                .map(|f| f.name)
+                .collect()
+        };
+        assert_eq!(names(true), ["bank.bank_name", "bank.iban", "bank.pin"]);
+        assert_eq!(names(false), ["bank.bank_name"], "no secrets for a fill-only member");
+        let iban = find_field(item_fields(&item, 0, true), "BANK.IBAN").unwrap();
+        assert_eq!(iban.value.as_str(), "DE89370400440532013000");
     }
 }

@@ -455,4 +455,57 @@ export const ICONS = {
     ["path", { d: "m16 17 5-5-5-5" }],
     ["path", { d: "M21 12H9" }],
   ],
+  // Typed kinds (item-types-model.js KIND_ICONS).
+  // terminal (SSH key)
+  terminal: [
+    ["polyline", { points: "4 17 10 11 4 5" }],
+    ["line", { x1: "12", x2: "20", y1: "19", y2: "19" }],
+  ],
+  // code-xml (API credential)
+  code: [
+    ["path", { d: "m18 16 4-4-4-4" }],
+    ["path", { d: "m6 8-4 4 4 4" }],
+    ["path", { d: "m14.5 4-5 16" }],
+  ],
+  // landmark (bank account)
+  landmark: [
+    ["line", { x1: "3", x2: "21", y1: "22", y2: "22" }],
+    ["line", { x1: "6", x2: "6", y1: "18", y2: "11" }],
+    ["line", { x1: "10", x2: "10", y1: "18", y2: "11" }],
+    ["line", { x1: "14", x2: "14", y1: "18", y2: "11" }],
+    ["line", { x1: "18", x2: "18", y1: "18", y2: "11" }],
+    ["polygon", { points: "12 2 20 7 4 7" }],
+  ],
+  // book-user (passport)
+  bookUser: [
+    ["path", { d: "M15 13a3 3 0 1 0-6 0" }],
+    ["path", { d: "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" }],
+    ["circle", { cx: "12", cy: "8", r: "2" }],
+  ],
+  // car (driver's license)
+  car: [
+    ["path", { d: "M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2" }],
+    ["circle", { cx: "7", cy: "17", r: "2" }],
+    ["path", { d: "M9 17h6" }],
+    ["circle", { cx: "17", cy: "17", r: "2" }],
+  ],
+  // wifi
+  wifi: [
+    ["path", { d: "M12 20h.01" }],
+    ["path", { d: "M2 8.82a15 15 0 0 1 20 0" }],
+    ["path", { d: "M5 12.859a10 10 0 0 1 14 0" }],
+    ["path", { d: "M8.5 16.429a5 5 0 0 1 7 0" }],
+  ],
+  // package (software license)
+  package: [
+    ["path", { d: "M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" }],
+    ["path", { d: "M12 22V12" }],
+    ["path", { d: "m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7" }],
+    ["path", { d: "m7.5 4.27 9 5.15" }],
+  ],
+  // wallet (crypto wallet)
+  wallet: [
+    ["path", { d: "M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" }],
+    ["path", { d: "M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" }],
+  ],
 };

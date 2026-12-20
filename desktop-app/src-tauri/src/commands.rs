@@ -17,9 +17,11 @@ use std::thread;
 
 use pass_core::{
     b64url_encode, card_brand, card_brand_name, card_number_valid, generate_passphrase,
-    generate_password as core_generate_password, totp_generate, totp_parse, CardData, CustomField,
-    FieldKind, IdentityData, Item, ItemKind, PassError, PasswordOptions, UrlRule,
-    PASSPHRASE_DEFAULT_WORDS,
+    generate_password as core_generate_password, generate_pin, item_named_fields, totp_generate,
+    totp_parse, ApiCredentialData, BankAccountData, CardData, CryptoWalletData, CustomField,
+    DriverLicenceData, FieldKind, IdDocument, IdentityData, Item, ItemKind, PassError,
+    PasswordOptions, PinOptions, SoftwareLicenceData, SshKeyData, UrlRule, WifiData,
+    PASSPHRASE_DEFAULT_WORDS, PIN_DEFAULT_LENGTH,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -88,6 +90,11 @@ pub struct ItemSummary {
     /// A copy from a device on a replaced vault key (`pass_core::Vault::is_quarantined`): listed with
     /// a marker, never filled or suggested until the user keeps it ([`accept_quarantined`]).
     quarantined: bool,
+    /// A typed item's public line (`pass_core::ItemSummary::detail`): a Wi-Fi network's name, a bank
+    /// account's bank and `•••• 1234`... Never a secret; `""` for other kinds.
+    detail: String,
+    /// How many files are attached.
+    attachment_count: u32,
     /// The vault the item is in when several are open: id, name, kind and what the user may do there.
     #[serde(skip_serializing_if = "Option::is_none")]
     vault_id: Option<String>,
@@ -201,6 +208,8 @@ impl From<&pass_core::ItemSummary> for ItemSummary {
             has_fields: s.has_fields,
             trashed_at: s.trashed_at,
             quarantined: s.quarantined,
+            detail: s.detail.clone(),
+            attachment_count: s.attachment_count,
         }
     }
 }
@@ -399,6 +408,63 @@ pub struct ItemDto {
     /// sent back to [`accept_quarantined`]; only while unlocked.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     quarantined_version: Option<String>,
+    // The typed kinds' data (`pass_core::Item::ssh_key`...), each only on its own kind. In the detail
+    // view's copy their secrets (private key, account number, IBAN, PIN, licence key, recovery phrase)
+    // are empty and `secrets` names the ones that have a value (`item_secret` shows one); the editor's
+    // copy carries them. A save sends the whole object back, so fields the editor doesn't show (an SSH
+    // key's fingerprint, the agent switch) go back unchanged.
+    ssh_key: Option<SshKeyData>,
+    api: Option<ApiCredentialData>,
+    bank: Option<BankAccountData>,
+    passport: Option<IdDocument>,
+    driver_licence: Option<DriverLicenceData>,
+    wifi: Option<WifiData>,
+    licence: Option<SoftwareLicenceData>,
+    wallet: Option<CryptoWalletData>,
+    /// Read-only: the named secret fields that have a value (`bank.iban`, `ssh_key.private_key`...).
+    #[serde(skip_deserializing)]
+    secrets: Vec<String>,
+    /// Read-only: the public line lists show (`pass_core::item_detail`).
+    #[serde(skip_deserializing)]
+    detail: String,
+    /// Read-only: a bank account's last four characters, what the detail view shows until revealed.
+    #[serde(skip_deserializing)]
+    bank_last4: String,
+    /// Read-only: how many files are attached. A save never changes the attachments.
+    #[serde(skip_deserializing)]
+    attachment_count: u32,
+    /// Read-only: an SSH key the SSH agent can sign with (`pass_core::ssh::ssh_can_sign`).
+    #[serde(skip_deserializing)]
+    ssh_can_sign: bool,
+}
+
+/// The named secret fields of `item` that have a value (`bank.iban`...).
+fn typed_secrets(item: &Item) -> Vec<String> {
+    item_named_fields(item)
+        .into_iter()
+        .filter(|f| f.secret)
+        .map(|f| f.name)
+        .collect()
+}
+
+impl ItemDto {
+    /// Empties the typed kinds' secrets (the detail view's copy, a fill-only member's).
+    fn hide_typed_secrets(&mut self) {
+        if let Some(k) = self.ssh_key.as_mut() {
+            k.private_key = String::new();
+        }
+        if let Some(b) = self.bank.as_mut() {
+            b.account_number = String::new();
+            b.iban = String::new();
+            b.pin = String::new();
+        }
+        if let Some(l) = self.licence.as_mut() {
+            l.license_key = String::new();
+        }
+        if let Some(w) = self.wallet.as_mut() {
+            w.recovery_phrase = String::new();
+        }
+    }
 }
 
 impl ItemDto {
@@ -422,6 +488,7 @@ impl ItemDto {
             if let Some(card) = self.card.as_mut() {
                 card.hide_secrets();
             }
+            self.hide_typed_secrets();
         }
         self
     }
@@ -478,6 +545,8 @@ impl ItemDto {
             has_notes: s.has_notes,
             has_fields: s.has_fields,
             quarantined: s.quarantined,
+            detail: s.detail.clone(),
+            attachment_count: s.attachment_count,
             ..Default::default()
         }
     }
@@ -487,7 +556,15 @@ impl ItemDto {
     }
 
     fn build(i: Item, with_secrets: bool) -> Self {
-        Self {
+        let mut dto = Self {
+            secrets: typed_secrets(&i),
+            detail: pass_core::item_detail(&i),
+            bank_last4: i.bank.as_ref().map(BankAccountData::last4).unwrap_or_default(),
+            attachment_count: u32::try_from(i.attachments.len()).unwrap_or(u32::MAX),
+            ssh_can_sign: i
+                .ssh_key
+                .as_ref()
+                .is_some_and(|k| pass_core::ssh::ssh_can_sign(&k.key_type)),
             site: crate::site_icons::item_site(&i),
             locked: false,
             partial: !with_secrets,
@@ -538,7 +615,19 @@ impl ItemDto {
             favorite: i.favorite,
             created_at: i.created_at,
             updated_at: i.updated_at,
+            ssh_key: i.ssh_key,
+            api: i.api,
+            bank: i.bank,
+            passport: i.passport,
+            driver_licence: i.driver_licence,
+            wifi: i.wifi,
+            licence: i.licence,
+            wallet: i.wallet,
+        };
+        if !with_secrets {
+            dto.hide_typed_secrets();
         }
+        dto
     }
 }
 
@@ -1308,13 +1397,44 @@ pub fn get_item_for_edit(state: AppState_<'_>, id: String) -> Res<ItemDto> {
 }
 
 /// One secret of an item for "Show" in the detail view, only while unlocked: `card_number`,
-/// `card_code`, `card_pin` or `field.<index>` (a custom field's value).
+/// `card_code`, `card_pin`, `field.<index>` (a custom field's value) or a typed kind's field by
+/// name (`bank.iban`, `ssh_key.private_key`...).
 #[tauri::command]
 pub fn item_secret(state: AppState_<'_>, id: String, field: String) -> Res<String> {
     let (vault_ref, vault) = vault_of(&state, &id, false)?;
     revealable(&vault_ref)?;
     let item = vault.get(id).ok_or_else(|| tr!("errors.item_not_found"))?;
     secret_of(&item, &field)?.ok_or_else(|| tr!("errors.unknown_field"))
+}
+
+/// The QR code that joins Wi-Fi item `id`'s network (its `WIFI:` text, password included), for
+/// the detail view's "Show QR code": `size` rows of `size` modules, each row a string of `1` (dark)
+/// and `0`, which the window draws with a quiet zone. Only while unlocked, never for a fill-only
+/// member.
+#[tauri::command]
+pub fn wifi_qr(state: AppState_<'_>, id: String) -> Res<Value> {
+    let (vault_ref, vault) = vault_of(&state, &id, false)?;
+    revealable(&vault_ref)?;
+    let item = vault.get(id).ok_or_else(|| tr!("errors.item_not_found"))?;
+    if item.kind != ItemKind::Wifi {
+        return Err(tr!("errors.unknown_field"));
+    }
+    let text = pass_core::wifi_qr_payload(item).ok_or_else(|| tr!("errors.wifi_no_network"))?;
+    let qr = wifi_qr_rows(text).ok_or_else(|| tr!("errors.wifi_qr_too_long"))?;
+    note_use(&state);
+    Ok(qr)
+}
+
+/// `text`'s QR code as `{ size, rows }` ([`wifi_qr`]); `None` if it is too long for one.
+fn wifi_qr_rows(text: String) -> Option<Value> {
+    let qr = pass_core::qr_matrix(text)?;
+    let size = qr.size as usize;
+    let rows: Vec<String> = qr
+        .modules
+        .chunks(size.max(1))
+        .map(|row| row.iter().map(|&dark| if dark { '1' } else { '0' }).collect())
+        .collect();
+    Some(json!({ "size": qr.size, "rows": rows }))
 }
 
 /// The value `copy_field` / `item_secret` mean by `field`, beyond the username, password and 2FA
@@ -1354,12 +1474,31 @@ fn secret_of(item: &Item, field: &str) -> Res<Option<String>> {
                     .nth(index)
                     .map(|f| f.value.clone())
                     .ok_or_else(|| tr!("errors.fields_changed"))?
+            } else if TYPED_PREFIXES.iter().any(|p| field.starts_with(p)) {
+                // A typed kind's field by its name (`bank.iban`, `wifi.ssid`...); `""` when unset.
+                item_named_fields(item)
+                    .into_iter()
+                    .find(|f| f.name == field)
+                    .map(|f| f.value)
+                    .unwrap_or_default()
             } else {
                 return Ok(None);
             }
         }
     }))
 }
+
+/// The prefixes of the typed kinds' field names (`pass_core::item_named_fields`).
+const TYPED_PREFIXES: [&str; 8] = [
+    "ssh_key.",
+    "api.",
+    "bank.",
+    "passport.",
+    "driver_licence.",
+    "wifi.",
+    "licence.",
+    "wallet.",
+];
 
 fn expiry_text(month: u32, year: u32) -> String {
     match (month, year) {
@@ -1518,19 +1657,39 @@ pub fn save_item(state: AppState_<'_>, item: ItemDto) -> Res<ItemDto> {
     if item.partial {
         return Err(tr!("errors.item_partial"));
     }
-    let mut target = if item.id.is_empty() {
+    let target = if item.id.is_empty() {
         Item::default()
     } else {
         vault
             .get(item.id.clone())
             .ok_or_else(|| tr!("errors.item_not_found"))?
     };
+    let saved = vault.upsert(edited(target, item)?).map_err(pass_err)?;
+    let agent = state.require_agent()?;
+    agent.save().map_err(pass_err)?;
+    let several = agent.open_vaults().len() > 1;
+    Ok(ItemDto::from(saved).in_vault(several.then_some(&vault_ref)))
+}
+
+/// `target` (the vault's item, or a new one) with the window's copy `item` applied. Everything the
+/// editor doesn't show (attachments, unknown keys from a newer app, password history, passkey keys)
+/// stays as it is in `target`.
+fn edited(mut target: Item, item: ItemDto) -> Res<Item> {
     // Every field comes from the window's copy, so saving a copy that is older than the vault's
     // (a sync merged a new password, the extension added a passkey) would silently undo that
     // change everywhere. `updated_at` is the version the window loaded.
     if !item.id.is_empty() && item.updated_at != target.updated_at {
         return Err(tr!("errors.item_changed"));
     }
+    // A type is fixed once the item exists: the typed data of one kind means nothing to another.
+    if !item.id.is_empty() && item.kind != target.kind {
+        return Err(tr!("errors.kind_fixed"));
+    }
+    // The typed kinds' data, from the window's whole copy (the editor sends back what it got, its
+    // fields changed). `Vault::upsert` clears the objects of other kinds. Attachments and the keys a
+    // newer app added (`Item::extra`) are the vault's: `target` keeps them.
+    apply_typed(&mut target, &item)?;
+    let typed_name = typed_title(&item);
     let totp = item
         .totp
         .map(|t| t.trim().to_string())
@@ -1551,6 +1710,9 @@ pub fn save_item(state: AppState_<'_>, item: ItemDto) -> Res<ItemDto> {
             .card
             .as_ref()
             .is_some_and(|c| c.number.chars().any(|ch| ch.is_ascii_digit()) || !c.brand.is_empty());
+    if title.is_empty() && !card_titled {
+        title = typed_name;
+    }
     if title.is_empty() && !card_titled {
         return Err(tr!("editor.needs_title"));
     }
@@ -1576,6 +1738,7 @@ pub fn save_item(state: AppState_<'_>, item: ItemDto) -> Res<ItemDto> {
         ItemKind::Identity => Some(trim_identity(item.identity.unwrap_or_default())),
         _ => None,
     };
+
     target.fields = item
         .fields
         .into_iter()
@@ -1601,11 +1764,231 @@ pub fn save_item(state: AppState_<'_>, item: ItemDto) -> Res<ItemDto> {
     target
         .passkeys
         .retain(|p| keep.contains(&b64url_encode(p.credential_id.clone()).as_str()));
-    let saved = vault.upsert(target).map_err(pass_err)?;
-    let agent = state.require_agent()?;
-    agent.save().map_err(pass_err)?;
-    let several = agent.open_vaults().len() > 1;
-    Ok(ItemDto::from(saved).in_vault(several.then_some(&vault_ref)))
+    Ok(target)
+}
+
+/// A typed item saved without a name takes its public line's first part: the network, the bank,
+/// the product... `""` for other kinds.
+fn typed_title(item: &ItemDto) -> String {
+    let first = |s: &str| s.trim().to_string();
+    match item.kind {
+        ItemKind::Wifi => item.wifi.as_ref().map(|w| first(&w.ssid)),
+        ItemKind::BankAccount => item.bank.as_ref().map(|b| first(&b.bank_name)),
+        ItemKind::SoftwareLicence => item.licence.as_ref().map(|l| first(&l.product)),
+        ItemKind::Passport => item.passport.as_ref().map(|d| first(&d.full_name)),
+        ItemKind::DriverLicence => item
+            .driver_licence
+            .as_ref()
+            .map(|d| first(&d.document.full_name)),
+        ItemKind::SshKey => item.ssh_key.as_ref().map(|k| first(&k.comment)),
+        _ => None,
+    }
+    .unwrap_or_default()
+}
+
+/// An SSH key as saved: the private key read (`pass_core::ssh`), its public key line, type and
+/// fingerprint taken from it, the comment the editor shows written into both, and "Use with SSH
+/// agent" only for a key the agent can sign with. A key that doesn't read is refused (an encrypted
+/// one too: the editor imports keys decrypted). Without a private key, a public key line alone is
+/// kept with its fingerprint.
+fn ssh_key_derive_hook(key: SshKeyData) -> Res<SshKeyData> {
+    use pass_core::ssh;
+    if key.private_key.is_empty() {
+        let fingerprint = ssh::ssh_public_key_fingerprint(&key.public_key).unwrap_or_default();
+        return Ok(SshKeyData {
+            fingerprint,
+            agent: false,
+            ..key
+        });
+    }
+    let mut read = ssh::ssh_key_data_from_private(&key.private_key, None).map_err(ssh_err)?;
+    if read.comment != key.comment {
+        read = ssh::ssh_key_set_comment(read, &key.comment).map_err(ssh_err)?;
+    }
+    read.agent = key.agent && ssh::ssh_can_sign(&read.key_type);
+    Ok(read)
+}
+
+/// The user's text for an SSH key error (pass-core's own text is English, for logs).
+fn ssh_err(e: pass_core::ssh::SshKeyError) -> String {
+    use pass_core::ssh::SshKeyError;
+    match e {
+        SshKeyError::NeedsPassphrase => tr!("errors.ssh_needs_passphrase"),
+        SshKeyError::WrongPassphrase => tr!("errors.ssh_wrong_passphrase"),
+        SshKeyError::Invalid { .. } => tr!("errors.ssh_invalid"),
+        SshKeyError::UnsupportedType { key_type } => {
+            tr!("errors.ssh_unsupported_type", key_type = key_type)
+        }
+        SshKeyError::UnsupportedForSigning { .. } => tr!("errors.ssh_cannot_sign"),
+    }
+}
+
+/// An SSH key for the editor: the key's data and whether the SSH agent can sign with it.
+fn ssh_key_json(data: SshKeyData) -> Value {
+    let can_sign = pass_core::ssh::ssh_can_sign(&data.key_type);
+    json!({ "key": data, "can_sign": can_sign })
+}
+
+/// The editor's "Import key": the private key `text` (pasted or read from a file) with its
+/// `passphrase` if it has one. `{ "needs_passphrase": true }` for an encrypted key without it,
+/// else `{ "key": SshKeyData, "can_sign" }` with the key stored decrypted.
+#[tauri::command]
+pub fn ssh_key_read(text: String, passphrase: Option<String>) -> Res<Value> {
+    let passphrase = passphrase.filter(|p| !p.is_empty());
+    match pass_core::ssh::ssh_key_data_from_private(&text, passphrase) {
+        Ok(data) => Ok(ssh_key_json(data)),
+        Err(pass_core::ssh::SshKeyError::NeedsPassphrase) => Ok(json!({ "needs_passphrase": true })),
+        Err(e) => Err(ssh_err(e)),
+    }
+}
+
+/// The editor's "Generate key": a new `ed25519` (default) or `ecdsa-p256` key with `comment`.
+#[tauri::command]
+pub fn ssh_key_new(algorithm: Option<String>, comment: String) -> Res<Value> {
+    use pass_core::ssh::SshKeyAlgorithm;
+    let algorithm = match algorithm.as_deref() {
+        Some("ecdsa-p256") => SshKeyAlgorithm::EcdsaP256,
+        _ => SshKeyAlgorithm::Ed25519,
+    };
+    pass_core::ssh::ssh_key_generate(algorithm, comment.trim())
+        .map(ssh_key_json)
+        .map_err(ssh_err)
+}
+
+/// The editor's "Export private key": the key as an OpenSSH key file, encrypted with `passphrase`
+/// unless it is empty, written where the user picks. `None` if the dialog was cancelled.
+#[tauri::command]
+pub async fn ssh_key_export(
+    app: AppHandle,
+    private_key: String,
+    passphrase: Option<String>,
+    file_name: Option<String>,
+) -> Res<Option<String>> {
+    blocking(move || {
+        let text = pass_core::ssh::ssh_key_export_private(&private_key, passphrase).map_err(ssh_err)?;
+        let name = file_name
+            .map(|n| n.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect::<String>())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "id_ed25519".to_string());
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title(tr!("typed.ssh_export_title"))
+            .set_file_name(name);
+        if let Some(main) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&main);
+        }
+        let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        std::fs::write(&path, text.as_bytes()).map_err(crate::errors::file_not_saved)?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+}
+
+/// A typed field as saved: without spaces around it (a private key keeps its inner line breaks, a
+/// recovery phrase is saved with single spaces between its words, a network name as typed).
+fn trimmed(s: &str) -> String {
+    s.trim().to_string()
+}
+
+fn trim_document(d: IdDocument) -> IdDocument {
+    IdDocument {
+        number: trimmed(&d.number),
+        full_name: trimmed(&d.full_name),
+        nationality: trimmed(&d.nationality),
+        issuing_country: trimmed(&d.issuing_country),
+        issuing_authority: trimmed(&d.issuing_authority),
+        birth_date: trimmed(&d.birth_date),
+        birth_place: trimmed(&d.birth_place),
+        sex: trimmed(&d.sex),
+        issued_on: trimmed(&d.issued_on),
+        expires_on: trimmed(&d.expires_on),
+    }
+}
+
+/// The window's typed object of `item`'s kind onto `target` (trimmed; missing: an empty one).
+fn apply_typed(target: &mut Item, item: &ItemDto) -> Res<()> {
+    match item.kind {
+        ItemKind::SshKey => {
+            let k = item.ssh_key.clone().unwrap_or_default();
+            target.ssh_key = Some(ssh_key_derive_hook(SshKeyData {
+                private_key: k.private_key.trim().to_string(),
+                public_key: trimmed(&k.public_key),
+                fingerprint: trimmed(&k.fingerprint),
+                key_type: trimmed(&k.key_type),
+                comment: trimmed(&k.comment),
+                agent: k.agent,
+            })?);
+        }
+        ItemKind::ApiCredential => {
+            let a = item.api.clone().unwrap_or_default();
+            target.api = Some(ApiCredentialData {
+                credential_type: trimmed(&a.credential_type),
+                valid_from: trimmed(&a.valid_from),
+                expires: trimmed(&a.expires),
+            });
+        }
+        ItemKind::BankAccount => {
+            let b = item.bank.clone().unwrap_or_default();
+            target.bank = Some(BankAccountData {
+                bank_name: trimmed(&b.bank_name),
+                holder: trimmed(&b.holder),
+                account_type: trimmed(&b.account_type),
+                account_number: trimmed(&b.account_number),
+                routing_number: trimmed(&b.routing_number),
+                iban: trimmed(&b.iban),
+                bic: trimmed(&b.bic),
+                branch: trimmed(&b.branch),
+                pin: trimmed(&b.pin),
+            });
+        }
+        ItemKind::Passport => {
+            target.passport = Some(trim_document(item.passport.clone().unwrap_or_default()));
+        }
+        ItemKind::DriverLicence => {
+            let d = item.driver_licence.clone().unwrap_or_default();
+            target.driver_licence = Some(DriverLicenceData {
+                document: trim_document(d.document),
+                licence_class: trimmed(&d.licence_class),
+                region: trimmed(&d.region),
+            });
+        }
+        ItemKind::Wifi => {
+            let w = item.wifi.clone().unwrap_or_default();
+            target.wifi = Some(WifiData {
+                ssid: w.ssid,
+                security: trimmed(&w.security).to_ascii_lowercase(),
+                hidden: w.hidden,
+            });
+        }
+        ItemKind::SoftwareLicence => {
+            let l = item.licence.clone().unwrap_or_default();
+            target.licence = Some(SoftwareLicenceData {
+                product: trimmed(&l.product),
+                version: trimmed(&l.version),
+                license_key: trimmed(&l.license_key),
+                licensed_to: trimmed(&l.licensed_to),
+                company: trimmed(&l.company),
+                order_number: trimmed(&l.order_number),
+                purchase_date: trimmed(&l.purchase_date),
+                expires: trimmed(&l.expires),
+            });
+        }
+        ItemKind::CryptoWallet => {
+            let w = item.wallet.clone().unwrap_or_default();
+            target.wallet = Some(CryptoWalletData {
+                wallet_type: trimmed(&w.wallet_type),
+                recovery_phrase: w.recovery_phrase.split_whitespace().collect::<Vec<_>>().join(" "),
+                address: trimmed(&w.address),
+                network: trimmed(&w.network),
+                derivation_path: trimmed(&w.derivation_path),
+            });
+        }
+        ItemKind::Login | ItemKind::Note | ItemKind::Card | ItemKind::Identity => {}
+    }
+    Ok(())
 }
 
 fn trim_identity(mut i: IdentityData) -> IdentityData {
@@ -1885,11 +2268,22 @@ pub struct GenerateOptions {
     passphrase: bool,
     words: Option<u32>,
     separator: Option<String>,
+    /// A PIN of `pin_length` digits (4 to 12), weak ones skipped unless `avoid_weak` is false.
+    pin: bool,
+    pin_length: Option<u32>,
+    avoid_weak: Option<bool>,
 }
 
 #[tauri::command]
 pub fn generate_password(options: Option<GenerateOptions>) -> Res<String> {
     let o = options.unwrap_or_default();
+    if o.pin {
+        return generate_pin(PinOptions {
+            length: o.pin_length.unwrap_or(PIN_DEFAULT_LENGTH),
+            avoid_weak: o.avoid_weak.unwrap_or(true),
+        })
+        .map_err(pass_err);
+    }
     if o.passphrase {
         return Ok(generate_passphrase(
             o.words.unwrap_or(PASSPHRASE_DEFAULT_WORDS),
@@ -2656,6 +3050,17 @@ mod tests {
         assert_eq!(SENSYBLE_URL, "https://www.sensyble.net");
     }
 
+    #[test]
+    fn generate_password_makes_a_pin_when_asked() {
+        let opts = |len: Option<u32>| GenerateOptions { pin: true, pin_length: len, ..Default::default() };
+        let pin = generate_password(Some(opts(None))).unwrap();
+        assert_eq!(pin.len(), 6);
+        assert!(pin.bytes().all(|b| b.is_ascii_digit()));
+        assert_eq!(generate_password(Some(opts(Some(12)))).unwrap().len(), 12);
+        assert!(generate_password(Some(opts(Some(3)))).is_err());
+        assert!(generate_password(Some(opts(Some(13)))).is_err());
+    }
+
     fn secret_login() -> Item {
         Item {
             id: "id-1".into(),
@@ -3122,5 +3527,253 @@ mod tests {
         assert!(!dto.has_password);
         assert!(dto.site.is_none());
         assert_eq!(dto.title, "T");
+    }
+
+    fn test_vault() -> std::sync::Arc<pass_core::Vault> {
+        let kdf = pass_core::KdfParams {
+            m_kib: 64,
+            t: 1,
+            p: 1,
+            ..Default::default()
+        };
+        pass_core::Vault::create_with_kdf("demo", "laptop", kdf).unwrap()
+    }
+
+    fn bank_item() -> Item {
+        Item {
+            kind: ItemKind::BankAccount,
+            title: "Checking".into(),
+            bank: Some(BankAccountData {
+                bank_name: "Demo Bank".into(),
+                holder: "Alex Demo".into(),
+                account_number: "000123454321".into(),
+                iban: "DE89370400440532013000".into(),
+                pin: "8642".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn demo_attachment() -> pass_core::AttachmentRef {
+        pass_core::AttachmentRef {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            name: "statement.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 2048,
+            key: vec![9; 32],
+            created_at: 1_700_000_000_000,
+        }
+    }
+
+    #[test]
+    fn the_detail_copy_of_a_typed_item_holds_no_secret() {
+        let json = serde_json::to_value(ItemDto::from(bank_item())).unwrap();
+        assert_eq!(json["kind"], "bank_account");
+        assert_eq!(json["bank"]["bank_name"], "Demo Bank");
+        // Emptied, so left out of the JSON.
+        assert!(json["bank"]["account_number"].is_null());
+        assert!(json["bank"]["iban"].is_null());
+        assert!(json["bank"]["pin"].is_null());
+        assert_eq!(json["bank_last4"], "4321");
+        assert_eq!(json["detail"], "Demo Bank, •••• 4321");
+        assert_eq!(
+            json["secrets"],
+            json!(["bank.account_number", "bank.iban", "bank.pin"])
+        );
+        assert!(json["wifi"].is_null());
+        let text = json.to_string();
+        for secret in ["000123454321", "DE8937", "8642"] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+        let edit = serde_json::to_value(ItemDto::for_edit(bank_item())).unwrap();
+        assert_eq!(edit["bank"]["iban"], "DE89370400440532013000");
+        assert_eq!(edit["bank"]["pin"], "8642");
+        // Shown one at a time.
+        let item = bank_item();
+        assert_eq!(
+            secret_of(&item, "bank.iban").unwrap().as_deref(),
+            Some("DE89370400440532013000")
+        );
+        assert_eq!(secret_of(&item, "bank.bic").unwrap().as_deref(), Some(""));
+        assert_eq!(secret_of(&item, "spaceship.x").unwrap(), None);
+
+        let wallet = Item {
+            kind: ItemKind::CryptoWallet,
+            title: "Wallet".into(),
+            wallet: Some(CryptoWalletData {
+                recovery_phrase: "demo words".into(),
+                network: "bitcoin".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let json = serde_json::to_value(ItemDto::from(wallet)).unwrap();
+        assert!(json["wallet"]["recovery_phrase"].is_null());
+        assert_eq!(json["secrets"], json!(["wallet.recovery_phrase"]));
+    }
+
+    #[test]
+    fn ssh_keys_import_with_their_passphrase_and_generate() {
+        let made = ssh_key_new(Some("ecdsa-p256".into()), " laptop ".into()).unwrap();
+        assert_eq!(made["key"]["key_type"], "ecdsa-p256");
+        assert_eq!(made["key"]["comment"], "laptop");
+        assert_eq!(made["can_sign"], true);
+        let private = made["key"]["private_key"].as_str().unwrap().to_string();
+        let locked =
+            pass_core::ssh::ssh_key_export_private(&private, Some("demo pass".into())).unwrap();
+        assert_ne!(locked, private);
+        assert_eq!(
+            ssh_key_read(locked.clone(), None).unwrap(),
+            json!({ "needs_passphrase": true })
+        );
+        assert!(ssh_key_read(locked.clone(), Some("wrong".into())).is_err());
+        let opened = ssh_key_read(locked, Some("demo pass".into())).unwrap();
+        assert_eq!(opened["key"]["fingerprint"], made["key"]["fingerprint"]);
+        assert!(!opened["key"]["private_key"]
+            .as_str()
+            .unwrap()
+            .contains("ENCRYPTED"));
+        assert!(ssh_key_read("hello".into(), None).is_err());
+        assert_eq!(
+            ssh_key_new(None, "x".into()).unwrap()["key"]["key_type"],
+            "ed25519"
+        );
+
+        // The detail copy says whether the agent can sign; an RSA-style type can't.
+        let item = Item {
+            kind: ItemKind::SshKey,
+            ssh_key: Some(SshKeyData {
+                key_type: "rsa-4096".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(ItemDto::from(item)).unwrap()["ssh_can_sign"], false);
+        let kept = ssh_key_derive_hook(SshKeyData {
+            public_key: "not a key".into(),
+            agent: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!kept.agent);
+        assert_eq!(kept.public_key, "not a key");
+    }
+
+    #[test]
+    fn saving_a_typed_item_keeps_its_files_and_unknown_keys() {
+        let vault = test_vault();
+        let mut item = bank_item();
+        item.attachments = vec![demo_attachment()];
+        item.extra
+            .insert("future_key".into(), r#"{"from":"0.3"}"#.into());
+        let stored = vault.upsert(item).unwrap();
+
+        // The editor's copy, one field changed, sent back as the window sends it (JSON).
+        let mut sent = serde_json::to_value(ItemDto::for_edit(stored.clone())).unwrap();
+        sent["bank"]["branch"] = json!("  Main street ");
+        sent["title"] = json!("Main account");
+        let dto: ItemDto = serde_json::from_value(sent).unwrap();
+        let saved = vault.upsert(edited(stored.clone(), dto).unwrap()).unwrap();
+        let bank = saved.bank.clone().unwrap();
+        assert_eq!(bank.branch, "Main street");
+        assert_eq!(bank.iban, "DE89370400440532013000");
+        assert_eq!(bank.pin, "8642");
+        assert_eq!(saved.title, "Main account");
+        assert_eq!(saved.attachments, [demo_attachment()]);
+        assert_eq!(saved.extra.get("future_key").map(String::as_str), Some(r#"{"from":"0.3"}"#));
+
+        // A type is fixed once the item exists.
+        let mut sent = serde_json::to_value(ItemDto::for_edit(saved.clone())).unwrap();
+        sent["kind"] = json!("note");
+        let dto: ItemDto = serde_json::from_value(sent).unwrap();
+        assert!(edited(saved.clone(), dto).is_err());
+
+        // Read-only parts of the copy can't change what is stored.
+        let mut sent = serde_json::to_value(ItemDto::for_edit(saved.clone())).unwrap();
+        sent["attachment_count"] = json!(0);
+        sent["secrets"] = json!([]);
+        let dto: ItemDto = serde_json::from_value(sent).unwrap();
+        let again = vault.upsert(edited(saved, dto).unwrap()).unwrap();
+        assert_eq!(again.attachments.len(), 1);
+    }
+
+    #[test]
+    fn a_new_typed_item_of_each_kind_saves_its_data() {
+        let vault = test_vault();
+        let generated =
+            pass_core::ssh::ssh_key_generate(pass_core::ssh::SshKeyAlgorithm::Ed25519, "old@example")
+                .unwrap();
+        let cases = [
+            ("ssh_key", json!({ "ssh_key": { "private_key": format!("\n{}\n", generated.private_key), "public_key": "pasted, replaced", "comment": "demo@example", "agent": true } })),
+            ("api_credential", json!({ "title": "Demo API", "username": "id-1", "password": "tok", "api": { "credential_type": "bearer" } })),
+            ("passport", json!({ "passport": { "number": "X1", "full_name": "Alex Demo", "expires_on": "2031-05-01" } })),
+            ("driver_licence", json!({ "driver_licence": { "number": "D-42", "full_name": "Alex Demo", "licence_class": "B" } })),
+            ("wifi", json!({ "password": "pw", "wifi": { "ssid": "DemoNet", "security": "WPA2", "hidden": true } })),
+            ("software_licence", json!({ "licence": { "product": "Demo Editor", "license_key": "K-1" } })),
+            ("crypto_wallet", json!({ "title": "Cold wallet", "wallet": { "recovery_phrase": " one  two\nthree ", "network": "bitcoin" } })),
+        ];
+        for (kind, fields) in cases {
+            let mut sent = json!({ "kind": kind, "title": "" });
+            for (k, v) in fields.as_object().unwrap() {
+                sent[k] = v.clone();
+            }
+            let dto: ItemDto = serde_json::from_value(sent).unwrap();
+            let saved = vault.upsert(edited(Item::default(), dto).unwrap()).unwrap();
+            assert_eq!(saved.kind.as_str(), kind);
+            assert!(!saved.title.is_empty(), "{kind}: a name from its fields");
+            match saved.kind {
+                ItemKind::SshKey => {
+                    // Read back from the private key: public key, type and fingerprint; the
+                    // editor's comment written into the key.
+                    let k = saved.ssh_key.unwrap();
+                    assert!(k.private_key.contains("-----END OPENSSH PRIVATE KEY-----"));
+                    assert!(k.public_key.starts_with("ssh-ed25519 "), "{}", k.public_key);
+                    assert!(k.public_key.ends_with(" demo@example"));
+                    assert_eq!(k.key_type, "ed25519");
+                    assert_eq!(k.fingerprint, generated.fingerprint);
+                    assert_eq!(k.comment, "demo@example");
+                    assert!(k.agent);
+                    assert_eq!(saved.title, "demo@example");
+                }
+                ItemKind::ApiCredential => {
+                    assert_eq!(saved.api.unwrap().credential_type, "bearer");
+                    assert_eq!(saved.password, "tok");
+                }
+                ItemKind::Passport => assert_eq!(saved.title, "Alex Demo"),
+                ItemKind::DriverLicence => {
+                    let d = saved.driver_licence.unwrap();
+                    assert_eq!(d.document.number, "D-42");
+                    assert_eq!(d.licence_class, "B");
+                }
+                ItemKind::Wifi => {
+                    let w = saved.wifi.clone().unwrap();
+                    assert_eq!(w.security, "wpa2");
+                    assert!(w.hidden);
+                    assert_eq!(saved.title, "DemoNet");
+                    let qr = wifi_qr_rows(pass_core::wifi_qr_payload(saved).unwrap()).unwrap();
+                    let size = qr["size"].as_u64().unwrap() as usize;
+                    let rows = qr["rows"].as_array().unwrap();
+                    assert_eq!(rows.len(), size);
+                    assert!(rows.iter().all(|r| r.as_str().unwrap().len() == size));
+                }
+                ItemKind::SoftwareLicence => {
+                    assert_eq!(saved.licence.unwrap().license_key, "K-1");
+                }
+                ItemKind::CryptoWallet => {
+                    assert_eq!(saved.wallet.unwrap().recovery_phrase, "one two three");
+                }
+                _ => unreachable!(),
+            }
+        }
+        // A private key that doesn't read isn't saved.
+        let dto: ItemDto = serde_json::from_value(json!({ "kind": "ssh_key", "title": "Bad",
+            "ssh_key": { "private_key": "not a key" } }))
+        .unwrap();
+        assert!(edited(Item::default(), dto).is_err());
+        // A wallet has no field to name it: without a title it isn't saved.
+        let dto: ItemDto =
+            serde_json::from_value(json!({ "kind": "crypto_wallet", "title": " " })).unwrap();
+        assert!(edited(Item::default(), dto).is_err());
     }
 }

@@ -50,3 +50,14 @@ export function aliasConfig(service, { token = "", baseUrl = "", domain = "" } =
     domain: service.uses_domain ? domain.trim() : "",
   };
 }
+
+export const PIN_MIN = 4;
+export const PIN_MAX = 12;
+export const PIN_DEFAULT = 6;
+
+/** A saved PIN length kept inside 4 to 12, 6 when it is not a number. */
+export function pinLength(value) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return PIN_DEFAULT;
+  return Math.min(PIN_MAX, Math.max(PIN_MIN, n));
+}
