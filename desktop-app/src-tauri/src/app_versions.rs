@@ -125,6 +125,7 @@ fn endpoint(app: &AppHandle) -> String {
 fn fetch(url: &str) -> Option<String> {
     use std::io::Read;
     let agent = ureq::AgentBuilder::new()
+        .tls_connector(pass_core::ureq_tls(pass_core::tls_client_config()))
         .timeout_connect(TIMEOUT)
         .timeout(TIMEOUT)
         .redirects(0)

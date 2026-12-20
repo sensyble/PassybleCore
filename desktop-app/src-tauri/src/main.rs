@@ -98,10 +98,23 @@ pub fn show_on_start_marker() -> PathBuf {
     settings::local_dir().join(".show-on-start")
 }
 
+/// rustls' process-wide crypto: aws-lc-rs with the post-quantum X25519MLKEM768 key exchange first
+/// (pass_core::tls_provider). The updater's reqwest uses it as well (it falls back to ring only when
+/// no provider is installed). The app's own ureq agents set pass-core's configuration themselves.
+fn install_tls_provider() {
+    #[cfg(feature = "webdav")]
+    let provider = (*pass_core::tls_provider()).clone();
+    // Without `webdav` pass-core has no TLS; rustls' `prefer-post-quantum` default is the same order.
+    #[cfg(not(feature = "webdav"))]
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let _ = provider.install_default();
+}
+
 fn main() {
     // Before any secret is in memory: no crash dumps, and (Windows, macOS) other programs can't read
     // this process' memory or attach a debugger (pass_agent::harden; release builds, or PASSYBLE_HARDEN=1).
     pass_agent::harden::harden_process();
+    install_tls_provider();
     // `--passkey-setup <action>`: passkey provider registration from the command line; exits before anything else.
     if let Some(code) = passkey_provider::cli() {
         std::process::exit(code);

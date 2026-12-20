@@ -44,6 +44,9 @@ ignore = [
 # Permissive licences, plus MPL-2.0 (uniffi, the Android and iOS bindings; file-level copyleft, used
 # unmodified) and CDLA-Permissive-2.0 (webpki-roots' certificate data). Everything else needs a decision
 # first and an entry in THIRD_PARTY_NOTICES.md. A crate with "A OR B" passes when one of them is here.
+# aws-lc-rs ("ISC AND (Apache-2.0 OR ISC)") and aws-lc-sys (ISC, Apache-2.0, MIT, BSD-3-Clause and
+# "Apache-2.0 OR ISC OR MIT-0" parts; OpenSSL-derived code is Apache-2.0 since OpenSSL 3) need nothing
+# beyond this list.
 allow = [
     "0BSD",
     "Apache-2.0",
@@ -87,6 +90,9 @@ deny = [
     { crate = "openssl", reason = "Passyble uses rustls only" },
     { crate = "openssl-sys", reason = "Passyble uses rustls only" },
     { crate = "native-tls", reason = "Passyble uses rustls only" },
+    # rustls' crypto is aws-lc-rs, for the post-quantum X25519MLKEM768 key exchange (core/src/net.rs);
+    # ring has no ML-KEM. ureq is built without its `tls` feature, which would turn ring back on.
+    { crate = "ring", reason = "TLS uses aws-lc-rs (post-quantum key exchange); ring has no ML-KEM" },
 ]
 
 [sources]

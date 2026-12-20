@@ -1647,7 +1647,7 @@ pub(crate) mod blocking {
     impl UreqTransport {
         pub(crate) fn new() -> Self {
             Self {
-                agent: ureq::AgentBuilder::new()
+                agent: crate::net::agent_builder()
                     .timeout_connect(Duration::from_secs(10))
                     .timeout(Duration::from_secs(60))
                     .build(),

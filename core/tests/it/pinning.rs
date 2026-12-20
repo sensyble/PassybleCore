@@ -7,10 +7,13 @@ use std::sync::{Arc, Mutex};
 
 use pass_core::*;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::NamedGroup;
 
 struct Server {
     url: String,
     pin: String,
+    /// The key exchange of every completed handshake, in order.
+    groups: Arc<Mutex<Vec<NamedGroup>>>,
 }
 
 /// Serves one vault file over HTTPS (GET / HEAD / PUT with `If-None-Match` / `If-Match`).
@@ -23,7 +26,7 @@ fn serve() -> Server {
     let pin = spki_pin(&cert).unwrap();
     let config = Arc::new(
         rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
+            rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()
         .unwrap()
@@ -34,12 +37,22 @@ fn serve() -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let store: Arc<Mutex<(Option<Vec<u8>>, u64)>> = Arc::default();
+    let groups: Arc<Mutex<Vec<NamedGroup>>> = Arc::default();
+    let seen = groups.clone();
     std::thread::spawn(move || {
         for tcp in listener.incoming() {
             let Ok(tcp) = tcp else { continue };
             let conn = rustls::ServerConnection::new(config.clone()).unwrap();
-            let stream = rustls::StreamOwned::new(conn, tcp);
+            let mut stream = rustls::StreamOwned::new(conn, tcp);
             // A client that rejects the certificate aborts the handshake: just move on.
+            while stream.conn.is_handshaking() {
+                if stream.conn.complete_io(&mut stream.sock).is_err() {
+                    break;
+                }
+            }
+            if let Some(group) = stream.conn.negotiated_key_exchange_group() {
+                seen.lock().unwrap().push(group.name());
+            }
             let _ = handle(stream, &store);
         }
     });
@@ -47,6 +60,7 @@ fn serve() -> Server {
     Server {
         url: format!("https://{addr}/dav/me/pass.vault"),
         pin,
+        groups,
     }
 }
 
@@ -166,6 +180,14 @@ fn pinned_server_syncs() {
         ],
     );
     assert!(webdav_exists(two).unwrap());
+
+    // Every connection used the hybrid post-quantum key exchange.
+    let groups = server.groups.lock().unwrap().clone();
+    assert!(!groups.is_empty());
+    assert!(
+        groups.iter().all(|g| *g == NamedGroup::X25519MLKEM768),
+        "{groups:?}"
+    );
 }
 
 #[test]
@@ -219,6 +241,8 @@ fn fetch_server_pin_reads_the_unverified_key() {
         .to_string();
     assert_eq!(fetch_server_pin(host_port).unwrap(), server.pin);
     assert!(!webdav_exists(config(&server, vec![server.pin.clone()])).unwrap());
+    let groups = server.groups.lock().unwrap().clone();
+    assert_eq!(groups, vec![NamedGroup::X25519MLKEM768; 3]);
 }
 
 #[test]

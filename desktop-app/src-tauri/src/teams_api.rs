@@ -311,7 +311,7 @@ mod pinned {
     }
 
     pub fn config(pins: &[String]) -> Option<Arc<rustls::ClientConfig>> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = pass_core::tls_provider();
         let verifier = Arc::new(PinVerifier {
             pins: pins.to_vec(),
             provider: provider.clone(),
@@ -331,6 +331,7 @@ impl Transport for UreqTransport {
     fn send(&self, request: &Request) -> Result<Answer, ApiError> {
         use std::io::Read;
         let mut builder = ureq::AgentBuilder::new()
+            .tls_connector(pass_core::ureq_tls(pass_core::tls_client_config()))
             .timeout_connect(Duration::from_secs(10))
             .timeout(Duration::from_secs(30));
         let pins: Vec<String> = request
@@ -342,7 +343,7 @@ impl Transport for UreqTransport {
         if !pins.is_empty() {
             let config = pinned::config(&pins)
                 .ok_or_else(|| ApiError::Network(crate::i18n::tr!("errors.teams_tls_setup")))?;
-            builder = builder.tls_config(config);
+            builder = builder.tls_connector(pass_core::ureq_tls(config));
         }
         let agent = builder.build();
         let mut call = agent
@@ -1203,6 +1204,7 @@ impl<'a> AccountApi<'a> {
         use std::io::Read;
         let url = format!("{}/v1{path}", self.base);
         let response = ureq::AgentBuilder::new()
+            .tls_connector(pass_core::ureq_tls(pass_core::tls_client_config()))
             .timeout_connect(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))
             .build()
@@ -1363,6 +1365,20 @@ pub const DEFAULT_ACCOUNT_URL: &str = "https://account.passyble.com";
 pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    /// Pinned and unpinned connections offer the post-quantum key exchange first (pass-core's TLS).
+    #[cfg(feature = "webdav")]
+    #[test]
+    fn tls_offers_x25519mlkem768_first() {
+        let pin = "sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string();
+        let pinned = pinned::config(&[pin]).unwrap();
+        for config in [pinned, pass_core::tls_client_config()] {
+            assert_eq!(
+                config.crypto_provider().kx_groups[0].name(),
+                rustls::NamedGroup::X25519MLKEM768
+            );
+        }
+    }
 
     /// Answers each request with the next fixed answer and keeps the requests.
     #[derive(Default)]

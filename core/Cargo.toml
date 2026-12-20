@@ -18,8 +18,10 @@ required-features = ["uniffi"]
 
 [features]
 default = ["webdav", "gdrive", "icons", "import-kdbx", "import-pgp"]
-# Sync over WebDAV / Passyble Server. `rustls` is named directly only for certificate pinning.
-webdav = ["dep:ureq", "dep:rustls", "sync-core"]
+# Sync over WebDAV / Passyble Server, and every other HTTPS request of the core. `rustls` and
+# `webpki-roots` are named directly for the shared TLS configuration (src/net.rs: aws-lc-rs with the
+# post-quantum X25519MLKEM768 key exchange) and for certificate pinning.
+webdav = ["dep:ureq", "dep:rustls", "dep:webpki-roots", "sync-core"]
 # Sync through the Google Drive app folder. The platform supplies OAuth access tokens.
 gdrive = ["webdav", "gdrive-core"]
 # The same Google Drive sync without a network stack, driven by the browser extension's WebAssembly.
@@ -76,7 +78,9 @@ psl = "2"
 qrcode = { version = "0.14", default-features = false }
 rand = "0.8"
 rqrr = { version = "0.11", optional = true, default-features = false }
-rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+# TLS crypto from aws-lc-rs: the hybrid post-quantum key exchange X25519MLKEM768 (ML-KEM-768 +
+# X25519), offered first (src/net.rs). ring has no ML-KEM.
+rustls = { version = "0.23.46", optional = true, default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
 scrypt = { version = "=0.11.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -92,9 +96,13 @@ thiserror = "2"
 # password typed on Windows, Android and iOS keyboards gives the same keys. MIT OR Apache-2.0.
 unicode-normalization = { version = "0.1", default-features = false, features = ["std"] }
 uniffi = { version = "0.29", optional = true, features = ["cli"] }
-ureq = { version = "2", optional = true }
+# Without its `tls` feature: ureq 2's own rustls setup turns on rustls' `ring` provider. Every agent
+# gets the core's aws-lc-rs TLS through `net::ureq_tls` instead, so ring isn't built at all.
+ureq = { version = "2", optional = true, default-features = false, features = ["gzip"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+# The web PKI roots ureq 2 trusts by default (Mozilla's list), for the shared TLS configuration.
+webpki-roots = { version = "1", optional = true }
 zeroize = { version = "1", features = ["derive"] }
 # Proton Pass and 1Password exports are ZIP files. Deflate only (pure-Rust backend); `aes-crypto`
 # opens AES-encrypted members.
@@ -118,8 +126,9 @@ path = "tests/it/main.rs"
 ciborium = "0.2"
 sha2 = "0.10"
 p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
-# Self-signed certificates for the certificate-pinning tests (same version as pass-server).
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+# Self-signed certificates for the certificate-pinning and TLS tests (same version as pass-server),
+# on the same aws-lc-rs as the TLS.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
 serde_json = "1"
 # Writes the KDBX 4 test databases of the KeePass import tests.
 keepass = { version = "=0.15.3", default-features = false, features = ["save_kdbx4"] }

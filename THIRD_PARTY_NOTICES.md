@@ -309,6 +309,71 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Rust crates for TLS
+
+Every HTTPS connection of the core and the desktop app (sync, Passyble Server, Google Drive, breach checks, website
+icons, e-mail aliases, the Teams and Family service, the updater) uses rustls with the crypto of AWS-LC, for the hybrid
+post-quantum key exchange X25519MLKEM768 (`Core/core/src/net.rs`). These crates from crates.io are pinned in
+`Cargo.lock` and `desktop-app/src-tauri/Cargo.lock`; the browser extension's WebAssembly has none of them (the
+browser does its TLS).
+
+| crate | version | licence | used for |
+|---|---|---|---|
+| [rustls](https://github.com/rustls/rustls) | 0.23.46 | Apache-2.0 OR ISC OR MIT | TLS 1.3 and 1.2 |
+| [aws-lc-rs](https://github.com/aws/aws-lc-rs) | 1.19.0 | ISC AND (Apache-2.0 OR ISC) | rustls' crypto provider: ML-KEM-768 and X25519, AES-GCM, ChaCha20-Poly1305, signature checks |
+| [aws-lc-sys](https://github.com/aws/aws-lc-rs) | 0.47.0 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause | AWS-LC itself (C and assembly, compiled in; see below) |
+| [rustls-webpki](https://github.com/rustls/webpki) | 0.103.17 | ISC | certificate chain checks |
+| [webpki-roots](https://github.com/rustls/webpki-roots) | 1.0.12 | CDLA-Permissive-2.0 | Mozilla's list of certificate authorities |
+| [untrusted](https://github.com/briansmith/untrusted) | 0.7.1 | ISC | input parsing in aws-lc-rs (pulled in) |
+
+Build tools only (not in the apps): `cc`, `cmake` (the crate; the CMake program isn't needed), `dunce`, `fs_extra`,
+`jobserver` and `pkg-config` (MIT, or MIT OR Apache-2.0, or CC0-1.0 OR MIT-0 OR Apache-2.0).
+
+AWS-LC is a fork of BoringSSL, itself a fork of OpenSSL. Its parts and their licences, as its LICENSE file lists them:
+new AWS-LC code Apache-2.0 OR ISC; BoringSSL code ISC (older) or Apache-2.0 (newer); OpenSSL-derived code Apache-2.0;
+mlkem-native and mldsa-native Apache-2.0 OR ISC OR MIT; Fiat Cryptography MIT; s2n-bignum Apache-2.0 OR ISC OR
+MIT-0; the Jitter Entropy RNG BSD-3-Clause; Keccak and AES reference code public domain (CC0). The notices they ask
+for in binary distributions (the full texts are in the LICENSE file of the aws-lc-sys crate):
+
+```
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Copyright (c) 2014-2024 Google Inc.
+Copyright (c) 2025-2026 Google Inc.
+Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved.
+Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved.
+Copyright (c) The mlkem-native project authors.
+Copyright (c) The mldsa-native project authors.
+Copyright (c) 2015-2020 the fiat-crypto authors.
+Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de>.
+
+ISC License: Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above copyright
+notice and this permission notice appear in all copies. THE SOFTWARE IS PROVIDED
+"AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE
+INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL
+THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR
+ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+MIT License: https://opensource.org/license/mit
+BSD-3-Clause (Jitter Entropy): redistributions in binary form must reproduce the copyright
+notice above, this list of conditions and the disclaimer; the author's name may not be used
+to endorse products derived from it without prior written permission. THIS SOFTWARE IS
+PROVIDED "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES ARE DISCLAIMED.
+```
+
+What it includes: AWS-LC is a general-purpose library, so its code for RSA is compiled in. Passyble uses it only to
+check the certificates and handshake signatures of servers that have RSA certificates (most of the web, Google's
+servers among them); Passyble makes no RSA keys and signs or encrypts nothing with RSA. The key exchange is
+X25519MLKEM768 whenever the server supports it, else X25519, P-256 or P-384 (never RSA).
+
+The desktop app still has [ring](https://github.com/briansmith/ring) 0.17 (Apache-2.0 AND ISC): the updater's rustls
+names it as a fallback it doesn't use once the app installed aws-lc-rs, and the Windows Hello enrollment checks a
+signature of Windows Hello's own RSA key with it (`desktop-app/src-tauri/src/hello/keywrap.rs`, verification only).
+The core (Android, the command-line tool, the connector for AI tools, the native host) has no ring.
+
 ## Rust crates of the connector for AI tools
 
 The connector for AI tools (`Core/mcp`, `passyble-mcp`) adds no crate the Passyble apps didn't already ship. It names
