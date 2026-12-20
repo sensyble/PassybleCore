@@ -3580,5 +3580,6 @@
   "errors.ssh_wrong_passphrase": "Frasa sandi itu tidak membuka kunci ini.",
   "errors.ssh_invalid": "Passyble tidak dapat membaca kunci SSH ini. Tempel seluruh kunci privat, dari baris BEGIN sampai baris END.",
   "errors.ssh_unsupported_type": "Kunci SSH {key_type} tidak didukung.",
-  "errors.ssh_cannot_sign": "Agen SSH belum dapat menggunakan jenis kunci ini."
+  "errors.ssh_cannot_sign": "Agen SSH belum dapat menggunakan jenis kunci ini.",
+  "editor.generate_pin": "Buat PIN"
 }

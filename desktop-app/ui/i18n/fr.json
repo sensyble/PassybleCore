@@ -3762,5 +3762,6 @@
   "errors.ssh_wrong_passphrase": "Cette phrase secrète n’ouvre pas cette clé.",
   "errors.ssh_invalid": "Passyble ne peut pas lire cette clé SSH. Collez la clé privée entière, de la ligne BEGIN à la ligne END.",
   "errors.ssh_unsupported_type": "Les clés SSH {key_type} ne sont pas prises en charge.",
-  "errors.ssh_cannot_sign": "L’agent SSH ne peut pas encore utiliser ce type de clé."
+  "errors.ssh_cannot_sign": "L’agent SSH ne peut pas encore utiliser ce type de clé.",
+  "editor.generate_pin": "Générer un code PIN"
 }

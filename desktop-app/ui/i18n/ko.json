@@ -3580,5 +3580,6 @@
   "errors.ssh_wrong_passphrase": "이 암호 문구로는 키를 열 수 없어요.",
   "errors.ssh_invalid": "Passyble에서 이 SSH 키를 읽을 수 없어요. BEGIN 줄부터 END 줄까지 개인 키 전체를 붙여 넣으세요.",
   "errors.ssh_unsupported_type": "{key_type} SSH 키는 지원되지 않아요.",
-  "errors.ssh_cannot_sign": "SSH 에이전트는 아직 이 유형의 키를 사용할 수 없어요."
+  "errors.ssh_cannot_sign": "SSH 에이전트는 아직 이 유형의 키를 사용할 수 없어요.",
+  "editor.generate_pin": "PIN 생성"
 }

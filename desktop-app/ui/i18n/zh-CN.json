@@ -3580,5 +3580,6 @@
   "errors.ssh_wrong_passphrase": "此密码短语无法打开该密钥。",
   "errors.ssh_invalid": "Passyble 无法读取此 SSH 密钥。请粘贴完整的私钥，从 BEGIN 行到 END 行。",
   "errors.ssh_unsupported_type": "不支持 {key_type} SSH 密钥。",
-  "errors.ssh_cannot_sign": "SSH 代理暂时无法使用此类密钥。"
+  "errors.ssh_cannot_sign": "SSH 代理暂时无法使用此类密钥。",
+  "editor.generate_pin": "生成 PIN"
 }

@@ -3671,5 +3671,6 @@
   "errors.ssh_wrong_passphrase": "यह पासफ़्रेज़ इस कुंजी को नहीं खोलता।",
   "errors.ssh_invalid": "Passyble यह SSH कुंजी नहीं पढ़ सकता। पूरी प्राइवेट कुंजी चिपकाएं, BEGIN लाइन से END लाइन तक।",
   "errors.ssh_unsupported_type": "{key_type} SSH कुंजियां समर्थित नहीं हैं।",
-  "errors.ssh_cannot_sign": "SSH एजेंट अभी इस तरह की कुंजी इस्तेमाल नहीं कर सकता।"
+  "errors.ssh_cannot_sign": "SSH एजेंट अभी इस तरह की कुंजी इस्तेमाल नहीं कर सकता।",
+  "editor.generate_pin": "PIN बनाएं"
 }

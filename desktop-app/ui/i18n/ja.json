@@ -3580,5 +3580,6 @@
   "errors.ssh_wrong_passphrase": "そのパスフレーズではこのキーを開けません。",
   "errors.ssh_invalid": "Passyble はこの SSH キーを読み取れません。秘密鍵を BEGIN の行から END の行まですべて貼り付けてください。",
   "errors.ssh_unsupported_type": "{key_type} の SSH キーには対応していません。",
-  "errors.ssh_cannot_sign": "SSH エージェントはこの種類のキーをまだ使用できません。"
+  "errors.ssh_cannot_sign": "SSH エージェントはこの種類のキーをまだ使用できません。",
+  "editor.generate_pin": "PIN を生成"
 }

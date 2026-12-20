@@ -3671,5 +3671,6 @@
   "errors.ssh_wrong_passphrase": "Diese Passphrase öffnet den Schlüssel nicht.",
   "errors.ssh_invalid": "Passyble kann diesen SSH-Schlüssel nicht lesen. Füge den ganzen privaten Schlüssel ein, von der BEGIN-Zeile bis zur END-Zeile.",
   "errors.ssh_unsupported_type": "{key_type}-SSH-Schlüssel werden nicht unterstützt.",
-  "errors.ssh_cannot_sign": "Der SSH-Agent kann diese Art von Schlüssel noch nicht verwenden."
+  "errors.ssh_cannot_sign": "Der SSH-Agent kann diese Art von Schlüssel noch nicht verwenden.",
+  "editor.generate_pin": "PIN erzeugen"
 }

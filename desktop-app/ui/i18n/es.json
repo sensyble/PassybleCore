@@ -3760,5 +3760,6 @@
   "errors.ssh_wrong_passphrase": "Esa frase de contraseña no abre esta clave.",
   "errors.ssh_invalid": "Passyble no puede leer esta clave SSH. Pega la clave privada completa, desde la línea BEGIN hasta la línea END.",
   "errors.ssh_unsupported_type": "Las claves SSH {key_type} no son compatibles.",
-  "errors.ssh_cannot_sign": "El agente SSH aún no puede usar este tipo de clave."
+  "errors.ssh_cannot_sign": "El agente SSH aún no puede usar este tipo de clave.",
+  "editor.generate_pin": "Generar PIN"
 }

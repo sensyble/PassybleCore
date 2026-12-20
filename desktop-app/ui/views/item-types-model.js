@@ -208,7 +208,7 @@ const FORMS = {
     F("bank.iban", t("typed.iban"), "secret", { mono: true }),
     F("bank.bic", t("typed.bic"), "text", { mono: true }),
     F("bank.branch", t("typed.branch")),
-    F("bank.pin", t("card.pin"), "secret", { mono: true }),
+    F("bank.pin", t("card.pin"), "secret", { mono: true, pin: 4 }),
   ],
   passport: idDocument("passport", t("typed.passport_number")),
   driver_licence: [

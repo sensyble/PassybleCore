@@ -100,6 +100,25 @@ function secretArea(props, onInput) {
   return { input: area, el: h("div", { class: "input-group secret-area-group" }, area, eye) };
 }
 
+/** Adds "Generate PIN" to `secret` (a `secretInput`): a new PIN of `length` digits, weak ones skipped, shown in the field. */
+function withPinGenerator(secret, length, onSet) {
+  const button = iconButton("dice", t("editor.generate_pin"), async () => {
+    let pin;
+    try {
+      pin = await invoke("generate_password", { options: { pin: true, pin_length: length } });
+    } catch (e) {
+      toast(errorText(e), "error");
+      return;
+    }
+    if (!secret.input.isConnected) return;
+    secret.input.value = pin;
+    if (secret.input.type === "password") secret.el.querySelector("button").click();
+    onSet(pin);
+  }, "");
+  secret.el.append(button);
+  return secret;
+}
+
 function secretInput(props, onInput) {
   const input = h("input", { class: "input mono", type: "password", spellcheck: "false", autocomplete: "off", ...props });
   input.addEventListener("input", onInput);
@@ -583,7 +602,8 @@ export class Editor {
     this.cardYear = h("input", { class: "input", id: "e-year", type: "number", min: "2000", max: "2099", placeholder: t("editor.year"), value: c.expiry_year ? String(c.expiry_year) : "", "aria-label": t("editor.expiry_year") });
     this.cardYear.addEventListener("input", mark);
     this.cardCode = secretInput({ id: "e-cvv", value: c.security_code || "", inputmode: "numeric", maxlength: "8" }, mark);
-    this.cardPin = secretInput({ id: "e-pin", value: c.pin || "", inputmode: "numeric", maxlength: "12" }, mark);
+    // Card PINs are four digits by default.
+    this.cardPin = withPinGenerator(secretInput({ id: "e-pin", value: c.pin || "", inputmode: "numeric", maxlength: "12" }, mark), 4, mark);
     return h("div", { class: "col" },
       h("div", { class: "field" }, h("label", { for: "e-holder", text: t("card.holder") }), this.cardHolder),
       h("div", { class: "field" }, h("label", { for: "e-cardno", text: t("card.number") }), this.cardNumber.el, this.cardStatus),
@@ -628,6 +648,7 @@ export class Editor {
       let control;
       if (f.type === "secret") {
         const secret = secretInput({ ...props, class: `input${f.mono ? " mono" : ""}` }, () => set(secret.input.value));
+        if (f.pin) withPinGenerator(secret, f.pin, set);
         this.typedInputs[f.key] = secret.input;
         control = secret.el;
       } else if (f.type === "secret_area") {
