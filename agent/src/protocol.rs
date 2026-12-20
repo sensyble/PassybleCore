@@ -9,6 +9,7 @@ mod forms;
 mod generate;
 mod icons;
 mod import;
+mod items;
 mod notes;
 mod otp_outcome;
 mod save;
@@ -197,6 +198,9 @@ fn features(hello_in_browser: bool, host: &[&'static str]) -> Vec<&'static str> 
     // `favorite` on the items of every list answer.
     features.push("items.favorite");
     features.push("notes.list");
+    // `items.list`, `items.get` and `items.reveal`: every kind but logins (SSH keys, bank
+    // accounts, Wi-Fi networks...).
+    features.push("items.typed");
     if cfg!(feature = "icons") {
         features.push("icons.get");
     }
@@ -227,6 +231,7 @@ pub const BACKGROUND_METHODS: &[&str] = &[
     "cards.save_check",
     "identities.list",
     "notes.list",
+    "items.list",
     "generate",
     "generate.options",
     "unlock.options",
@@ -748,6 +753,9 @@ impl Agent {
             "identities.fill" => self.rpc_identities_fill(parse(params)?),
             "notes.list" => self.rpc_notes_list(parse(params)?),
             "notes.get" => self.rpc_notes_get(parse(params)?),
+            "items.list" => self.rpc_items_list(parse(params)?),
+            "items.get" => self.rpc_items_get(parse(params)?),
+            "items.reveal" => self.rpc_items_reveal(parse(params)?),
             "vaults.list" => self.rpc_vaults_list(),
             "vaults.pins" => self.rpc_vaults_pins(),
             "vaults.set_pins" => self.rpc_vaults_set_pins(parse(params)?),

@@ -7006,6 +7006,7 @@ fn background_requests_are_not_activity() {
         ),
         ("identities.list", json!({ "url": page })),
         ("notes.list", json!({})),
+        ("items.list", json!({})),
         ("generate", json!({})),
         ("generate.options", json!({})),
         ("unlock.options", json!({})),
@@ -7030,7 +7031,7 @@ fn background_requests_are_not_activity() {
     }
     assert_eq!(uses(&ui), 0);
     // Exactly the methods listed as background ones.
-    assert_eq!(pass_agent::BACKGROUND_METHODS.len(), 27);
+    assert_eq!(pass_agent::BACKGROUND_METHODS.len(), 28);
 
     // A fill is use: the timer starts again and so does the per-fill grace period.
     let fill = call(&agent, "logins.fill", json!({ "url": page, "id": item.id }));
@@ -8056,4 +8057,428 @@ fn a_quarantined_card_is_never_filled_or_copied() {
     // The real card still fills.
     let r = call(&agent, "cards.fill", json!({ "url": SHOP, "id": visa.id }));
     assert_eq!(r["result"]["number"], "4242424242424242", "{r}");
+}
+
+// ---- every kind but logins (items.list, items.get, items.reveal) ---------------------------------
+
+/// One item of each kind newer than 0.1.4, with demo data. Secrets all hold "SECRET".
+fn typed_items() -> Vec<Item> {
+    use pass_core::{
+        ApiCredentialData, BankAccountData, CryptoWalletData, DriverLicenceData, IdDocument,
+        SoftwareLicenceData, SshKeyData, WifiData,
+    };
+    vec![
+        Item {
+            kind: ItemKind::SshKey,
+            title: "Build server key".into(),
+            ssh_key: Some(SshKeyData {
+                private_key: "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET\n-----END OPENSSH PRIVATE KEY-----".into(),
+                public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemo demo@example".into(),
+                fingerprint: "SHA256:demo".into(),
+                key_type: "ed25519".into(),
+                comment: "demo@example".into(),
+                agent: true,
+            }),
+            ..Default::default()
+        },
+        Item {
+            kind: ItemKind::ApiCredential,
+            title: "Demo API".into(),
+            username: "key-id-1".into(),
+            password: "SECRET-token".into(),
+            urls: vec!["https://api.example.com".into()],
+            api: Some(ApiCredentialData {
+                credential_type: "bearer".into(),
+                expires: "2027-01-31".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        Item {
+            kind: ItemKind::BankAccount,
+            title: "Checking".into(),
+            bank: Some(BankAccountData {
+                bank_name: "Demo Bank".into(),
+                holder: "Alex Demo".into(),
+                account_number: "SECRET004321".into(),
+                iban: "DE00SECRET".into(),
+                pin: "SECRET".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        Item {
+            kind: ItemKind::Passport,
+            title: "Passport".into(),
+            passport: Some(IdDocument {
+                number: "X1234567".into(),
+                full_name: "Alex Demo".into(),
+                expires_on: "2031-05-01".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        Item {
+            kind: ItemKind::DriverLicence,
+            title: "Driving licence".into(),
+            driver_licence: Some(DriverLicenceData {
+                document: IdDocument {
+                    number: "D-42".into(),
+                    full_name: "Alex Demo".into(),
+                    ..Default::default()
+                },
+                licence_class: "B".into(),
+                region: "WY".into(),
+            }),
+            ..Default::default()
+        },
+        Item {
+            kind: ItemKind::Wifi,
+            title: "Home Wi-Fi".into(),
+            password: "SECRET-wifi".into(),
+            wifi: Some(WifiData {
+                ssid: "DemoNet".into(),
+                security: "wpa2".into(),
+                hidden: false,
+            }),
+            ..Default::default()
+        },
+        Item {
+            kind: ItemKind::SoftwareLicence,
+            title: "Editor licence".into(),
+            username: "alex@example.com".into(),
+            licence: Some(SoftwareLicenceData {
+                product: "Demo Editor".into(),
+                version: "3".into(),
+                license_key: "SECRET-KEY".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        Item {
+            kind: ItemKind::CryptoWallet,
+            title: "Cold wallet".into(),
+            password: "SECRET-pass".into(),
+            wallet: Some(CryptoWalletData {
+                wallet_type: "hardware".into(),
+                recovery_phrase: "SECRET words".into(),
+                address: "bc1qdemo".into(),
+                network: "bitcoin".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    ]
+}
+
+fn add_typed_items(agent: &Agent) -> Vec<Item> {
+    let vault = agent.vault().unwrap();
+    typed_items()
+        .into_iter()
+        .map(|item| vault.upsert(item).unwrap())
+        .collect()
+}
+
+#[test]
+fn status_advertises_typed_items() {
+    let (_dir, agent) = setup(Arc::default());
+    let features = call(&agent, "status", json!({}))["result"]["features"].clone();
+    assert!(features.as_array().unwrap().contains(&json!("items.typed")));
+}
+
+#[test]
+fn items_list_has_every_kind_but_logins_and_no_secret() {
+    let ui = Arc::new(FakeUi {
+        verify: Some(false),
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui.clone());
+    agent.create_vault("master").unwrap();
+    let typed = add_typed_items(&agent);
+    add_note(&agent, "Recovery codes", "1111-2222", false);
+    add_card(&agent, "Work card", "4242424242424242");
+    add_github(&agent);
+
+    let list = call(&agent, "items.list", json!({}));
+    let rows = list["result"]["items"].as_array().unwrap_or_else(|| panic!("{list}"));
+    assert_eq!(rows.len(), typed.len() + 2, "{list}");
+    let row = |kind: &str| -> &Value {
+        rows.iter()
+            .find(|r| r["kind"] == kind)
+            .unwrap_or_else(|| panic!("{kind}: {list}"))
+    };
+    assert!(rows.iter().all(|r| r["kind"] != "login"), "no logins");
+    for item in &typed {
+        let r = row(item.kind.as_str());
+        assert_eq!(r["id"], item.id.as_str());
+        assert_eq!(r["title"], item.title.as_str());
+        assert_eq!(r["attachments"], 0);
+        assert!(r["vault_id"].is_string());
+    }
+    assert_eq!(row("wifi")["detail"], "DemoNet");
+    assert_eq!(row("bank_account")["detail"], "Demo Bank, •••• 4321");
+    assert_eq!(row("ssh_key")["detail"], "ed25519, SHA256:demo");
+    assert_eq!(row("software_licence")["detail"], "Demo Editor, 3");
+    assert_eq!(row("card")["detail"], "•••• 4242");
+    assert_eq!(row("note")["detail"], "");
+    let text = list.to_string();
+    assert!(!text.contains("SECRET") && !text.contains("1111"), "{text}");
+    assert!(ui.verifications.lock().unwrap().is_empty(), "listing never asks");
+
+    // Kinds and words (title or public line).
+    let titles = |params: Value| -> Vec<String> {
+        let answer = call(&agent, "items.list", params);
+        answer["result"]["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{answer}"))
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(titles(json!({ "kinds": ["wifi"] })), ["Home Wi-Fi"]);
+    let mut ids = titles(json!({ "kinds": ["passport", "driver_licence"] }));
+    ids.sort();
+    assert_eq!(ids, ["Driving licence", "Passport"]);
+    assert_eq!(titles(json!({ "query": "demonet" })), ["Home Wi-Fi"]);
+    assert!(titles(json!({ "query": "SECRET" })).is_empty(), "secrets are not searched");
+    for bad in [json!({ "kinds": ["login"] }), json!({ "kinds": ["spaceship"] })] {
+        assert_eq!(
+            call(&agent, "items.list", bad.clone())["error"]["code"],
+            "invalid_params",
+            "{bad}"
+        );
+    }
+    let limited = call(&agent, "items.list", json!({ "limit": 2 }));
+    assert_eq!(limited["result"]["items"].as_array().unwrap().len(), 2);
+    assert_eq!(limited["result"]["truncated"], true);
+
+    // Soft-locked: the kept list has the kind and public line.
+    agent.lock();
+    let soft = call(&agent, "items.list", json!({ "kinds": ["bank_account"] }));
+    assert_eq!(soft["result"]["locked"], true, "{soft}");
+    assert_eq!(soft["result"]["items"][0]["detail"], "Demo Bank, •••• 4321");
+    assert_eq!(soft["result"]["items"][0]["kind"], "bank_account");
+    agent.lock_as(LockKind::Full);
+    assert_eq!(
+        call(&agent, "items.list", json!({}))["error"]["code"],
+        "locked"
+    );
+}
+
+#[test]
+fn items_get_shows_fields_and_reveal_gives_one_secret() {
+    let ui = Arc::new(FakeUi {
+        verify: Some(true),
+        copy_supported: true,
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui.clone());
+    agent.create_vault("master").unwrap();
+    let typed = add_typed_items(&agent);
+    let login = add_github(&agent);
+
+    // Every kind: its fields by name, secrets without a value.
+    for item in &typed {
+        let opened = call(&agent, "items.get", json!({ "id": item.id }));
+        let r = &opened["result"];
+        assert_eq!(r["kind"], item.kind.as_str(), "{opened}");
+        assert_eq!(r["title"], item.title.as_str());
+        assert_eq!(r["vault"]["home"], true);
+        assert!(!opened.to_string().contains("SECRET"), "{opened}");
+        let fields = r["fields"].as_array().unwrap();
+        assert!(!fields.is_empty(), "{opened}");
+        for f in fields {
+            if f["secret"] == true {
+                assert!(f.get("value").is_none(), "{f}");
+            } else {
+                assert!(f["value"].is_string(), "{f}");
+            }
+        }
+    }
+    let wifi = typed.iter().find(|i| i.kind == ItemKind::Wifi).unwrap();
+    let opened = call(&agent, "items.get", json!({ "id": wifi.id }));
+    assert_eq!(
+        opened["result"]["fields"],
+        json!([
+            { "name": "password", "secret": true },
+            { "name": "wifi.ssid", "value": "DemoNet", "secret": false },
+            { "name": "wifi.security", "value": "wpa2", "secret": false },
+        ])
+    );
+    assert_eq!(opened["result"]["detail"], "DemoNet");
+    let api = typed
+        .iter()
+        .find(|i| i.kind == ItemKind::ApiCredential)
+        .unwrap();
+    let opened = call(&agent, "items.get", json!({ "id": api.id }));
+    assert_eq!(opened["result"]["urls"], json!(["https://api.example.com"]));
+    assert_eq!(opened["result"]["fields"][0]["name"], "username");
+    assert_eq!(opened["result"]["fields"][0]["value"], "key-id-1");
+    assert_eq!(
+        ui.verifications.lock().unwrap().last().map(String::as_str),
+        Some("Show your Demo API item")
+    );
+
+    // One secret at a time, verified again; copied by the app with `copy`.
+    let bank = typed
+        .iter()
+        .find(|i| i.kind == ItemKind::BankAccount)
+        .unwrap();
+    let iban = call(
+        &agent,
+        "items.reveal",
+        json!({ "id": bank.id, "field": "bank.iban" }),
+    );
+    assert_eq!(
+        iban["result"],
+        json!({ "name": "bank.iban", "value": "DE00SECRET" }),
+        "{iban}"
+    );
+    let ssh = typed.iter().find(|i| i.kind == ItemKind::SshKey).unwrap();
+    let copied = call(
+        &agent,
+        "items.reveal",
+        json!({ "id": ssh.id, "field": "ssh_key.private_key", "copy": true }),
+    );
+    assert_eq!(copied["result"], json!({ "copied": true }), "{copied}");
+    assert!(ui.copied.lock().unwrap()[0].contains("OPENSSH PRIVATE KEY"));
+    assert_eq!(
+        ui.verifications.lock().unwrap().last().map(String::as_str),
+        Some("Copy from your Build server key item")
+    );
+    assert_eq!(
+        call(
+            &agent,
+            "items.reveal",
+            json!({ "id": bank.id, "field": "bank.routing_number" })
+        )["error"]["code"],
+        "not_found",
+        "an empty field"
+    );
+
+    // Logins keep their own requests; unknown and trashed items are not found.
+    for id in [login.id.as_str(), "no-such-id"] {
+        assert_eq!(
+            call(&agent, "items.get", json!({ "id": id }))["error"]["code"],
+            "not_found",
+            "{id}"
+        );
+        assert_eq!(
+            call(&agent, "items.reveal", json!({ "id": id, "field": "password" }))["error"]
+                ["code"],
+            "not_found",
+            "{id}"
+        );
+    }
+    agent.vault().unwrap().delete(wifi.id.clone()).unwrap();
+    assert_eq!(
+        call(&agent, "items.get", json!({ "id": wifi.id }))["error"]["code"],
+        "not_found"
+    );
+
+    // Soft-locked: no fields in the kept list.
+    agent.lock();
+    assert_eq!(
+        call(&agent, "items.get", json!({ "id": bank.id }))["error"]["code"],
+        "locked"
+    );
+}
+
+#[test]
+fn items_get_and_reveal_refused_give_nothing() {
+    let ui = Arc::new(FakeUi {
+        verify: Some(false),
+        copy_supported: true,
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui.clone());
+    agent.create_vault("master").unwrap();
+    let typed = add_typed_items(&agent);
+    let wallet = typed
+        .iter()
+        .find(|i| i.kind == ItemKind::CryptoWallet)
+        .unwrap();
+    let opened = call(&agent, "items.get", json!({ "id": wallet.id }));
+    assert_eq!(opened["error"]["code"], "cancelled", "{opened}");
+    let revealed = call(
+        &agent,
+        "items.reveal",
+        json!({ "id": wallet.id, "field": "wallet.recovery_phrase", "copy": true }),
+    );
+    assert_eq!(revealed["error"]["code"], "cancelled", "{revealed}");
+    assert!(ui.copied.lock().unwrap().is_empty());
+    assert!(!revealed.to_string().contains("SECRET"));
+    assert_eq!(
+        call(&agent, "items.get", json!({ "id": wallet.id, "extra": 1 }))["error"]["code"],
+        "invalid_params"
+    );
+}
+
+#[test]
+fn typed_data_unknown_keys_and_attachments_survive_agent_edits() {
+    let ui = Arc::new(FakeUi::default());
+    let (_dir, agent) = setup(ui);
+    agent.create_vault("master").unwrap();
+    let vault = agent.vault().unwrap();
+    let attachment = pass_core::AttachmentRef {
+        id: "0123456789abcdef0123456789abcdef".into(),
+        name: "scan.pdf".into(),
+        mime: "application/pdf".into(),
+        size: 1234,
+        key: vec![7; 32],
+        created_at: 1_700_000_000_000,
+    };
+    let mut extra = std::collections::HashMap::new();
+    extra.insert("future_key".to_string(), r#"{"a":[1,2]}"#.to_string());
+    let note = vault
+        .upsert(Item {
+            kind: ItemKind::Note,
+            title: "Lease".into(),
+            notes: "Signed".into(),
+            attachments: vec![attachment.clone()],
+            extra: extra.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let mut wifi = typed_items()
+        .into_iter()
+        .find(|i| i.kind == ItemKind::Wifi)
+        .unwrap();
+    wifi.attachments = vec![attachment.clone()];
+    wifi.extra = extra.clone();
+    let wifi = vault.upsert(wifi).unwrap();
+
+    // `items.get` lists the files, never their keys.
+    let opened = call(&agent, "items.get", json!({ "id": wifi.id }));
+    assert_eq!(
+        opened["result"]["attachments"],
+        json!([{ "id": attachment.id, "name": "scan.pdf", "mime": "application/pdf",
+            "size": 1234, "created": 1_700_000_000_000_i64 }])
+    );
+    assert_eq!(
+        call(&agent, "items.list", json!({ "kinds": ["wifi"] }))["result"]["items"][0]
+            ["attachments"],
+        1
+    );
+
+    // Edits through the protocol keep what they don't change, also after a save and reopen.
+    let appended = call(
+        &agent,
+        "notes.append",
+        json!({ "id": note.id, "text": "Renewed" }),
+    );
+    assert!(appended["error"].is_null(), "{appended}");
+    let moved_star = call(&agent, "lock", json!({}));
+    assert!(moved_star["error"].is_null(), "{moved_star}");
+    agent.unlock("master").unwrap();
+    let vault = agent.vault().unwrap();
+    let note = vault.get(note.id.clone()).unwrap();
+    assert_eq!(note.notes, "Signed\nRenewed");
+    assert_eq!(note.attachments, [attachment.clone()]);
+    assert_eq!(note.extra, extra);
+    let wifi = vault.get(wifi.id.clone()).unwrap();
+    assert_eq!(wifi.kind, ItemKind::Wifi);
+    assert_eq!(wifi.wifi.as_ref().unwrap().ssid, "DemoNet");
+    assert_eq!(wifi.attachments, [attachment]);
+    assert_eq!(wifi.extra, extra);
 }
