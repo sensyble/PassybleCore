@@ -50,6 +50,11 @@ pub const ALLOWED: &[&str] = &[
     "password_history_entry",
     "copy_history_password",
     "item_secret",
+    // A Wi-Fi network's QR code and the SSH key editor's helpers read, never change the vault.
+    "wifi_qr",
+    "ssh_key_read",
+    "ssh_key_new",
+    "ssh_key_export",
     "card_info",
     "url_suggests_host_only",
     "site_suggestions",

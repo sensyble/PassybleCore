@@ -3571,9 +3571,10 @@ mod tests {
         let json = serde_json::to_value(ItemDto::from(bank_item())).unwrap();
         assert_eq!(json["kind"], "bank_account");
         assert_eq!(json["bank"]["bank_name"], "Demo Bank");
-        assert_eq!(json["bank"]["account_number"], "");
-        assert_eq!(json["bank"]["iban"], "");
-        assert_eq!(json["bank"]["pin"], "");
+        // Emptied, so left out of the JSON.
+        assert!(json["bank"]["account_number"].is_null());
+        assert!(json["bank"]["iban"].is_null());
+        assert!(json["bank"]["pin"].is_null());
         assert_eq!(json["bank_last4"], "4321");
         assert_eq!(json["detail"], "Demo Bank, •••• 4321");
         assert_eq!(
@@ -3608,7 +3609,7 @@ mod tests {
             ..Default::default()
         };
         let json = serde_json::to_value(ItemDto::from(wallet)).unwrap();
-        assert_eq!(json["wallet"]["recovery_phrase"], "");
+        assert!(json["wallet"]["recovery_phrase"].is_null());
         assert_eq!(json["secrets"], json!(["wallet.recovery_phrase"]));
     }
 
