@@ -3467,7 +3467,7 @@
   "developer.title": "开发者",
   "developer.row_value": "用于 ssh 和 Git 的 SSH 代理",
   "developer.ssh_agent": "SSH 代理",
-  "developer.ssh_agent_info": "Passyble 用你设为\"用于 SSH 代理\"的 SSH 密钥响应 ssh、Git 和其他 SSH 客户端。私钥永远不会离开 Passyble，每次使用都由你批准。",
+  "developer.ssh_agent_info": "Passyble 用你设为\"配合 SSH 代理使用\"的 SSH 密钥响应 ssh、Git 和其他 SSH 客户端。私钥永远不会离开 Passyble，每次使用都由你批准。",
   "developer.ssh_off": "关闭",
   "developer.ssh_not_running": "已开启，但未运行",
   "developer.ssh_on_at": "已在 {address} 开启",
@@ -3476,12 +3476,12 @@
   "developer.stop_service": "要停止该服务，请打开\"服务\"，停止 OpenSSH Authentication Agent，并将启动类型设为\"禁用\"。或者以管理员身份在 PowerShell 中运行：",
   "developer.uses_default": "Windows OpenSSH（ssh、scp、sftp）无需设置即可使用 Passyble。",
   "developer.keys_locked": "解锁 Passyble 以使用你的 SSH 密钥",
-  "developer.keys_none": "还没有设为\"用于 SSH 代理\"的 SSH 密钥",
+  "developer.keys_none": "还没有设为\"配合 SSH 代理使用\"的 SSH 密钥",
   "developer.keys_too_many": "你的 {count} 个密钥中只提供 {max} 个",
   "developer.keys_ready": {
     "other": "{count} 个密钥已就绪"
   },
-  "developer.keys_hint": "在 SSH 密钥项目中开启\"用于 SSH 代理\"即可提供它。",
+  "developer.keys_hint": "在 SSH 密钥项目中开启\"配合 SSH 代理使用\"即可提供它。",
   "developer.address": "地址",
   "developer.copied": "已复制",
   "developer.setup": "设置你的 SSH 客户端",

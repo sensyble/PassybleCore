@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ssh-agent-restart"
+description = "Enables the ssh_agent_restart command without any pre-configured scope."
+commands.allow = ["ssh_agent_restart"]
+
+[[permission]]
+identifier = "deny-ssh-agent-restart"
+description = "Denies the ssh_agent_restart command without any pre-configured scope."
+commands.deny = ["ssh_agent_restart"]

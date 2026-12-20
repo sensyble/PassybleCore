@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ssh-agent-state"
+description = "Enables the ssh_agent_state command without any pre-configured scope."
+commands.allow = ["ssh_agent_state"]
+
+[[permission]]
+identifier = "deny-ssh-agent-state"
+description = "Denies the ssh_agent_state command without any pre-configured scope."
+commands.deny = ["ssh_agent_state"]

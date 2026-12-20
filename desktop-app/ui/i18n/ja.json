@@ -3467,7 +3467,7 @@
   "developer.title": "開発者",
   "developer.row_value": "ssh と Git 用の SSH エージェント",
   "developer.ssh_agent": "SSH エージェント",
-  "developer.ssh_agent_info": "Passyble は、\"SSH エージェントで使う\" をオンにした SSH キーで ssh、Git などの SSH クライアントに応答します。秘密鍵が Passyble の外に出ることはなく、使うたびにあなたが承認します。",
+  "developer.ssh_agent_info": "Passyble は、\"SSH エージェントで使用\" をオンにした SSH キーで ssh、Git などの SSH クライアントに応答します。秘密鍵が Passyble の外に出ることはなく、使うたびにあなたが承認します。",
   "developer.ssh_off": "オフ",
   "developer.ssh_not_running": "オン (動作していません)",
   "developer.ssh_on_at": "{address} でオン",
@@ -3476,12 +3476,12 @@
   "developer.stop_service": "サービスを停止するには、サービスを開いて OpenSSH Authentication Agent を停止し、スタートアップの種類を無効にします。または管理者として PowerShell で次を実行します：",
   "developer.uses_default": "Windows OpenSSH (ssh、scp、sftp) は設定なしで Passyble を使います。",
   "developer.keys_locked": "SSH キーを使うには Passyble のロックを解除してください",
-  "developer.keys_none": "\"SSH エージェントで使う\" がオンの SSH キーはまだありません",
+  "developer.keys_none": "\"SSH エージェントで使用\" がオンの SSH キーはまだありません",
   "developer.keys_too_many": "{count} 個のキーのうち {max} 個だけを提供します",
   "developer.keys_ready": {
     "other": "{count} 個のキーが使えます"
   },
-  "developer.keys_hint": "SSH キーのアイテムで \"SSH エージェントで使う\" をオンにすると提供されます。",
+  "developer.keys_hint": "SSH キーのアイテムで \"SSH エージェントで使用\" をオンにすると提供されます。",
   "developer.address": "アドレス",
   "developer.copied": "コピーしました",
   "developer.setup": "SSH クライアントを設定",
