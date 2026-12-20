@@ -6,6 +6,7 @@ pub mod account;
 pub mod drive;
 mod host;
 pub mod teams;
+pub mod typed;
 pub mod ui;
 
 #[cfg(target_arch = "wasm32")]

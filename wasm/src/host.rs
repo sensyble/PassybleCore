@@ -537,7 +537,7 @@ impl BrowserHost {
     }
 
     /// Whether `token` is a live grant; it is used up either way.
-    fn redeem_grant(&self, token: &str) -> bool {
+    pub(crate) fn redeem_grant(&self, token: &str) -> bool {
         if token.is_empty() {
             return false;
         }

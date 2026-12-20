@@ -90,6 +90,41 @@ pub fn pin_is_weak(pin: String) -> bool {
     pass_core::pin_is_weak(pin)
 }
 
+/// The English name of an item kind (`pass_core::item_kind_label`): `Wi-Fi network` for `wifi`.
+/// Needs no `BrowserAgent`.
+#[wasm_bindgen(js_name = itemKindLabel)]
+pub fn item_kind_label(kind: &str) -> String {
+    pass_core::item_kind_label(pass_core::ItemKind::parse(kind))
+}
+
+/// `{"result": [{"name", "value", "secret"}]}`: an item's (JSON) fields as pass-core
+/// `item_named_fields` names them (`wifi.ssid`, `bank.iban`...). Needs no `BrowserAgent`.
+#[wasm_bindgen(js_name = itemNamedFields)]
+pub fn item_named_fields(item: String) -> JsString {
+    let item = Zeroizing::new(item);
+    secret_out(Zeroizing::new(envelope(
+        crate::typed::item_named_fields_json(&item),
+    )))
+}
+
+/// The `WIFI:` text phone cameras join a network from (`pass_core::wifi_qr_text`); draw it with
+/// `qrSvgPath`. Holds the password. Needs no `BrowserAgent`.
+#[wasm_bindgen(js_name = wifiQrPayload)]
+pub fn wifi_qr_payload(ssid: &str, password: String, security: &str, hidden: bool) -> JsString {
+    let password = Zeroizing::new(password);
+    secret_out(Zeroizing::new(pass_core::wifi_qr_text(
+        ssid, &password, security, hidden,
+    )))
+}
+
+/// `{"result": {"size", "rows"}}`: a QR code's modules (`pass_core::qr_matrix`), a string of
+/// `0` and `1` per row. Needs no `BrowserAgent`.
+#[wasm_bindgen(js_name = qrMatrix)]
+pub fn qr_matrix(text: String) -> String {
+    let text = Zeroizing::new(text);
+    envelope(crate::typed::qr_matrix_json(&text))
+}
+
 /// A string for JavaScript, cleared here once copied out.
 fn secret_out(text: Zeroizing<String>) -> JsString {
     JsString::from(text.as_str())
@@ -232,6 +267,86 @@ impl BrowserAgent {
         self.host
             .vault_key()
             .map(|key| Uint8Array::from(key.as_slice()))
+    }
+
+    /// Typed item `id` whole for the editor, secrets included (`typed::typed_item`):
+    /// `{"result": {"id", "kind", "title", "notes", "username", "password", "urls", "favorite",
+    /// "attachments", "data"}}`, or `verification_required` without a `grant` when each use is
+    /// confirmed.
+    #[wasm_bindgen(js_name = getTypedItem)]
+    pub fn typed_item(&self, id: &str, grant: Option<String>) -> JsString {
+        secret_out(Zeroizing::new(envelope(
+            self.host.typed_item(id, grant.as_deref()),
+        )))
+    }
+
+    /// Adds or changes a typed item (`edit`: JSON, `typed::TypedEdit`) and saves:
+    /// `{"result": {"id", "kind", "title"}}`. Then store `takeSave()`.
+    #[wasm_bindgen(js_name = saveTypedItem)]
+    pub fn typed_save(&self, edit: String, grant: Option<String>) -> String {
+        let edit = Zeroizing::new(edit);
+        envelope(self.host.typed_save(&edit, grant.as_deref()))
+    }
+
+    /// Moves typed item `id` to the trash: `{"result": {"deleted": true}}`. Then store
+    /// `takeSave()`.
+    #[wasm_bindgen(js_name = deleteTypedItem)]
+    pub fn typed_delete(&self, id: &str) -> String {
+        envelope(self.host.typed_delete(id))
+    }
+
+    /// `{"result": {"enabled"}}`: the automatic breach checks of this browser's vault.
+    #[wasm_bindgen(js_name = breachWatchEnabled)]
+    pub fn breach_watch_enabled(&self) -> String {
+        envelope(self.host.breach_watch_enabled())
+    }
+
+    /// Turns the automatic breach checks on or off: `{"result": {"enabled"}}`.
+    #[wasm_bindgen(js_name = setBreachWatchEnabled)]
+    pub fn set_breach_watch_enabled(&self, enabled: bool) -> String {
+        envelope(self.host.set_breach_watch_enabled(enabled))
+    }
+
+    /// `{"result": {"checks": [{"prefix", "item_ids"}]}}`: the range requests due now.
+    #[wasm_bindgen(js_name = breachWatchPlan)]
+    pub fn breach_watch_plan(&self, now_ms: f64, max: u32) -> String {
+        envelope(self.host.breach_watch_plan(now_ms, max))
+    }
+
+    /// Stores a range answer: `{"result": {"new_alerts"}}`.
+    #[wasm_bindgen(js_name = breachWatchRecord)]
+    pub fn breach_watch_record(&self, prefix: &str, body: &str, now_ms: f64) -> String {
+        envelope(self.host.breach_watch_record(prefix, body, now_ms))
+    }
+
+    /// A range request failed: `{"result": {}}`.
+    #[wasm_bindgen(js_name = breachWatchRecordError)]
+    pub fn breach_watch_record_error(&self, prefix: &str, now_ms: f64) -> String {
+        envelope(self.host.breach_watch_record_error(prefix, now_ms))
+    }
+
+    /// `{"result": {"alerts": [{"item_id", "title", "count", "checked_at"}]}}`: not notified yet.
+    #[wasm_bindgen(js_name = breachWatchAlerts)]
+    pub fn breach_watch_alerts(&self) -> String {
+        envelope(self.host.breach_watch_alerts())
+    }
+
+    /// `ids`: a JSON array of the item ids just notified. `{"result": {}}`.
+    #[wasm_bindgen(js_name = breachWatchMarkNotified)]
+    pub fn breach_watch_mark_notified(&self, ids: &str) -> String {
+        envelope(self.host.breach_watch_mark_notified(ids))
+    }
+
+    /// `{"result": {"found": [...]}}`: every login found, notified or not.
+    #[wasm_bindgen(js_name = breachWatchFound)]
+    pub fn breach_watch_found(&self) -> String {
+        envelope(self.host.breach_watch_found())
+    }
+
+    /// `{"result": {"next_due": ms | null}}`.
+    #[wasm_bindgen(js_name = breachWatchNextDue)]
+    pub fn breach_watch_next_due(&self, now_ms: f64) -> String {
+        envelope(self.host.breach_watch_next_due(now_ms))
     }
 }
 
