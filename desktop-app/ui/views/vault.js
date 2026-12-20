@@ -20,6 +20,7 @@ import { HealthView } from "./health.js";
 import { matchesFilter, rowSubtitle, tagTree, unverifiedCopy } from "./items-model.js";
 import { dateExpired, detailRows, isTypedKind, kindLabel, qrPath, typeFilterLabel, typeFilters } from "./item-types-model.js";
 import { TrashView } from "./trash.js";
+import { AttachmentsSection } from "./attachments.js";
 import { ImportView } from "./import.js";
 import { MergeSheet, openMergePicker } from "./merge.js";
 import {
@@ -2351,6 +2352,13 @@ export class VaultView {
           h("button", { class: "btn primary", type: "button", on: { click: () => this.unlock({ hello: true }) } }, t("unlock.unlock")))
       : null;
 
+    const files = new AttachmentsSection(item, {
+      caps,
+      onChanged: () => this.refreshAfterFiles(item.id),
+      onUnlock: () => this.withUnlock(() => this.showAgain(item.id)).catch((e) => this.failed(e)),
+      onError: (e, retry) => this.failed(e, retry),
+    }).el;
+
     const del = caps.edit ? h("button", { class: "btn danger", type: "button", title: t("vault.delete_title"), on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.delete")) : null;
     const unverified = this.unverifiedBanner(item, caps);
     const vaultName = this.vaultNameOf(item);
@@ -2378,6 +2386,7 @@ export class VaultView {
         identity,
         this.customFields(item),
         notes,
+        files,
         !locked && caps.reveal && item.password_history_at && item.password_history_at.length ? this.passwordHistory(item) : null,
         item.passkeys && item.passkeys.length
           ? h("div", { class: "col" },
@@ -2432,6 +2441,20 @@ export class VaultView {
     } catch (e) {
       this.failed(e, () => this.keepCopy(item));
     }
+  }
+
+  /** Files were added, renamed or removed on item `id`'s page: its current version, and the list (its file count). */
+  async refreshAfterFiles(id, fallback = null) {
+    let fresh = null;
+    try {
+      fresh = await invoke("get_item", { id });
+    } catch (e) {
+      if (!fallback) this.failed(e);
+    }
+    const item = fresh || fallback;
+    // Still on this item's page (or back from its editor) and not locked meanwhile.
+    if (item && !this.locked && !this.editor && this.selectedId === id && (this.mode === "detail" || this.mode === "edit")) this.showDetail(item);
+    this.reload({ quiet: true });
   }
 
   /** The current version of item `id` on its page, if it is still the one open. */
@@ -2497,9 +2520,11 @@ export class VaultView {
         this.reload();
       },
       onCancel: () => {
+        const filesChanged = !!(this.editor && this.editor.filesChanged);
         this.editor = null;
         // The detail view's copy, never the editor's (which holds the card number and codes).
-        if (shown) this.showDetail(shown);
+        if (shown && filesChanged) this.refreshAfterFiles(shown.id, shown);
+        else if (shown) this.showDetail(shown);
         else this.showEmpty();
       },
     }, {
@@ -2667,6 +2692,7 @@ export class VaultView {
     this.healthView = new HealthView(this.pane, {
       onClose: () => { this.healthView = null; this.showEmpty(); },
       onEdit: (id) => this.editById(id),
+      onOpen: (id) => this.showItem(id),
       onFindDuplicates: () => this.showImport({ duplicates: true }),
       onError: (e, retry) => this.failed(e, retry),
     });

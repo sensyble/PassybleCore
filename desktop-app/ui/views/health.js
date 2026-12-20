@@ -9,10 +9,14 @@
 //
 // The master password tip: a note at the top while the master password typed at the last unlock on this PC
 // is below the master password rule. "Dismiss" hides it for this vault on this PC (`master_password_tip_dismiss`).
+//
+// Automatic breach checks (breach_watch.rs, off by default): a switch under the breach card
+// (`breach_watch_set`) and the items they found (`password_health` → `breach_watch`), next to the results
+// of "Check passwords" (an item both found shows once, there). The tiles count both.
 
-import { confirmDialog, errorText, formatNumber, h, icon, iconButton, invoke, listen, mount, t, tn, toast, withShortcut } from "../lib.js";
+import { confirmDialog, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, listen, mount, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
-import { breachCard, breachNoticeNeeded, healthChecks, healthyCount, httpsChanges, masterTipDialog, methodTexts, showMasterTip, toFixCount } from "./health-model.js";
+import { allBreaches, breachCard, breachNoticeNeeded, breachWatch, healthChecks, healthyCount, httpsChanges, masterTipDialog, methodTexts, showMasterTip, toFixCount, watchOnly } from "./health-model.js";
 import { ageText, breachText, strengthText } from "./items-model.js";
 import { openChangeMasterPasswordDialog, openChangePasswordDialog } from "./signin.js";
 
@@ -32,7 +36,7 @@ const TEXT = {
 };
 
 export class HealthView {
-  /** `hooks`: `onClose()`, `onEdit(id)`, `onFindDuplicates()`, `onError(e, retry)`. */
+  /** `hooks`: `onClose()`, `onEdit(id)`, `onOpen(id)` (the item's page), `onFindDuplicates()`, `onError(e, retry)`. */
   constructor(pane, hooks) {
     this.pane = pane;
     this.hooks = hooks;
@@ -40,11 +44,15 @@ export class HealthView {
     // item id → breach count, after a check.
     this.breaches = null;
     this.card = { mode: "idle" };
+    // The automatic checks: on or off, and what they found.
+    this.watch = breachWatch(null);
     this.destroyed = false;
     // "Dismiss" on the master password tip in this view (Rust keeps it too).
     this.masterTipDismissed = false;
     this.body = h("div", { class: "col health-body" }, h("div", { class: "faint", text: t("health.checking") }));
     this.unlisten = listen("health-breach", (s) => this.onBreach(s));
+    // An automatic check found something while this pane is open: its list again.
+    this.unlistenAlert = listen("breach-alert", () => this.refreshWatch());
     const inner = h("div", { class: "pane-inner health" },
       h("div", { class: "pane-header" },
         iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.hooks.onClose()),
@@ -64,11 +72,13 @@ export class HealthView {
     if (this.destroyed) return;
     this.destroyed = true;
     Promise.resolve(this.unlisten).then((off) => off && off()).catch(() => {});
+    Promise.resolve(this.unlistenAlert).then((off) => off && off()).catch(() => {});
   }
 
   async load() {
     try {
       this.report = await invoke("password_health");
+      this.watch = breachWatch(this.report && this.report.breach_watch);
     } catch (e) {
       if (!this.destroyed) mount(this.body, h("div", { class: "banner error", text: errorText(e) }));
       return;
@@ -87,12 +97,15 @@ export class HealthView {
 
   render() {
     const r = this.report;
-    const healthy = healthyCount(r, this.breaches);
-    const toFix = toFixCount(r, this.breaches);
+    // The tiles count what "Check passwords" and the automatic checks found.
+    const known = allBreaches(this.breaches, this.watch);
+    const healthy = healthyCount(r, known);
+    const toFix = toFixCount(r, known);
     const checks = healthChecks(r, this.breachedItems());
     const found = checks.filter((c) => c.count > 0);
     const clean = checks.filter((c) => c.count === 0);
-    const breached = this.breaches ? checks.find((c) => c.id === "breached").count : null;
+    const watchList = watchOnly(this.watch, this.breaches);
+    const breached = known ? (this.breaches ? checks.find((c) => c.id === "breached").count : 0) + watchList.length : null;
     const tile = (label, n, cls = "") => h("div", { class: `import-stat ${cls}`.trim() }, h("div", { class: "n", text: formatNumber(n) }), h("div", { class: "faint", text: label }));
 
     mount(this.body,
@@ -107,6 +120,7 @@ export class HealthView {
       r.checked ? null : h("p", { class: "muted", text: t("health.no_logins") }),
       this.masterTip(),
       this.breachCard(),
+      this.watchFound(watchList),
       found.map((c) => this.section(c)),
       clean.length
         ? h("div", { class: "col" },
@@ -290,9 +304,70 @@ export class HealthView {
       h("div", { class: "faint", text: PRIVACY_NOTE }),
       h("div", { class: "card col breach-card" },
         h("div", { class: "row" }, stopped || this.progressText, h("span", { class: "spacer" }), button),
-        this.progressBar));
+        this.progressBar),
+      this.watchSwitch());
     if (running) this.showProgress();
     return section;
+  }
+
+  /** "Check saved passwords for breaches automatically" (off by default): only the 5-character prefixes leave the PC. */
+  watchSwitch() {
+    const box = h("input", { type: "checkbox", checked: this.watch.enabled });
+    box.addEventListener("change", () => this.setWatch(box));
+    return h("div", { class: "card set-card breach-watch" },
+      settingsRow("shield", t("breach_watch.switch"), { control: box, value: t("breach_watch.text"), info: t("breach_watch.info") }));
+  }
+
+  async setWatch(box) {
+    const enabled = box.checked;
+    box.disabled = true;
+    try {
+      this.watch = breachWatch(await invoke("breach_watch_set", { enabled }));
+      if (this.destroyed) return;
+      toast(this.watch.enabled ? t("breach_watch.turned_on") : t("breach_watch.turned_off"));
+      this.render();
+    } catch (e) {
+      box.checked = !enabled;
+      box.disabled = false;
+      if (this.hooks.onError) this.hooks.onError(e, () => { box.checked = enabled; this.setWatch(box); });
+      else toast(errorText(e), "error");
+    }
+  }
+
+  async refreshWatch() {
+    try {
+      const w = breachWatch(await invoke("breach_watch_status"));
+      if (this.destroyed) return;
+      this.watch = w;
+      if (this.report) this.render();
+    } catch {
+      // Locked meanwhile: the pane goes with the lock.
+    }
+  }
+
+  /** "Found by automatic checks": items an automatic check found that the "Check passwords" results don't show. */
+  watchFound(list) {
+    if (!list.length) return null;
+    return h("div", { class: "col health-section", "data-check": "breach_watch" },
+      h("div", { class: "row health-section-head" },
+        h("div", { class: "section-title grow", text: t("health.section_count", { title: t("breach_watch.found_title"), count: formatNumber(list.length) }) })),
+      h("div", { class: "faint", text: t("breach_watch.found_info") }),
+      h("div", { class: "fields" }, list.map((f) => {
+        const title = f.title || t("common.untitled");
+        const when = f.checked_at ? t("breach_watch.found_on", { date: formatDate(f.checked_at, { dateStyle: "medium" }) }) : "";
+        const open = this.hooks.onOpen
+          ? h("button", { class: "btn small", type: "button", title: t("breach_watch.open_title", { title }), on: { click: () => this.hooks.onOpen(f.id) } }, icon("external"), t("common.open"))
+          : null;
+        return h("div", { class: "frow health-row" },
+          icon("shieldAlert"),
+          h("div", { class: "value" },
+            h("div", { class: "ellipsis health-title", text: title }),
+            when ? h("div", { class: "faint ellipsis", text: when }) : null,
+            h("div", { class: "health-chips" }, h("span", { class: "chip warn", text: breachText(f.count) }))),
+          h("div", { class: "actions" },
+            open,
+            h("button", { class: "btn small", type: "button", title: t("health.edit_title", { title }), on: { click: () => this.hooks.onEdit(f.id) } }, icon("edit"), t("common.edit"))));
+      })));
   }
 
   showProgress() {

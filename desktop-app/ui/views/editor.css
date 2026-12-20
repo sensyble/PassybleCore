@@ -45,3 +45,16 @@
 .wifi-qr { display: block; width: 240px; height: 240px; margin: 0 auto; background: #fff; border-radius: 8px; image-rendering: pixelated; }
 .wifi-qr path { fill: #000; }
 .wifi-qr-box { display: flex; flex-direction: column; gap: var(--sp-3); align-items: stretch; }
+
+.attachments { gap: 8px; }
+.attachments-head { align-items: center; gap: 8px; }
+.attachments-head .btn { flex: none; }
+.attachments-empty { margin: 0; }
+.attachment-row.busy { opacity: 0.65; }
+.attachment-row .attachment-name { font-weight: 500; }
+.attachment-row .actions { flex-wrap: wrap; justify-content: flex-end; }
+.attachment-missing { color: var(--warning-text); font-size: var(--fs-caption); }
+.attachments-warning { align-items: flex-start; }
+.editor-files { gap: 8px; padding: 16px 24px; }
+.editor-files .section-title { margin-top: 0; }
+.editor-files .fields { padding: 0; background: transparent; }

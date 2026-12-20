@@ -1,22 +1,23 @@
 // Export… (export.rs): the open vault as a file. Encrypted (recommended; a password for the file),
-// Passyble JSON and CSV, both unencrypted, which need the master password again and an explicit
-// "I understand". Rust writes the file after the save dialog; nothing passes through the window.
+// with files (a ZIP of the items and their files, encrypted unless the user turns the password off),
+// Passyble JSON, CSV and Credential Exchange (CXF, to move passwords and passkeys to another app), all
+// three unencrypted, which need the master password again and an explicit "I understand". Rust writes
+// the file after the save dialog; nothing passes through the window. export-model.js holds the pure part.
 
-import { errorText, h, icon, invoke, isLockedError, listen, modal, mount, passwordField, t, tn, toast } from "../lib.js";
+import { errorText, h, icon, invoke, isLockedError, listen, modal, mount, passwordField, t, toast } from "../lib.js";
 import { newPasswordFields } from "./signin.js";
 import { exportAllowed } from "./teams-model.js";
+import { exportFormats, exportMessages, exportNeeds } from "./export-model.js";
 
-const FORMATS = [
-  ["encrypted", t("export.encrypted"), t("export.encrypted_text")],
-  ["json", t("export.json"), t("export.json_text")],
-  ["csv", t("export.csv"), t("export.csv_text")],
-];
+const FORMATS = exportFormats();
 
 let uid = 0;
 
 /** Opens the export dialog. `options.onError(e, retry)`: a "vault is locked" answer unlocks and retries. */
 export function openExportDialog(options = {}) {
   let format = "encrypted";
+  // An export with files: protected with a password (the default) or plain.
+  let protect = true;
   let offLock = null;
   const m = modal({
     label: t("export.title"),
@@ -73,11 +74,21 @@ export function openExportDialog(options = {}) {
 
   const renderDetail = () => {
     error.textContent = "";
-    if (format === "encrypted") {
+    let protectBox = null;
+    if (format === "archive") {
+      const box = h("input", { type: "checkbox", checked: protect });
+      box.addEventListener("change", () => { protect = box.checked; renderDetail(); });
+      protectBox = [
+        h("p", { class: "note-line" }, icon("info"), h("span", { class: "grow", text: t("export.archive_note") })),
+        h("label", { class: "check" }, box, t("export.archive_protect")),
+      ];
+    }
+    if (exportNeeds(format, protect) === "encrypted") {
       // The file's own password, not a master password: the plain hint and minimum.
       const pw = newPasswordFields(t("export.password_label"), { master: false });
       fields = { kind: "encrypted", pw };
       mount(detail,
+        protectBox,
         ...pw.els,
         h("p", { class: "faint", text: t("export.password_note") }));
     } else {
@@ -87,6 +98,7 @@ export function openExportDialog(options = {}) {
       const agree = h("input", { type: "checkbox" });
       fields = { kind: "plain", master, agree };
       mount(detail,
+        protectBox,
         h("div", { class: "banner warn" }, icon("alert"), h("span", { class: "grow", text: t("export.plain_warning") })),
         h("div", { class: "field" }, h("label", { for: id, text: t("export.master_password") }), master.el),
         h("label", { class: "check" }, agree, t("export.understand")));
@@ -117,8 +129,7 @@ export function openExportDialog(options = {}) {
           const r = await invoke("export_vault", args);
           if (!r) return; // the save dialog was cancelled
           m.close();
-          toast(tn("export.done", r.items, { path: r.path }), "", 9000);
-          if (!r.encrypted) toast(t("export.delete_reminder"), "", 9000);
+          for (const note of exportMessages(format, r)) toast(note.text, "", note.kind === "warn" ? 12000 : 9000);
         } catch (err) {
           error.textContent = errorText(err);
           if (options.onError && isLockedError(err)) {

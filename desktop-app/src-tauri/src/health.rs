@@ -59,6 +59,8 @@ fn site_json(s: &pass_core::SiteItem) -> Value {
 #[tauri::command]
 pub fn password_health(state: State<'_, std::sync::Arc<AppState>>) -> Res<Value> {
     let vault = state.vault()?;
+    // The automatic checks' switch and what they found (`breach_watch.rs`).
+    let breach_watch = crate::breach_watch::status_json(&*state.require_agent()?, &vault);
     let report = pass_core::password_health(vault);
     let settings = state.settings();
     let active = settings.active();
@@ -70,6 +72,7 @@ pub fn password_health(state: State<'_, std::sync::Arc<AppState>>) -> Res<Value>
         "breach_check": cfg!(feature = "webdav"),
         // "Don't show this again" on the notice before a breach check (this PC).
         "breach_notice_hidden": settings.breach_notice_hidden,
+        "breach_watch": breach_watch,
         "checked": report.checked,
         "healthy": report.healthy,
         "weak": items_json(&report.weak),

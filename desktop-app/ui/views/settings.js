@@ -454,7 +454,33 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     this.eachFillRow.controlEl.prepend(this.helloLink);
     const group = settingsGroup(t("settings.filling"), [this.eachFillRow, this.graceRow], { sub: t("settings.more_security_intro") });
     this.syncHello();
-    return group;
+    return [group, this.breachWatchGroup()];
+  }
+
+  /** Automatic breach checks (off by default), as in Password health: saved at once, not with Save settings. */
+  breachWatchGroup() {
+    const box = h("input", { type: "checkbox", disabled: true });
+    const row = settingsRow("shield", t("breach_watch.switch"), { control: box, value: t("breach_watch.text"), info: t("breach_watch.info") });
+    box.addEventListener("input", (e) => e.stopPropagation());
+    box.addEventListener("change", async (e) => {
+      e.stopPropagation();
+      const enabled = box.checked;
+      box.disabled = true;
+      try {
+        const r = await invoke("breach_watch_set", { enabled });
+        box.checked = !!(r && r.enabled);
+        toast(box.checked ? t("breach_watch.turned_on") : t("breach_watch.turned_off"));
+      } catch (err) {
+        box.checked = !enabled;
+        toast(errorText(err), "error");
+      } finally {
+        box.disabled = false;
+      }
+    });
+    invoke("breach_watch_status")
+      .then((r) => { box.checked = !!(r && r.enabled); box.disabled = false; })
+      .catch((err) => { row.valueEl.textContent = errorText(err); });
+    return settingsGroup(t("breach_watch.group"), [row]);
   }
 
   autofillSection() {

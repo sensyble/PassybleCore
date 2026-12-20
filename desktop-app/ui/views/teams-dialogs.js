@@ -382,9 +382,13 @@ function directShareForm({ items, itemTitle, policy }) {
   });
 }
 
-/** A new secure send from text or a file (`send_create`). Resolves the new send (with its link) or null. */
-export function openSendCreateDialog() {
-  let kind = "text";
+/**
+ * A new secure send from text or a file (`send_create`). Resolves the new send (with its link) or null.
+ * `options.attachment` with `options.itemId`: "Send this file" for an item's file (Rust reads it; no picker).
+ */
+export function openSendCreateDialog(options = {}) {
+  const attachment = options.attachment && options.itemId ? options.attachment : null;
+  let kind = attachment ? "file" : "text";
   let filePath = null;
   const text = h("textarea", { class: "input", rows: "4", spellcheck: "false", placeholder: t("send.text_placeholder") });
   const fileName = h("span", { class: "grow ellipsis muted", text: t("send.no_file") });
@@ -408,7 +412,11 @@ export function openSendCreateDialog() {
     },
   });
   const textField = labelled(t("send.text"), text);
-  const fileField = h("div", { class: "field" }, h("span", { class: "label", text: t("send.file") }), h("div", { class: "row" }, fileName, pick));
+  if (attachment) {
+    fileName.textContent = attachment.name || "";
+    fileName.title = attachment.name || "";
+  }
+  const fileField = h("div", { class: "field" }, h("span", { class: "label", text: t("send.file") }), h("div", { class: "row" }, fileName, attachment ? null : pick));
   const kindBtns = {};
   const seg = h("div", { class: "segmented", role: "radiogroup", "aria-label": t("send.kind") },
     ["text", "file"].map((k) => (kindBtns[k] = h("button", {
@@ -436,7 +444,7 @@ export function openSendCreateDialog() {
     submit: t("send.create"),
     body: [
       h("p", { class: "muted", text: t("send.intro") }),
-      seg,
+      attachment ? null : seg,
       textField,
       fileField,
       h("div", { class: "two" }, labelled(t("send.expires"), expires), labelled(t("send.max_views"), views)),
@@ -447,10 +455,12 @@ export function openSendCreateDialog() {
         text.focus();
         throw new Error(t("send.need_text"));
       }
-      if (kind === "file" && !filePath) throw new Error(t("send.need_file"));
+      if (kind === "file" && !filePath && !attachment) throw new Error(t("send.need_file"));
       const r = await invoke("send_create", {
-        text: kind === "text" ? text.value : null,
-        filePath: kind === "file" ? filePath : null,
+        text: kind === "text" && !attachment ? text.value : null,
+        filePath: kind === "file" && !attachment ? filePath : null,
+        itemId: attachment ? options.itemId : null,
+        attachmentId: attachment ? attachment.id : null,
         expiresDays: Number(expires.value),
         maxViews: Number(views.value),
         password: password.value || null,

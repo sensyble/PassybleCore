@@ -159,6 +159,23 @@ pub fn take_rate_limited() -> bool {
     RATE_LIMITED.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// A file of the home vault from Google Drive (see `imp::read_file`); `None` without Drive.
+pub fn read_file(
+    app: &AppHandle,
+    agent: &pass_agent::Agent,
+    vault: &std::sync::Arc<pass_core::Vault>,
+    item_id: &str,
+    attachment_id: &str,
+) -> Option<Result<Vec<u8>, pass_core::PassError>> {
+    #[cfg(feature = "gdrive")]
+    return imp::read_file(app, agent, vault, item_id, attachment_id);
+    #[cfg(not(feature = "gdrive"))]
+    {
+        let _ = (app, agent, vault, item_id, attachment_id);
+        None
+    }
+}
+
 /// Background sync of the active vault. `Ok(None)` when it isn't backed up to Drive or is locked.
 #[cfg(feature = "gdrive")]
 pub fn sync(
@@ -716,6 +733,31 @@ mod imp {
             Ok(())
         });
         lock(&state.sync).sign_in_needed = true;
+    }
+
+    /// File `attachment_id` of item `item_id` in the home vault `vault`, downloaded from its Google
+    /// Drive app folder (and kept in the cache). `None` when the vault isn't on Drive.
+    pub fn read_file(
+        app: &AppHandle,
+        agent: &pass_agent::Agent,
+        vault: &Arc<Vault>,
+        item_id: &str,
+        attachment_id: &str,
+    ) -> Option<Result<Vec<u8>, PassError>> {
+        let target = agent.config().gdrive?;
+        let result = with_drive(app, &target.account, |token| {
+            pass_core::attachments::gdrive_file_read(
+                vault.clone(),
+                GDriveConfig {
+                    access_token: token,
+                    vault_name: target.vault_name.clone(),
+                    start_again: false,
+                },
+                item_id.to_string(),
+                attachment_id.to_string(),
+            )
+        });
+        Some(result.map_err(|f| PassError::Network(f.text())))
     }
 
     pub fn sync(

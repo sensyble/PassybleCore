@@ -33,6 +33,8 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "items.list",
     "items.get",
     "items.reveal",
+    "attachments.list",
+    "attachments.read",
     "app.show_item",
     "icons.get",
     "password.check",

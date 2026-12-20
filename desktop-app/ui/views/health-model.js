@@ -133,3 +133,35 @@ export function httpsChanges(urls) {
     .filter((u) => /^http:\/\//i.test(u))
     .map((from) => ({ from, to: `https://${from.slice("http://".length)}` }));
 }
+
+/**
+ * Automatic breach checks (`password_health` → `breach_watch`, `breach_watch_set`, `breach_watch_status`):
+ * `{ enabled, found: [{ id, title, count, checked_at }] }`, found items with a count only, most seen first.
+ */
+export function breachWatch(value) {
+  const w = value || {};
+  const found = (Array.isArray(w.found) ? w.found : [])
+    .filter((f) => f && f.id && Number(f.count) > 0)
+    .map((f) => ({ id: String(f.id), title: f.title || "", count: Number(f.count), checked_at: Number(f.checked_at) || 0 }))
+    .sort((a, b) => b.count - a.count || b.checked_at - a.checked_at);
+  return { enabled: w.enabled === true, found };
+}
+
+/** The automatic checks' finds that the "Check passwords" results don't list already (`breaches`: item id → count, or null). */
+export function watchOnly(watch, breaches) {
+  const found = (watch && watch.found) || [];
+  if (!breaches) return found;
+  return found.filter((f) => !((breaches.get(f.id) || 0) > 0));
+}
+
+/**
+ * Every breach known: the last "Check passwords" results with the automatic checks' finds added (the
+ * higher count wins). Null when neither found anything and no check ran, so the tiles stay as before.
+ */
+export function allBreaches(breaches, watch) {
+  const found = (watch && watch.found) || [];
+  if (!breaches && !found.length) return breaches;
+  const out = new Map(breaches || []);
+  for (const f of found) out.set(f.id, Math.max(out.get(f.id) || 0, f.count));
+  return out;
+}

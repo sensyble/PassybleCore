@@ -103,9 +103,15 @@ pub async fn send_create(
     expires_days: u32,
     max_views: u32,
     password: Option<String>,
+    item_id: Option<String>,
+    attachment_id: Option<String>,
 ) -> Res<Value> {
     blocking(move || {
-        let content = send_content(text, file_path)?;
+        // "Send this file" from an item's files: the file itself, never a path from the window.
+        let content = match (item_id, attachment_id) {
+            (Some(item), Some(file)) => crate::attachments::send_content(&app, &item, &file)?,
+            _ => send_content(text, file_path)?,
+        };
         let options = send_options(now_ms(), expires_days, max_views, password);
         let expires_at = options.expires_at;
         let views = options.max_views;

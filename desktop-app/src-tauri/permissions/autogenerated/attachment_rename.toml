@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-attachment-rename"
+description = "Enables the attachment_rename command without any pre-configured scope."
+commands.allow = ["attachment_rename"]
+
+[[permission]]
+identifier = "deny-attachment-rename"
+description = "Denies the attachment_rename command without any pre-configured scope."
+commands.deny = ["attachment_rename"]

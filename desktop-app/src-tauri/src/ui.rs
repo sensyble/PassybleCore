@@ -924,6 +924,7 @@ fn reason_text(reason: &Reason) -> String {
         Reason::CopyNote { title } => tr!("reason.copy_note", title = title),
         Reason::ShowItem { title } => tr!("reason.show_item", title = title),
         Reason::CopyFromItem { title } => tr!("reason.copy_from_item", title = title),
+        Reason::OpenFile { title, name } => tr!("reason.open_file", name = name, title = title),
         Reason::SavePasskey { site } => tr!("reason.save_passkey", site = site),
         Reason::PasskeySignIn { site } => tr!("reason.passkey_sign_in", site = site),
     }
@@ -1348,6 +1349,15 @@ impl Ui for AppUi {
         Some(crate::background::sync_all(&self.app).0)
     }
 
+    fn download_file(
+        &self,
+        vault: &Arc<pass_core::Vault>,
+        item_id: &str,
+        attachment_id: &str,
+    ) -> Option<Result<Vec<u8>, pass_core::PassError>> {
+        crate::attachments::download_from_drive(&self.app, vault, item_id, attachment_id)
+    }
+
     fn copy_to_clipboard(&self, text: &str) -> bool {
         // `logins.copy` from the extension popup's vault search, `generate.copy`: copied as a
         // secret (cleared after 45 s, kept out of clipboard history and the cloud clipboard).
@@ -1519,6 +1529,8 @@ impl Ui for AppUi {
             crate::site_icons::on_lock(&state);
             // A running breach check stops ("The vault locked"); finished results go.
             crate::health::on_lock(&self.app);
+            // Files opened from the vault go with it.
+            crate::attachments::on_lock();
             popups::hide(&self.app, "totp");
             popups::hide(&self.app, "quickpick");
             popups::hide(&self.app, "quickaccess");

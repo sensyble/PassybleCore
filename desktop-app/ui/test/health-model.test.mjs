@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CHECKS, healthChecks, healthyCount, httpsChanges, masterTipDialog, methodText, methodTexts, problemIds, showMasterTip, toFixCount } from "../views/health-model.js";
+import { allBreaches, breachWatch, CHECKS, healthChecks, healthyCount, httpsChanges, masterTipDialog, methodText, methodTexts, problemIds, showMasterTip, toFixCount, watchOnly } from "../views/health-model.js";
 
 const item = (id, extra = {}) => ({ id, title: id, username: "", domain: "", score: 3, reuse_count: 1, ...extra });
 
@@ -93,4 +93,39 @@ test("master password tip: the change dialog of the vault or of the Passyble Ser
   assert.equal(masterTipDialog(report({ master_password_tip: true })), "vault");
   assert.equal(masterTipDialog(report({ master_password_tip: true, master_password_server: true })), "server");
   assert.equal(masterTipDialog(null), "vault");
+});
+
+test("automatic breach checks: off unless Rust says on, found items with a count, most seen first", () => {
+  assert.deepEqual(breachWatch(null), { enabled: false, found: [] });
+  assert.deepEqual(breachWatch({ enabled: "yes" }), { enabled: false, found: [] });
+  const w = breachWatch({
+    enabled: true,
+    found: [
+      { id: "a", title: "Mail", count: 3, checked_at: 10 },
+      { id: "b", title: "Shop", count: 900, checked_at: 5 },
+      { id: "c", title: "Zero", count: 0, checked_at: 5 },
+      { id: "d", title: "Tie", count: 3, checked_at: 20 },
+      null,
+      { title: "no id", count: 1 },
+    ],
+  });
+  assert.equal(w.enabled, true);
+  assert.deepEqual(w.found.map((f) => f.id), ["b", "d", "a"]);
+  assert.deepEqual(w.found[2], { id: "a", title: "Mail", count: 3, checked_at: 10 });
+});
+
+test("automatic finds: shown once (the manual results win), counted with them", () => {
+  const w = breachWatch({ enabled: true, found: [{ id: "weak", title: "W", count: 4, checked_at: 1 }, { id: "fine1", title: "F", count: 2, checked_at: 1 }] });
+  assert.deepEqual(watchOnly(w, null).map((f) => f.id), ["weak", "fine1"]);
+  assert.deepEqual(watchOnly(w, new Map([["fine1", 7]])).map((f) => f.id), ["weak"]);
+  assert.deepEqual(watchOnly(w, new Map([["fine1", 0]])).map((f) => f.id), ["weak", "fine1"], "a zero count isn't a find");
+
+  assert.equal(allBreaches(null, breachWatch(null)), null, "nothing known: the tiles stay as before");
+  const known = allBreaches(new Map([["fine1", 7], ["r1", 0]]), w);
+  assert.deepEqual([...known.entries()].sort(), [["fine1", 7], ["r1", 0], ["weak", 4]]);
+  const only = allBreaches(null, w);
+  assert.equal(only.get("fine1"), 2);
+  // "fine1" was counted fine by the report: an automatic find takes it off "look fine".
+  assert.equal(healthyCount(report(), only), 1);
+  assert.equal(toFixCount(report(), only), 5);
 });

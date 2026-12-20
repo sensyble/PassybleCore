@@ -80,6 +80,11 @@ pub trait VaultStore: Send + Sync {
     /// The other files in the same folder as `path` (conflict copies of a sync client, the agent's
     /// own `-unsaved-` copies). Empty if the folder can't be listed.
     fn siblings(&self, path: &Path) -> Vec<PathBuf>;
+    /// Whether a vault's attached files live in a folder beside its file (`<file>.files/`), as
+    /// with [`FileStore`]. Default: no (the host keeps files itself).
+    fn files_beside(&self) -> bool {
+        false
+    }
 }
 
 /// The vault file on disk.
@@ -195,6 +200,10 @@ fn fetched(path: &Path) -> bool {
 
 #[cfg(feature = "native")]
 impl VaultStore for FileStore {
+    fn files_beside(&self) -> bool {
+        true
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         match std::fs::read(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound && fetched(path) => std::fs::read(path),
