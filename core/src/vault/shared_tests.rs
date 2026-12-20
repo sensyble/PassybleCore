@@ -1,9 +1,9 @@
 //! Shared vaults: the sharing rules and the attacks they stop. Demo accounts and passwords only.
 
 use super::*;
-use crate::share::keys::WrappedKey;
+use crate::share::members::{unwrap_member_key, wrap_member_key_pq, MemberWrap};
 use crate::share::members::{entries_digest, MembersFile};
-use crate::vault::{key_from_vec, RecordFile, FORMAT, VERSION, VERSION_SHARED};
+use crate::vault::{key_from_vec, RecordFile, FORMAT, VERSION, VERSION_SHARED_PQ};
 use crate::{
     GroupMember, Item, MemberChange, MemberRole, PinStatus, SharedKind, PERSONAL_SCOPE,
 };
@@ -133,7 +133,7 @@ fn a_member_opens_the_vault_with_their_keys_and_edits_merge_back() {
     let file = bytes(&t.vault);
     let parsed = parse_file(&file).unwrap();
     assert!(parsed.is_shared());
-    assert_eq!(parsed.version, VERSION_SHARED);
+    assert_eq!(parsed.version, VERSION_SHARED_PQ);
 
     let bob = Vault::open_shared(&file, &t.bob, None, "bob-phone").unwrap();
     assert_eq!(titles(&bob), ["Router"]);
@@ -236,7 +236,7 @@ fn clients_that_predate_sharing_say_it_needs_a_newer_passyble() {
         Some("vault.unsupported_version")
     );
     // And this reader reports a later version the same way, whatever else that version changed.
-    let later = serde_json::json!({ "format": "pass-vault", "version": 4, "vault_id": "x" });
+    let later = serde_json::json!({ "format": "pass-vault", "version": 5, "vault_id": "x" });
     assert!(is_err_text(
         parse_file(&to_bytes(&later)),
         "vault.unsupported_version"
@@ -277,7 +277,7 @@ fn the_host_cannot_swap_a_members_public_key() {
     let mut redigested = doctored.clone();
     let m = members_of(&redigested);
     redigested["members"]["cert"]["entries_digest"] =
-        Value::String(entries_digest(&m.entries).unwrap());
+        Value::String(entries_digest(&m.entries, m.is_pq()).unwrap());
     let redigested = to_bytes(&redigested);
 
     for file in [&plain, &redigested] {
@@ -360,7 +360,8 @@ fn a_removed_member_can_open_neither_the_new_file_nor_its_key() {
     let parsed = parse_file(&after).unwrap();
     assert!(check_key(&parsed, &key_from_vec(&old_vk).unwrap()).is_err());
     // The old wrapped key doesn't open for the new epoch either.
-    assert!(unwrap_vault_key(&t.victor, &old_entry.wrapped_key, &parsed.vault_id, 2).is_none());
+    let old_wrap = old_entry.wrapped_key.as_ref().unwrap();
+    assert!(unwrap_member_key(&t.victor, old_wrap, &parsed.vault_id, 2, true).is_none());
     // Victor's open copy can't follow the new list.
     assert!(is_err_text(
         victor.merge_remote(after.clone()),
@@ -389,6 +390,7 @@ fn forge(
         entries,
         prev.cert.key_epoch,
         vk,
+        prev.is_pq(),
     )
     .unwrap()
 }
@@ -451,8 +453,12 @@ fn a_viewer_cannot_forge_a_members_list() {
         role: "edit".into(),
         enc_pub: b64_encode(dan.enc_pub()),
         sig_pub: b64_encode(dan.sig_pub()),
+        kem_pub: Some(b64_encode(dan.kem_pub().unwrap().as_slice())),
         group: None,
-        wrapped_key: wrap_vault_key(dan.enc_pub(), &vault_id, "acc_dan", 1, &vk).unwrap(),
+        wrapped_key: Some(
+            wrap_member_key_pq(dan.kem_pub().unwrap().as_slice(), &vault_id, "acc_dan", 1, &vk)
+                .unwrap(),
+        ),
         added_by: "acc_victor".into(),
         added_at: 1,
     });
@@ -530,11 +536,13 @@ fn the_wrapped_key_is_bound_to_its_vault() {
         "share.members_invalid"
     ));
     // A wrapped key that is garbage altogether fails the same way.
-    let garbage = WrappedKey {
-        enc: b64_encode(&[7u8; 32]),
+    let garbage = MemberWrap {
+        v: Some(1),
+        suite: Some(crate::WrapSuite::Xwing),
+        enc: b64_encode(&[7u8; 1120]),
         ct: b64_encode(&[9u8; 48]),
     };
-    assert!(unwrap_vault_key(&bob, &garbage, &vault_id, 1).is_none());
+    assert!(unwrap_member_key(&bob, &garbage, &vault_id, 1, true).is_none());
 }
 
 #[test]

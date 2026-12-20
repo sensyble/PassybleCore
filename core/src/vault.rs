@@ -50,6 +50,10 @@ const VERSION_SHARED: u32 = 2;
 /// account key instead of by a master password. Older clients refuse it
 /// with "vault.unsupported_version".
 const VERSION_ACCOUNT: u32 = 3;
+/// The version of a quantum-resistant shared vault's file: its members list is v2 (each
+/// member's X-Wing key, the vault key wrapped with X-Wing only, `pass/members/v2`). Clients
+/// before 0.2 refuse it with "vault.unsupported_version" and never write it.
+const VERSION_SHARED_PQ: u32 = 4;
 
 /// Argon2id parameters stored in the vault header.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -425,9 +429,9 @@ pub(crate) struct VaultFile {
 }
 
 impl VaultFile {
-    /// Whether this is a shared vault's file (version 2).
+    /// Whether this is a shared vault's file (version 2, or 4 when quantum-resistant).
     pub(crate) fn is_shared(&self) -> bool {
-        self.version == VERSION_SHARED
+        self.version == VERSION_SHARED || self.version == VERSION_SHARED_PQ
     }
 
     /// Whether this is a vault linked to a Passyble account (version 3).
@@ -862,7 +866,7 @@ pub(crate) fn parse_file(file: &[u8]) -> Result<VaultFile> {
         if format != FORMAT {
             return Err(PassError::Corrupt(tr!("vault.not_a_vault")));
         }
-        if version != VERSION && version != VERSION_SHARED && version != VERSION_ACCOUNT {
+        if ![VERSION, VERSION_SHARED, VERSION_ACCOUNT, VERSION_SHARED_PQ].contains(&version) {
             return Err(PassError::Corrupt(tr!("vault.unsupported_version")));
         }
         Ok(())
@@ -880,9 +884,14 @@ pub(crate) fn parse_file(file: &[u8]) -> Result<VaultFile> {
     };
     check(&parsed.format, parsed.version)?;
     if parsed.is_shared() {
+        // Version 4 carries a quantum-resistant list and version 2 a classic one; anything else
+        // was relabelled.
         if parsed.access.as_deref() != Some(shared::ACCESS_MEMBERS)
             || parsed.genesis.is_none()
-            || parsed.members.is_none()
+            || parsed
+                .members
+                .as_ref()
+                .is_none_or(|m| m.is_pq() != (parsed.version == VERSION_SHARED_PQ))
         {
             return Err(PassError::Corrupt(tr!("vault.not_a_vault")));
         }
@@ -2158,7 +2167,11 @@ impl Inner {
         if let Some(shared) = &self.shared {
             return Ok(VaultFile {
                 format: FORMAT.into(),
-                version: VERSION_SHARED,
+                version: if shared.members.is_pq() {
+                    VERSION_SHARED_PQ
+                } else {
+                    VERSION_SHARED
+                },
                 vault_id: self.vault_id.clone(),
                 header_updated_at: self.header_updated_at,
                 kdf: shared::stub_kdf(),

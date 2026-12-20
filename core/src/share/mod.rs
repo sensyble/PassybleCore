@@ -119,6 +119,11 @@ pub struct MemberInfo {
     pub fingerprint: String,
     pub added_by: String,
     pub added_at: i64,
+    /// In a quantum-resistant vault: listed, but without access until they update Passyble (a
+    /// manager upgraded the vault while they used an older version). A manager's app gives it
+    /// back on its own once they have published X-Wing keys ([`crate::Vault::pq_maintain`]).
+    #[serde(default)]
+    pub waiting: bool,
 }
 
 /// A shared vault's members list and this device's place in it.
@@ -147,6 +152,28 @@ pub struct SharedInfo {
     /// Fingerprint of the signer's keys ([`Self::signed_by`]), to compare with them. `None` when
     /// the signer is no longer in the list; the app then shows the current managers' fingerprints.
     pub signer_fingerprint: Option<String>,
+    /// The vault is quantum-resistant (file version 4): its key is wrapped with X-Wing (ML-KEM-768
+    /// + X25519) for every member and with nothing else.
+    #[serde(default)]
+    pub quantum_resistant: bool,
+}
+
+/// Whether a shared vault is quantum-resistant and who holds it back ([`crate::Vault::pq_status`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct QuantumStatus {
+    /// File version 4: every wrap of the vault key is X-Wing.
+    pub quantum_resistant: bool,
+    /// Accounts, sorted. Not yet quantum-resistant: the members without published X-Wing keys
+    /// (they use an older Passyble; "N members use an older Passyble"). Quantum-resistant: the
+    /// members waiting for access since an "Upgrade now".
+    pub behind: Vec<String>,
+    /// This device may press "Upgrade now": it manages the vault, has X-Wing keys, and the vault
+    /// is not yet version 4.
+    pub can_upgrade: bool,
+    /// Some waiting member has published X-Wing keys: [`crate::Vault::pq_maintain`] gives them
+    /// access (a manager's device).
+    pub can_grant: bool,
 }
 
 impl SharedInfo {
@@ -247,6 +274,12 @@ impl ShareTrust {
 
     pub fn key_epoch(&self) -> u64 {
         self.path.last().map_or(0, |c| c.key_epoch)
+    }
+
+    /// Whether this user's devices have accepted a quantum-resistant list (file version 4) of
+    /// the vault: from then on a classic copy is refused as a rollback.
+    pub fn quantum_resistant_seen(&self) -> bool {
+        self.path.last().is_some_and(|c| c.pq)
     }
 
     pub fn to_json(&self) -> String {

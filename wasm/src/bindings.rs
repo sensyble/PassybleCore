@@ -697,6 +697,26 @@ impl JsSharedVault {
         envelope(self.inner.change_members(changes))
     }
 
+    /// `{"result": QuantumStatus | null}`; `directory`: a JSON array of the members'
+    /// `PublicKeys` from the account service.
+    #[wasm_bindgen(js_name = pqStatus)]
+    pub fn pq_status(&self, directory: &str) -> String {
+        envelope(self.inner.pq_status(directory))
+    }
+
+    /// After each open and sync (a manager): `{"result": {"changed"}}`; upload `save()` when
+    /// `changed`.
+    #[wasm_bindgen(js_name = pqMaintain)]
+    pub fn pq_maintain(&self, directory: &str) -> String {
+        envelope(self.inner.pq_maintain(directory))
+    }
+
+    /// "Upgrade now" (a manager): `{"result": SharedInfo}`; then upload `save()`.
+    #[wasm_bindgen(js_name = pqUpgradeNow)]
+    pub fn pq_upgrade_now(&self, directory: &str) -> String {
+        envelope(self.inner.pq_upgrade_now(directory))
+    }
+
     /// `{"result": {"status", "pinned_fingerprint"?} | null}`: whether this user verified the
     /// manager who signed the members list.
     #[wasm_bindgen(js_name = signerStatus)]
