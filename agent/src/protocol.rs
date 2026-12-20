@@ -19,10 +19,10 @@ mod unlock;
 mod vaults;
 
 use pass_core::{
-    b64url_decode, b64url_encode, client_data_json, generate_password, passkey_assert,
+    b64url_decode, b64url_encode, client_data_json, passkey_assert,
     passkey_create, prf_authentication_check, prf_authentication_output, prf_registration_check,
     prf_registration_output, rp_id_valid_for_origin, sha256, totp_generate, Item, ItemKind,
-    PassError, PasskeyCreation, PasswordOptions, PrfRequestError,
+    PassError, PasskeyCreation, PrfRequestError,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -184,6 +184,8 @@ fn features(hello_in_browser: bool, host: &[&'static str]) -> Vec<&'static str> 
     features.push("identities");
     features.push("generate.username");
     features.push("generate.email");
+    // `generate` with `mode: "pin"`.
+    features.push("generate.pin");
     features.push("password.check");
     // Also covers `sites.name_for`.
     features.push("sites.suggest");
@@ -420,13 +422,6 @@ fn normalized_url(input: &str) -> Option<String> {
         return None;
     }
     Some(url.as_str().trim_end_matches('/').to_string())
-}
-
-#[derive(Deserialize, Default)]
-struct GenerateParams {
-    length: Option<u32>,
-    /// `false`: letters and digits only ("Letters and numbers only", for sites that reject symbols).
-    symbols: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -704,16 +699,7 @@ impl Agent {
             "logins.save_check" => self.rpc_save_check(parse(params)?),
             "totp.get" => self.rpc_totp_get(parse(params)?),
             "totp.popup" => self.rpc_totp_popup(parse(params)?),
-            "generate" => {
-                let p: GenerateParams = parse(params)?;
-                let password = generate_password(PasswordOptions {
-                    length: p.length.unwrap_or(20).clamp(8, 128),
-                    symbols: p.symbols.unwrap_or(true),
-                    ..Default::default()
-                })?;
-                self.remember_generated(&password);
-                Ok(json!({ "password": password }))
-            }
+            "generate" => self.rpc_generate(parse(params)?),
             "generate.copy" => self.rpc_generate_copy(parse(params)?),
             "generate.username" => self.rpc_generate_username(parse(params)?),
             "generate.options" => self.rpc_generate_options(),

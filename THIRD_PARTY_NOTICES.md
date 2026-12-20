@@ -209,6 +209,24 @@ Passkeys (ES256, `Core/core/src/passkey.rs`) are made and signed with [p256](htt
 `primefield`, `sec1`, `pkcs8`, `spki`, `der`, `signature` 3, `rfc6979`, `ff`, `group`, `wnaf`, `base16ct`,
 `pem-rfc7468` and `serdect` (all MIT OR Apache-2.0).
 
+## Rust crates for SSH keys
+
+SSH keys (`Core/core/src/ssh.rs`) are read and written with these crates from crates.io, pinned in
+`Core/core/Cargo.toml` and `Cargo.lock`, in every build of the core:
+
+| crate | version | licence | used for |
+|---|---|---|---|
+| [ssh-key](https://github.com/RustCrypto/SSH) | 0.6.7 | Apache-2.0 OR MIT | OpenSSH private and public key formats, fingerprints, passphrase encryption |
+| [ssh-cipher](https://github.com/RustCrypto/SSH) | 0.2.0 | Apache-2.0 OR MIT | the ciphers of encrypted OpenSSH keys (pulled in) |
+| [ssh-encoding](https://github.com/RustCrypto/SSH) | 0.2.0 | Apache-2.0 OR MIT | the SSH wire format (pulled in) |
+| [bcrypt-pbkdf](https://github.com/RustCrypto/password-hashes) | 0.10.0 | MIT OR Apache-2.0 | the passphrase key derivation of encrypted OpenSSH keys (pulled in) |
+
+`ssh-key` is built without its default features and without its `ed25519`, `p256`, `p384`, `p521` and `rsa`
+features. The SSH agent signs ed25519 keys with `ed25519-dalek` 2.2 (its `pkcs8` feature also reads ed25519 PKCS#8
+keys) and P-256 keys with `p256` 0.14, both listed above and below. They also pull in RustCrypto crates the core
+mostly had already: `aes`, `ctr`, `cbc`, `aes-gcm`, `chacha20`, `poly1305`, `blowfish`, `pbkdf2`, `sha2`, `sec1` 0.7,
+`pkcs8` 0.10, `der` 0.7, `base64ct`, `pem-rfc7468`, `subtle`, `zeroize` and `rand_core` (all MIT OR Apache-2.0).
+
 ## Rust crates for shared vaults
 
 The core's shared vaults (Family, Teams and direct shares; `Core/core/src/share/`, docs/ARCHITECTURE.md §15) wrap

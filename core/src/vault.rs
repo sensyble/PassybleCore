@@ -373,6 +373,11 @@ pub(crate) struct VaultFile {
     /// one after the app restarted is still applied again. Older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_members: Option<Sealed>,
+    /// Local file only, never uploaded or exported: this device's automatic breach-check state
+    /// ([`crate::breach_watch`]), sealed with the vault key (AAD [`breach_watch_aad`]). Older
+    /// clients drop it; the checks then start over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    breach_watch: Option<Sealed>,
     /// Vault keys this vault replaced (a password change, a shared vault's key rotation), each
     /// sealed with the current key (AAD `pass/prevkey/v1:<vault_id>`), so copies encrypted with an
     /// older key can still be read. Such a copy never changes what the vault has
@@ -508,6 +513,9 @@ struct Inner {
     /// Home vault: unconfirmed member changes by shared vault id (`vault/shared.rs`,
     /// [`VaultFile::local_members`]); local file only.
     pending_members: PendingMembers,
+    /// This device's breach-watch state ([`VaultFile::breach_watch`]); local file only. `None`
+    /// until first used.
+    breach_watch: Option<crate::breach_watch::BreachWatchState>,
     /// Bumped on every change to the contents (edits and merges); see [`Vault::revision`].
     revision: u64,
     /// Earlier vault keys (after a key rotation) with their sealed form for the file.
@@ -608,6 +616,10 @@ fn record_aad(
 
 fn local_members_aad(vault_id: &str) -> Vec<u8> {
     format!("pass/local-members/v1:{vault_id}").into_bytes()
+}
+
+fn breach_watch_aad(vault_id: &str) -> Vec<u8> {
+    format!("pass/breach-watch/v1:{vault_id}").into_bytes()
 }
 
 /// Unconfirmed member changes of shared vaults, kept in the home vault: by shared vault id, the
@@ -2035,6 +2047,14 @@ impl Inner {
                 file.local_members =
                     Some(seal(&self.vk, &json, &local_members_aad(&self.vault_id))?);
             }
+            if let Some(state) = &self.breach_watch {
+                let json = Zeroizing::new(
+                    serde_json::to_vec(state)
+                        .map_err(|_| PassError::Crypto(tr!("error.internal")))?,
+                );
+                file.breach_watch =
+                    Some(seal(&self.vk, &json, &breach_watch_aad(&self.vault_id))?);
+            }
         }
         serde_json::to_vec(&file).map_err(|_| PassError::Crypto(tr!("error.internal")))
     }
@@ -2130,6 +2150,7 @@ impl Inner {
                 items,
                 sync: None,
                 local_members: None,
+                breach_watch: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
                 header_auth: None,
                 usage,
@@ -2154,6 +2175,7 @@ impl Inner {
                 items,
                 sync: None,
                 local_members: None,
+                breach_watch: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
                 header_auth: self.header_auth.clone(),
                 usage,
@@ -2177,6 +2199,7 @@ impl Inner {
             items,
             sync: None,
             local_members: None,
+            breach_watch: None,
             previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
             header_auth: self.header_auth.clone(),
             usage,
@@ -2252,6 +2275,7 @@ impl Vault {
             last_ts: now,
             sync: None,
             pending_members: BTreeMap::new(),
+            breach_watch: None,
             revision: 0,
             previous_keys: Vec::new(),
             header_auth: None,
@@ -2302,6 +2326,12 @@ impl Vault {
             .and_then(|sealed| open(&vk, sealed, &local_members_aad(&file.vault_id)).ok()?)
             .and_then(|json| serde_json::from_slice(&json).ok())
             .unwrap_or_default();
+        // Damaged or from another vault: the checks start over.
+        let breach_watch = file
+            .breach_watch
+            .as_ref()
+            .and_then(|sealed| open(&vk, sealed, &breach_watch_aad(&file.vault_id)).ok()?)
+            .and_then(|json| serde_json::from_slice(&json).ok());
         let last_ts = records
             .values()
             .map(|r| r.updated_at)
@@ -2327,6 +2357,7 @@ impl Vault {
             last_ts,
             sync: file.sync,
             pending_members,
+            breach_watch,
             revision: 0,
             previous_keys,
             header_auth: file.header_auth.filter(|_| authentic),
@@ -2455,6 +2486,34 @@ impl Vault {
             inner.mark_dirty();
         }
         inner.note_usage_synced();
+    }
+
+    /// Runs `f` over this device's breach-watch state ([`crate::breach_watch`]), the vault key and
+    /// the live items without the quarantined copies, under the vault's lock (`f` must not call
+    /// back into the vault). Marks the vault dirty when `f` changed the state, so the caller's
+    /// usual save-if-dirty keeps it; the items' versions and the sync fingerprint don't move.
+    pub(crate) fn with_breach_watch<R>(
+        &self,
+        f: impl FnOnce(
+            &mut Option<crate::breach_watch::BreachWatchState>,
+            &[u8],
+            &mut dyn Iterator<Item = &Item>,
+        ) -> R,
+    ) -> R {
+        let mut inner = self.lock();
+        let mut state = inner.breach_watch.take();
+        let before = state.clone();
+        let result = {
+            let inner = &*inner;
+            let mut items = inner.usable_items();
+            f(&mut state, inner.vk.as_slice(), &mut items)
+        };
+        let changed = state != before;
+        inner.breach_watch = state;
+        if changed {
+            inner.mark_dirty();
+        }
+        result
     }
 
     /// True when this vault's versions differ from `fingerprint`.

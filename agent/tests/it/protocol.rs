@@ -3884,6 +3884,52 @@ fn generate_without_symbols_has_letters_and_digits_only() {
 }
 
 #[test]
+fn generate_pin_mode() {
+    let ui = Arc::new(FakeUi {
+        copy_supported: true,
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui.clone());
+    let features = call(&agent, "status", json!({}))["result"]["features"].clone();
+    assert!(features
+        .as_array()
+        .unwrap()
+        .contains(&json!("generate.pin")));
+    let pin = |params: Value| {
+        call(&agent, "generate", params)["result"]["password"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    // Default: 6 digits, never a weak one. Works while locked.
+    for _ in 0..50 {
+        let p = pin(json!({ "mode": "pin" }));
+        assert_eq!(p.len(), 6, "{p}");
+        assert!(p.bytes().all(|b| b.is_ascii_digit()), "{p}");
+        assert!(!pass_core::pin_is_weak(p.clone()), "{p}");
+    }
+    for length in [4, 12] {
+        let p = pin(json!({ "mode": "pin", "length": length, "avoid_weak": false }));
+        assert_eq!(p.len(), length, "{p}");
+    }
+    // A PIN length out of range is refused, not clamped.
+    for length in [3, 13] {
+        let r = call(&agent, "generate", json!({ "mode": "pin", "length": length }));
+        assert_eq!(code(&r), "invalid_params");
+    }
+    assert_eq!(
+        code(&call(&agent, "generate", json!({ "mode": "emoji" }))),
+        "invalid_params"
+    );
+    // `mode: "password"` is the default.
+    assert_eq!(pin(json!({ "mode": "password" })).chars().count(), 20);
+    // A generated PIN can be copied like a generated password.
+    let p = pin(json!({ "mode": "pin" }));
+    let r = call(&agent, "generate.copy", json!({ "password": p }));
+    assert_eq!(r["result"]["copied"], json!(true), "{r}");
+}
+
+#[test]
 fn generate_copy_needs_a_ui_with_a_clipboard() {
     let ui = Arc::new(FakeUi::default());
     let (_dir, agent) = setup(ui.clone());

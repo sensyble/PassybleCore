@@ -23,11 +23,14 @@ ignore = [
     # rsa (Marvin timing attack on RSA decryption), pulled in by pgp. Passyble only decrypts
     # passphrase-protected OpenPGP messages (symmetric); pgp's public-key code, including rsa, is never
     # called (THIRD_PARTY_NOTICES.md, "Rust crates for encrypted imports"). No fixed rsa 0.9 exists.
+    # ssh-key (SSH keys, core/src/ssh.rs) is built without its `rsa` feature: RSA SSH keys are read
+    # and shown, never used for signing, so it adds no path to rsa.
     { id = "RUSTSEC-2023-0071", reason = "rsa decryption is never called: only symmetric OpenPGP decryption is used" },
     # crypto-bigint 0.5 (timing variability in operations meant to be constant-time), now only pulled in
     # by pgp's elliptic-curve code (p256/p384/p521/k256 0.13, cx448). Passkey signing moved to p256 0.14
     # (crypto-bigint 0.7, fixed); pgp's public-key code is never called (see rsa above). No pgp release
-    # uses elliptic-curve 0.14 yet: look again then.
+    # uses elliptic-curve 0.14 yet: look again then. ssh-key is built without its `p256`, `p384` and
+    # `p521` features, so SSH keys add no path to crypto-bigint 0.5; the SSH agent signs with p256 0.14.
     # The desktop app's lockfile also has it through pass-macos (p256 0.13 hash_to_curve), whose only
     # input is the vault's stored Touch ID challenge, not a secret; the secret side of that key
     # agreement runs in the Secure Enclave.
