@@ -1,4 +1,4 @@
-//! Username and e-mail generation for the extension. The extension never holds alias service
+//! Password, PIN, username and e-mail generation for the extension. The extension never holds alias service
 //! tokens or the user's addresses; it only gets the generated name or address.
 //!
 //! `generate.copy` only copies a password `generate` returned a moment ago, so it can't be used
@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use pass_core::{
-    generate_email, generate_username, AliasService, EmailKind, EmailOptions, PassError,
-    UsernameKind, UsernameOptions,
+    generate_email, generate_password, generate_pin, generate_username, AliasService, EmailKind,
+    EmailOptions, PassError, PasswordOptions, PinOptions, UsernameKind, UsernameOptions,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -20,6 +20,20 @@ use crate::Agent;
 const ALIASES_PER_MINUTE: usize = 10;
 const COPIES_PER_MINUTE: usize = 30;
 const MINUTE: Duration = Duration::from_secs(60);
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct GenerateParams {
+    /// `password` (default) or `pin`.
+    mode: Option<String>,
+    /// `password`: 8..=128 (default 20, out of range is clamped). `pin`: 4..=12 (default 6).
+    length: Option<u32>,
+    /// `password`: `false` for letters and digits only ("Letters and numbers only", for sites
+    /// that reject symbols).
+    symbols: Option<bool>,
+    /// `pin`: `false` allows the PINs `pass_core::pin_is_weak` flags (default `true`).
+    avoid_weak: Option<bool>,
+}
 
 #[derive(Deserialize)]
 pub(super) struct CopyParams {
@@ -77,6 +91,34 @@ fn rpc_error(e: PassError) -> RpcError {
 }
 
 impl Agent {
+    /// `generate`: a password, or with `mode: "pin"` a PIN. Remembered for `generate.copy`.
+    pub(super) fn rpc_generate(&self, p: GenerateParams) -> RpcResult {
+        let password = match p.mode.as_deref().unwrap_or("password") {
+            "password" => generate_password(PasswordOptions {
+                length: p.length.unwrap_or(20).clamp(8, 128),
+                symbols: p.symbols.unwrap_or(true),
+                ..Default::default()
+            })
+            .map_err(rpc_error)?,
+            "pin" => {
+                let d = PinOptions::default();
+                generate_pin(PinOptions {
+                    length: p.length.unwrap_or(d.length),
+                    avoid_weak: p.avoid_weak.unwrap_or(d.avoid_weak),
+                })
+                .map_err(rpc_error)?
+            }
+            other => {
+                return Err(RpcError::new(
+                    ErrorCode::InvalidParams,
+                    format!("unknown mode {other}"),
+                ))
+            }
+        };
+        self.remember_generated(&password);
+        Ok(json!({ "password": password }))
+    }
+
     pub(super) fn rpc_generate_copy(&self, p: CopyParams) -> RpcResult {
         let password = zeroize::Zeroizing::new(p.password);
         if !self.within_rate("generate_copy", COPIES_PER_MINUTE, MINUTE) {
