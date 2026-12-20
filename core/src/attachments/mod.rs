@@ -1,2 +1,573 @@
-//! File attachments (work package A4): encrypted blobs stored next to the vault file, referenced
-//! by [`crate::AttachmentRef`] entries of an item. Empty until A4 lands.
+//! File attachments: each file is an immutable encrypted blob ([`blob`], PSBF version 1) stored
+//! next to the vault file, never inside it, and referenced by an [`AttachmentRef`] in its item.
+//! The reference holds the file's own key and is sealed with the item, so the vault key protects
+//! the file key.
+//!
+//! Where blobs live:
+//! - WebDAV, Passyble Server and Cloud: `<vault file URL>.files/<id>` ([`webdav`]).
+//! - Google Drive: `pass-<vault id>.file-<id>` in the app folder ([`gdrive`]).
+//! - A folder, iCloud Drive, Android's storage access framework: a [`BlobStore`], the folder one
+//!   beside the vault file ([`FolderBlobStore`]) or the app's own.
+//!
+//! A new file is kept on the device (the local cache set with [`Vault::set_attachment_cache`],
+//! or in memory) and marked pending; the next sync uploads pending blobs before the vault file,
+//! so other devices never see a reference before its blob, except when the blob's bytes are gone
+//! from this device. A file downloads when opened ("File not available yet" while its blob
+//! hasn't arrived) and is kept in the cache.
+//!
+//! Each device keeps, in its local vault file only, which blobs wait for upload and since when
+//! each stored blob has had no reference ([`gc`]): one without a reference for 30 days is
+//! deleted, if the vault synced in the last 24 hours. Items in the trash keep their files.
+
+mod archive;
+mod blob;
+pub(crate) mod gc;
+#[cfg(feature = "gdrive-core")]
+pub(crate) mod gdrive;
+mod store;
+#[cfg(feature = "webdav")]
+pub(crate) mod webdav;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::i18n::tr;
+use crate::model::{AttachmentRef, Item};
+use crate::vault::Vault;
+use crate::{now_ms, PassError, Result};
+
+pub use archive::{export_archive, import_archive, ArchiveExport, ArchiveImport, MissingFile};
+pub use blob::is_file_blob;
+#[cfg(feature = "gdrive-core")]
+pub use gdrive::gdrive_file_get_exchange;
+#[cfg(feature = "gdrive")]
+pub use gdrive::{gdrive_file_get, gdrive_file_read};
+#[cfg(not(target_arch = "wasm32"))]
+pub use store::{folder_blob_store, FolderBlobStore};
+pub(crate) use store::{ready, Blocking, Remote};
+pub use store::{BlobResult, BlobStore, BlobStoreError, MemoryBlobStore};
+#[cfg(feature = "webdav")]
+pub use webdav::{webdav_file_get, webdav_file_read};
+
+/// The largest file, 10 MiB: the same as a file Send ([`crate::SEND_MAX_BYTES`]).
+pub const MAX_FILE_BYTES: u64 = crate::SEND_MAX_BYTES;
+/// The most files on one item.
+pub const MAX_ITEM_FILES: usize = 50;
+/// Past this much (1 GiB) in one vault's files, the apps say the storage may run short.
+pub const FILES_WARNING_BYTES: u64 = 1024 * 1024 * 1024;
+/// Longest file name kept, in characters.
+const MAX_NAME_CHARS: usize = 255;
+
+/// The device-local part of the attachments' state, kept sealed in the local vault file
+/// (`VaultFile::local_files`) and never uploaded.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LocalFiles {
+    /// Blobs made or received here that the vault's storage doesn't have yet.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub pending: BTreeSet<String>,
+    /// Stored blobs without a reference: blob id to when this device first saw that (Unix ms).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unreferenced: BTreeMap<String, i64>,
+    /// When the garbage collector last listed the storage (Unix ms).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gc_at: i64,
+    /// This vault has had files on this device: only then does the collector list the storage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seen: bool,
+}
+
+fn is_zero(v: &i64) -> bool {
+    *v == 0
+}
+
+impl LocalFiles {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == LocalFiles::default()
+    }
+}
+
+/// Everything the vault keeps about files on this device: [`LocalFiles`], and in memory only the
+/// blobs held here for lack of a cache, the cache, and when the vault last synced.
+#[derive(Default)]
+pub(crate) struct FilesState {
+    pub local: LocalFiles,
+    /// Blobs kept in memory: pending ones when there is no cache (or it failed), and blobs handed
+    /// over by the host ([`Vault::attachment_stage`]).
+    pub staged: HashMap<String, Vec<u8>>,
+    /// The device's local ciphertext cache ([`Vault::set_attachment_cache`]).
+    pub cache: Option<Arc<dyn BlobStore>>,
+    /// The last sync that went through (Unix ms), in memory only.
+    pub synced_at: Option<i64>,
+}
+
+impl FilesState {
+    pub(crate) fn with_local(local: LocalFiles) -> FilesState {
+        FilesState {
+            local,
+            ..Default::default()
+        }
+    }
+}
+
+/// A file just attached ([`Vault::attachment_add`]).
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct NewAttachment {
+    /// The new reference (in `item` too).
+    pub attachment: AttachmentRef,
+    /// The item as saved.
+    pub item: Item,
+    /// The encrypted blob. The vault keeps it for the next sync already; hosts that keep blobs
+    /// themselves (the browser extension) store it too.
+    pub blob: Vec<u8>,
+}
+
+impl std::fmt::Debug for NewAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewAttachment")
+            .field("attachment", &self.attachment)
+            .field("blob_len", &self.blob.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// How much a vault's files take ([`Vault::attachments_usage`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct FilesUsage {
+    /// Distinct files referenced by the vault's items (the trash included).
+    pub files: u32,
+    /// Their size in bytes, before encryption.
+    pub bytes: u64,
+    /// Past [`FILES_WARNING_BYTES`]: say the storage may run short.
+    pub over_warning: bool,
+}
+
+/// The limits on files, for the apps' messages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct AttachmentLimits {
+    pub max_file_bytes: u64,
+    pub max_item_files: u32,
+    pub warning_bytes: u64,
+}
+
+/// [`MAX_FILE_BYTES`], [`MAX_ITEM_FILES`] and [`FILES_WARNING_BYTES`].
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn attachment_limits() -> AttachmentLimits {
+    AttachmentLimits {
+        max_file_bytes: MAX_FILE_BYTES,
+        max_item_files: MAX_ITEM_FILES as u32,
+        warning_bytes: FILES_WARNING_BYTES,
+    }
+}
+
+pub(crate) fn not_available() -> PassError {
+    PassError::NotFound(tr!("attachments.not_available"))
+}
+
+fn no_file() -> PassError {
+    PassError::NotFound(tr!("attachments.no_file"))
+}
+
+fn too_many() -> PassError {
+    PassError::InvalidInput(tr!("limits.attachments"))
+}
+
+/// A file name as kept: the last part of a path, trimmed, without control characters, at most
+/// [`MAX_NAME_CHARS`]; `file` if nothing is left.
+fn clean_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String = last
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME_CHARS)
+        .collect();
+    match cleaned.trim() {
+        "" => "file".into(),
+        t => t.to_string(),
+    }
+}
+
+/// The reference `attachment_id` of item `item_id` (live or in the trash).
+fn find(vault: &Vault, item_id: &str, attachment_id: &str) -> Result<AttachmentRef> {
+    let item = vault
+        .item_live_or_trashed(item_id)
+        .ok_or_else(|| PassError::NotFound(tr!("vault.no_item")))?;
+    item.attachments
+        .into_iter()
+        .find(|a| a.id == attachment_id)
+        .ok_or_else(no_file)
+}
+
+/// The ids of every blob the vault's items reference.
+fn referenced(vault: &Vault) -> HashSet<String> {
+    vault
+        .attachment_refs()
+        .into_iter()
+        .map(|(_, a)| a.id)
+        .collect()
+}
+
+fn cache_of(vault: &Vault) -> Option<Arc<dyn BlobStore>> {
+    vault.files_state(|s| s.cache.clone())
+}
+
+/// Blob `id` if this device has it: held in memory, or in the cache.
+fn local_blob(vault: &Vault, cache: Option<&dyn BlobStore>, id: &str) -> Option<Vec<u8>> {
+    if let Some(blob) = vault.files_state(|s| s.staged.get(id).cloned()) {
+        return Some(blob);
+    }
+    cache.and_then(|c| c.get(id.to_string()).ok().flatten())
+}
+
+/// Keeps blob `id` on this device (in the cache, else in memory) and marks it for upload. Without
+/// `blob` it is marked only: [`Vault::attachments_unavailable`] lists it until the host hands it
+/// over.
+fn keep_local(vault: &Vault, id: &str, blob: Option<Vec<u8>>) {
+    let cached = match (&blob, cache_of(vault)) {
+        (Some(bytes), Some(cache)) => cache.put(id.to_string(), bytes.clone()).is_ok(),
+        _ => false,
+    };
+    vault.files_state(|s| {
+        s.local.pending.insert(id.to_string());
+        s.local.seen = true;
+        if let (Some(bytes), false) = (blob, cached) {
+            s.staged.insert(id.to_string(), bytes);
+        }
+    });
+}
+
+/// After item `item` was copied from `source` into `target` (`Vault::copy_item_to`,
+/// `Vault::move_item_to`): `target` uploads its files to its own storage at its next sync, from
+/// the blobs `source` has on this device. The others are listed by
+/// [`Vault::attachments_unavailable`] for the host to fetch from `source`'s storage.
+pub(crate) fn adopt(source: &Vault, target: &Vault, item: &Item) {
+    if item.attachments.is_empty() {
+        return;
+    }
+    let cache = cache_of(source);
+    for attachment in &item.attachments {
+        let blob = local_blob(source, cache.as_deref(), &attachment.id);
+        keep_local(target, &attachment.id, blob);
+    }
+}
+
+/// Uploads the vault's pending blobs to `remote`, before the vault file goes up. A pending blob
+/// no item references any more is dropped; one whose bytes aren't on this device stays pending
+/// (and is skipped). Any failure stops the sync: the vault file then isn't uploaded either.
+pub(crate) async fn upload_pending<R: Remote>(vault: &Vault, remote: &R) -> Result<u32> {
+    if vault.files_state(|s| s.local.pending.is_empty()) {
+        return Ok(0);
+    }
+    let referenced = referenced(vault);
+    let (pending, cache) = vault.files_state(|s| {
+        s.local.pending.retain(|id| referenced.contains(id));
+        s.staged.retain(|id, _| referenced.contains(id));
+        (
+            s.local.pending.iter().cloned().collect::<Vec<_>>(),
+            s.cache.clone(),
+        )
+    });
+    let mut uploaded = 0;
+    for id in pending {
+        let Some(bytes) = local_blob(vault, cache.as_deref(), &id) else {
+            continue;
+        };
+        remote.put(&id, &bytes).await?;
+        // Held in memory for lack of a cache: into the cache now if there is one.
+        let staged = vault.files_state(|s| s.staged.contains_key(&id));
+        let cached = staged
+            && cache
+                .as_ref()
+                .is_some_and(|c| c.put(id.clone(), bytes).is_ok());
+        vault.files_state(|s| {
+            s.local.pending.remove(&id);
+            if cached {
+                s.staged.remove(&id);
+            }
+        });
+        uploaded += 1;
+    }
+    Ok(uploaded)
+}
+
+/// The contents of file `attachment_id` of item `item_id`: from this device if it has the blob,
+/// else downloaded from `remote` and kept in the cache. `NotFound` with
+/// `attachments.not_available` when the storage doesn't have it (yet).
+pub(crate) async fn read_file<R: Remote>(
+    vault: &Vault,
+    remote: &R,
+    item_id: &str,
+    attachment_id: &str,
+) -> Result<Vec<u8>> {
+    let attachment = find(vault, item_id, attachment_id)?;
+    let cache = cache_of(vault);
+    if let Some(blob) = local_blob(vault, cache.as_deref(), &attachment.id) {
+        match blob::open(&attachment, &blob) {
+            Ok(plain) => return Ok(plain.to_vec()),
+            // A damaged copy in the cache: download it again.
+            Err(_) => {
+                if let Some(cache) = &cache {
+                    let _ = cache.delete(attachment.id.clone());
+                }
+            }
+        }
+    }
+    let blob = remote
+        .get(&attachment.id)
+        .await?
+        .ok_or_else(not_available)?;
+    let plain = blob::open(&attachment, &blob)?;
+    if let Some(cache) = &cache {
+        let _ = cache.put(attachment.id.clone(), blob);
+    }
+    Ok(plain.to_vec())
+}
+
+/// File attachments.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl Vault {
+    /// Attaches a file to live item `item_id`: a new reference with its own key, the file
+    /// encrypted as a blob kept on this device for the next sync (which uploads it before the
+    /// vault file). At most [`MAX_FILE_BYTES`] per file and [`MAX_ITEM_FILES`] per item. Save the
+    /// vault afterwards.
+    pub fn attachment_add(
+        &self,
+        item_id: String,
+        name: String,
+        mime: String,
+        data: Vec<u8>,
+    ) -> Result<NewAttachment> {
+        self.check_writable()?;
+        if data.len() as u64 > MAX_FILE_BYTES {
+            return Err(blob::too_large());
+        }
+        let mut item = self
+            .get(item_id)
+            .ok_or_else(|| PassError::NotFound(tr!("vault.no_item")))?;
+        if item.attachments.len() >= MAX_ITEM_FILES {
+            return Err(too_many());
+        }
+        let id = blob::new_id();
+        let key = crate::crypto::random_bytes::<32>();
+        let blob = blob::seal(&id, &key, &data)?;
+        let attachment = AttachmentRef {
+            id: id.clone(),
+            name: clean_name(&name),
+            mime: mime.trim().chars().take(MAX_NAME_CHARS).collect(),
+            size: data.len() as u64,
+            key: key.to_vec(),
+            created_at: now_ms(),
+        };
+        item.attachments.push(attachment.clone());
+        let item = self.upsert(item)?;
+        // Marked pending after the item is saved: a sync in between uploads the vault file
+        // first at worst (other devices then wait for the blob), never drops the blob.
+        keep_local(self, &id, Some(blob.clone()));
+        Ok(NewAttachment {
+            attachment,
+            item,
+            blob,
+        })
+    }
+
+    /// Removes file `attachment_id` from live item `item_id`. Its blob is deleted from the
+    /// storage once no item has referenced it for 30 days. Save the vault afterwards.
+    pub fn attachment_remove(&self, item_id: String, attachment_id: String) -> Result<Item> {
+        let mut item = self
+            .get(item_id)
+            .ok_or_else(|| PassError::NotFound(tr!("vault.no_item")))?;
+        let before = item.attachments.len();
+        item.attachments.retain(|a| a.id != attachment_id);
+        if item.attachments.len() == before {
+            return Err(no_file());
+        }
+        self.upsert(item)
+    }
+
+    /// Renames file `attachment_id` of live item `item_id`. Save the vault afterwards.
+    pub fn attachment_rename(
+        &self,
+        item_id: String,
+        attachment_id: String,
+        name: String,
+    ) -> Result<Item> {
+        let mut item = self
+            .get(item_id)
+            .ok_or_else(|| PassError::NotFound(tr!("vault.no_item")))?;
+        let attachment = item
+            .attachments
+            .iter_mut()
+            .find(|a| a.id == attachment_id)
+            .ok_or_else(no_file)?;
+        attachment.name = clean_name(&name);
+        self.upsert(item)
+    }
+
+    /// Decrypts `blob`, downloaded by the host, as file `attachment_id` of item `item_id` (live or
+    /// in the trash), and keeps it in the cache. `Corrupt` if it isn't that file's blob.
+    pub fn attachment_open(
+        &self,
+        item_id: String,
+        attachment_id: String,
+        blob: Vec<u8>,
+    ) -> Result<Vec<u8>> {
+        let attachment = find(self, &item_id, &attachment_id)?;
+        let plain = blob::open(&attachment, &blob)?;
+        if let Some(cache) = cache_of(self) {
+            let _ = cache.put(attachment.id, blob);
+        }
+        Ok(plain.to_vec())
+    }
+
+    /// File `attachment_id` of item `item_id` if this device has its blob (no network), `None`
+    /// if it has to be downloaded.
+    pub fn attachment_read_local(
+        &self,
+        item_id: String,
+        attachment_id: String,
+    ) -> Result<Option<Vec<u8>>> {
+        let attachment = find(self, &item_id, &attachment_id)?;
+        let cache = cache_of(self);
+        Ok(local_blob(self, cache.as_deref(), &attachment.id)
+            .and_then(|blob| blob::open(&attachment, &blob).ok())
+            .map(|plain| plain.to_vec()))
+    }
+
+    /// File `attachment_id` of item `item_id`, from this device or else from `remote` (a folder,
+    /// iCloud Drive, the storage access framework). `NotFound` with `attachments.not_available`
+    /// ("File not available yet") when `remote` doesn't have it: offer to try again later.
+    pub fn attachment_read(
+        &self,
+        remote: Arc<dyn BlobStore>,
+        item_id: String,
+        attachment_id: String,
+    ) -> Result<Vec<u8>> {
+        ready(read_file(
+            self,
+            &Blocking(remote.as_ref()),
+            &item_id,
+            &attachment_id,
+        ))
+    }
+
+    /// The blobs waiting for upload (ids).
+    pub fn attachments_pending(&self) -> Vec<String> {
+        let referenced = referenced(self);
+        self.files_state(|s| {
+            s.local
+                .pending
+                .iter()
+                .filter(|id| referenced.contains(*id))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Blobs waiting for upload that this device doesn't have: files copied from another vault
+    /// that weren't downloaded, or blobs the host keeps itself after a restart (the browser
+    /// extension). Hand each over with [`Vault::attachment_stage`].
+    pub fn attachments_unavailable(&self) -> Vec<String> {
+        let pending = self.attachments_pending();
+        if pending.is_empty() {
+            return pending;
+        }
+        let cache = cache_of(self);
+        let cached: HashSet<String> = cache
+            .and_then(|c| c.list().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        self.files_state(|s| {
+            pending
+                .into_iter()
+                .filter(|id| !s.staged.contains_key(id) && !cached.contains(id))
+                .collect()
+        })
+    }
+
+    /// Hands over blob `blob_id` (one of the vault's files) for the next sync to upload, or for
+    /// [`Vault::attachment_read_local`]. `Corrupt` if it doesn't open as that file.
+    pub fn attachment_stage(&self, blob_id: String, blob: Vec<u8>) -> Result<()> {
+        let attachment = self
+            .attachment_refs()
+            .into_iter()
+            .map(|(_, a)| a)
+            .find(|a| a.id == blob_id)
+            .ok_or_else(no_file)?;
+        blob::open(&attachment, &blob)?;
+        let pending = self.files_state(|s| s.local.pending.contains(&blob_id));
+        if pending {
+            keep_local(self, &blob_id, Some(blob));
+        } else {
+            let cached =
+                cache_of(self).is_some_and(|c| c.put(blob_id.clone(), blob.clone()).is_ok());
+            if !cached {
+                self.files_state(|s| s.staged.insert(blob_id, blob));
+            }
+        }
+        Ok(())
+    }
+
+    /// Uploads the pending blobs to `remote` (folder sync, iCloud Drive, the storage access
+    /// framework): call it before writing the vault file there. WebDAV, Passyble Server and
+    /// Google Drive syncs do it themselves. Returns how many were uploaded. Save the vault
+    /// afterwards.
+    pub fn attachments_upload(&self, remote: Arc<dyn BlobStore>) -> Result<u32> {
+        ready(upload_pending(self, &Blocking(remote.as_ref())))
+    }
+
+    /// Notes that the vault just synced with its storage (folder sync); WebDAV, Passyble Server
+    /// and Google Drive syncs do it themselves. The garbage collector only deletes blobs within
+    /// 24 hours of a sync.
+    pub fn attachments_synced(&self, now_ms: i64) {
+        self.files_state(|s| s.synced_at = Some(now_ms));
+    }
+
+    /// Deletes the blobs in `remote` that no item has referenced for 30 days, if the vault synced
+    /// in the last 24 hours, and drops unreferenced blobs from the cache. Returns how many blobs
+    /// were deleted from `remote`. Save the vault afterwards.
+    pub fn attachments_collect(&self, remote: Arc<dyn BlobStore>, now_ms: i64) -> Result<u32> {
+        ready(gc::collect(self, &Blocking(remote.as_ref()), now_ms, true))
+    }
+
+    /// Sets (or with `None` clears) the device's local cache of blobs: downloaded files are kept
+    /// there, and new ones until they are uploaded. Desktop: [`folder_blob_store`] of the vault
+    /// file; Android: a folder in the app's files.
+    pub fn set_attachment_cache(&self, cache: Option<Arc<dyn BlobStore>>) {
+        // Blobs held in memory go to the new cache.
+        let staged: Vec<(String, Vec<u8>)> = self.files_state(|s| {
+            s.cache = cache.clone();
+            s.staged
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        });
+        let Some(cache) = cache else { return };
+        for (id, blob) in staged {
+            if cache.put(id.clone(), blob).is_ok() {
+                self.files_state(|s| s.staged.remove(&id));
+            }
+        }
+    }
+
+    /// How much the vault's files take, and whether that is past [`FILES_WARNING_BYTES`].
+    pub fn attachments_usage(&self) -> FilesUsage {
+        let mut sizes: HashMap<String, u64> = HashMap::new();
+        for (_, a) in self.attachment_refs() {
+            sizes.entry(a.id).or_insert(a.size);
+        }
+        let bytes = sizes.values().sum();
+        FilesUsage {
+            files: u32::try_from(sizes.len()).unwrap_or(u32::MAX),
+            bytes,
+            over_warning: bytes > FILES_WARNING_BYTES,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

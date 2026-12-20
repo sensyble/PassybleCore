@@ -720,6 +720,7 @@ impl Vault {
             last_ts: now,
             sync: None,
             pending_members: Default::default(),
+            files: Default::default(),
             revision: 0,
             previous_keys: Vec::new(),
             header_auth: None,
@@ -1106,6 +1107,8 @@ impl Vault {
             ..item
         };
         let added = target.upsert_with(copy, true)?;
+        // The files go along: `target` uploads them to its own storage at its next sync.
+        crate::attachments::adopt(self, target, &added);
         if remove {
             self.delete_permanently(id.to_string())?;
         }

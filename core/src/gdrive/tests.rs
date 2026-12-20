@@ -1716,3 +1716,6 @@ fn google_drive_never_sees_a_vault_secret() {
     assert!(captured.len() > 20, "{}", captured.len());
     leak::assert_no_canary(&needles, &captured);
 }
+
+// File attachments on Google Drive (`crate::attachments::gdrive`).
+mod files;
