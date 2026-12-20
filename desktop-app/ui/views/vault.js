@@ -11,13 +11,14 @@
 // (`item_secret`) and Copy copies it in Rust (`copy_field`), so the value never needs to pass through
 // the page. What is revealed resets when another item is opened.
 
-import { agoText, avatar, cardExpired, cardLabel, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modKey, mount, pressEscape, ring, t, tn, toast, tx, withShortcut } from "../lib.js";
+import { agoText, avatar, cardExpired, cardLabel, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS } from "./editor.js";
 import { generatorPanel } from "./generator.js";
 import { openExportDialog } from "./export.js";
 import { HealthView } from "./health.js";
 import { matchesFilter, rowSubtitle, tagTree, unverifiedCopy } from "./items-model.js";
+import { dateExpired, detailRows, isTypedKind, kindLabel, qrPath, typeFilterLabel, typeFilters } from "./item-types-model.js";
 import { TrashView } from "./trash.js";
 import { ImportView } from "./import.js";
 import { MergeSheet, openMergePicker } from "./merge.js";
@@ -958,7 +959,8 @@ export class VaultView {
   filterParts() {
     const vault = showVaultNames(this.openVaults) ? this.openVaults.find((v) => v.id === this.vaultFilter) : null;
     const kind = this.filter !== "all" ? FILTERS.find(([key]) => key === this.filter) : null;
-    return [vault && vault.name, kind && kind[1], this.tagFilter && `#${this.tagFilter}`].filter(Boolean);
+    const typed = typeFilterLabel(this.filter);
+    return [vault && vault.name, (kind && kind[1]) || typed, this.tagFilter && `#${this.tagFilter}`].filter(Boolean);
   }
 
   renderFilters() {
@@ -1004,6 +1006,8 @@ export class VaultView {
       ...vaults,
       { heading: t("vault.filter_show") },
       ...FILTERS.map(([key, label]) => [mark(this.filter === key), label, pickKind(key), "", "", null, this.filter === key]),
+      // The typed kinds the vault has (SSH keys, Wi-Fi networks...), each a filter of its own.
+      ...typeFilters(this.items, this.filter).map(([key, label]) => [mark(this.filter === key), label, pickKind(key), "", "", null, this.filter === key]),
       ...(this.filterParts().length ? ["sep", ["close", t("vault.filter_clear"), () => this.clearFilters()]] : []),
     ];
     const r = anchor.getBoundingClientRect();
@@ -1403,6 +1407,7 @@ export class VaultView {
     if (caps.reveal && item.kind === "card") actions.push(["key", t("vault.copy_security_code"), () => this.copyFor(item.id, "card_code", t("vault.security_code"))]);
     if (item.kind === "identity" && item.identity && identityName(item.identity)) actions.push(["user", t("vault.copy_name"), () => this.copyFor(item.id, "identity.full_name", t("identity.group_name"))]);
     if (item.kind === "identity" && item.identity && item.identity.email) actions.push(["mail", t("vault.copy_email"), () => this.copyFor(item.id, "identity.email", t("identity.email"))]);
+    if (isTypedKind(item.kind) && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
     if (actions.length) actions.push("sep");
     if (this.multi.size > 1 && this.multi.has(item.id)) return actions.concat(this.selectionMenuActions());
     if (caps.edit) {
@@ -2034,6 +2039,86 @@ export class VaultView {
     return rows;
   }
 
+  /** A typed item's rows (item-types-model.js `detailRows`): secrets as dots until shown, the rest with Copy. */
+  typedRows(item) {
+    const caps = itemCaps(item);
+    return detailRows(item).map((r) => {
+      if (r.key === "password") return this.typedPasswordRow(item, r.label, caps);
+      if (r.secret) return this.secretRow(item, r.label, r.key, { mask: r.mask, copyLabel: r.label, mono: !!r.mono });
+      if (r.key === "url") {
+        const open = /^(https?:\/\/|[^:/\s]+\.[^:/\s]+)/i.test(r.value)
+          ? iconButton("external", t("vault.open_in_browser"), () => invoke("open_item_url", { id: item.id, field: "url.0" }).catch((e) => this.failed(e)))
+          : null;
+        return h("div", { class: "frow" }, h("span", { class: "label", text: r.label }), h("span", { class: "value selectable link-text", text: r.value }),
+          h("div", { class: "actions" }, open, iconButton("copy", t("vault.copy_field", { field: inSentence(r.label) }), () => invoke("copy_secret", { text: r.value }).then(() => toast(t("vault.copied_label", { label: r.label }))).catch((e) => this.failed(e)))));
+      }
+      const field = r.key;
+      if (r.type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(r.value)) {
+        const text = formatDate(new Date(`${r.value}T00:00:00`), { dateStyle: "long" });
+        const expired = /expires/.test(r.key) && dateExpired(r.value);
+        return h("div", { class: "frow" },
+          h("span", { class: "label", text: r.label }),
+          h("span", { class: "value selectable" }, text, expired ? h("span", { class: "chip warn inline-chip", text: t("vault.expired") }) : null),
+          h("div", { class: "actions" }, iconButton("copy", t("vault.copy_field", { field: inSentence(r.label) }), () => this.copyFor(item.id, field, r.label))));
+      }
+      return this.copyRow(item, r.label, field, r.value, { mono: !!r.mono, multiline: r.type === "area" });
+    });
+  }
+
+  /** A typed item's password (a Wi-Fi network's, an API secret, a wallet's): like a login's, the value only in the DOM while shown. */
+  typedPasswordRow(item, label, caps) {
+    if (caps.fillOnly) return this.fillOnlyRow(label);
+    const value = h("span", { class: "value mono" });
+    const copy = iconButton("copy", t("vault.copy_field", { field: inSentence(label) }), () => this.copyFor(item.id, "password", label));
+    const eye = iconButton("eye", t("vault.show_field", { field: inSentence(label) }), () => {
+      this.reveal.password = !this.reveal.password;
+      paint();
+    });
+    const paint = () => {
+      const shown = !!this.reveal.password && !!item.password;
+      value.textContent = shown ? item.password : PASSWORD_MASK;
+      value.classList.toggle("masked", !shown);
+      value.classList.toggle("selectable", shown);
+      eye.title = shown ? t("vault.hide_field", { field: inSentence(label) }) : t("vault.show_field", { field: inSentence(label) });
+      eye.setAttribute("aria-label", eye.title);
+      eye.setAttribute("aria-pressed", String(shown));
+      mount(eye, icon(shown ? "eyeOff" : "eye"));
+    };
+    paint();
+    return h("div", { class: "frow" }, h("span", { class: "label", text: label }), value, h("div", { class: "actions" }, eye, copy));
+  }
+
+  /** "Show QR code" of a Wi-Fi network: fetched (`wifi_qr`) and drawn only now, in a dialog that holds it until closed. */
+  async showWifiQr(item) {
+    let qr;
+    try {
+      qr = await invoke("wifi_qr", { id: item.id });
+    } catch (e) {
+      this.failed(e, () => this.showWifiQr(item));
+      return;
+    }
+    const quiet = 4;
+    const side = qr.size + quiet * 2;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "wifi-qr");
+    svg.setAttribute("viewBox", `0 0 ${side} ${side}`);
+    svg.setAttribute("shape-rendering", "crispEdges");
+    svg.setAttribute("role", "img");
+    const network = (item.wifi && item.wifi.ssid) || item.title;
+    svg.setAttribute("aria-label", t("typed.qr_title", { network }));
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", qrPath(qr.rows, quiet));
+    svg.append(path);
+    qr = null;
+    const dialog = modal({ label: t("typed.qr_title", { network }) });
+    mount(dialog.box, h("div", { class: "wifi-qr-box" },
+      h("h2", { text: t("typed.qr_title", { network }) }),
+      svg,
+      h("p", { class: "hint", text: t("typed.qr_hint") }),
+      h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "btn primary", type: "button", text: t("common.close"), on: { click: () => dialog.close() } }))));
+    dialog.box.querySelector("button").focus();
+  }
+
   identitySections(item) {
     const d = item.identity || {};
     const sections = [];
@@ -2241,7 +2326,12 @@ export class VaultView {
     }
 
     if (item.kind === "card") rows.push(...this.cardRows(item));
+    if (isTypedKind(item.kind)) rows.push(...this.typedRows(item));
     const identity = item.kind === "identity" ? this.identitySections(item) : null;
+    const typedLocked = locked && isTypedKind(item.kind) ? h("div", { class: "faint", text: t("vault.typed_locked") }) : null;
+    const wifiQr = !locked && item.kind === "wifi" && caps.reveal && item.wifi && item.wifi.ssid
+      ? h("div", { class: "row" }, h("button", { class: "btn", type: "button", on: { click: () => this.showWifiQr(item) } }, icon("qr"), t("typed.show_qr")))
+      : null;
 
     const fav = caps.edit ? iconButton(item.favorite ? "starFilled" : "star", item.favorite ? t("favorites.remove") : t("favorites.add"), () => this.toggleFavorite(item.id)) : null;
 
@@ -2266,7 +2356,7 @@ export class VaultView {
     const vaultName = this.vaultNameOf(item);
     const roleNote = itemRoleNote(item);
     const updated = item.updated_at ? t("vault.updated_on", { date: formatDateTime(item.updated_at, { dateStyle: "medium", timeStyle: "short" }) }) : "";
-    const kindText = item.kind === "card" ? cardLabel(item.card) : item.kind === "identity" ? t("kind.identity") : item.kind === "note" ? t("kind.note") : "";
+    const kindText = item.kind === "card" ? cardLabel(item.card) : item.kind === "identity" ? t("kind.identity") : item.kind === "note" ? t("kind.note") : isTypedKind(item.kind) ? kindLabel(item.kind) : "";
 
     mount(
       this.pane,
@@ -2283,6 +2373,8 @@ export class VaultView {
         roleNote ? h("div", { class: "locked-note role-note", role: "note" }, icon(caps.fillOnly ? "fill" : "eye"), h("span", { class: "grow", text: roleNote })) : null,
         this.tagChips(item),
         rows.length ? h("div", { class: "fields" }, rows) : null,
+        typedLocked,
+        wifiQr,
         identity,
         this.customFields(item),
         notes,
@@ -2435,7 +2527,11 @@ export class VaultView {
       return;
     }
     const r = this.newBtn.getBoundingClientRect();
-    this.openMenu(KINDS.map(([kind, label, iconName]) => [iconName, label, () => this.newItem(kind), "", kind === "login" ? keyLabel("Mod+N") : ""]), r.left, r.bottom + 4, t("editor.new_item"), { anchor: this.newBtn });
+    // The type picker: login, note, card and identity, then the typed kinds.
+    const choices = KINDS.map(([kind, label, iconName]) => [iconName, label, () => this.newItem(kind), "", kind === "login" ? keyLabel("Mod+N") : ""]);
+    const first = KINDS.findIndex(([kind]) => isTypedKind(kind));
+    if (first > 0) choices.splice(first, 0, "sep");
+    this.openMenu(choices, r.left, r.bottom + 4, t("editor.new_item"), { anchor: this.newBtn });
   }
 
   openMoreMenu() {

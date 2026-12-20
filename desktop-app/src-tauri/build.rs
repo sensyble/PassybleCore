@@ -130,6 +130,7 @@ const COMMANDS: &[&str] = &[
     "passkey_provider_open",
     "get_item_for_edit",
     "item_secret",
+    "wifi_qr",
     "card_info",
     "url_suggests_host_only",
     "site_suggestions",

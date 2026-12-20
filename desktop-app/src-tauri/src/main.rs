@@ -436,6 +436,7 @@ fn main() {
             passkey_provider::passkey_provider_open,
             commands::get_item_for_edit,
             commands::item_secret,
+            commands::wifi_qr,
             commands::card_info,
             commands::url_suggests_host_only,
             commands::site_suggestions,

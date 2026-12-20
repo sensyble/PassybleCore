@@ -35,3 +35,13 @@
 .notes-slot { display: contents; }
 .notes-count { margin-top: 4px; text-align: end; }
 .notes-count.full { color: var(--danger); }
+
+/* Typed kinds (item-types-model.js): long fields span the row; a multi-line secret stays dots until shown. */
+.typed-edit .field.wide { grid-column: 1 / -1; }
+.secret-area-group { align-items: flex-start; }
+.secret-area.masked { -webkit-text-security: disc; }
+.secret-area { resize: vertical; }
+/* The Wi-Fi QR code: dark modules on a light quiet zone, whatever the theme. */
+.wifi-qr { display: block; width: 240px; height: 240px; margin: 0 auto; background: #fff; border-radius: 8px; image-rendering: pixelated; }
+.wifi-qr path { fill: #000; }
+.wifi-qr-box { display: flex; flex-direction: column; gap: var(--sp-3); align-items: stretch; }
