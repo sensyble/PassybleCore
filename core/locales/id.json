@@ -182,6 +182,7 @@
   "account_key.wrong_key": "kunci ini bukan milik akun Passyble ini",
   "account_key.bad_prf": "kunci sandi ini tidak dapat membuka Passyble",
   "account_key.approval_mismatch": "jawaban perangkat baru tidak cocok dengan permintaannya. Tolak lalu coba lagi",
+  "account_key.approver_outdated": "perangkat lain memakai Passyble versi lama. Perbarui, lalu coba lagi",
   "account_key.approval_code_mismatch": "itu bukan kode di perangkat baru Anda. Ketik 6 angka yang ditampilkannya, atau tolak jika Anda tidak memulai permintaan ini",
   "account_key.recovery_code_not_secret_key": "ini kode pemulihan, bukan Kunci Rahasia. Kunci Rahasia Anda diawali P1",
   "account_key.bad_qr": "kode QR ini tidak dapat digunakan Passyble di sini",

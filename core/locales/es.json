@@ -192,6 +192,7 @@
   "account_key.wrong_key": "esta clave no pertenece a esta cuenta de Passyble",
   "account_key.bad_prf": "esta llave de acceso no puede abrir Passyble",
   "account_key.approval_mismatch": "la respuesta del dispositivo nuevo no coincide con su solicitud. Deniégala e inténtalo de nuevo",
+  "account_key.approver_outdated": "el otro dispositivo tiene una versión antigua de Passyble. Actualízalo y vuelve a intentarlo",
   "account_key.approval_code_mismatch": "ese no es el código de tu nuevo dispositivo. Escribe los 6 dígitos que muestra, o rechaza la solicitud si no la iniciaste tú",
   "account_key.recovery_code_not_secret_key": "esto es un código de recuperación, no una clave secreta. Tu clave secreta empieza por P1",
   "account_key.bad_qr": "este código QR no es uno que Passyble pueda usar aquí",

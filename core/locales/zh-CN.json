@@ -182,6 +182,7 @@
   "account_key.wrong_key": "此密钥不属于这个 Passyble 账户",
   "account_key.bad_prf": "此通行密钥无法打开 Passyble",
   "account_key.approval_mismatch": "新设备的回应与其请求不符。请拒绝它并重试",
+  "account_key.approver_outdated": "另一台设备上的 Passyble 版本较旧。请先更新，然后重试",
   "account_key.approval_code_mismatch": "这不是你新设备上的代码。请输入它显示的 6 位数字；如果不是你发起的请求，请拒绝",
   "account_key.recovery_code_not_secret_key": "这是恢复码，不是秘密密钥。你的秘密密钥以 P1 开头",
   "account_key.bad_qr": "Passyble 无法在此处使用此二维码",

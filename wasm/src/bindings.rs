@@ -957,7 +957,8 @@ impl JsAccountKey {
     }
 }
 
-/// This browser as a new device of the account: a one-time X25519 key pair and a random `r_n`.
+/// This browser as a new device of the account: a one-time X25519 key pair and a random `r_n`, and
+/// with `newV2()` a one-time X-Wing key pair too (send `kemPub()` and `kh()` with the request).
 /// Keep `secret()` in `chrome.storage.session` while the request waits (the service worker may
 /// stop), `restore` it, and free it once the request ended.
 #[wasm_bindgen(js_name = DeviceApprovalKeys)]
@@ -972,6 +973,14 @@ impl JsDeviceApprovalKeys {
     pub fn new() -> JsDeviceApprovalKeys {
         JsDeviceApprovalKeys {
             inner: pass_core::DeviceApprovalKeys::new(),
+        }
+    }
+
+    /// A v2 key set (quantum-resistant): the request must carry `kemPub()` and `kh()`.
+    #[wasm_bindgen(js_name = newV2)]
+    pub fn new_v2() -> JsDeviceApprovalKeys {
+        JsDeviceApprovalKeys {
+            inner: pass_core::DeviceApprovalKeys::new_v2(),
         }
     }
 
@@ -992,6 +1001,22 @@ impl JsDeviceApprovalKeys {
         self.inner.enc_pub()
     }
 
+    /// v2: the X-Wing public key for the request's `kem_pub`; `undefined` for a v1 key set.
+    #[wasm_bindgen(js_name = kemPub)]
+    pub fn kem_pub(&self) -> Option<String> {
+        self.inner.kem_pub()
+    }
+
+    /// v2: the key set hash for the request's `kh`; `undefined` for a v1 key set.
+    pub fn kh(&self) -> Option<String> {
+        self.inner.kh()
+    }
+
+    #[wasm_bindgen(js_name = isV2)]
+    pub fn is_v2(&self) -> bool {
+        self.inner.is_v2()
+    }
+
     pub fn commitment(&self) -> String {
         self.inner.commitment()
     }
@@ -1001,7 +1026,8 @@ impl JsDeviceApprovalKeys {
         self.inner.reveal()
     }
 
-    /// The QR this browser shows: `passyble:approve/v1?id=<request>&k=<enc_pub>&r=<r_n>`.
+    /// The QR this browser shows: `passyble:approve/v1?id=<request>&k=<enc_pub>&r=<r_n>`, v2
+    /// `passyble:approve/v2?id=<request>&kh=<kh>&r=<r_n>`.
     #[wasm_bindgen(js_name = approvalQr)]
     pub fn approval_qr(&self, request_id: String) -> String {
         self.inner.approval_qr(request_id)
@@ -1045,7 +1071,28 @@ impl JsDeviceApprovalKeys {
         self.inner.invitation_mac(parsed).map_err(key_js_error)
     }
 
-    /// Opens the keys sealed through an invitation QR.
+    /// Opens the keys sealed through the invitation QR this browser read (`passyble:add/v1?...`,
+    /// v2 with `&v=2`): X-Wing for a v2 key set and QR, X25519 otherwise (`quantumResistant` is
+    /// then false: show "Approved by an older Passyble").
+    #[wasm_bindgen(js_name = openInvitationQr)]
+    pub fn open_invitation_qr(
+        &self,
+        qr: String,
+        account: String,
+        ak_id: String,
+        sealed: &str,
+    ) -> Result<JsApprovedKeys, JsError> {
+        let qr = Zeroizing::new(qr);
+        let parsed = pass_core::parse_invitation_qr(qr.to_string()).map_err(key_js_error)?;
+        let sealed = crate::account::parse_sealed(sealed).map_err(rpc_error)?;
+        self.inner
+            .open_invitation_qr(parsed, account, ak_id, sealed)
+            .map(|inner| JsApprovedKeys { inner })
+            .map_err(key_js_error)
+    }
+
+    /// Opens the keys sealed through an invitation QR (a v2 key set takes only X-Wing here: use
+    /// `openInvitationQr`).
     #[wasm_bindgen(js_name = openInvitation)]
     pub fn open_invitation(
         &self,
@@ -1087,6 +1134,13 @@ impl JsApprovedKeys {
     #[wasm_bindgen(js_name = secretKey)]
     pub fn secret_key(&self) -> JsString {
         secret_out(Zeroizing::new(self.inner.secret_key().text()))
+    }
+
+    /// Whether the keys came sealed with X-Wing. False for keys an older Passyble sealed: show
+    /// "Approved by an older Passyble. Update it for quantum protection."
+    #[wasm_bindgen(js_name = quantumResistant)]
+    pub fn quantum_resistant(&self) -> bool {
+        self.inner.quantum_resistant()
     }
 }
 

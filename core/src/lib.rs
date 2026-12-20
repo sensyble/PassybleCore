@@ -199,11 +199,12 @@ pub use vault::{KdfParams, MergeStats, PasskeyMatch, SaveSnapshot, Vault};
 pub use account_key::{
     account_key_from_admin_recovery, account_key_open_prf, account_key_open_recovery,
     account_recovery_sign, account_recovery_verify, account_recovery_verify_pub,
-    account_request_verify, account_sign_in_verify, device_approval_code, device_approval_nonce,
-    emergency_kit, parse_approval_qr, parse_invitation_qr, parse_kit_qr, secret_key_valid_format,
-    AccountKdf, AccountKey, AccountPassword, AccountRecovery, AccountWrap, ApprovalQr,
-    ApprovedKeys, DeviceApprovalKeys, DeviceInvitation, EmergencyKit, InvitationQr, KitQr,
-    SealedAccountKey, SecretKey, ACCOUNT_PASSWORD_MAX_CHARS,
+    account_request_verify, account_sign_in_verify, classic_approval_allowed, device_approval_challenge,
+    device_approval_code, device_approval_nonce, device_request_code, emergency_kit,
+    parse_approval_qr, parse_invitation_qr, parse_kit_qr, secret_key_valid_format, AccountKdf,
+    AccountKey, AccountPassword, AccountRecovery, AccountWrap, ApprovalQr, ApprovalRequest,
+    ApprovedKeys, DeviceApprovalKeys, DeviceInvitation, EmergencyKit, InvitationJoin, InvitationQr,
+    KitQr, SealedAccountKey, SecretKey, ACCOUNT_PASSWORD_MAX_CHARS, CLASSIC_APPROVAL_REFUSED_FROM,
 };
 pub use vault::{
     account_key_from_vault_file, vault_file_access, AccountRecoveryWrap, VaultAccess, VaultAccountLink,
