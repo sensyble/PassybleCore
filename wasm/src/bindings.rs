@@ -74,6 +74,22 @@ pub fn site_name_for(url: &str) -> Option<String> {
     pass_core::site_for_domain(url.to_string())
 }
 
+/// A random PIN of `length` digits (4 to 12), never a weak one with `avoid_weak`
+/// (`pass_core::generate_pin`), for the extension's generator and card editors. Needs no
+/// `BrowserAgent`. Throws for a length outside 4 to 12.
+#[wasm_bindgen(js_name = generatePin)]
+pub fn generate_pin(length: u32, avoid_weak: bool) -> Result<JsString, JsError> {
+    pass_core::generate_pin(pass_core::PinOptions { length, avoid_weak })
+        .map(|pin| secret_out(Zeroizing::new(pin)))
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// Whether a PIN typed in a card editor follows a pattern guessed first (`pass_core::pin_is_weak`).
+#[wasm_bindgen(js_name = pinIsWeak)]
+pub fn pin_is_weak(pin: String) -> bool {
+    pass_core::pin_is_weak(pin)
+}
+
 /// A string for JavaScript, cleared here once copied out.
 fn secret_out(text: Zeroizing<String>) -> JsString {
     JsString::from(text.as_str())

@@ -95,6 +95,9 @@ pub use generator::{
     EmailOptions, PasswordOptions, UsernameKind, UsernameOptions, PASSPHRASE_DEFAULT_WORDS,
     PASSPHRASE_MAX_WORDS, PASSPHRASE_MIN_WORDS, USERNAME_SEPARATORS,
 };
+pub use generator::{
+    generate_pin, pin_is_weak, PinOptions, PIN_DEFAULT_LENGTH, PIN_MAX_LENGTH, PIN_MIN_LENGTH,
+};
 #[cfg(feature = "gdrive-core")]
 pub use http::{Exchange, FetchFailure, HttpRequest, HttpResponse, Step};
 // E-mail alias services; their configs are kept in the vault.

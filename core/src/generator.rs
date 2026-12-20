@@ -320,6 +320,116 @@ pub fn generate_email(options: EmailOptions) -> Result<String> {
     }
 }
 
+/// Fewest digits a PIN has.
+pub const PIN_MIN_LENGTH: u32 = 4;
+/// Digits the apps start with.
+pub const PIN_DEFAULT_LENGTH: u32 = 6;
+/// Most digits a PIN has.
+pub const PIN_MAX_LENGTH: u32 = 12;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct PinOptions {
+    /// [`PIN_MIN_LENGTH`]..=[`PIN_MAX_LENGTH`] digits.
+    #[cfg_attr(feature = "uniffi", uniffi(default = 6))]
+    pub length: u32,
+    /// Never a PIN [`pin_is_weak`] rejects (repeats, runs, years, the most common PINs).
+    #[cfg_attr(feature = "uniffi", uniffi(default = true))]
+    pub avoid_weak: bool,
+}
+
+impl Default for PinOptions {
+    fn default() -> Self {
+        Self {
+            length: PIN_DEFAULT_LENGTH,
+            avoid_weak: true,
+        }
+    }
+}
+
+/// The most common PINs in published PIN studies and leaked lists, plus keypad lines. Shorter
+/// patterns (repeats, runs, years) are caught by the rules in [`pin_is_weak`].
+const COMMON_PINS: &[&str] = &[
+    // 4 digits.
+    "1004", "1122", "1313", "2580", "0852", "1470", "0741", "3690", "0963", "1379", "7913",
+    "1397", "1590", "1478", "3214", "1235", "6969", "4200", "1010", "1001", "1100", "1230",
+    "2468", "1357", "8520", "0007", "1337", "5683", "2583", "4545",
+    // 6 digits.
+    "112233", "123321", "159753", "147258", "258369", "159357", "147369", "789456", "456123",
+    "102030", "520520", "123654", "666999", "696969", "112358", "142536", "123789", "741852",
+    "852963", "135790", "246810", "007007", "131313", "100200",
+    // 8 and more.
+    "11223344", "12341234", "13579246", "14725836", "147258369", "159753456", "123698745",
+    "1234567890", "0987654321", "1122334455", "123412341234",
+];
+
+/// Whether `pin` follows a pattern people pick or guess first: one digit repeated three times in a
+/// row, a run of four or more digits going up or down by one (`1234`, `98765`), the PIN being one
+/// short group repeated (`1212`, `123123`), a year from 1900 to 2099 as a 4-digit PIN, or one of
+/// the most common PINs. Digits only; anything else is weak.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn pin_is_weak(pin: String) -> bool {
+    let d: Vec<u8> = pin.bytes().collect();
+    if d.is_empty() || !d.iter().all(u8::is_ascii_digit) {
+        return true;
+    }
+    let n = d.len();
+    // The same digit three times in a row.
+    if d.windows(3).any(|w| w[0] == w[1] && w[1] == w[2]) {
+        return true;
+    }
+    // A run of 4 (or the whole PIN, if shorter) going up or down by one.
+    let run = n.min(4);
+    let step = |w: &[u8], up: bool| {
+        w.windows(2).all(|p| {
+            if up {
+                p[1] == p[0] + 1
+            } else {
+                p[0] == p[1] + 1
+            }
+        })
+    };
+    if d.windows(run).any(|w| step(w, true) || step(w, false)) {
+        return true;
+    }
+    // One group repeated: 1212, 123123, 12341234.
+    if (1..=n / 2).any(|p| n % p == 0 && d.chunks(p).all(|c| c == &d[..p])) {
+        return true;
+    }
+    // Two pairs of doubled digits: 1122, 7788.
+    if n == 4 && d[0] == d[1] && d[2] == d[3] {
+        return true;
+    }
+    // A year.
+    if n == 4 && (pin.starts_with("19") || pin.starts_with("20")) {
+        return true;
+    }
+    COMMON_PINS.contains(&pin.as_str())
+}
+
+/// A random PIN of `options.length` digits, each picked uniformly (OS CSPRNG). With `avoid_weak`,
+/// PINs that [`pin_is_weak`] flags are drawn again (a few percent of 4-digit PINs, fewer for
+/// longer ones). `InvalidInput` for a length outside 4..=12.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn generate_pin(options: PinOptions) -> Result<String> {
+    if !(PIN_MIN_LENGTH..=PIN_MAX_LENGTH).contains(&options.length) {
+        return Err(PassError::InvalidInput(crate::i18n::tr!(
+            "generator.bad_length",
+            min = PIN_MIN_LENGTH,
+            max = PIN_MAX_LENGTH
+        )));
+    }
+    let mut rng = rand::rngs::OsRng;
+    loop {
+        let pin: String = (0..options.length)
+            .map(|_| char::from(b'0' + rng.gen_range(0..10u8)))
+            .collect();
+        if !options.avoid_weak || !pin_is_weak(pin.clone()) {
+            return Ok(pin);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -569,5 +679,95 @@ mod tests {
         assert!(seen.len() > 6000, "only {} different words", seen.len());
         // The digit lands in each position about a quarter of the time (1250 of 5000).
         assert!(digit_slots.iter().all(|&n| (900..1600).contains(&n)), "{digit_slots:?}");
+    }
+
+    #[test]
+    fn pin_rules() {
+        for weak in [
+            "0000", "1111", "1234", "4321", "0123", "9876", "1212", "3434", "1122", "1900", "1987",
+            "2024", "2099", "2580", "6969", "123456", "654321", "111111", "121212", "123123",
+            "112233", "147258", "120007", "903456", "765432", "12341234", "1234567890", "", "12a4",
+            "12 34",
+        ] {
+            assert!(pin_is_weak(weak.into()), "{weak} should be weak");
+        }
+        for fine in [
+            "7302", "1839", "8461", "2190", "0519", "1800", "2100", "583920", "106482", "1205",
+            "90817263", "386120795412",
+        ] {
+            assert!(!pin_is_weak(fine.into()), "{fine} should be fine");
+        }
+        // Every common PIN is weak and digits only.
+        for pin in COMMON_PINS {
+            assert!(pin.bytes().all(|b| b.is_ascii_digit()), "{pin}");
+            assert!(pin_is_weak(pin.to_string()));
+        }
+    }
+
+    #[test]
+    fn pin_length_bounds() {
+        assert_eq!(PinOptions::default().length, 6);
+        assert!(PinOptions::default().avoid_weak);
+        for length in PIN_MIN_LENGTH..=PIN_MAX_LENGTH {
+            for avoid_weak in [true, false] {
+                let pin = generate_pin(PinOptions { length, avoid_weak }).unwrap();
+                assert_eq!(pin.len(), length as usize);
+                assert!(pin.bytes().all(|b| b.is_ascii_digit()), "{pin}");
+            }
+        }
+        for length in [0, 3, 13, 100] {
+            assert!(generate_pin(PinOptions {
+                length,
+                avoid_weak: true
+            })
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn generated_pins_avoid_weak_ones() {
+        for length in [4, 6, 8] {
+            for _ in 0..2000 {
+                let pin = generate_pin(PinOptions {
+                    length,
+                    avoid_weak: true,
+                })
+                .unwrap();
+                assert!(!pin_is_weak(pin.clone()), "{pin}");
+            }
+        }
+    }
+
+    #[test]
+    fn pin_digits_spread_evenly() {
+        // 6000 PINs of 6 digits: each digit about 600 times per position.
+        for avoid_weak in [false, true] {
+            let mut counts = [[0u32; 10]; 6];
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..6000 {
+                let pin = generate_pin(PinOptions {
+                    length: 6,
+                    avoid_weak,
+                })
+                .unwrap();
+                for (i, b) in pin.bytes().enumerate() {
+                    counts[i][(b - b'0') as usize] += 1;
+                }
+                seen.insert(pin);
+            }
+            for position in counts {
+                assert!(
+                    position.iter().all(|&n| (450..760).contains(&n)),
+                    "{avoid_weak}: {position:?}"
+                );
+            }
+            // 6000 draws from a million: very few repeats.
+            assert!(seen.len() > 5950, "{}", seen.len());
+        }
+        // Weak 4-digit PINs are a small share, so avoiding them keeps nearly all of the space.
+        let weak = (0..10_000)
+            .filter(|n| pin_is_weak(format!("{n:04}")))
+            .count();
+        assert!((250..800).contains(&weak), "{weak} weak 4-digit PINs");
     }
 }
