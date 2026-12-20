@@ -187,6 +187,7 @@
   "account_key.wrong_key": "dieser Schlüssel gehört nicht zu diesem Passyble-Konto",
   "account_key.bad_prf": "dieser Passkey kann Passyble nicht öffnen",
   "account_key.approval_mismatch": "die Antwort des neuen Geräts passt nicht zu seiner Anfrage. Lehne sie ab und versuche es erneut",
+  "account_key.approver_outdated": "das andere Gerät hat eine ältere Passyble-Version. Aktualisiere es und versuche es dann erneut",
   "account_key.approval_code_mismatch": "das ist nicht der Code auf deinem neuen Gerät. Gib die 6 Ziffern ein, die es zeigt, oder lehne ab, wenn du die Anfrage nicht gestartet hast",
   "account_key.recovery_code_not_secret_key": "das ist ein Wiederherstellungscode, kein Geheimschlüssel. Dein Geheimschlüssel beginnt mit P1",
   "account_key.bad_qr": "diesen QR-Code kann Passyble hier nicht verwenden",

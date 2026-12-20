@@ -2163,6 +2163,8 @@
   "account_keys.approval_code_needed": "새 기기에 표시된 6자리를 입력하세요.",
   "account_keys.approved_fingerprint": "새 기기에 이 계정 키 지문이 표시되어야 해요. 다른 지문이 보이면 그 기기를 제거하세요.",
   "account_keys.approved_title": "기기를 추가했어요",
+  "account_keys.approved_by_older": "이전 버전의 Passyble이 승인했습니다. 양자 보호를 받으려면 업데이트하세요.",
+  "account_keys.request_older": "이전 Passyble: 양자 보호를 받으려면 {device}을(를) 업데이트하세요.",
   "account_keys.check_fingerprint_text": "다른 기기의 설정, Passyble 비밀번호에 이 지문이 표시되는지 확인하세요.",
   "account_keys.check_fingerprint_title": "계정 키 확인",
   "account_keys.didnt_start": "직접 시작하지 않았나요? 거부하기",

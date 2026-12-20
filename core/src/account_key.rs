@@ -16,6 +16,7 @@ use crate::encoding::{b64url_decode, b64url_encode};
 use crate::i18n::tr;
 use crate::server_auth::hkdf_sha256;
 use crate::share::keys::{hpke_keypair, hpke_open, hpke_public_of, hpke_seal, valid_enc_pub, KEY_BYTES};
+use crate::share::xwing::{self, XWING_CT_LEN, XWING_PK_LEN, XWING_SEED_LEN};
 use crate::vault::KdfParams;
 use crate::{PassError, Result};
 
@@ -52,6 +53,14 @@ const MAX_SALT: usize = 64;
 
 /// Bytes of the random values each side of a device approval adds.
 const APPROVAL_NONCE_LEN: usize = 32;
+
+/// The tag at the end of a v2 approving device's `r_a` (its first 16 bytes are random).
+const R_A_TAG_LEN: usize = 16;
+
+/// From this app version on, a new device refuses keys an older Passyble (0.1.x) sealed with
+/// X25519 alone (owner decision 2026-12-20: accepted with a notice until 0.3.0, refused from 0.3.0
+/// on). See [`classic_approval_allowed`].
+pub const CLASSIC_APPROVAL_REFUSED_FROM: (u32, u32, u32) = (0, 3, 0);
 
 /// Argon2id parameters of the Passyble password (the salt travels separately).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -800,6 +809,10 @@ impl AccountKey {
         commitment: String,
         r_a: String,
     ) -> Result<SealedAccountKey> {
+        // A v2 QR carries `kh`, not the key: only `approve_request_qr` can approve it.
+        if qr.kh.is_some() {
+            return Err(PassError::Crypto(tr!("account_key.approval_mismatch")));
+        }
         let t = Transcript::checked(
             &qr.request_id,
             &self.account,
@@ -809,6 +822,102 @@ impl AccountKey {
             &r_a,
         )?;
         self.seal_for(secret_key, &t)
+    }
+
+    /// Approves a new device's request by number matching (v2, every 0.2 app): `request` as the
+    /// service lists it, `r_a` from [`device_approval_challenge`] for that same request, `r_n` the
+    /// new device's revealed value and `typed_code` the 6 digits the user typed from the new
+    /// device's screen. A request with `kem_pub` gets the X-Wing seal (quantum-resistant) bound to
+    /// `kh`; one without it (an older new device) the X25519 seal of v1. Refused when `r_a` was not
+    /// made for this request's commitment and keys (so the request can't change after `r_a`).
+    pub fn approve_request(
+        &self,
+        secret_key: &SecretKey,
+        request: ApprovalRequest,
+        r_n: String,
+        r_a: String,
+        typed_code: String,
+    ) -> Result<SealedAccountKey> {
+        let t = request.transcript(&self.account, &r_n, &r_a, true)?;
+        let digits: String = typed_code.chars().filter(char::is_ascii_digit).collect();
+        if !crypto::ct_eq(digits.as_bytes(), t.code()?.as_bytes()) {
+            return Err(PassError::Crypto(tr!("account_key.approval_code_mismatch")));
+        }
+        self.seal_for(secret_key, &t)
+    }
+
+    /// Approves a new device whose approval QR this device scanned ([`parse_approval_qr`]), v1
+    /// or v2. `request` is the one the service lists under the QR's id and `r_a` comes from
+    /// [`device_approval_challenge`] for it. A v2 QR (`kh`) is approved only with the X-Wing seal,
+    /// to the `kem_pub` whose key set hash is the QR's `kh`; a request whose keys don't hash to it
+    /// (or that lost its `kem_pub`) is refused. A v1 QR (an older new device) gets the X25519 seal
+    /// to the QR's `enc_pub`, and any `kem_pub` on the request is ignored (nothing authenticated
+    /// it).
+    pub fn approve_request_qr(
+        &self,
+        secret_key: &SecretKey,
+        qr: ApprovalQr,
+        request: ApprovalRequest,
+        r_a: String,
+    ) -> Result<SealedAccountKey> {
+        let mismatch = || PassError::Crypto(tr!("account_key.approval_mismatch"));
+        if qr.request_id != request.request_id {
+            return Err(mismatch());
+        }
+        let t = match &qr.kh {
+            Some(kh) => {
+                let t = request.transcript(&self.account, &qr.r_n, &r_a, true)?;
+                // `t.kh` is the hash of the keys the request carries: it must be the QR's.
+                if t.kh_b64.as_deref() != Some(kh.trim()) {
+                    return Err(mismatch());
+                }
+                t
+            }
+            None => {
+                if qr.enc_pub.trim() != request.enc_pub.trim() {
+                    return Err(mismatch());
+                }
+                request.transcript(&self.account, &qr.r_n, &r_a, false)?
+            }
+        };
+        self.seal_for(secret_key, &t)
+    }
+
+    /// Approves a new device that scanned this device's invitation QR (v1 or v2, any
+    /// [`DeviceInvitation`] QR). A join with `kem_pub` and the v2 MAC (over `kh`) gets the X-Wing
+    /// seal; a join with the v1 MAC (over `enc_pub` alone: an older new device, or one that read a
+    /// v1 QR) the X25519 seal, and its `kem_pub`, if any, is ignored. A new device that read a v2
+    /// QR always sends the v2 MAC, so dropping its `kem_pub` on the way leaves a MAC that checks
+    /// as neither and the join is refused.
+    pub fn approve_invitation_join(
+        &self,
+        secret_key: &SecretKey,
+        invitation: &DeviceInvitation,
+        join: InvitationJoin,
+    ) -> Result<SealedAccountKey> {
+        let mismatch = || PassError::Crypto(tr!("account_key.approval_mismatch"));
+        let public = decode_fixed::<KEY_BYTES>(&join.enc_pub).map_err(|_| mismatch())?;
+        if !valid_enc_pub(&public) {
+            return Err(mismatch());
+        }
+        let enc_pub = b64url_encode(public.to_vec());
+        let plain = self.with_secret_key(secret_key);
+        if let Some((kem_pub, kh)) = checked_kem(&public, join.kem_pub.as_deref(), join.kh.as_deref())? {
+            let kh = b64url_encode(kh.to_vec());
+            if invitation.check_v2(&join.invitation_id, &kh, &join.mac) {
+                let info = invitation_info_v2(&join.invitation_id, &self.account, &enc_pub, &kh)?;
+                return seal_hybrid(&kem_pub, &info, &plain);
+            }
+        }
+        if !invitation.check(join.invitation_id.clone(), enc_pub.clone(), join.mac) {
+            return Err(mismatch());
+        }
+        let info = invitation_info(&join.invitation_id, &self.account, &enc_pub)?;
+        let (enc, ct) = hpke_seal(&public, &info, &plain)?;
+        Ok(SealedAccountKey {
+            enc: b64url_encode(enc),
+            ct: b64url_encode(ct),
+        })
     }
 
     /// Approves a new device that scanned this device's invitation QR ([`DeviceInvitation`]):
@@ -840,13 +949,50 @@ impl AccountKey {
 }
 
 impl AccountKey {
+    /// Seals AK and the Secret Key for transcript `t`: X-Wing to its `kem_pub` (v2), else X25519
+    /// to its `enc_pub` (v1).
     fn seal_for(&self, secret_key: &SecretKey, t: &Transcript) -> Result<SealedAccountKey> {
-        let (enc, ct) = hpke_seal(&t.enc_pub, &t.seal_info()?, &self.with_secret_key(secret_key))?;
+        let plain = self.with_secret_key(secret_key);
+        if let Some(kem_pub) = &t.kem_pub {
+            return seal_hybrid(kem_pub, &t.seal_info()?, &plain);
+        }
+        let (enc, ct) = hpke_seal(&t.enc_pub, &t.seal_info()?, &plain)?;
         Ok(SealedAccountKey {
             enc: b64url_encode(enc),
             ct: b64url_encode(ct),
         })
     }
+}
+
+/// HPKE base mode with X-Wing (the suite of [`crate::share::keys::hybrid_seal`]), empty `aad`:
+/// `enc` is X-Wing's 1120-byte ciphertext, which tells the new device (and the account service)
+/// the suite.
+fn seal_hybrid(kem_pub: &[u8], info: &[u8], plain: &[u8]) -> Result<SealedAccountKey> {
+    let (enc, ct) = xwing::seal(kem_pub, info, b"", plain)
+        .ok_or_else(|| PassError::Crypto(tr!("crypto.encryption_failed")))?;
+    Ok(SealedAccountKey {
+        enc: b64url_encode(enc),
+        ct: b64url_encode(ct),
+    })
+}
+
+/// Whether this app still accepts keys an older Passyble sealed with X25519 alone
+/// ([`CLASSIC_APPROVAL_REFUSED_FROM`]).
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn classic_approval_allowed() -> bool {
+    classic_allowed_in(env!("CARGO_PKG_VERSION"))
+}
+
+fn classic_allowed_in(version: &str) -> bool {
+    let mut parts = version
+        .split(['.', '-', '+'])
+        .map(|p| p.parse::<u32>().unwrap_or(u32::MAX));
+    let v = (
+        parts.next().unwrap_or(u32::MAX),
+        parts.next().unwrap_or(u32::MAX),
+        parts.next().unwrap_or(u32::MAX),
+    );
+    v < CLASSIC_APPROVAL_REFUSED_FROM
 }
 
 /// Opens the account key with a passkey's PRF output (after a verified assertion by
@@ -1001,12 +1147,15 @@ pub fn account_recovery_verify(
     recovery_message(account, rec_id, challenge).is_ok_and(|msg| verify_b64(verify_pub, &msg, sig))
 }
 
-/// One device approval exchange, checked.
+/// One device approval exchange, checked. `kem_pub` and `kh` are set for a v2 exchange (the new
+/// device's X-Wing key and the hash of its key set, [`key_set_hash`]).
 struct Transcript {
     request_id: String,
     account: String,
     enc_pub: [u8; KEY_BYTES],
     enc_pub_b64: String,
+    kem_pub: Option<Vec<u8>>,
+    kh_b64: Option<String>,
     r_n: String,
     r_a: String,
 }
@@ -1019,8 +1168,91 @@ fn commitment_of(enc_pub: &[u8], r_n: &[u8]) -> String {
     b64url_encode(h.finalize().to_vec())
 }
 
+/// `kh`, the hash of a v2 new device's key set: SHA-256(`"pass/approve-keys/v2:" + enc_pub +
+/// kem_pub`) over the raw keys (32-byte X25519, 1216-byte X-Wing), fixed lengths, so the
+/// concatenation is unambiguous. The v2 QR carries it instead of the keys.
+fn key_set_hash(enc_pub: &[u8; KEY_BYTES], kem_pub: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(b"pass/approve-keys/v2:");
+    h.update(enc_pub);
+    h.update(kem_pub);
+    h.finalize().into()
+}
+
+/// A v2 new device's X-Wing key as the service passed it on, checked: a valid key, and `kh`, when
+/// given, the hash of `enc_pub` and it. `None` without `kem_pub` (an older new device). Empty
+/// strings count as missing; `kh` without `kem_pub` is refused.
+fn checked_kem(
+    enc_pub: &[u8; KEY_BYTES],
+    kem_pub: Option<&str>,
+    kh: Option<&str>,
+) -> Result<Option<(Vec<u8>, [u8; 32])>> {
+    let mismatch = || PassError::Crypto(tr!("account_key.approval_mismatch"));
+    let some = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+    let (kem_pub, kh) = (some(kem_pub), some(kh));
+    let Some(kem_pub) = kem_pub else {
+        return if kh.is_some() { Err(mismatch()) } else { Ok(None) };
+    };
+    let kem = b64url_decode(kem_pub).map_err(|_| mismatch())?;
+    if kem.len() != XWING_PK_LEN || !xwing::valid_public_key(&kem) {
+        return Err(mismatch());
+    }
+    let hash = key_set_hash(enc_pub, &kem);
+    if let Some(kh) = kh {
+        if kh != b64url_encode(hash.to_vec()) {
+            return Err(mismatch());
+        }
+    }
+    Ok(Some((kem, hash)))
+}
+
+/// The tag a v2 approving device puts in `r_a`: the first 16 bytes of SHA-256(`"pass/approve-ra/v2:"
+/// + x + commitment + kh`), with `x` the random first half of `r_a`, `commitment` raw (32 bytes)
+/// and `kh` raw, or 32 zero bytes for a request without `kem_pub`.
+///
+/// Why: `r_a` is part of the code both screens show and of the seal's `info`, so neither side can
+/// be handed another `r_a` without the exchange failing. The tag thus tells the new device, in a
+/// way the service can't change, whether the approving device is v2 and which keys it saw: its
+/// own `kh` (seal with X-Wing), no `kem_pub` (the service dropped it: refuse), or no tag (a 0.1
+/// approving device, which never sees v2: X25519, accepted with a notice until
+/// [`CLASSIC_APPROVAL_REFUSED_FROM`]). It also pins the request: the approving device makes `r_a`
+/// from the commitment and keys it read before anyone knew `r_a`, and checks them again when it
+/// seals, so a service can't swap in a key or a commitment afterwards to grind a matching code.
+fn r_a_tag(x: &[u8], commitment: &[u8; 32], kh: Option<&[u8; 32]>) -> [u8; R_A_TAG_LEN] {
+    let mut h = Sha256::new();
+    h.update(b"pass/approve-ra/v2:");
+    h.update(x);
+    h.update(commitment);
+    h.update(kh.unwrap_or(&[0u8; 32]));
+    let digest = h.finalize();
+    digest[..R_A_TAG_LEN].try_into().expect("16 bytes")
+}
+
+/// What the new device learns from `r_a` about the approving device.
+#[derive(Debug, PartialEq, Eq)]
+enum ApproverSaw {
+    /// A v2 approving device that saw this device's `kem_pub`.
+    OurKeys,
+    /// A v2 approving device that saw the request without `kem_pub`: dropped on the way.
+    NoKem,
+    /// No v2 tag: a 0.1 approving device.
+    Older,
+}
+
+fn approver_saw(r_a: &[u8; APPROVAL_NONCE_LEN], commitment: &[u8; 32], kh: &[u8; 32]) -> ApproverSaw {
+    let (x, tag) = r_a.split_at(APPROVAL_NONCE_LEN - R_A_TAG_LEN);
+    if crypto::ct_eq(tag, &r_a_tag(x, commitment, Some(kh))) {
+        ApproverSaw::OurKeys
+    } else if crypto::ct_eq(tag, &r_a_tag(x, commitment, None)) {
+        ApproverSaw::NoKem
+    } else {
+        ApproverSaw::Older
+    }
+}
+
 impl Transcript {
-    /// Checks the new device's key and that `r_n` opens its `commitment`.
+    /// Checks the new device's key and that `r_n` opens its `commitment` (a v1 transcript; see
+    /// [`Transcript::v2`]).
     fn checked(
         request_id: &str,
         account: &str,
@@ -1049,36 +1281,138 @@ impl Transcript {
             account: account.to_string(),
             enc_pub: *public,
             enc_pub_b64: b64url_encode(public.to_vec()),
+            kem_pub: None,
+            kh_b64: None,
             r_n: b64url_encode(r_n_raw.to_vec()),
             r_a: b64url_encode(r_a_raw.to_vec()),
         })
     }
 
-    fn tail(&self, prefix: &[u8]) -> Result<Vec<u8>> {
-        json_tail(
-            prefix,
-            &(
-                &self.request_id,
-                &self.account,
-                &self.enc_pub_b64,
-                &self.r_n,
-                &self.r_a,
-            ),
-        )
+    /// This transcript as v2, for the new device's X-Wing key `kem_pub` with key set hash `kh`.
+    fn v2(mut self, kem_pub: Vec<u8>, kh: &[u8; 32]) -> Transcript {
+        self.kem_pub = Some(kem_pub);
+        self.kh_b64 = Some(b64url_encode(kh.to_vec()));
+        self
     }
 
-    /// The 6 digits both screens show: SHA-256(`"pass/approve-sas/v1:" + JSON[request_id,
-    /// account, enc_pub, r_n, r_a]`), its first 8 bytes as a number modulo one million.
+    /// v1: `JSON[request_id, account, enc_pub, r_n, r_a]`; v2: `JSON[request_id, account,
+    /// enc_pub, kh, r_n, r_a]`.
+    fn tail(&self, prefix: &[u8]) -> Result<Vec<u8>> {
+        match &self.kh_b64 {
+            None => json_tail(
+                prefix,
+                &(&self.request_id, &self.account, &self.enc_pub_b64, &self.r_n, &self.r_a),
+            ),
+            Some(kh) => json_tail(
+                prefix,
+                &(&self.request_id, &self.account, &self.enc_pub_b64, kh, &self.r_n, &self.r_a),
+            ),
+        }
+    }
+
+    /// The 6 digits both screens show: the first 8 bytes of SHA-256(`"pass/approve-sas/v1:" +
+    /// JSON[request_id, account, enc_pub, r_n, r_a]`) as a number modulo one million; v2 the same
+    /// over `"pass/approve-sas/v2:" + JSON[request_id, account, enc_pub, kh, r_n, r_a]`.
     fn code(&self) -> Result<String> {
-        let digest = Sha256::digest(self.tail(b"pass/approve-sas/v1:")?);
+        let prefix: &[u8] = if self.kh_b64.is_some() {
+            b"pass/approve-sas/v2:"
+        } else {
+            b"pass/approve-sas/v1:"
+        };
+        let digest = Sha256::digest(self.tail(prefix)?);
         let n = u64::from_be_bytes(digest[..8].try_into().expect("8 bytes")) % 1_000_000;
         Ok(format!("{n:06}"))
     }
 
-    /// HPKE `info` of the sealed keys: `"pass/approve-ak/v1:" + JSON[the same]`.
+    /// HPKE `info` of the sealed keys: `"pass/approve-ak/v1:" + JSON[the same]`, v2
+    /// `"pass/approve-ak/v2:" + JSON[the same, with kh]`.
     fn seal_info(&self) -> Result<Vec<u8>> {
-        self.tail(b"pass/approve-ak/v1:")
+        if self.kh_b64.is_some() {
+            self.tail(b"pass/approve-ak/v2:")
+        } else {
+            self.tail(b"pass/approve-ak/v1:")
+        }
     }
+}
+
+/// A new device's request as the account service lists it to the approving device
+/// (`GET /v1/account-key/requests`): `kem_pub` and `kh` only from a v2 (0.2) new device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct ApprovalRequest {
+    pub request_id: String,
+    pub enc_pub: String,
+    pub commitment: String,
+    pub kem_pub: Option<String>,
+    pub kh: Option<String>,
+}
+
+impl ApprovalRequest {
+    /// The request's X25519 key, its X-Wing key and `kh` (checked), and its commitment, raw.
+    #[allow(clippy::type_complexity)]
+    fn keys(&self) -> Result<([u8; KEY_BYTES], Option<(Vec<u8>, [u8; 32])>, [u8; 32])> {
+        let mismatch = || PassError::Crypto(tr!("account_key.approval_mismatch"));
+        let public = decode_fixed::<KEY_BYTES>(&self.enc_pub).map_err(|_| mismatch())?;
+        if !valid_enc_pub(&public) {
+            return Err(mismatch());
+        }
+        let kem = checked_kem(&public, self.kem_pub.as_deref(), self.kh.as_deref())?;
+        let commitment = decode_fixed::<32>(self.commitment.trim()).map_err(|_| mismatch())?;
+        Ok((*public, kem, *commitment))
+    }
+
+    /// The checked transcript of approving this request with `r_n` and `r_a`, which must carry the
+    /// tag [`device_approval_challenge`] made for this request. `use_kem`: v2 when the request has
+    /// `kem_pub` (false for a v1 QR, where nothing authenticated it).
+    fn transcript(&self, account: &str, r_n: &str, r_a: &str, use_kem: bool) -> Result<Transcript> {
+        let mismatch = || PassError::Crypto(tr!("account_key.approval_mismatch"));
+        let (_, kem, commitment) = self.keys()?;
+        let r_a_raw = decode_fixed::<APPROVAL_NONCE_LEN>(r_a).map_err(|_| mismatch())?;
+        let (x, tag) = r_a_raw.split_at(APPROVAL_NONCE_LEN - R_A_TAG_LEN);
+        let kh = kem.as_ref().map(|(_, kh)| kh);
+        if !crypto::ct_eq(tag, &r_a_tag(x, &commitment, kh)) {
+            return Err(mismatch());
+        }
+        let t = Transcript::checked(&self.request_id, account, &self.enc_pub, &self.commitment, r_n, r_a)?;
+        Ok(match kem {
+            Some((kem_pub, kh)) if use_kem => t.v2(kem_pub, &kh),
+            _ => t,
+        })
+    }
+}
+
+/// A new device's answer to an invitation QR as the service lists it (`kind: "invitation"`):
+/// `kem_pub` and `kh` only from a v2 new device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct InvitationJoin {
+    pub invitation_id: String,
+    pub enc_pub: String,
+    pub kem_pub: Option<String>,
+    pub kh: Option<String>,
+    pub mac: String,
+}
+
+/// The approving device's `r_a` for `request` (v2, both the code and the QR variant): 16 random
+/// bytes and a tag over the request's commitment and key set hash (see `r_a_tag`), base64url.
+/// Make it once, when the user accepts the request, and keep it: [`AccountKey::approve_request`]
+/// and [`AccountKey::approve_request_qr`] only accept an `r_a` made for the request they seal.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn device_approval_challenge(request: ApprovalRequest) -> Result<String> {
+    let (_, kem, commitment) = request.keys()?;
+    let x = crypto::random_bytes::<{ APPROVAL_NONCE_LEN - R_A_TAG_LEN }>();
+    let mut r_a = x.to_vec();
+    r_a.extend_from_slice(&r_a_tag(&x, &commitment, kem.as_ref().map(|(_, kh)| kh)));
+    Ok(b64url_encode(r_a))
+}
+
+/// The approving device's check of a revealed `r_n` (v2): the 6-digit code for `request`, or a
+/// `Crypto` error when `r_n` doesn't open the commitment or `r_a` wasn't made for this request
+/// (deny it). The approving device never shows these digits: the user types them from the new
+/// device ([`AccountKey::approve_request`]).
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn device_request_code(request: ApprovalRequest, account: String, r_n: String, r_a: String) -> Result<String> {
+    request.transcript(&account, &r_n, &r_a, true)?.code()
 }
 
 /// HPKE `info` of keys sealed through an invitation QR: `"pass/add-ak/v1:" + JSON[invitation,
@@ -1096,14 +1430,33 @@ fn invitation_mac(s: &[u8], invitation: &str, enc_pub: &str) -> String {
     b64url_encode(mac.finalize().into_bytes().to_vec())
 }
 
-/// A random value for the approving device's side of the exchange (`r_a`), base64url.
+/// HPKE `info` of keys sealed through a v2 invitation: `"pass/add-ak/v2:" + JSON[invitation,
+/// account, enc_pub, kh]`.
+fn invitation_info_v2(invitation: &str, account: &str, enc_pub: &str, kh: &str) -> Result<Vec<u8>> {
+    json_tail(b"pass/add-ak/v2:", &(invitation, account, enc_pub, kh))
+}
+
+/// HMAC-SHA256(s, `"pass/add/v2:" + invitation + kh`), base64url: the v2 new device's answer to a
+/// v2 invitation QR (`kh`, 43 characters, covers both of its keys).
+fn invitation_mac_v2(s: &[u8], invitation: &str, kh: &str) -> String {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(s).expect("any key length");
+    mac.update(b"pass/add/v2:");
+    mac.update(invitation.as_bytes());
+    mac.update(kh.as_bytes());
+    b64url_encode(mac.finalize().into_bytes().to_vec())
+}
+
+/// A random value for the approving device's side of the exchange (`r_a`), base64url. v1 only
+/// (0.1 apps): a v2 new device takes an `r_a` without the v2 tag for an older approving device,
+/// so 0.2 apps use [`device_approval_challenge`].
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn device_approval_nonce() -> String {
     b64url_encode(crypto::random_bytes::<APPROVAL_NONCE_LEN>().to_vec())
 }
 
 /// The 6-digit code the approving device shows, after checking that the new device's revealed
-/// `r_n` opens its `commitment` (`Crypto` error if not: deny the request).
+/// `r_n` opens its `commitment` (`Crypto` error if not: deny the request). v1 only; 0.2 apps use
+/// [`device_request_code`].
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn device_approval_code(
     request_id: String,
@@ -1116,16 +1469,20 @@ pub fn device_approval_code(
     Transcript::checked(&request_id, &account, &enc_pub, &commitment, &r_n, &r_a)?.code()
 }
 
-/// What a new device's approval QR carries (`passyble:approve/v1?id=<request>&k=<enc_pub>&r=<r_n>`).
+/// What a new device's approval QR carries: v1 `passyble:approve/v1?id=<request>&k=<enc_pub>&r=<r_n>`
+/// (`kh` is `None`), v2 `passyble:approve/v2?id=<request>&kh=<kh>&r=<r_n>` (`enc_pub` is empty:
+/// the keys come with the request and must hash to `kh`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ApprovalQr {
     pub request_id: String,
     pub enc_pub: String,
     pub r_n: String,
+    pub kh: Option<String>,
 }
 
-/// What an approving device's invitation QR carries (`passyble:add/v1?inv=<id>&t=<t>&s=<s>`).
+/// What an approving device's invitation QR carries (`passyble:add/v1?inv=<id>&t=<t>&s=<s>`, a
+/// v2 approving device adds `&v=2`).
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct InvitationQr {
@@ -1134,19 +1491,28 @@ pub struct InvitationQr {
     pub token: String,
     /// The MAC key, never sent to the service.
     pub mac_key: String,
+    /// `v=2`: the approving device seals with X-Wing, so a v2 new device answers with the v2 MAC
+    /// and accepts only the X-Wing seal.
+    pub v2: bool,
 }
 
 impl std::fmt::Debug for InvitationQr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InvitationQr")
             .field("invitation_id", &self.invitation_id)
+            .field("v2", &self.v2)
             .finish_non_exhaustive()
     }
 }
 
 /// The `key=value` pairs of a `passyble:<what>/v1?...` link; `None` for another link.
 fn link_params(text: &str, what: &str) -> Option<Vec<(String, String)>> {
-    let rest = text.trim().strip_prefix(&format!("passyble:{what}/v1?"))?;
+    link_params_v(text, what, 1)
+}
+
+/// The `key=value` pairs of a `passyble:<what>/v<version>?...` link.
+fn link_params_v(text: &str, what: &str, version: u32) -> Option<Vec<(String, String)>> {
+    let rest = text.trim().strip_prefix(&format!("passyble:{what}/v{version}?"))?;
     rest.split('&')
         .map(|pair| {
             let (k, v) = pair.split_once('=')?;
@@ -1164,11 +1530,26 @@ fn bad_qr() -> PassError {
     PassError::InvalidInput(tr!("account_key.bad_qr"))
 }
 
-/// Reads a new device's approval QR (on the approving device, which then checks that the request
-/// on the service carries the same `enc_pub`, and approves with `r_n` from the QR: the camera
-/// authenticated the key, nothing to compare).
+/// Reads a new device's approval QR, v1 or v2 (on the approving device, which then approves the
+/// request the service lists under its id with [`AccountKey::approve_request_qr`]: v1 checks that
+/// it carries the QR's `enc_pub`, v2 that its keys hash to the QR's `kh`. The camera authenticated
+/// the keys, nothing to compare).
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn parse_approval_qr(text: String) -> Result<ApprovalQr> {
+    if let Some(p) = link_params_v(&text, "approve", 2) {
+        let (Some(request_id), Some(kh), Some(r_n)) = (param(&p, "id"), param(&p, "kh"), param(&p, "r"))
+        else {
+            return Err(bad_qr());
+        };
+        decode_fixed::<32>(&kh).map_err(|_| bad_qr())?;
+        decode_fixed::<APPROVAL_NONCE_LEN>(&r_n).map_err(|_| bad_qr())?;
+        return Ok(ApprovalQr {
+            request_id,
+            enc_pub: String::new(),
+            r_n,
+            kh: Some(kh),
+        });
+    }
     let p = link_params(&text, "approve").ok_or_else(bad_qr)?;
     let (Some(request_id), Some(enc_pub), Some(r_n)) = (param(&p, "id"), param(&p, "k"), param(&p, "r"))
     else {
@@ -1180,6 +1561,7 @@ pub fn parse_approval_qr(text: String) -> Result<ApprovalQr> {
         request_id,
         enc_pub,
         r_n,
+        kh: None,
     })
 }
 
@@ -1197,45 +1579,144 @@ pub fn parse_invitation_qr(text: String) -> Result<InvitationQr> {
         invitation_id,
         token,
         mac_key,
+        v2: param(&p, "v").as_deref() == Some("2"),
     })
 }
 
-/// The new device's side of a device approval: a one-time X25519 key pair and a random `r_n`.
-/// It sends [`DeviceApprovalKeys::enc_pub`] and [`DeviceApprovalKeys::commitment`] with its
-/// request, and either shows [`DeviceApprovalKeys::approval_qr`] for the approving device to scan,
-/// or reveals `r_n` once the approving device sent `r_a` and shows [`DeviceApprovalKeys::code`];
-/// or it scans the approving device's invitation QR and sends
-/// [`DeviceApprovalKeys::invitation_mac`]. Then it opens the sealed keys.
+/// The new device's side of a device approval: a one-time X25519 key pair and a random `r_n`, and
+/// for v2 ([`DeviceApprovalKeys::new_v2`]) a one-time X-Wing key pair (ML-KEM-768 + X25519, a
+/// random 32-byte seed) as well. It sends [`DeviceApprovalKeys::enc_pub`] and
+/// [`DeviceApprovalKeys::commitment`] with its request (v2 also `kem_pub` and `kh`), and either
+/// shows [`DeviceApprovalKeys::approval_qr`] for the approving device to scan, or reveals `r_n`
+/// once the approving device sent `r_a` and shows [`DeviceApprovalKeys::code`]; or it scans the
+/// approving device's invitation QR and sends [`DeviceApprovalKeys::invitation_mac`]. Then it
+/// opens the sealed keys.
+///
+/// The commitment stays the v1 one (`enc_pub` and `r_n`) so that a 0.1 approving device can still
+/// check it during the transition; `kh` is fixed before `r_a` by the v2 approving device's tag in
+/// `r_a` instead (see `r_a_tag`), and the v2 code and HPKE `info` cover it.
 #[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct DeviceApprovalKeys {
     enc_sk: Zeroizing<[u8; KEY_BYTES]>,
     enc_pub: [u8; KEY_BYTES],
     r_n: Zeroizing<[u8; APPROVAL_NONCE_LEN]>,
+    /// v2: the X-Wing seed and its public key.
+    kem: Option<(Zeroizing<[u8; XWING_SEED_LEN]>, Box<[u8; XWING_PK_LEN]>)>,
 }
 
 impl std::fmt::Debug for DeviceApprovalKeys {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DeviceApprovalKeys").finish_non_exhaustive()
+        f.debug_struct("DeviceApprovalKeys")
+            .field("v2", &self.kem.is_some())
+            .finish_non_exhaustive()
     }
 }
 
+/// How a new device opens the keys of one exchange.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    /// X25519 with the v1 `info`: a v1 new device, or an older approving device.
+    Classic,
+    /// X-Wing with the v2 `info`.
+    Hybrid,
+}
+
 impl DeviceApprovalKeys {
-    fn transcript(&self, request_id: &str, account: &str, r_a: &str) -> Result<Transcript> {
-        Transcript::checked(
+    fn with_kem(kem_seed: Option<Zeroizing<[u8; XWING_SEED_LEN]>>, enc_sk: Zeroizing<[u8; KEY_BYTES]>, r_n: Zeroizing<[u8; APPROVAL_NONCE_LEN]>) -> Result<DeviceApprovalKeys> {
+        let enc_pub = hpke_public_of(&enc_sk).ok_or_else(damaged)?;
+        let kem = kem_seed.map(|seed| {
+            let public = xwing::public_key(&seed);
+            (seed, public)
+        });
+        Ok(DeviceApprovalKeys {
+            enc_sk,
+            enc_pub,
+            r_n,
+            kem,
+        })
+    }
+
+    fn kh_raw(&self) -> Option<[u8; 32]> {
+        self.kem
+            .as_ref()
+            .map(|(_, public)| key_set_hash(&self.enc_pub, public.as_slice()))
+    }
+
+    /// How to open what the approving device that sent `r_a` sealed, from the tag in `r_a`
+    /// (`r_a_tag`): a v1 key set always opens X25519; a v2 one opens X-Wing when the approving
+    /// device saw its keys, refuses when a v2 approving device saw the request without `kem_pub`
+    /// (dropped on the way), and takes X25519 from an older approving device only while
+    /// `allow_classic` ([`classic_approval_allowed`]).
+    fn opening(&self, r_a: &str, allow_classic: bool) -> Result<Opening> {
+        let Some(kh) = self.kh_raw() else {
+            return Ok(Opening::Classic);
+        };
+        let mismatch = || PassError::Crypto(tr!("account_key.approval_mismatch"));
+        let r_a = decode_fixed::<APPROVAL_NONCE_LEN>(r_a).map_err(|_| mismatch())?;
+        let commitment = decode_fixed::<32>(&self.commitment()).map_err(|_| mismatch())?;
+        match approver_saw(&r_a, &commitment, &kh) {
+            ApproverSaw::OurKeys => Ok(Opening::Hybrid),
+            ApproverSaw::NoKem => Err(mismatch()),
+            ApproverSaw::Older if allow_classic => Ok(Opening::Classic),
+            ApproverSaw::Older => Err(PassError::Crypto(tr!("account_key.approver_outdated"))),
+        }
+    }
+
+    fn transcript(&self, request_id: &str, account: &str, r_a: &str, opening: Opening) -> Result<Transcript> {
+        let t = Transcript::checked(
             request_id,
             account,
             &self.enc_pub(),
             &self.commitment(),
             &self.reveal(),
             r_a,
-        )
+        )?;
+        Ok(match (opening, &self.kem, self.kh_raw()) {
+            (Opening::Hybrid, Some((_, public)), Some(kh)) => t.v2(public.to_vec(), &kh),
+            _ => t,
+        })
     }
 
-    fn open_with(&self, info: &[u8], account: String, ak_id: &str, sealed: SealedAccountKey) -> Result<Arc<ApprovedKeys>> {
+    fn code_with(&self, request_id: &str, account: &str, r_a: &str, allow_classic: bool) -> Result<String> {
+        let opening = self.opening(r_a, allow_classic)?;
+        self.transcript(request_id, account, r_a, opening)?.code()
+    }
+
+    fn open_request_with(
+        &self,
+        request_id: &str,
+        account: String,
+        ak_id: &str,
+        r_a: &str,
+        sealed: SealedAccountKey,
+        allow_classic: bool,
+    ) -> Result<Arc<ApprovedKeys>> {
+        let opening = self.opening(r_a, allow_classic)?;
+        let info = self.transcript(request_id, &account, r_a, opening)?.seal_info()?;
+        self.open_with(opening, &info, account, ak_id, sealed)
+    }
+
+    /// Opens `sealed` the one way `opening` allows: an X25519 seal (32-byte `enc`) where X-Wing
+    /// was expected, or the other way round, is refused.
+    fn open_with(
+        &self,
+        opening: Opening,
+        info: &[u8],
+        account: String,
+        ak_id: &str,
+        sealed: SealedAccountKey,
+    ) -> Result<Arc<ApprovedKeys>> {
+        let mismatch = || PassError::Crypto(tr!("account_key.approval_mismatch"));
         let enc = b64url_decode(sealed.enc)?;
         let ct = b64url_decode(sealed.ct)?;
-        let plain = hpke_open(&self.enc_sk, info, &enc, &ct)
-            .ok_or_else(|| PassError::Crypto(tr!("account_key.approval_mismatch")))?;
+        let plain = match (opening, &self.kem) {
+            (Opening::Hybrid, Some((seed, _))) if enc.len() == XWING_CT_LEN => {
+                xwing::open(seed, info, b"", &enc, &ct)
+            }
+            (Opening::Classic, _) if enc.len() == KEY_BYTES => hpke_open(&self.enc_sk, info, &enc, &ct),
+            _ => None,
+        }
+        .ok_or_else(mismatch)?;
         if plain.len() != KEY_LEN + SECRET_KEY_LEN {
             return Err(damaged());
         }
@@ -1244,7 +1725,35 @@ impl DeviceApprovalKeys {
         Ok(Arc::new(ApprovedKeys {
             account_key: Arc::new(AccountKey::checked(account, ak, ak_id)?),
             secret_key: Arc::new(SecretKey::from_array(secret)),
+            quantum_resistant: opening == Opening::Hybrid,
         }))
+    }
+
+    /// How to open keys sealed through invitation QR `qr`: X-Wing when both sides are v2 (the QR
+    /// says `v=2`, which the service can't change), X25519 for a v1 key set, and X25519 from an
+    /// older approving device (a QR without `v=2`) only while `allow_classic`.
+    fn invitation_opening(&self, qr_v2: bool, allow_classic: bool) -> Result<Opening> {
+        match (self.kem.is_some(), qr_v2) {
+            (true, true) => Ok(Opening::Hybrid),
+            (false, _) => Ok(Opening::Classic),
+            (true, false) if allow_classic => Ok(Opening::Classic),
+            (true, false) => Err(PassError::Crypto(tr!("account_key.approver_outdated"))),
+        }
+    }
+
+    fn open_invitation_with(
+        &self,
+        invitation_id: &str,
+        opening: Opening,
+        account: String,
+        ak_id: &str,
+        sealed: SealedAccountKey,
+    ) -> Result<Arc<ApprovedKeys>> {
+        let info = match (opening, self.kh()) {
+            (Opening::Hybrid, Some(kh)) => invitation_info_v2(invitation_id, &account, &self.enc_pub(), &kh)?,
+            _ => invitation_info(invitation_id, &account, &self.enc_pub())?,
+        };
+        self.open_with(opening, &info, account, ak_id, sealed)
     }
 }
 
@@ -1254,6 +1763,7 @@ impl DeviceApprovalKeys {
 pub struct ApprovedKeys {
     account_key: Arc<AccountKey>,
     secret_key: Arc<SecretKey>,
+    quantum_resistant: bool,
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
@@ -1271,10 +1781,20 @@ impl ApprovedKeys {
     pub fn secret_key(&self) -> Arc<SecretKey> {
         self.secret_key.clone()
     }
+
+    /// Whether the keys came sealed with X-Wing. `false` for a v1 key set, and for keys an older
+    /// Passyble sealed with X25519 alone: a v2 new device then shows "Approved by an older
+    /// Passyble. Update it for quantum protection." (accepted until
+    /// [`CLASSIC_APPROVAL_REFUSED_FROM`]).
+    pub fn quantum_resistant(&self) -> bool {
+        self.quantum_resistant
+    }
 }
 
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 impl DeviceApprovalKeys {
+    /// A v1 key set (X25519 only), for apps that don't send `kem_pub` and `kh` with their request
+    /// yet. 0.2 apps use [`DeviceApprovalKeys::new_v2`].
     #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn new() -> Arc<DeviceApprovalKeys> {
         let (enc_sk, enc_pub) = hpke_keypair();
@@ -1282,33 +1802,57 @@ impl DeviceApprovalKeys {
             enc_sk,
             enc_pub,
             r_n: Zeroizing::new(crypto::random_bytes::<APPROVAL_NONCE_LEN>()),
+            kem: None,
+        })
+    }
+
+    /// A v2 key set: also a one-time X-Wing key pair. The request must carry
+    /// [`DeviceApprovalKeys::kem_pub`] and [`DeviceApprovalKeys::kh`]: a v2 approving device that
+    /// sees the request without them makes an `r_a` this key set refuses.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    pub fn new_v2() -> Arc<DeviceApprovalKeys> {
+        let (enc_sk, enc_pub) = hpke_keypair();
+        let seed = Zeroizing::new(crypto::random_bytes::<XWING_SEED_LEN>());
+        let public = xwing::public_key(&seed);
+        Arc::new(DeviceApprovalKeys {
+            enc_sk,
+            enc_pub,
+            r_n: Zeroizing::new(crypto::random_bytes::<APPROVAL_NONCE_LEN>()),
+            kem: Some((seed, public)),
         })
     }
 
     /// Keys kept with [`DeviceApprovalKeys::secret`] while the request waits (the app may be
-    /// closed in between).
+    /// closed in between), v1 or v2.
     #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn restore(secret: String) -> Result<Arc<DeviceApprovalKeys>> {
         let secret = Zeroizing::new(secret);
-        let raw = decode_fixed::<{ KEY_BYTES + APPROVAL_NONCE_LEN }>(&secret)?;
+        let raw = Zeroizing::new(b64url_decode(secret.to_string()).map_err(|_| damaged())?);
+        let v1 = KEY_BYTES + APPROVAL_NONCE_LEN;
+        if raw.len() != v1 && raw.len() != v1 + XWING_SEED_LEN {
+            return Err(damaged());
+        }
         let mut enc_sk = Zeroizing::new([0u8; KEY_BYTES]);
         enc_sk.copy_from_slice(&raw[..KEY_BYTES]);
         let mut r_n = Zeroizing::new([0u8; APPROVAL_NONCE_LEN]);
-        r_n.copy_from_slice(&raw[KEY_BYTES..]);
-        let enc_pub = hpke_public_of(&enc_sk).ok_or_else(damaged)?;
-        Ok(Arc::new(DeviceApprovalKeys {
-            enc_sk,
-            enc_pub,
-            r_n,
-        }))
+        r_n.copy_from_slice(&raw[KEY_BYTES..v1]);
+        let kem_seed = (raw.len() > v1).then(|| {
+            let mut seed = Zeroizing::new([0u8; XWING_SEED_LEN]);
+            seed.copy_from_slice(&raw[v1..]);
+            seed
+        });
+        Ok(Arc::new(DeviceApprovalKeys::with_kem(kem_seed, enc_sk, r_n)?))
     }
 
-    /// The private half, for the device's secure storage only (base64url). Delete it once the
-    /// keys arrived or the request ended.
+    /// The private half, for the device's secure storage only (base64url): `enc_sk + r_n`, v2
+    /// followed by the X-Wing seed. Delete it once the keys arrived or the request ended.
     pub fn secret(&self) -> String {
-        let mut raw = Zeroizing::new(Vec::with_capacity(KEY_BYTES + APPROVAL_NONCE_LEN));
+        let mut raw = Zeroizing::new(Vec::with_capacity(KEY_BYTES + APPROVAL_NONCE_LEN + XWING_SEED_LEN));
         raw.extend_from_slice(self.enc_sk.as_slice());
         raw.extend_from_slice(self.r_n.as_slice());
+        if let Some((seed, _)) = &self.kem {
+            raw.extend_from_slice(seed.as_slice());
+        }
         b64url_encode(raw.to_vec())
     }
 
@@ -1317,8 +1861,25 @@ impl DeviceApprovalKeys {
         b64url_encode(self.enc_pub.to_vec())
     }
 
+    /// v2: the one-time X-Wing public key (1216 bytes), base64url, sent as the request's
+    /// `kem_pub`. `None` for a v1 key set.
+    pub fn kem_pub(&self) -> Option<String> {
+        self.kem.as_ref().map(|(_, public)| b64url_encode(public.to_vec()))
+    }
+
+    /// v2: `kh`, SHA-256(`"pass/approve-keys/v2:" + enc_pub + kem_pub`) over the raw keys,
+    /// base64url, sent as the request's `kh` and shown in the QR. `None` for a v1 key set.
+    pub fn kh(&self) -> Option<String> {
+        self.kh_raw().map(|kh| b64url_encode(kh.to_vec()))
+    }
+
+    /// Whether this is a v2 key set ([`DeviceApprovalKeys::new_v2`]).
+    pub fn is_v2(&self) -> bool {
+        self.kem.is_some()
+    }
+
     /// SHA-256(`"pass/approve-commit/v1:" + enc_pub + r_n`), base64url: sent with the request,
-    /// before the approving device's `r_a` is known.
+    /// before the approving device's `r_a` is known (v1 and v2 alike).
     pub fn commitment(&self) -> String {
         commitment_of(&self.enc_pub, self.r_n.as_slice())
     }
@@ -1329,26 +1890,41 @@ impl DeviceApprovalKeys {
         b64url_encode(self.r_n.to_vec())
     }
 
-    /// The QR this device shows for the approving device to scan:
-    /// `passyble:approve/v1?id=<request>&k=<enc_pub>&r=<r_n>`.
+    /// The QR this device shows for the approving device to scan: v1
+    /// `passyble:approve/v1?id=<request>&k=<enc_pub>&r=<r_n>`, v2
+    /// `passyble:approve/v2?id=<request>&kh=<kh>&r=<r_n>` (a 0.1 approving device can't read it
+    /// and uses the code instead).
     pub fn approval_qr(&self, request_id: String) -> String {
         let id = percent_encoding::utf8_percent_encode(&request_id, percent_encoding::NON_ALPHANUMERIC);
-        format!("passyble:approve/v1?id={id}&k={}&r={}", self.enc_pub(), self.reveal())
+        match self.kh() {
+            Some(kh) => format!("passyble:approve/v2?id={id}&kh={kh}&r={}", self.reveal()),
+            None => format!("passyble:approve/v1?id={id}&k={}&r={}", self.enc_pub(), self.reveal()),
+        }
     }
 
-    /// The MAC this device sends with its key after scanning an invitation QR.
+    /// The MAC this device sends with its keys after scanning an invitation QR: v2 (over `kh`)
+    /// when both this key set and the QR are v2, else v1 (over `enc_pub`).
     pub fn invitation_mac(&self, qr: InvitationQr) -> Result<String> {
         let s = decode_fixed::<32>(&qr.mac_key).map_err(|_| bad_qr())?;
-        Ok(invitation_mac(s.as_slice(), &qr.invitation_id, &self.enc_pub()))
+        Ok(match self.kh() {
+            Some(kh) if qr.v2 => invitation_mac_v2(s.as_slice(), &qr.invitation_id, &kh),
+            _ => invitation_mac(s.as_slice(), &qr.invitation_id, &self.enc_pub()),
+        })
     }
 
-    /// The 6-digit code this device shows, the same as on the approving device.
+    /// The 6-digit code this device shows, the same as on the approving device. For a v2 key set
+    /// it depends on `r_a`: the v2 code when a v2 approving device saw this device's keys, the v1
+    /// code for an older approving device (until [`CLASSIC_APPROVAL_REFUSED_FROM`];
+    /// `account_key.approver_outdated` after), and a `Crypto` error when a v2 approving device saw
+    /// the request without `kem_pub` (deny it).
     pub fn code(&self, request_id: String, account: String, r_a: String) -> Result<String> {
-        self.transcript(&request_id, &account, &r_a)?.code()
+        self.code_with(&request_id, &account, &r_a, classic_approval_allowed())
     }
 
     /// Opens the keys the approving device sealed (QR or code variant) and checks the account key
-    /// is the account's `ak_id`.
+    /// is the account's `ak_id`. A v2 key set takes only the X-Wing seal from a v2 approving
+    /// device, and the X25519 seal only from an older one ([`ApprovedKeys::quantum_resistant`] is
+    /// then `false`).
     pub fn open(
         &self,
         request_id: String,
@@ -1357,11 +1933,12 @@ impl DeviceApprovalKeys {
         r_a: String,
         sealed: SealedAccountKey,
     ) -> Result<Arc<ApprovedKeys>> {
-        let info = self.transcript(&request_id, &account, &r_a)?.seal_info()?;
-        self.open_with(&info, account, &ak_id, sealed)
+        self.open_request_with(&request_id, account, &ak_id, &r_a, sealed, classic_approval_allowed())
     }
 
-    /// Opens the keys sealed through an invitation QR.
+    /// Opens the keys sealed through an invitation QR. For a v2 key set this takes only the X-Wing
+    /// seal, as it can't tell which QR it read: 0.2 apps use
+    /// [`DeviceApprovalKeys::open_invitation_qr`].
     pub fn open_invitation(
         &self,
         invitation_id: String,
@@ -1369,8 +1946,22 @@ impl DeviceApprovalKeys {
         ak_id: String,
         sealed: SealedAccountKey,
     ) -> Result<Arc<ApprovedKeys>> {
-        let info = invitation_info(&invitation_id, &account, &self.enc_pub())?;
-        self.open_with(&info, account, &ak_id, sealed)
+        let opening = if self.kem.is_some() { Opening::Hybrid } else { Opening::Classic };
+        self.open_invitation_with(&invitation_id, opening, account, &ak_id, sealed)
+    }
+
+    /// Opens the keys sealed through invitation QR `qr` (the one this device scanned): X-Wing when
+    /// the QR and this key set are v2, X25519 otherwise (from an older approving device only until
+    /// [`CLASSIC_APPROVAL_REFUSED_FROM`]).
+    pub fn open_invitation_qr(
+        &self,
+        qr: InvitationQr,
+        account: String,
+        ak_id: String,
+        sealed: SealedAccountKey,
+    ) -> Result<Arc<ApprovedKeys>> {
+        let opening = self.invitation_opening(qr.v2, classic_approval_allowed())?;
+        self.open_invitation_with(&qr.invitation_id, opening, account, &ak_id, sealed)
     }
 }
 
@@ -1413,9 +2004,24 @@ impl DeviceInvitation {
         )
     }
 
-    /// Whether `mac` proves that the device which sent `enc_pub` scanned this QR.
+    /// The v2 QR: `passyble:add/v1?inv=<id>&t=<t>&s=<s>&v=2`. A 0.1 new device reads it as v1
+    /// (it ignores `v`) and answers with the v1 MAC; a v2 new device answers with the v2 MAC and
+    /// takes only the X-Wing seal. Approve the join with [`AccountKey::approve_invitation_join`].
+    pub fn qr_v2(&self, invitation_id: String) -> String {
+        format!("{}&v=2", self.qr(invitation_id))
+    }
+
+    /// Whether `mac` proves that the device which sent `enc_pub` scanned this QR (the v1 MAC).
     pub fn check(&self, invitation_id: String, enc_pub: String, mac: String) -> bool {
         let expected = invitation_mac(self.mac_key.as_slice(), &invitation_id, &enc_pub);
+        crypto::ct_eq(expected.as_bytes(), mac.trim().as_bytes())
+    }
+}
+
+impl DeviceInvitation {
+    /// Whether `mac` is the v2 MAC of a device whose key set hashes to `kh`.
+    fn check_v2(&self, invitation_id: &str, kh: &str, mac: &str) -> bool {
+        let expected = invitation_mac_v2(self.mac_key.as_slice(), invitation_id, kh);
         crypto::ct_eq(expected.as_bytes(), mac.trim().as_bytes())
     }
 }
@@ -1886,6 +2492,338 @@ mod tests {
         assert!(!format!("{qr:?}").contains(&qr.mac_key));
     }
 
+    /// The request as the account service lists it for the approving device.
+    fn request_of(n: &DeviceApprovalKeys, id: &str) -> ApprovalRequest {
+        ApprovalRequest {
+            request_id: id.into(),
+            enc_pub: n.enc_pub(),
+            commitment: n.commitment(),
+            kem_pub: n.kem_pub(),
+            kh: n.kh(),
+        }
+    }
+
+    fn enc_len(sealed: &SealedAccountKey) -> usize {
+        b64url_decode(sealed.enc.clone()).unwrap().len()
+    }
+
+    /// v2 by number matching: both sides v2, the code and the seal cover `kh`, the keys arrive
+    /// sealed with X-Wing and open on the new device (also after a restart).
+    #[test]
+    fn v2_approval_by_code_seals_with_x_wing() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let n = DeviceApprovalKeys::new_v2();
+        assert!(n.is_v2());
+        assert_eq!(b64url_decode(n.kem_pub().unwrap()).unwrap().len(), XWING_PK_LEN);
+        let request = request_of(&n, "req-1");
+        let r_a = device_approval_challenge(request.clone()).unwrap();
+        let shown = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
+        assert_eq!(
+            device_request_code(request.clone(), "acc_1".into(), n.reveal(), r_a.clone()).unwrap(),
+            shown
+        );
+        // Not the v1 code of the same values: the version is part of what the user compares.
+        let v1 = device_approval_code("req-1".into(), "acc_1".into(), n.enc_pub(), n.commitment(), n.reveal(), r_a.clone()).unwrap();
+        assert_ne!(v1, shown);
+        assert!(ak.approve_request(&sk(), request.clone(), n.reveal(), r_a.clone(), v1).is_err());
+        let sealed = ak
+            .approve_request(&sk(), request, n.reveal(), r_a.clone(), shown)
+            .unwrap();
+        assert_eq!(enc_len(&sealed), XWING_CT_LEN);
+        let kept = DeviceApprovalKeys::restore(n.secret()).unwrap();
+        assert!(kept.is_v2());
+        assert_eq!(kept.kh(), n.kh());
+        let got = kept
+            .open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a.clone(), sealed.clone())
+            .unwrap();
+        assert!(got.quantum_resistant());
+        assert_eq!(got.account_key().to_bytes(), ak.to_bytes());
+        assert_eq!(got.secret_key().bytes(), sk().bytes());
+        assert!(n.open("req-2".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).is_err());
+    }
+
+    /// v2 by the new device's QR: it carries `kh`, and only a request whose keys hash to it is
+    /// approved, with X-Wing.
+    #[test]
+    fn v2_approval_by_qr_checks_kh() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let n = DeviceApprovalKeys::new_v2();
+        let text = n.approval_qr("req-1".into());
+        assert_eq!(text, format!("passyble:approve/v2?id=req%2D1&kh={}&r={}", n.kh().unwrap(), n.reveal()));
+        let qr = parse_approval_qr(text).unwrap();
+        assert_eq!(qr.kh, n.kh());
+        assert_eq!(qr.enc_pub, "");
+        let request = request_of(&n, "req-1");
+        let r_a = device_approval_challenge(request.clone()).unwrap();
+        // The v1 entry point can't approve a v2 QR.
+        assert!(ak.approve_device_qr(&sk(), qr.clone(), n.commitment(), r_a.clone()).is_err());
+        let sealed = ak.approve_request_qr(&sk(), qr.clone(), request.clone(), r_a.clone()).unwrap();
+        assert_eq!(enc_len(&sealed), XWING_CT_LEN);
+        let got = n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).unwrap();
+        assert!(got.quantum_resistant());
+        // Another request's id under this QR is refused.
+        let mut other = request;
+        other.request_id = "req-2".into();
+        let r_a2 = device_approval_challenge(other.clone()).unwrap();
+        assert!(ak.approve_request_qr(&sk(), qr, other, r_a2).is_err());
+    }
+
+    /// v1 keeps working both ways: a v1 new device with a v2 approving device (X25519, the v2 tag
+    /// in `r_a` is just random to it), and the v1 functions end to end.
+    #[test]
+    fn v1_new_devices_still_get_their_keys() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let n = DeviceApprovalKeys::new();
+        assert!(!n.is_v2() && n.kem_pub().is_none() && n.kh().is_none());
+        assert!(n.approval_qr("r".into()).starts_with("passyble:approve/v1?id=r&k="));
+        let request = request_of(&n, "req-1");
+        let r_a = device_approval_challenge(request.clone()).unwrap();
+        let shown = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
+        let sealed = ak.approve_request(&sk(), request.clone(), n.reveal(), r_a.clone(), shown).unwrap();
+        assert_eq!(enc_len(&sealed), KEY_BYTES);
+        let kept = DeviceApprovalKeys::restore(n.secret()).unwrap();
+        assert!(!kept.is_v2());
+        let got = kept.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).unwrap();
+        assert!(!got.quantum_resistant());
+        assert_eq!(got.account_key().to_bytes(), ak.to_bytes());
+        // Its v1 QR, approved by a v2 device.
+        let qr = parse_approval_qr(n.approval_qr("req-1".into())).unwrap();
+        assert_eq!(qr.kh, None);
+        let r_a = device_approval_challenge(request.clone()).unwrap();
+        let sealed = ak.approve_request_qr(&sk(), qr.clone(), request.clone(), r_a.clone()).unwrap();
+        assert!(!n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).unwrap().quantum_resistant());
+        // A `kem_pub` the service adds to a v1 QR's request is not used: nothing authenticated it.
+        let attacker = DeviceApprovalKeys::new_v2();
+        let mut added = request;
+        added.kem_pub = attacker.kem_pub();
+        added.kh = None;
+        let r_a = device_approval_challenge(added.clone()).unwrap();
+        let sealed = ak.approve_request_qr(&sk(), qr, added, r_a.clone()).unwrap();
+        assert_eq!(enc_len(&sealed), KEY_BYTES);
+        assert!(n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).is_ok());
+    }
+
+    /// The approving device seals only with an `r_a` made for the request it seals: a random one,
+    /// or one made before the service changed the request's commitment or keys, is refused (the
+    /// service can't adapt the request to the code after seeing `r_a`).
+    #[test]
+    fn r_a_pins_the_request() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let n = DeviceApprovalKeys::new_v2();
+        let request = request_of(&n, "req-1");
+        let random = device_approval_nonce();
+        let shown = n.code("req-1".into(), "acc_1".into(), random.clone()).unwrap();
+        assert!(ak.approve_request(&sk(), request.clone(), n.reveal(), random.clone(), shown).is_err());
+        assert!(device_request_code(request.clone(), "acc_1".into(), n.reveal(), random).is_err());
+        let r_a = device_approval_challenge(request.clone()).unwrap();
+        let m = DeviceApprovalKeys::new_v2();
+        let swapped = request_of(&m, "req-1");
+        let m_code = m.code("req-1".into(), "acc_1".into(), r_a.clone());
+        // m's own code with this r_a: r_a was made for n's commitment and keys, so m sees no tag
+        // for its keys (an "older" approving device) and the approving device refuses anyway.
+        if let Ok(code) = m_code {
+            assert!(ak.approve_request(&sk(), swapped.clone(), m.reveal(), r_a.clone(), code).is_err());
+        }
+        let mut other_kem = request.clone();
+        other_kem.kem_pub = m.kem_pub();
+        other_kem.kh = None;
+        let code = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
+        assert!(ak.approve_request(&sk(), other_kem, n.reveal(), r_a.clone(), code.clone()).is_err());
+        assert!(ak.approve_request(&sk(), request, n.reveal(), r_a, code).is_ok());
+    }
+
+    /// Downgrade attempts on a v2 request all fail.
+    #[test]
+    fn downgrades_of_a_v2_request_are_refused() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let n = DeviceApprovalKeys::new_v2();
+        let full = request_of(&n, "req-1");
+
+        // 1. The service strips kem_pub and kh: the v2 approving device's r_a says so, and the new
+        // device refuses to show a code or open an X25519 seal for it.
+        let mut stripped = full.clone();
+        stripped.kem_pub = None;
+        stripped.kh = None;
+        let r_a = device_approval_challenge(stripped.clone()).unwrap();
+        let err = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap_err();
+        assert!(core_message_is_key(&err, "account_key.approval_mismatch"), "{err:?}");
+        let v1_code = device_request_code(stripped.clone(), "acc_1".into(), n.reveal(), r_a.clone()).unwrap();
+        let sealed = ak.approve_request(&sk(), stripped.clone(), n.reveal(), r_a.clone(), v1_code).unwrap();
+        assert_eq!(enc_len(&sealed), KEY_BYTES);
+        assert!(n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a.clone(), sealed.clone()).is_err());
+        assert!(n.open_request_with("req-1", "acc_1".into(), &ak.ak_id(), &r_a, sealed, true).is_err());
+
+        // 2. kh alone stripped: the approving device works it out from the keys, still v2.
+        let mut no_kh = full.clone();
+        no_kh.kh = None;
+        let r_a = device_approval_challenge(no_kh.clone()).unwrap();
+        let code = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
+        let sealed = ak.approve_request(&sk(), no_kh, n.reveal(), r_a.clone(), code).unwrap();
+        assert!(n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).unwrap().quantum_resistant());
+
+        // 3. kem_pub swapped for the service's own: with the new device's kh it doesn't check;
+        // with the matching kh the codes differ (the new device sees no tag for its keys and
+        // shows the v1 code, the approving device wants the v2 code of the other keys).
+        let attacker = DeviceApprovalKeys::new_v2();
+        let mut swapped = full.clone();
+        swapped.kem_pub = attacker.kem_pub();
+        assert!(device_approval_challenge(swapped.clone()).is_err());
+        swapped.kh = Some(b64url_encode(key_set_hash(&n.enc_pub, attacker.kem.as_ref().unwrap().1.as_slice()).to_vec()));
+        let r_a = device_approval_challenge(swapped.clone()).unwrap();
+        let shown = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
+        let wanted = device_request_code(swapped.clone(), "acc_1".into(), n.reveal(), r_a.clone()).unwrap();
+        if shown != wanted {
+            assert!(ak.approve_request(&sk(), swapped, n.reveal(), r_a, shown).is_err());
+        }
+
+        // 4. The QR says v2: a request without kem_pub, or with another key, is refused.
+        let qr = parse_approval_qr(n.approval_qr("req-1".into())).unwrap();
+        let r_a = device_approval_challenge(stripped.clone()).unwrap();
+        assert!(ak.approve_request_qr(&sk(), qr.clone(), stripped, r_a).is_err());
+        let mut other = full.clone();
+        other.kem_pub = attacker.kem_pub();
+        other.kh = None;
+        let r_a = device_approval_challenge(other.clone()).unwrap();
+        assert!(ak.approve_request_qr(&sk(), qr, other, r_a).is_err());
+
+        // 5. An X25519 seal for a v2 exchange (r_a tagged for the new device's keys) is refused.
+        let r_a = device_approval_challenge(full.clone()).unwrap();
+        let t = Transcript::checked("req-1", "acc_1", &n.enc_pub(), &n.commitment(), &n.reveal(), &r_a).unwrap();
+        let classic = ak.seal_for(&sk(), &t).unwrap();
+        assert_eq!(enc_len(&classic), KEY_BYTES);
+        assert!(n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a.clone(), classic).is_err());
+        // And an X-Wing seal under the v1 info is refused too.
+        let t2 = Transcript::checked("req-1", "acc_1", &n.enc_pub(), &n.commitment(), &n.reveal(), &r_a).unwrap();
+        let info = t2.seal_info().unwrap();
+        let wrong = seal_hybrid(n.kem.as_ref().unwrap().1.as_slice(), &info, &ak.with_secret_key(&sk())).unwrap();
+        assert!(n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, wrong).is_err());
+    }
+
+    /// The transition: a 0.1 approving device (random `r_a`, v1 code, X25519) approves a v2 new
+    /// device, which accepts the keys as not quantum-resistant ("Approved by an older Passyble")
+    /// until 0.3.0 and refuses them from then on.
+    #[test]
+    fn an_older_approving_device_is_accepted_with_a_notice_until_0_3() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let n = DeviceApprovalKeys::new_v2();
+        let r_a = device_approval_nonce();
+        let shown = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
+        let sealed = ak
+            .approve_device(&sk(), "req-1".into(), n.enc_pub(), n.commitment(), n.reveal(), r_a.clone(), shown)
+            .unwrap();
+        let got = n
+            .open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a.clone(), sealed.clone())
+            .unwrap();
+        assert!(!got.quantum_resistant());
+        assert_eq!(got.account_key().to_bytes(), ak.to_bytes());
+        // From 0.3.0 on.
+        let err = n.code_with("req-1", "acc_1", &r_a, false).unwrap_err();
+        assert!(core_message_is_key(&err, "account_key.approver_outdated"), "{err:?}");
+        assert!(n.open_request_with("req-1", "acc_1".into(), &ak.ak_id(), &r_a, sealed, false).is_err());
+        assert!(classic_approval_allowed(), "this release still accepts them");
+        for (v, ok) in [("0.1.4", true), ("0.2.0", true), ("0.2.17", true), ("0.3.0", false), ("0.3.0-beta.1", false), ("0.3.1", false), ("1.0.0", false), ("", false)] {
+            assert_eq!(classic_allowed_in(v), ok, "{v}");
+        }
+    }
+
+    #[test]
+    fn v2_invitations_seal_with_x_wing_and_resist_downgrades() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let inv = DeviceInvitation::new();
+        let text = inv.qr_v2("inv_1".into());
+        assert!(text.ends_with("&v=2"));
+        let qr = parse_invitation_qr(text).unwrap();
+        assert!(qr.v2);
+        let n = DeviceApprovalKeys::new_v2();
+        let mac = n.invitation_mac(qr.clone()).unwrap();
+        let join = InvitationJoin {
+            invitation_id: "inv_1".into(),
+            enc_pub: n.enc_pub(),
+            kem_pub: n.kem_pub(),
+            kh: n.kh(),
+            mac: mac.clone(),
+        };
+        let sealed = ak.approve_invitation_join(&sk(), &inv, join.clone()).unwrap();
+        assert_eq!(enc_len(&sealed), XWING_CT_LEN);
+        let got = n.open_invitation_qr(qr.clone(), "acc_1".into(), ak.ak_id(), sealed.clone()).unwrap();
+        assert!(got.quantum_resistant());
+        assert_eq!(got.secret_key().bytes(), sk().bytes());
+        assert!(n.open_invitation("inv_1".into(), "acc_1".into(), ak.ak_id(), sealed).unwrap().quantum_resistant());
+        // kem_pub stripped: the v2 MAC is not a v1 one.
+        let mut stripped = join.clone();
+        stripped.kem_pub = None;
+        stripped.kh = None;
+        assert!(ak.approve_invitation_join(&sk(), &inv, stripped).is_err());
+        assert!(ak.approve_invitation(&sk(), &inv, "inv_1".into(), n.enc_pub(), mac.clone()).is_err());
+        // kem_pub swapped: the MAC covers kh.
+        let attacker = DeviceApprovalKeys::new_v2();
+        let mut swapped = join.clone();
+        swapped.kem_pub = attacker.kem_pub();
+        swapped.kh = None;
+        assert!(ak.approve_invitation_join(&sk(), &inv, swapped).is_err());
+        // An X25519 seal to a v2 new device that read a v2 QR is refused.
+        let info = invitation_info("inv_1", "acc_1", &n.enc_pub()).unwrap();
+        let (enc, ct) = hpke_seal(&n.enc_pub, &info, &ak.with_secret_key(&sk())).unwrap();
+        let classic = SealedAccountKey { enc: b64url_encode(enc), ct: b64url_encode(ct) };
+        assert!(n.open_invitation_qr(qr, "acc_1".into(), ak.ak_id(), classic.clone()).is_err());
+        assert!(n.open_invitation("inv_1".into(), "acc_1".into(), ak.ak_id(), classic).is_err());
+    }
+
+    /// Invitations across versions: a v1 new device answers a v2 QR (X25519), and a v2 new device
+    /// answers an older device's v1 QR (X25519, accepted with the notice until 0.3.0).
+    #[test]
+    fn invitations_work_across_versions() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let inv = DeviceInvitation::new();
+        let qr = parse_invitation_qr(inv.qr_v2("inv_1".into())).unwrap();
+        let old = DeviceApprovalKeys::new();
+        let join = InvitationJoin {
+            invitation_id: "inv_1".into(),
+            enc_pub: old.enc_pub(),
+            kem_pub: None,
+            kh: None,
+            mac: old.invitation_mac(qr.clone()).unwrap(),
+        };
+        let sealed = ak.approve_invitation_join(&sk(), &inv, join).unwrap();
+        assert_eq!(enc_len(&sealed), KEY_BYTES);
+        assert!(!old.open_invitation("inv_1".into(), "acc_1".into(), ak.ak_id(), sealed).unwrap().quantum_resistant());
+
+        let v1_qr = parse_invitation_qr(inv.qr("inv_2".into())).unwrap();
+        assert!(!v1_qr.v2);
+        let n = DeviceApprovalKeys::new_v2();
+        let mac = n.invitation_mac(v1_qr.clone()).unwrap();
+        // The older approving device knows only the v1 check.
+        let sealed = ak.approve_invitation(&sk(), &inv, "inv_2".into(), n.enc_pub(), mac.clone()).unwrap();
+        let got = n.open_invitation_qr(v1_qr.clone(), "acc_1".into(), ak.ak_id(), sealed.clone()).unwrap();
+        assert!(!got.quantum_resistant());
+        assert_eq!(got.account_key().to_bytes(), ak.to_bytes());
+        let err = n.invitation_opening(v1_qr.v2, false).unwrap_err();
+        assert!(core_message_is_key(&err, "account_key.approver_outdated"), "{err:?}");
+        // A v2 approving device answering that v1 join (it sent kem_pub, but a v1 MAC) uses X25519.
+        let join = InvitationJoin {
+            invitation_id: "inv_2".into(),
+            enc_pub: n.enc_pub(),
+            kem_pub: n.kem_pub(),
+            kh: n.kh(),
+            mac,
+        };
+        let sealed = ak.approve_invitation_join(&sk(), &inv, join).unwrap();
+        assert_eq!(enc_len(&sealed), KEY_BYTES);
+        assert!(n.open_invitation_qr(v1_qr, "acc_1".into(), ak.ak_id(), sealed).is_ok());
+    }
+
+    #[test]
+    fn approval_key_sets_restore_and_refuse_damage() {
+        let n = DeviceApprovalKeys::new_v2();
+        assert_eq!(b64url_decode(n.secret()).unwrap().len(), 96);
+        assert_eq!(b64url_decode(DeviceApprovalKeys::new().secret()).unwrap().len(), 64);
+        assert!(DeviceApprovalKeys::restore(b64url_encode(vec![1u8; 80])).is_err());
+        assert!(DeviceApprovalKeys::restore("not base64!".into()).is_err());
+        assert!(!format!("{n:?}").contains(&n.secret()));
+        assert!(parse_approval_qr("passyble:approve/v2?id=x&r=y".into()).is_err());
+        assert!(parse_approval_qr(format!("passyble:approve/v2?id=x&kh=abc&r={}", n.reveal())).is_err());
+    }
+
     #[test]
     fn the_emergency_kit_qr_round_trips() {
         let kit = emergency_kit("ana+x@example.com".into(), "acc_1".into(), &sk(), Some("CODE".into()));
@@ -2008,6 +2946,23 @@ mod tests {
             .sign_request(req_nonce.into(), "PUT".into(), "/v1/account-key/password".into(), body.to_vec())
             .unwrap();
         let mac_key = [0xabu8; 32];
+        // v2: an X-Wing key from a fixed seed next to the same X25519 key, and a v2 approving
+        // device's tagged r_a from a fixed random half.
+        let kem_seed = [0x5cu8; XWING_SEED_LEN];
+        let kem_pub = xwing::public_key(&kem_seed);
+        let kh = key_set_hash(&enc_pub, kem_pub.as_slice());
+        let commitment_raw: [u8; 32] = b64url_decode(commitment.clone()).unwrap().try_into().unwrap();
+        let x = [0x8au8; APPROVAL_NONCE_LEN - R_A_TAG_LEN];
+        let tagged = |kh: Option<&[u8; 32]>| {
+            let mut r_a = x.to_vec();
+            r_a.extend_from_slice(&r_a_tag(&x, &commitment_raw, kh));
+            r_a
+        };
+        let r_a_v2 = tagged(Some(&kh));
+        let t2 = Transcript::checked("req_1", account, &b64(&enc_pub), &commitment, &b64(&r_n), &b64(&r_a_v2))
+            .unwrap()
+            .v2(kem_pub.to_vec(), &kh);
+        let kh_b64 = b64(&kh);
         json!({
             "comment": "Passyble password, Secret Key and account key. base64url without padding throughout; wraps are XChaCha20-Poly1305 with the given nonce; signatures Ed25519. Checked by the pass-core tests and the account service.",
             "secret_key": { "bytes": b64(secret_key.bytes()), "text": secret_key.text() },
@@ -2062,12 +3017,36 @@ mod tests {
                 "seal_info": String::from_utf8(t.seal_info().unwrap()).unwrap(),
                 "qr": format!("passyble:approve/v1?id=req_1&k={}&r={}", b64(&enc_pub), b64(&r_n)),
             },
+            "device_approval_v2": {
+                "comment": "v2 (0.2): kh = SHA-256(\"pass/approve-keys/v2:\" + enc_pub + kem_pub) over the raw keys; the commitment stays v1; a v2 approving device's r_a = x (16 random bytes) + the first 16 bytes of SHA-256(\"pass/approve-ra/v2:\" + x + commitment + kh), raw, kh replaced by 32 zero bytes for a request without kem_pub; the code and the HPKE info add kh after enc_pub under the v2 prefixes; the keys are sealed with HPKE X-Wing (0x647A) to kem_pub, empty aad.",
+                "request_id": "req_1",
+                "enc_pub": b64(&enc_pub),
+                "kem_seed": b64(&kem_seed),
+                "kem_pub": b64(kem_pub.as_slice()),
+                "kh": kh_b64,
+                "r_n": b64(&r_n),
+                "commitment": commitment,
+                "r_a": b64(&r_a_v2),
+                "r_a_without_kem": b64(&tagged(None)),
+                "code": t2.code().unwrap(),
+                "seal_info": String::from_utf8(t2.seal_info().unwrap()).unwrap(),
+                "qr": format!("passyble:approve/v2?id=req%5F1&kh={}&r={}", kh_b64, b64(&r_n)),
+            },
             "invitation": {
                 "invitation_id": "inv_1",
                 "mac_key": b64(&mac_key),
                 "enc_pub": b64(&enc_pub),
                 "mac": invitation_mac(&mac_key, "inv_1", &b64(&enc_pub)),
                 "seal_info": String::from_utf8(invitation_info("inv_1", account, &b64(&enc_pub)).unwrap()).unwrap(),
+            },
+            "invitation_v2": {
+                "invitation_id": "inv_1",
+                "mac_key": b64(&mac_key),
+                "qr_suffix": "&v=2",
+                "enc_pub": b64(&enc_pub),
+                "kh": kh_b64,
+                "mac": invitation_mac_v2(&mac_key, "inv_1", &kh_b64),
+                "seal_info": String::from_utf8(invitation_info_v2("inv_1", account, &b64(&enc_pub), &kh_b64).unwrap()).unwrap(),
             },
             "emergency_kit_qr": emergency_kit(email.into(), account.into(), &secret_key, None).setup_qr,
         })
@@ -2088,5 +3067,24 @@ mod tests {
         assert_eq!(ours, theirs);
         assert_eq!(ours["passwords"][1]["auth_pub"], ours["passwords"][2]["auth_pub"]);
         assert_eq!(ours["passwords"][1]["wrap_key"], ours["passwords"][2]["wrap_key"]);
+        // The v2 vectors through the public API: the new device restored from its secret, and the
+        // approving device's checks of the vector's r_a.
+        let v2 = &ours["device_approval_v2"];
+        let s = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+        let mut secret = vec![0x66u8; 32];
+        secret.extend([0x77u8; 32]);
+        secret.extend([0x5cu8; 32]);
+        let n = DeviceApprovalKeys::restore(b64url_encode(secret)).unwrap();
+        assert_eq!(n.kh().unwrap(), s(&v2["kh"]));
+        assert_eq!(n.kem_pub().unwrap(), s(&v2["kem_pub"]));
+        assert_eq!(n.approval_qr("req_1".into()), s(&v2["qr"]));
+        let account = s(&ours["account"]);
+        assert_eq!(n.code("req_1".into(), account.clone(), s(&v2["r_a"])).unwrap(), s(&v2["code"]));
+        assert!(n.code("req_1".into(), account.clone(), s(&v2["r_a_without_kem"])).is_err());
+        let request = request_of(&n, "req_1");
+        assert_eq!(
+            device_request_code(request, account, s(&v2["r_n"]), s(&v2["r_a"])).unwrap(),
+            s(&v2["code"])
+        );
     }
 }

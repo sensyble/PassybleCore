@@ -83,6 +83,20 @@ export function requestView(r) {
   return { step: "new", actions: ["accept", "deny"] };
 }
 
+/**
+ * The quantum notice for a device approval, as an i18n key ("" for none): `approved_by_older` when
+ * this PC got keys an older Passyble sealed without quantum protection (`account_device_request_poll`,
+ * state `check`), `request_older` for a request from a device that runs an older Passyble
+ * (`account_device_requests`).
+ */
+export function quantumNotice(r) {
+  const x = r || {};
+  if (!x.older) return "";
+  if (x.state === "check") return "account_keys.approved_by_older";
+  if (x.kind && !x.mismatch) return "account_keys.request_older";
+  return "";
+}
+
 export function codeText(code) {
   const c = String(code || "").replace(/\D/g, "");
   return c.length === 6 ? `${c.slice(0, 3)} ${c.slice(3)}` : c;

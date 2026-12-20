@@ -14,6 +14,21 @@
     "request_id": "req_1",
     "seal_info": "pass/approve-ak/v1:[\"req_1\",\"acc_7Qh2xY\",\"IZ5NgA2paNKl_LAJx4T0dGxxOO257khEtznoMLBc9CQ\",\"d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c\",\"iIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIg\"]"
   },
+  "device_approval_v2": {
+    "code": "172606",
+    "comment": "v2 (0.2): kh = SHA-256(\"pass/approve-keys/v2:\" + enc_pub + kem_pub) over the raw keys; the commitment stays v1; a v2 approving device's r_a = x (16 random bytes) + the first 16 bytes of SHA-256(\"pass/approve-ra/v2:\" + x + commitment + kh), raw, kh replaced by 32 zero bytes for a request without kem_pub; the code and the HPKE info add kh after enc_pub under the v2 prefixes; the keys are sealed with HPKE X-Wing (0x647A) to kem_pub, empty aad.",
+    "commitment": "E6JswfWOMthDt_9oGngmBdKx-ftRqV10rALaWxEn89I",
+    "enc_pub": "IZ5NgA2paNKl_LAJx4T0dGxxOO257khEtznoMLBc9CQ",
+    "kem_pub": "LsBQylW_0MgMCilVkue4P2xNafed0pFzKtcC8BKMvPDPsMq46KJ5lfMsiayqvmJNa2zFFLXJWtFJcdaXtetmIoJgzoK50-Ke3EVCKnKor1EgyrQj7DSxMCi6duVntjUpEfyALHMqjrVUhEaQlmEV0xJUlvSHtyoA-shr0XkzfDEIaCR-J3bJoZkniTdUE6S2aVWtA3IstARcCmeteLS1YncIxbSdoTdBtKUsR_E7GtCN_pePF6KXNlSpz6YEs4Umo_CYpFEWhRSbQ9w3VGZvUCc_dOa3S0RVu-Uwx7QOg1o6t7qJ2xIV4rw0i8AzeHK_1UHFHbrOJMQDicrJlQds2olJf7eLo3NCMxskwldr9FgwS_y4ppXNF8YbmFZu1wCbeES8ekI4OdAXu4hY1SQlnOlPgzJSdFRH0rxjwqV1IQgCGIorE9uLO6ueHScpz0Z3uBmC7ZrE7GhTxJoRDJYkgLR773M3I3KU8bmX-GXCr-LMEsYKoSpKT7KeLmevHDdZVzxXFRSiDYKFQup1wNitulWZRkJF_LkF5aRdasweTpyyq8spi2gVmhOU4_qv6EZnslKQm2txJxu4e3bAPTqRzjK_mzquaBdFMwpMHVMhahQdk3RMn8wUwxk_Umx-s-huF2nCI6eR8SIuMMhbXlOS7mcY52lX3-J1_Pgd4cRi9IBdH1orQpAN9yh5hFUgFNHOpjYy0iIeKdxuH_em8IuJAetoKyR2W7sRIgi3U0HBuEmF1RUct7NEUDI8ZuIf2LcRHGmQ4FY9W_F1HwcND2aNJ4SKOyAJrSNlZBtV0uYnXKNTspIfl_FYz2mnPvwo9LV8vCKWaGQ8jao-ZYaU_KExw3Kq6eR12LTEc_XL7efAQMBYkvmpU_lUINi-8XMfTAyxspi9RzxiJOZpjZxADrocyhgensKMCAwim5Ae0UmYdyx8ZvQ5tvZWg-cFhcRxkOdOU0TBT_og2HtCLGYkohpEnDkMa6aqc5XCq4KvvwJxXwUkz4K7gIsoYdCA2lcOxyExbumFJXMjv9C-97Nr-0XOZ2teDsB64xyBmhQS0qN9IsirlqOHZaseAgtmeJkCrJR83Aqn5GdxTvOabntSingzlmMq-1nI75x_oKhxPtvPelZTtZMaVWqZusdKTTHFajwdw-OVzKKNOeliyKdg8_uZ7EkiOPCOa1Nf9Xq0ZdNZcwDHYPe-EJxkfWoUGjpe6VF7iqMqiymMpxtG95thNCsow5gAipLEj1NjTQnA9uG0CeKKsWRNI6CekCi7e9syk-O6iroU0dV2gUxDRILBaSMUD7GwJ8Zg76lNOfKOYBDJ9jEAX8uX1qMtvftzLWI8omwW80yeNeyDcYxAEphyo4A1kvIO_NqmsEiYJgW7WdqJZhCTZOGpMVGVPNICyZa_jGyfiBkBt5WlcHFNg_UJyMss4fC8MFkG1epNB7lDgRWpFAwgCIHFaVtDZtJamOFATTC7i5yEnihb-RQAqYVaKnwMDhELbNu4X7hOptwCNtZHN4qJrdoexlpLaDiG-9mNeZmXFjG4tWU4r8E5B3laUkJt548M440S-IhrcjwzgwB_DWx_qcw1cnSfWxYY9IQeNEuZu05dd37dANK3v9N9y6Apag",
+    "kem_seed": "XFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFw",
+    "kh": "MwNQuIiz2eu_ntG3Au3Ol8AWUNVRArWXwRPZYSpRlWo",
+    "qr": "passyble:approve/v2?id=req%5F1&kh=MwNQuIiz2eu_ntG3Au3Ol8AWUNVRArWXwRPZYSpRlWo&r=d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c",
+    "r_a": "ioqKioqKioqKioqKioqKigqCSHkWowhZl5nt1G0T5iQ",
+    "r_a_without_kem": "ioqKioqKioqKioqKioqKiknODgL4-yCyZj2ozV2NNTk",
+    "r_n": "d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c",
+    "request_id": "req_1",
+    "seal_info": "pass/approve-ak/v2:[\"req_1\",\"acc_7Qh2xY\",\"IZ5NgA2paNKl_LAJx4T0dGxxOO257khEtznoMLBc9CQ\",\"MwNQuIiz2eu_ntG3Au3Ol8AWUNVRArWXwRPZYSpRlWo\",\"d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c\",\"ioqKioqKioqKioqKioqKigqCSHkWowhZl5nt1G0T5iQ\"]"
+  },
   "email": "ana@example.com",
   "emergency_kit_qr": "passyble:kit/v1?e=ana%40example%2Ecom&a=acc%5F7Qh2xY&k=P1-K6CSK-6CSK6-CSK6C-SK6CS-K6CSK-7VBVW",
   "invitation": {
@@ -22,6 +37,15 @@
     "mac": "FrK4sfYrQf2qgwEXYRiMvkUwJEv6wjFVjhSjXUTCzMw",
     "mac_key": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s",
     "seal_info": "pass/add-ak/v1:[\"inv_1\",\"acc_7Qh2xY\",\"IZ5NgA2paNKl_LAJx4T0dGxxOO257khEtznoMLBc9CQ\"]"
+  },
+  "invitation_v2": {
+    "enc_pub": "IZ5NgA2paNKl_LAJx4T0dGxxOO257khEtznoMLBc9CQ",
+    "invitation_id": "inv_1",
+    "kh": "MwNQuIiz2eu_ntG3Au3Ol8AWUNVRArWXwRPZYSpRlWo",
+    "mac": "1cvPeL3j0_PyJHnp-dWFRyeAflzLYRIWmA7IDRhKdVY",
+    "mac_key": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s",
+    "qr_suffix": "&v=2",
+    "seal_info": "pass/add-ak/v2:[\"inv_1\",\"acc_7Qh2xY\",\"IZ5NgA2paNKl_LAJx4T0dGxxOO257khEtznoMLBc9CQ\",\"MwNQuIiz2eu_ntG3Au3Ol8AWUNVRArWXwRPZYSpRlWo\"]"
   },
   "password_wrap": {
     "aad": "pass/ak-pw/v1:[\"acc_7Qh2xY\",\"xcd53RybGOk7rV36k4B4ug\",\"AAECAwQFBgcICQoLDA0ODw\",{\"alg\":\"argon2id\",\"m_kib\":65536,\"t\":3,\"p\":1}]",

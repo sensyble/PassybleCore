@@ -394,24 +394,32 @@ pub struct NewRequest {
     pub expires_at: Option<i64>,
 }
 
-/// `POST /v1/account-key/requests` before any sign-in ("Approve from another device").
+/// `POST /v1/account-key/requests` before any sign-in ("Approve from another device"), with this
+/// device's one-time keys: `enc_pub` and `commitment`, and for a v2 key set `kem_pub` and `kh`.
 pub fn request_without_session(
     t: &dyn Transport,
     base: &str,
     email: &str,
-    enc_pub: &str,
-    commitment: &str,
+    keys: &pass_core::DeviceApprovalKeys,
     device_name: &str,
 ) -> Result<NewRequest, ApiError> {
-    let body = json!({
-        "enc_pub": enc_pub,
-        "commitment": commitment,
+    typed(anon(t, base, "POST", "/account-key/requests", Some(request_body(email, keys, device_name)), Vec::new())?)
+}
+
+fn request_body(email: &str, keys: &pass_core::DeviceApprovalKeys, device_name: &str) -> Value {
+    let mut body = json!({
+        "enc_pub": keys.enc_pub(),
+        "commitment": keys.commitment(),
         "email": email,
         "client_id": account::CLIENT_ID,
         "device_name": device_name,
         "platform": platform(),
     });
-    typed(anon(t, base, "POST", "/account-key/requests", Some(body), Vec::new())?)
+    if let (Some(kem_pub), Some(kh)) = (keys.kem_pub(), keys.kh()) {
+        body["kem_pub"] = json!(kem_pub);
+        body["kh"] = json!(kh);
+    }
+    body
 }
 
 /// `GET /v1/account-key/requests/<id>` by the new device with its poll token: the state, `r_a`,
@@ -468,6 +476,19 @@ pub fn invitation_create(api: &AccountApi<'_>, token: &str) -> Result<NewRequest
 mod tests {
     use super::*;
     use crate::teams_api::tests::Fake;
+
+    #[test]
+    fn a_v2_request_carries_kem_pub_and_kh() {
+        let v2 = pass_core::DeviceApprovalKeys::new_v2();
+        let body = request_body("ana@example.com", &v2, "Laptop");
+        assert_eq!(body["enc_pub"], json!(v2.enc_pub()));
+        assert_eq!(body["commitment"], json!(v2.commitment()));
+        assert_eq!(body["kem_pub"], json!(v2.kem_pub().unwrap()));
+        assert_eq!(body["kh"], json!(v2.kh().unwrap()));
+        let v1 = pass_core::DeviceApprovalKeys::new();
+        let body = request_body("ana@example.com", &v1, "Laptop");
+        assert!(body.get("kem_pub").is_none() && body.get("kh").is_none());
+    }
 
     #[test]
     fn signed_changes_carry_the_nonce_and_a_signature_over_the_exact_body() {

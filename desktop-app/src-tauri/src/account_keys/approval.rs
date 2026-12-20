@@ -8,13 +8,17 @@
 //! * **This PC is the new device**: the sealed keys are kept only after the user checked their
 //!   fingerprint against the other device's Settings (a service that sealed its own account key
 //!   shows another fingerprint), else dropped.
+//! * **Quantum-resistant (v2)**: this PC asks with a v2 key set (`kem_pub` and `kh` too) and seals
+//!   with X-Wing for v2 new devices. Keys an older Passyble sealed with X25519 alone arrive with a
+//!   notice (`older`), until 0.3.0 ([`pass_core::CLASSIC_APPROVAL_REFUSED_FROM`]); a request
+//!   from an older device shows a notice on this side.
 //!
 //! The keys of a pending exchange live in memory only; a restart ends it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use pass_core::{DeviceApprovalKeys, DeviceInvitation, SealedAccountKey};
+use pass_core::{ApprovalRequest, DeviceApprovalKeys, DeviceInvitation, InvitationJoin, SealedAccountKey};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 use zeroize::Zeroizing;
@@ -50,6 +54,28 @@ struct Checking {
 
 static CHECKING: Mutex<Option<Checking>> = Mutex::new(None);
 
+/// A JSON string field, `None` when missing or empty.
+fn opt(r: &Value, k: &str) -> Option<String> {
+    r[k].as_str().filter(|v| !v.is_empty()).map(str::to_string)
+}
+
+/// Request `id` as the service lists it, for the core's checks.
+fn approval_request(id: &str, r: &Value) -> ApprovalRequest {
+    ApprovalRequest {
+        request_id: id.to_string(),
+        enc_pub: opt(r, "enc_pub").unwrap_or_default(),
+        commitment: opt(r, "commitment").unwrap_or_default(),
+        kem_pub: opt(r, "kem_pub"),
+        kh: opt(r, "kh"),
+    }
+}
+
+/// Whether the device behind listed request `r` runs an older Passyble (it sent its key without
+/// `kem_pub`): its keys are then sealed with X25519 alone, and this PC says so.
+fn from_older_device(r: &Value) -> bool {
+    opt(r, "enc_pub").is_some() && opt(r, "kem_pub").is_none()
+}
+
 fn qr_json(text: &str) -> Res<Value> {
     let (size, path) = crate::twofactor::qr_path(text)?;
     Ok(json!({ "size": size, "path": path }))
@@ -63,7 +89,7 @@ pub async fn account_invite_device(app: AppHandle) -> Res<Value> {
         signed_in(&app)?;
         let invitation = DeviceInvitation::new();
         let made = with_api(&app, |a, _| api::invitation_create(a, &invitation.token()))?;
-        let qr = qr_json(&invitation.qr(made.id.clone()))?;
+        let qr = qr_json(&invitation.qr_v2(made.id.clone()))?;
         guard(&INVITATIONS).get_or_insert_with(HashMap::new).insert(made.id.clone(), invitation);
         Ok(json!({ "id": made.id, "qr": qr, "expires_at": made.expires_at }))
     })
@@ -91,7 +117,7 @@ pub async fn account_device_requests(app: AppHandle) -> Res<Value> {
                 if kind == "request" && state == "revealed" {
                     if let Some(r_a) = accepted.get(&id) {
                         // Only the commitment check: the digits themselves stay off this screen.
-                        match pass_core::device_approval_code(id.clone(), me.id.clone(), s("enc_pub"), s("commitment"), s("r_n"), r_a.clone()) {
+                        match pass_core::device_request_code(approval_request(&id, r), me.id.clone(), s("r_n"), r_a.clone()) {
                             Ok(_) => revealed = true,
                             Err(_) => mismatch = true,
                         }
@@ -112,6 +138,7 @@ pub async fn account_device_requests(app: AppHandle) -> Res<Value> {
                     "accepted_here": accepted.contains_key(&id),
                     "mismatch": mismatch,
                     "ready": ready,
+                    "older": from_older_device(r),
                 })
             })
             .collect();
@@ -120,13 +147,19 @@ pub async fn account_device_requests(app: AppHandle) -> Res<Value> {
     .await
 }
 
-/// "Add this device?" yes, by the code: sends this PC's random value; the new device then reveals
-/// its own and both show the six digits.
+/// "Add this device?" yes, by the code: sends this PC's value `r_a`, made for the request's
+/// commitment and keys as listed now (the core then refuses to seal if they change); the new device
+/// then reveals its own and both show the six digits.
 #[tauri::command]
 pub async fn account_device_accept(app: AppHandle, id: String) -> Res<Value> {
     blocking(move || {
         signed_in(&app)?;
-        let r_a = pass_core::device_approval_nonce();
+        let list = with_api(&app, |a, _| api::requests(a))?;
+        let r = list
+            .iter()
+            .find(|r| r["id"].as_str() == Some(id.as_str()))
+            .ok_or_else(|| tr!("account_keys.request_gone"))?;
+        let r_a = pass_core::device_approval_challenge(approval_request(&id, r)).map_err(|_| tr!("account_keys.approval_mismatch"))?;
         with_api(&app, |a, _| api::request_step(a, &id, "accept", json!({ "r_a": r_a })))?;
         guard(&ACCEPTED).get_or_insert_with(HashMap::new).insert(id.clone(), r_a);
         Ok(json!({}))
@@ -136,7 +169,8 @@ pub async fn account_device_accept(app: AppHandle, id: String) -> Res<Value> {
 
 /// The seal for a request (not an invitation) `r` this PC accepted with `r_a`: `typed` is what the
 /// user typed after reading the new device's screen. Only those digits seal ([`AccountKey::
-/// approve_device`]); an empty or other code is refused, so is a request whose answer doesn't match.
+/// approve_request`], X-Wing for a v2 new device); an empty or other code is refused, so is a
+/// request whose answer doesn't match or that changed since `r_a` was made.
 fn seal_request(
     ak: &pass_core::AccountKey,
     sk: &pass_core::SecretKey,
@@ -148,8 +182,8 @@ fn seal_request(
     if !typed.chars().any(|c| c.is_ascii_digit()) {
         return Err(tr!("account_keys.approval_code_needed"));
     }
-    let s = |k: &str| r[k].as_str().unwrap_or_default().to_string();
-    ak.approve_device(sk, id.to_string(), s("enc_pub"), s("commitment"), s("r_n"), r_a.to_string(), typed.to_string())
+    let r_n = r["r_n"].as_str().unwrap_or_default().to_string();
+    ak.approve_request(sk, approval_request(id, r), r_n, r_a.to_string(), typed.to_string())
         .map_err(|e| match &e {
             pass_core::PassError::Crypto(m) if pass_core::core_message_is(m.clone(), "account_key.approval_code_mismatch".into()) => {
                 crate::commands::pass_err(e)
@@ -179,8 +213,15 @@ pub async fn account_device_approve(app: AppHandle, id: String, password: Option
                 .as_ref()
                 .and_then(|m| m.get(&id).cloned())
                 .ok_or_else(|| tr!("account_keys.request_gone"))?;
+            let join = InvitationJoin {
+                invitation_id: id.clone(),
+                enc_pub: s("enc_pub"),
+                kem_pub: opt(r, "kem_pub"),
+                kh: opt(r, "kh"),
+                mac: s("mac"),
+            };
             let sealed = ak
-                .approve_invitation(&sk, &invitation, id.clone(), s("enc_pub"), s("mac"))
+                .approve_invitation_join(&sk, &invitation, join)
                 .map_err(|_| tr!("account_keys.approval_mismatch"))?;
             (sealed, None)
         } else {
@@ -235,13 +276,12 @@ pub async fn account_device_request_start(app: AppHandle, email: String) -> Res<
         }
         let state = app_state(&app);
         let base = account::Endpoints::for_base(&account::base_url(&state.settings())).base;
-        let keys = DeviceApprovalKeys::new();
+        let keys = DeviceApprovalKeys::new_v2();
         let made = api::request_without_session(
             crate::teams_api::transport(),
             &base,
             &email,
-            &keys.enc_pub(),
-            &keys.commitment(),
+            &keys,
             &api::device_name(),
         )
         .map_err(super::api_err)?;
@@ -263,7 +303,8 @@ pub async fn account_device_request_start(app: AppHandle, email: String) -> Res<
 
 /// How this PC's request goes: `waiting`, `code` (with the six digits to read out to the other
 /// device), `check` (the keys arrived: `fingerprint` to compare with the other device's Settings,
-/// then [`account_device_request_confirm`]), `denied` or `expired`.
+/// then [`account_device_request_confirm`]; `older` when an older Passyble sealed them without
+/// quantum protection), `denied` or `expired`.
 #[tauri::command]
 pub async fn account_device_request_poll(app: AppHandle) -> Res<Value> {
     blocking(move || {
@@ -303,8 +344,9 @@ pub async fn account_device_request_poll(app: AppHandle) -> Res<Value> {
                 guard(&NEW_DEVICE).take();
                 let checking = opened?;
                 let fingerprint = checking.approved.fingerprint();
+                let older = !checking.approved.quantum_resistant();
                 *guard(&CHECKING) = Some(checking);
-                Ok(json!({ "state": "check", "fingerprint": fingerprint }))
+                Ok(json!({ "state": "check", "fingerprint": fingerprint, "older": older }))
             }
             "denied" => {
                 guard(&NEW_DEVICE).take();
@@ -339,9 +381,13 @@ fn open_keys(app: &AppHandle, id: &str, keys: &DeviceApprovalKeys, v: &Value) ->
     let ak_id = status.ak_id.clone().ok_or_else(|| tr!("account_keys.not_set_up"))?;
     let sealed: SealedAccountKey = serde_json::from_value(v["sealed"].clone()).map_err(|_| tr!("account_keys.request_gone"))?;
     let r_a = v["r_a"].as_str().unwrap_or_default().to_string();
-    let approved = keys
-        .open(id.to_string(), account_id.clone(), ak_id, r_a, sealed)
-        .map_err(|_| tr!("account_keys.approval_mismatch"))?;
+    let approved = keys.open(id.to_string(), account_id.clone(), ak_id, r_a, sealed).map_err(|e| match &e {
+        // From 0.3.0 on: keys an older Passyble sealed are refused, and the user is told to update it.
+        pass_core::PassError::Crypto(m) if pass_core::core_message_is(m.clone(), "account_key.approver_outdated".into()) => {
+            crate::commands::pass_err(e)
+        }
+        _ => tr!("account_keys.approval_mismatch"),
+    })?;
     Ok(Checking { approved, status })
 }
 
@@ -415,20 +461,30 @@ mod tests {
     use super::*;
     use pass_core::{AccountKey, SecretKey};
 
-    /// A request as the service lists it for the approving device: the new device's key,
-    /// commitment and revealed value.
+    /// A request as the service lists it for the approving device: the new device's keys,
+    /// commitment and revealed value (`kem_pub` and `kh` only from a v2 key set).
     fn listed(n: &DeviceApprovalKeys) -> Value {
-        json!({ "enc_pub": n.enc_pub(), "commitment": n.commitment(), "r_n": n.reveal() })
+        let mut v = json!({ "enc_pub": n.enc_pub(), "commitment": n.commitment(), "r_n": n.reveal() });
+        if let (Some(k), Some(h)) = (n.kem_pub(), n.kh()) {
+            v["kem_pub"] = json!(k);
+            v["kh"] = json!(h);
+        }
+        v
+    }
+
+    /// What `account_device_accept` sends: an `r_a` made for the request as listed.
+    fn accept(id: &str, r: &Value) -> String {
+        pass_core::device_approval_challenge(approval_request(id, r)).unwrap()
     }
 
     #[test]
     fn a_request_is_approved_only_with_the_digits_typed_from_the_new_device() {
         let ak = AccountKey::generate("acc_1".into()).unwrap();
         let sk = SecretKey::generate();
-        let n = DeviceApprovalKeys::new();
-        let r_a = pass_core::device_approval_nonce();
-        let shown = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
+        let n = DeviceApprovalKeys::new_v2();
         let r = listed(&n);
+        let r_a = accept("req-1", &r);
+        let shown = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
         // A tap (nothing typed) never approves.
         assert_eq!(seal_request(&ak, &sk, "req-1", &r, &r_a, "").unwrap_err(), tr!("account_keys.approval_code_needed"));
         // Other digits are refused.
@@ -439,6 +495,54 @@ mod tests {
         let sealed = seal_request(&ak, &sk, "req-1", &r, &r_a, &typed).unwrap();
         let got = n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).unwrap();
         assert_eq!(got.fingerprint(), ak.fingerprint());
+        assert!(got.quantum_resistant(), "both sides v2: X-Wing");
+        assert!(!from_older_device(&r));
+    }
+
+    /// The service drops `kem_pub` from this PC's view of a v2 request: the new device refuses to
+    /// show a code for this PC's `r_a`, and the keys this PC would seal don't open there.
+    #[test]
+    fn a_request_stripped_of_its_quantum_key_goes_nowhere() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let sk = SecretKey::generate();
+        let n = DeviceApprovalKeys::new_v2();
+        let mut r = listed(&n);
+        r.as_object_mut().unwrap().remove("kem_pub");
+        r.as_object_mut().unwrap().remove("kh");
+        assert!(from_older_device(&r), "it looks older here");
+        let r_a = accept("req-1", &r);
+        assert!(n.code("req-1".into(), "acc_1".into(), r_a.clone()).is_err());
+        let code = pass_core::device_request_code(approval_request("req-1", &r), "acc_1".into(), n.reveal(), r_a.clone()).unwrap();
+        let sealed = seal_request(&ak, &sk, "req-1", &r, &r_a, &code).unwrap();
+        assert!(n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).is_err());
+    }
+
+    /// A request that changed after this PC accepted it (another commitment or key) is not sealed.
+    #[test]
+    fn a_request_that_changed_after_accept_is_refused() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let n = DeviceApprovalKeys::new_v2();
+        let r_a = accept("req-1", &listed(&n));
+        let m = DeviceApprovalKeys::new_v2();
+        let changed = listed(&m);
+        let code = m.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
+        assert!(seal_request(&ak, &SecretKey::generate(), "req-1", &changed, &r_a, &code).is_err());
+    }
+
+    /// An older new device (no `kem_pub`) still gets its keys, sealed with X25519, and this PC
+    /// flags the request.
+    #[test]
+    fn an_older_new_device_is_approved_without_quantum_protection() {
+        let ak = AccountKey::generate("acc_1".into()).unwrap();
+        let n = DeviceApprovalKeys::new();
+        let r = listed(&n);
+        assert!(from_older_device(&r));
+        let r_a = accept("req-1", &r);
+        let code = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
+        let sealed = seal_request(&ak, &SecretKey::generate(), "req-1", &r, &r_a, &code).unwrap();
+        let got = n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).unwrap();
+        assert!(!got.quantum_resistant());
+        assert!(!from_older_device(&json!({ "kind": "invitation" })), "an invitation nobody joined yet");
     }
 
     /// A breached service plays the approving device and seals its own account key (with the
@@ -448,8 +552,8 @@ mod tests {
     fn attack_the_service_seals_its_own_account_key_and_it_is_dropped() {
         let real = AccountKey::generate("acc_1".into()).unwrap();
         let fake = AccountKey::generate("acc_1".into()).unwrap();
-        let n = DeviceApprovalKeys::new();
-        let r_a = pass_core::device_approval_nonce();
+        let n = DeviceApprovalKeys::new_v2();
+        let r_a = accept("req-1", &listed(&n));
         let code = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
         let sealed = seal_request(&fake, &SecretKey::generate(), "req-1", &listed(&n), &r_a, &code).unwrap();
         let approved = n.open("req-1".into(), "acc_1".into(), fake.ak_id(), r_a, sealed).unwrap();
@@ -462,8 +566,8 @@ mod tests {
     #[test]
     fn matching_keys_are_kept() {
         let ak = AccountKey::generate("acc_1".into()).unwrap();
-        let n = DeviceApprovalKeys::new();
-        let r_a = pass_core::device_approval_nonce();
+        let n = DeviceApprovalKeys::new_v2();
+        let r_a = accept("req-1", &listed(&n));
         let code = n.code("req-1".into(), "acc_1".into(), r_a.clone()).unwrap();
         let sealed = seal_request(&ak, &SecretKey::generate(), "req-1", &listed(&n), &r_a, &code).unwrap();
         let approved = n.open("req-1".into(), "acc_1".into(), ak.ak_id(), r_a, sealed).unwrap();

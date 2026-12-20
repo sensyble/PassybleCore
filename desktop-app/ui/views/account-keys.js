@@ -9,6 +9,7 @@ import {
   confirmsCode,
   errorCode,
   PASSWORD_NEEDED,
+  quantumNotice,
   REAUTH,
   requestView,
   resetStep,
@@ -371,9 +372,10 @@ function keyFingerprintBox(label, fingerprint) {
 
 /**
  * Resolves true (the fingerprint matches), false (it doesn't: the caller drops the keys) or null (closed).
- * A service that sealed its own account key shows another fingerprint.
+ * A service that sealed its own account key shows another fingerprint. `notice`: an i18n key shown above
+ * the fingerprint (keys from an older Passyble).
  */
-export function askFingerprintMatch(fingerprint) {
+export function askFingerprintMatch(fingerprint, notice = "") {
   return new Promise((resolve) => {
     let answer = null;
     const m = modal({ label: t("account_keys.check_fingerprint_title"), escape: false, onClose: () => resolve(answer) });
@@ -384,6 +386,7 @@ export function askFingerprintMatch(fingerprint) {
     mount(m.box,
       h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("shield")), h("h2", { class: "grow", text: t("account_keys.check_fingerprint_title") })),
       h("p", { text: t("account_keys.check_fingerprint_text") }),
+      notice ? h("div", { class: "banner warn", role: "status" }, icon("shieldAlert"), h("span", { class: "grow", text: t(notice) })) : null,
       keyFingerprintBox(t("account_keys.fingerprint"), fingerprint),
       h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
         h("button", { class: "btn danger", type: "button", text: t("account_keys.fingerprint_differs"), on: { click: () => say(false) } }),
@@ -509,10 +512,12 @@ function openAddDeviceDialog() {
       }), "primary"),
       deny: () => button(t("account_keys.not_me"), () => act(() => invoke("account_device_deny", { id: r.id }))),
     };
+    const notice = quantumNotice(r);
     return h("div", { class: "set-row" },
       icon(r.platform === "android" || r.platform === "ios" ? "phone" : "monitor", "set-ico"),
       h("span", { class: "set-text" },
-        h("span", { class: "set-title", text: lines[view.step] })),
+        h("span", { class: "set-title", text: lines[view.step] }),
+        notice ? h("span", { class: "set-sub warn", text: t(notice, { device: name }), title: t(notice, { device: name }) }) : null),
       h("span", { class: "set-control row wrap" }, view.actions.map((a) => actions[a]())));
   };
   const refresh = async () => {
@@ -562,7 +567,7 @@ export function openNewDeviceDialog({ email = "", onDone = null } = {}) {
         } else if (r.state === "check") {
           // The keys arrived: kept only once the user checked their fingerprint.
           finished = true;
-          const ok = await askFingerprintMatch(r.fingerprint);
+          const ok = await askFingerprintMatch(r.fingerprint, quantumNotice(r));
           const answer = await invoke("account_device_request_confirm", { matches: ok === true });
           m.close();
           if (answer.state !== "done") {

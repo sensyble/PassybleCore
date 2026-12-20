@@ -291,6 +291,47 @@ fn a_new_browser_gets_the_account_key_and_secret_key_from_an_approving_device() 
         .is_err());
 }
 
+/// v2: this browser sends `kem_pub` and `kh`, a 0.2 approving device seals with X-Wing (1120-byte
+/// `enc`, which the sealed JSON carries as is) and the keys are quantum-resistant.
+#[test]
+fn a_v2_browser_gets_its_keys_sealed_with_x_wing() {
+    let sk = SecretKey::generate();
+    let ak = AccountKey::generate(ACCOUNT.into()).unwrap();
+    let mine = DeviceApprovalKeys::new_v2();
+    let kept = DeviceApprovalKeys::restore(mine.secret()).unwrap();
+    assert_eq!(kept.kh(), mine.kh());
+    assert!(mine
+        .approval_qr("akq_demo".into())
+        .starts_with("passyble:approve/v2?id=akq%5Fdemo&kh="));
+    let request = pass_core::ApprovalRequest {
+        request_id: "akq_demo".into(),
+        enc_pub: mine.enc_pub(),
+        commitment: mine.commitment(),
+        kem_pub: mine.kem_pub(),
+        kh: mine.kh(),
+    };
+    let r_a = pass_core::device_approval_challenge(request.clone()).unwrap();
+    let shown = kept.code("akq_demo".into(), ACCOUNT.into(), r_a.clone()).unwrap();
+    let sealed = ak
+        .approve_request(&sk, request, mine.reveal(), r_a.clone(), shown)
+        .unwrap();
+    let wire = json!({ "enc": sealed.enc, "ct": sealed.ct }).to_string();
+    let approved = kept
+        .open("akq_demo".into(), ACCOUNT.into(), ak.ak_id(), r_a, parse_sealed(&wire).unwrap())
+        .unwrap();
+    assert!(approved.quantum_resistant());
+    assert_eq!(approved.secret_key().text(), sk.text());
+
+    // An older approving device (random r_a, X25519): accepted, not quantum-resistant.
+    let r_a = device_approval_nonce();
+    let shown = kept.code("akq_demo".into(), ACCOUNT.into(), r_a.clone()).unwrap();
+    let sealed = ak
+        .approve_device(&sk, "akq_demo".into(), mine.enc_pub(), mine.commitment(), mine.reveal(), r_a.clone(), shown)
+        .unwrap();
+    let approved = kept.open("akq_demo".into(), ACCOUNT.into(), ak.ak_id(), r_a, sealed).unwrap();
+    assert!(!approved.quantum_resistant());
+}
+
 #[test]
 fn secret_keys_kit_qr_and_qr_codes_read_as_the_apps_read_them() {
     let sk = SecretKey::generate();

@@ -1823,6 +1823,8 @@ stores it only wrapped (XChaCha20-Poly1305 unless said otherwise, base64url):
 | admin (`admin_recovery_enroll`, `account_key_from_admin_recovery`) | HPKE to the org recovery key | `"pass/org-recovery-ak/v1:" + JSON[org, key_id, account, ak_id]` |
 | device approval, code or new device's QR (`approve_device`, `DeviceApprovalKeys::open`) | HPKE to the new device's one-time key; AK and the Secret Key | `"pass/approve-ak/v1:" + JSON[request_id, account, enc_pub, r_n, r_a]` |
 | device approval, invitation QR (`approve_invitation`, `open_invitation`) | the same | `"pass/add-ak/v1:" + JSON[invitation, account, enc_pub]` |
+| device approval v2, code or QR (`approve_request`, `approve_request_qr`, `DeviceApprovalKeys::open`) | HPKE X-Wing (0x647A) to the new device's one-time `kem_pub`; AK and the Secret Key | `"pass/approve-ak/v2:" + JSON[request_id, account, enc_pub, kh, r_n, r_a]` |
+| device approval v2, invitation QR (`approve_invitation_join`, `open_invitation_qr`) | the same | `"pass/add-ak/v2:" + JSON[invitation, account, enc_pub, kh]` |
 
 Two values derived from AK tie the rest together:
 
@@ -1917,6 +1919,55 @@ service that played A and sealed an account key of its own to N would pass the `
 too) but not this one, and N drops the keys when the user says the fingerprints differ. N can keep its keys across a
 restart (`secret`, `restore`).
 
+**v2, quantum-resistant (0.2).** X25519 alone falls to a future quantum computer, and a recording of
+the sealed keys (on the service, or in transit) would then give the whole account. So a 0.2 new device makes
+`DeviceApprovalKeys::new_v2()`: next to the X25519 pair a one-time X-Wing pair (ML-KEM-768 + X25519,
+draft-connolly-cfrg-xwing-kem, a random 32-byte seed; `secret()` is `enc_sk + r_n + seed`, 96 bytes), and sends
+with its request (or invitation join) `kem_pub` (1216 bytes) and
+
+`kh = SHA-256("pass/approve-keys/v2:" + enc_pub + kem_pub)` over the raw keys (fixed lengths, base64url).
+
+* **Commitment**: unchanged, `SHA-256("pass/approve-commit/v1:" + enc_pub + r_n)`, so that a 0.1 approving device
+  can still check it. `kh` is fixed before `r_a` exists in another way (the tag below), which is what the
+  commitment is for: nobody on N's side can change its values after seeing `r_a`.
+* **r_a**: a v2 approving device A makes it with `device_approval_challenge(request)` when the user accepts:
+  `x` (16 random bytes) followed by the first 16 bytes of `SHA-256("pass/approve-ra/v2:" + x + commitment + kh)`,
+  raw, with 32 zero bytes for `kh` when the request has no `kem_pub`. A checks the tag again when it seals
+  (`approve_request`, `approve_request_qr`, `device_request_code`) against the request it seals, so the service
+  can't swap a key or commitment in after `r_a` to grind a matching code (this also closes that gap for v1
+  requests, whose commitment A used to re-read at seal time). A 0.1 device's `r_a` is 32 random bytes.
+* **Code and seal**: `"pass/approve-sas/v2:"` and `"pass/approve-ak/v2:"` over `JSON[request_id, account, enc_pub,
+  kh, r_n, r_a]`; the keys are sealed with HPKE X-Wing to `kem_pub` (`enc` 1120 bytes, which tells the suite).
+* **QR**: `passyble:approve/v2?id=<request>&kh=<kh>&r=<r_n>` (the keys come with the request and must hash to
+  `kh`); `parse_approval_qr` reads v1 and v2. A 0.1 approving device can't read a v2 QR and uses the code.
+* **Invitation**: a v2 A shows `passyble:add/v1?inv=<id>&t=<t>&s=<s>&v=2` (`DeviceInvitation::qr_v2`; a 0.1 N
+  ignores `v`). A v2 N that reads `v=2` answers with `HMAC-SHA256(s, "pass/add/v2:" + inv + kh)` and `kem_pub`;
+  A (`approve_invitation_join`) seals X-Wing for that MAC, X25519 for the v1 MAC.
+
+**Downgrade rules.** Every seal is made by a device holding AK; the service can only change what the two devices
+see of each other. Classic (X25519) is acceptable only when the approving device could not have seen v2:
+
+1. N decides from `r_a` alone, which is inside the code the user compares and inside the HPKE `info`, so the
+   service can't change it without the exchange failing (another code; keys that don't open). A tag for N's own
+   `kh`: only the X-Wing seal is opened. A tag for "no `kem_pub`": a v2 A saw the request stripped, N shows no code
+   and opens nothing. No tag: a 0.1 A, which never sees v2: the X25519 seal is opened under the v1 `info` and
+   `ApprovedKeys::quantum_resistant()` is false ("Approved by an older Passyble. Update it for quantum
+   protection.").
+2. A v2 A never seals X25519 for a request with `kem_pub`, nor for a v2 QR (`kh` came through the camera: a
+   request without matching keys is refused). For a v1 QR it seals X25519 to the QR's `enc_pub` and ignores any
+   `kem_pub`, which nothing authenticated.
+3. Stripping `kem_pub` (and `kh`) on the way to A: A tags "no `kem_pub`", N refuses. Stripping `kh` alone: A
+   computes it from the keys. Swapping `kem_pub`: with N's `kh` it doesn't check; with a matching fake `kh` A's tag
+   is not for N's keys, N shows the v1 code, A wants the v2 code of the other keys, and the codes differ. Invitation:
+   N's v2 MAC covers `kh`, so a stripped or swapped `kem_pub` leaves a MAC that checks as neither.
+4. The transition ends at `CLASSIC_APPROVAL_REFUSED_FROM` (0.3.0, `classic_approval_allowed()` compares the app
+   version): from then on N refuses keys from a 0.1 A (`account_key.approver_outdated`). The invitation path
+   follows the QR: without `v=2` it came from a 0.1 A.
+
+`DeviceApprovalKeys::new()`, `device_approval_nonce`, `device_approval_code`, `approve_device`, `approve_device_qr`
+and `approve_invitation` stay as the v1 functions for apps not moved yet: an app that uses them behaves like a 0.1
+device (its approvals carry the "older Passyble" notice).
+
 ### 18.7 Admin recovery of the account key
 
 `AccountKey::admin_recovery_enroll(key, creator, kind)` makes a §15.13 enrollment whose `vault_id` is
@@ -1929,5 +1980,6 @@ admin of the organisation can open every linked vault of the member (vaults with
 
 `Core/core/tests/account_key_vectors.json` pins the Secret Key text, every derivation (with NFC cases), the sign-in
 and request signatures, every wrap (with fixed nonces), the recovery code's key and signature, the vault slot, the
-device approval code, the QR payloads and the invitation MAC; `account_key.rs`'s tests check them and the account
-service follows them. `PASS_WRITE_VECTORS=1` rewrites the file, only when the construction changes on purpose.
+device approval code, the QR payloads and the invitation MAC, v1 and v2 (`device_approval_v2`: X-Wing seed, `kem_pub`,
+`kh`, a tagged `r_a` with and without `kem_pub`, code, `info`, QR; `invitation_v2`: MAC and `info`);
+`account_key.rs`'s tests check them and the account service follows them. `PASS_WRITE_VECTORS=1` rewrites the file, only when the construction changes on purpose.

@@ -2281,6 +2281,8 @@
   "account_keys.approval_code_needed": "Escribe los 6 dígitos que muestra el nuevo dispositivo.",
   "account_keys.approved_fingerprint": "Tu nuevo dispositivo debería mostrar esta huella de la clave de cuenta. Si muestra otra, quita ese dispositivo.",
   "account_keys.approved_title": "Dispositivo añadido",
+  "account_keys.approved_by_older": "Aprobado por una versión antigua de Passyble. Actualízala para tener protección cuántica.",
+  "account_keys.request_older": "Passyble antiguo: actualiza {device} para tener protección cuántica.",
   "account_keys.check_fingerprint_text": "Comprueba que tu otro dispositivo muestra esta huella en Ajustes, Contraseña de Passyble.",
   "account_keys.check_fingerprint_title": "Comprueba la clave de cuenta",
   "account_keys.didnt_start": "¿No lo iniciaste tú? Recházalo",

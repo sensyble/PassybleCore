@@ -187,6 +187,7 @@
   "account_key.wrong_key": "यह कुंजी इस Passyble खाते की नहीं है",
   "account_key.bad_prf": "यह पासकी Passyble को नहीं खोल सकती",
   "account_key.approval_mismatch": "नए डिवाइस का जवाब उसके अनुरोध से मेल नहीं खाता। उसे अस्वीकार करें और दोबारा कोशिश करें",
+  "account_key.approver_outdated": "दूसरे डिवाइस पर Passyble का पुराना संस्करण है। उसे अपडेट करें, फिर दोबारा कोशिश करें",
   "account_key.approval_code_mismatch": "यह आपके नए डिवाइस वाला कोड नहीं है। उस पर दिख रहे 6 अंक लिखें, या अगर अनुरोध आपने शुरू नहीं किया तो उसे अस्वीकार करें",
   "account_key.recovery_code_not_secret_key": "यह रिकवरी कोड है, गुप्त कुंजी नहीं। आपकी गुप्त कुंजी P1 से शुरू होती है",
   "account_key.bad_qr": "यह QR कोड ऐसा नहीं है जिसे Passyble यहां इस्तेमाल कर सके",

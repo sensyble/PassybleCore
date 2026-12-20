@@ -203,6 +203,7 @@
   "account_key.wrong_key": "this key doesn't belong to this Passyble account",
   "account_key.bad_prf": "this passkey can't open Passyble",
   "account_key.approval_mismatch": "the new device's answer doesn't match its request. Deny it and try again",
+  "account_key.approver_outdated": "the other device runs an older Passyble. Update it, then try again",
   "account_key.approval_code_mismatch": "that isn't the code on your new device. Type the 6 digits it shows, or deny the request if you didn't start it",
   "account_key.recovery_code_not_secret_key": "this is a recovery code, not a Secret Key. Your Secret Key starts with P1",
   "account_key.bad_qr": "this QR code isn't one Passyble can use here",

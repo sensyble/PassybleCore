@@ -2163,6 +2163,8 @@
   "account_keys.approval_code_needed": "新しいデバイスに表示された 6 桁を入力してください。",
   "account_keys.approved_fingerprint": "新しいデバイスにはこのアカウントキーのフィンガープリントが表示されるはずです。別のものが表示されたら、そのデバイスを削除してください。",
   "account_keys.approved_title": "デバイスを追加しました",
+  "account_keys.approved_by_older": "古いバージョンの Passyble で承認されました。量子耐性の保護を受けるには更新してください。",
+  "account_keys.request_older": "古い Passyble: 量子耐性の保護を受けるには {device} を更新してください。",
   "account_keys.check_fingerprint_text": "もう一方のデバイスの「設定」の「Passyble パスワード」に、このフィンガープリントが表示されているか確認してください。",
   "account_keys.check_fingerprint_title": "アカウントキーを確認",
   "account_keys.didnt_start": "心当たりがない場合は拒否",

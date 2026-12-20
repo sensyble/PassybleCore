@@ -15,6 +15,7 @@ import {
   looksLikeSecretKey,
   namesKey,
   opensWithAccount,
+  quantumNotice,
   requestView,
   resetStep,
   securityRows,
@@ -116,6 +117,18 @@ test("device requests move from new to compare to approve", () => {
   assert.equal(requestView({ kind: "invitation", ready: false }).step, "waiting");
   assert.deepEqual(requestView({ kind: "invitation", ready: true }).actions, ["approve", "deny"]);
   assert.equal(codeText("123456"), "123 456");
+});
+
+test("approvals from or to an older Passyble say there is no quantum protection", () => {
+  assert.equal(quantumNotice({ state: "check", older: true }), "account_keys.approved_by_older");
+  assert.equal(quantumNotice({ state: "check", older: false }), "");
+  assert.equal(quantumNotice({ state: "check" }), "");
+  assert.equal(quantumNotice({ kind: "request", older: true }), "account_keys.request_older");
+  assert.equal(quantumNotice({ kind: "invitation", older: true }), "account_keys.request_older");
+  assert.equal(quantumNotice({ kind: "request", older: true, mismatch: true }), "", "a mismatch says deny, nothing else");
+  assert.equal(quantumNotice(null), "");
+  assert.ok(t("account_keys.approved_by_older").includes("older Passyble"));
+  assert.ok(t("account_keys.request_older", { device: "Pixel" }).includes("Pixel"));
 });
 
 test("answers the windows act on are read from strings and errors", () => {

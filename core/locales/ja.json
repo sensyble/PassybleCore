@@ -182,6 +182,7 @@
   "account_key.wrong_key": "このキーはこの Passyble アカウントのものではありません",
   "account_key.bad_prf": "このパスキーでは Passyble を開けません",
   "account_key.approval_mismatch": "新しいデバイスの応答がリクエストと一致しません。拒否して、もう一度お試しください",
+  "account_key.approver_outdated": "もう一方のデバイスの Passyble が古いバージョンです。更新してからもう一度お試しください",
   "account_key.approval_code_mismatch": "新しいデバイスのコードと違います。表示されている6桁を入力するか、心当たりがなければ拒否してください",
   "account_key.recovery_code_not_secret_key": "これは復旧コードで、シークレットキーではありません。シークレットキーは P1 で始まります",
   "account_key.bad_qr": "この QR コードは、ここでは Passyble で使えません",
