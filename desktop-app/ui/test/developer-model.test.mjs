@@ -71,7 +71,7 @@ test("Settings opens the Developer page and the prompt window renders ssh-sign",
   assert.match(prompt, /prompt\.kind === "ssh-sign"\) renderSshSign\(prompt\.data\)/);
   // Esc and closing deny; Deny has the focus.
   assert.match(prompt, /current\.kind === "ssh-sign"\) \{ answer\(\{ decision: "deny" \}\); return; \}/);
-  assert.match(prompt, /function renderSshSign[\s\S]*?deny\.focus\(\);\n\}/);
+  assert.match(prompt, /function renderSshSign[\s\S]*?deny\.focus\(\);\r?\n\}/);
   // "Allow until locked" only for a known program.
   assert.match(prompt, /const untilLock = data\.can_remember/);
   // The Rust side reads the same answers.

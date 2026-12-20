@@ -8550,6 +8550,8 @@ fn scrubbed(value: &serde_json::Value) -> String {
     let mut v = value.clone();
     strip(&mut v);
     v.to_string()
+}
+
 // ---- attachments.list and attachments.read --------------------------------------------------
 
 /// A note with a 1.2 MB file attached (demo bytes), and the file's id.
