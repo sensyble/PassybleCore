@@ -2283,6 +2283,8 @@
   "account_keys.approval_code_needed": "Saisissez les 6 chiffres affichés sur le nouvel appareil.",
   "account_keys.approved_fingerprint": "Votre nouvel appareil devrait afficher cette empreinte de clé de compte. S’il en affiche une autre, retirez cet appareil.",
   "account_keys.approved_title": "Appareil ajouté",
+  "account_keys.approved_by_older": "Approuvé par une ancienne version de Passyble. Mettez-la à jour pour la protection quantique.",
+  "account_keys.request_older": "Ancienne version de Passyble : mettez à jour {device} pour la protection quantique.",
   "account_keys.check_fingerprint_text": "Vérifiez que votre autre appareil affiche cette empreinte dans Réglages, Mot de passe Passyble.",
   "account_keys.check_fingerprint_title": "Vérifier la clé de compte",
   "account_keys.didnt_start": "Ce n’est pas vous ? Refusez",

@@ -2163,6 +2163,8 @@
   "account_keys.approval_code_needed": "Ketik 6 angka yang ditampilkan perangkat baru.",
   "account_keys.approved_fingerprint": "Perangkat baru Anda seharusnya menampilkan sidik jari kunci akun ini. Jika yang tampil berbeda, hapus perangkat itu.",
   "account_keys.approved_title": "Perangkat ditambahkan",
+  "account_keys.approved_by_older": "Disetujui oleh Passyble versi lama. Perbarui untuk perlindungan kuantum.",
+  "account_keys.request_older": "Passyble versi lama: perbarui {device} untuk perlindungan kuantum.",
   "account_keys.check_fingerprint_text": "Periksa apakah perangkat Anda yang lain menampilkan sidik jari ini di Pengaturan, Kata sandi Passyble.",
   "account_keys.check_fingerprint_title": "Periksa kunci akun",
   "account_keys.didnt_start": "Bukan Anda yang memulai? Tolak",

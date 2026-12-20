@@ -2223,6 +2223,8 @@
   "account_keys.approval_code_needed": "नए डिवाइस पर दिखे 6 अंक टाइप करें।",
   "account_keys.approved_fingerprint": "आपके नए डिवाइस पर खाता कुंजी का यही फ़िंगरप्रिंट दिखना चाहिए। अगर कोई दूसरा दिखे, तो उस डिवाइस को हटा दें।",
   "account_keys.approved_title": "डिवाइस जोड़ा गया",
+  "account_keys.approved_by_older": "Passyble के पुराने संस्करण ने स्वीकृति दी। क्वांटम सुरक्षा के लिए उसे अपडेट करें।",
+  "account_keys.request_older": "पुराना Passyble: क्वांटम सुरक्षा के लिए {device} को अपडेट करें।",
   "account_keys.check_fingerprint_text": "देखें कि आपके दूसरे डिवाइस पर सेटिंग्स, Passyble पासवर्ड में यही फ़िंगरप्रिंट दिख रहा है।",
   "account_keys.check_fingerprint_title": "खाता कुंजी जांचें",
   "account_keys.didnt_start": "आपने शुरू नहीं किया? अस्वीकार करें",

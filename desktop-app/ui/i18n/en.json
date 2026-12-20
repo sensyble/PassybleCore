@@ -2227,6 +2227,8 @@
   "account_keys.approval_code_needed": "Type the 6 digits shown on the new device.",
   "account_keys.approved_fingerprint": "Your new device should show this account key fingerprint. If it shows another one, remove that device.",
   "account_keys.approved_title": "Device added",
+  "account_keys.approved_by_older": "Approved by an older Passyble. Update it for quantum protection.",
+  "account_keys.request_older": "Older Passyble: update {device} for quantum protection.",
   "account_keys.check_fingerprint_text": "Check that your other device shows this fingerprint in Settings, Passyble password.",
   "account_keys.check_fingerprint_title": "Check the account key",
   "account_keys.didnt_start": "Didn't start this? Deny it",

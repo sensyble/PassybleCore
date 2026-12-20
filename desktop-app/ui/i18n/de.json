@@ -2223,6 +2223,8 @@
   "account_keys.approval_code_needed": "Gib die 6 Ziffern ein, die das neue Gerät zeigt.",
   "account_keys.approved_fingerprint": "Dein neues Gerät sollte diesen Fingerabdruck des Kontoschlüssels zeigen. Zeigt es einen anderen, entferne dieses Gerät.",
   "account_keys.approved_title": "Gerät hinzugefügt",
+  "account_keys.approved_by_older": "Von einer älteren Passyble-Version bestätigt. Aktualisiere sie für Quantenschutz.",
+  "account_keys.request_older": "Ältere Passyble-Version: Aktualisiere {device} für Quantenschutz.",
   "account_keys.check_fingerprint_text": "Prüfe, ob dein anderes Gerät diesen Fingerabdruck unter Einstellungen, Passyble-Passwort zeigt.",
   "account_keys.check_fingerprint_title": "Kontoschlüssel prüfen",
   "account_keys.didnt_start": "Nicht von dir gestartet? Ablehnen",
