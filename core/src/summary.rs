@@ -89,6 +89,12 @@ pub struct ItemSummary {
     pub attachment_count: u32,
 }
 
+/// [`item_detail`] for the apps (UniFFI passes the item by value).
+#[cfg_attr(feature = "uniffi", uniffi::export(name = "item_detail"))]
+pub fn item_detail_of(item: Item) -> String {
+    item_detail(&item)
+}
+
 /// The public line lists show under a typed item's title, its parts joined with `, `: an SSH
 /// key's type and fingerprint, an API credential's type, a bank account's bank and `•••• 1234`, a
 /// document's name, a Wi-Fi network's name, a licence's product and version, a wallet's type and

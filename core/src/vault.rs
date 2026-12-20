@@ -2701,7 +2701,6 @@ impl Vault {
     }
 }
 
-#[cfg_attr(feature = "uniffi", uniffi::export)]
 /// The title a login created for a passkey gets: the whole host of the page the passkey was made
 /// on, without a leading `www.` (`accounts.google.com`), as a password saved there would get, so
 /// the logins of two subdomains are told apart. Falls back to the RP ID.
@@ -2717,6 +2716,7 @@ fn passkey_title(site: &str, rp_id: &str) -> String {
     }
 }
 
+#[cfg_attr(feature = "uniffi", uniffi::export)]
 impl Vault {
     /// Creates a new, empty vault protected by `master_password`.
     #[cfg_attr(feature = "uniffi", uniffi::constructor)]

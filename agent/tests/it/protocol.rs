@@ -6130,7 +6130,7 @@ fn cards_list_has_no_secrets_and_skips_trash_and_logins() {
             "favorite": false })
     );
     assert_eq!(list["result"]["locked"], false);
-    let text = list.to_string();
+    let text = scrubbed(&list);
     assert!(!text.contains("4242424242424242") && !text.contains("737") && !text.contains("9876"));
     assert!(
         ui.card_requests.lock().unwrap().is_empty(),
@@ -6414,7 +6414,7 @@ fn card_save_check_decides_without_handing_out_numbers() {
     assert_eq!(update["result"]["saved_expiry_month"], 4);
     assert_eq!(update["result"]["saved_expiry_year"], 2029);
     assert_eq!(update["result"]["last4"], "4242");
-    let text = update.to_string();
+    let text = scrubbed(&update);
     assert!(!text.contains("4242424242424242") && !text.contains("737") && !text.contains("9876"));
 
     // A trashed card doesn't count.
@@ -7861,7 +7861,7 @@ fn notes_list_has_titles_only() {
     );
     assert!(list["result"]["items"][0]["vault_id"].is_string());
     assert_eq!(list["result"]["vaults"][0]["home"], true);
-    let text = list.to_string();
+    let text = scrubbed(&list);
     assert!(
         !text.contains("1111") && !text.contains("demo-wifi-pass"),
         "never the text"
@@ -8270,7 +8270,7 @@ fn items_list_has_every_kind_but_logins_and_no_secret() {
     assert_eq!(row("software_licence")["detail"], "Demo Editor, 3");
     assert_eq!(row("card")["detail"], "•••• 4242");
     assert_eq!(row("note")["detail"], "");
-    let text = list.to_string();
+    let text = scrubbed(&list);
     assert!(!text.contains("SECRET") && !text.contains("1111"), "{text}");
     assert!(ui.verifications.lock().unwrap().is_empty(), "listing never asks");
 
@@ -8530,4 +8530,24 @@ fn typed_data_unknown_keys_and_attachments_survive_agent_edits() {
     assert_eq!(wifi.wifi.as_ref().unwrap().ssid, "DemoNet");
     assert_eq!(wifi.attachments, [attachment]);
     assert_eq!(wifi.extra, extra);
+}
+
+/// `value` as text without random ids and timestamps, which can contain a short secret such as
+/// "737" or "1111" by chance; for checks that a secret never appears.
+fn scrubbed(value: &serde_json::Value) -> String {
+    fn strip(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(map) => {
+                for key in ["id", "vault_id", "updated", "created", "created_at", "updated_at", "last_used"] {
+                    map.remove(key);
+                }
+                map.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut v = value.clone();
+    strip(&mut v);
+    v.to_string()
 }

@@ -14,30 +14,30 @@ use super::blob;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Error))]
 pub enum BlobStoreError {
-    /// The storage can't be read or written now (offline, full, permission taken away). `message`
+    /// The storage can't be read or written now (offline, full, permission taken away). `detail`
     /// is shown to the user after "Files: ".
-    #[error("{message}")]
-    Unavailable { message: String },
+    #[error("{detail}")]
+    Unavailable { detail: String },
     /// The storage needs the user to sign in again (a cloud account).
-    #[error("{message}")]
-    AuthRequired { message: String },
+    #[error("{detail}")]
+    AuthRequired { detail: String },
 }
 
 #[cfg(feature = "uniffi")]
 impl From<uniffi::UnexpectedUniFFICallbackError> for BlobStoreError {
     fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        BlobStoreError::Unavailable { message: e.reason }
+        BlobStoreError::Unavailable { detail: e.reason }
     }
 }
 
 impl From<BlobStoreError> for PassError {
     fn from(e: BlobStoreError) -> Self {
         match e {
-            BlobStoreError::Unavailable { message } => PassError::Network(crate::i18n::tr!(
+            BlobStoreError::Unavailable { detail } => PassError::Network(crate::i18n::tr!(
                 "attachments.storage_failed",
-                detail = message
+                detail = detail
             )),
-            BlobStoreError::AuthRequired { message } => PassError::AuthRequired(message),
+            BlobStoreError::AuthRequired { detail } => PassError::AuthRequired(detail),
         }
     }
 }
@@ -123,7 +123,7 @@ impl FolderBlobStore {
     fn path(&self, id: &str) -> BlobResult<std::path::PathBuf> {
         if !blob::is_id(id) {
             return Err(BlobStoreError::Unavailable {
-                message: crate::i18n::tr!("attachments.no_file"),
+                detail: crate::i18n::tr!("attachments.no_file"),
             });
         }
         Ok(self.dir.join(id))
@@ -133,7 +133,7 @@ impl FolderBlobStore {
 #[cfg(not(target_arch = "wasm32"))]
 fn io_error(e: std::io::Error) -> BlobStoreError {
     BlobStoreError::Unavailable {
-        message: e.to_string(),
+        detail: e.to_string(),
     }
 }
 
