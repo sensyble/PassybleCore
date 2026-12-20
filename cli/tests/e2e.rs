@@ -385,7 +385,7 @@ fn the_binary_runs_without_passyble() {
     for command in ["status", "list", "get", "totp", "add", "generate", "lock"] {
         assert!(text.contains(command), "{command} in {text}");
     }
-    assert!(!text.contains('\u{2014}'), "no em dash in the help");
+    assert!(!text.contains(char::from_u32(0x2014).unwrap()), "no long dash in the help");
     let version = passyble(&["--version"]);
     assert!(String::from_utf8(version.stdout)
         .unwrap()
