@@ -720,6 +720,7 @@ impl Vault {
             last_ts: now,
             sync: None,
             pending_members: Default::default(),
+            breach_watch: None,
             revision: 0,
             previous_keys: Vec::new(),
             header_auth: None,

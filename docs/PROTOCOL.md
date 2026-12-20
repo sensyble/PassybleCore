@@ -580,6 +580,33 @@ fn hibp_prefix(password: String) -> HibpQuery;
 fn hibp_match(range_response: String, suffix: String) -> u64;   // how often the suffix appears in the response (SUFFIX:COUNT lines); 0: not found
 fn hibp_check(password: String) -> Result<u64>;                 // both steps with one request (feature webdav, blocking); Err(Network)
 
+// Automatic breach alerts (pass-core `breach_watch`): which login passwords to check next, driven by the app's timer while
+// the vault is unlocked. State per device and vault: in the local vault file only (`breach_watch`, sealed with the vault
+// key, AAD `pass/breach-watch/v1:<vault_id>`), never in the uploaded copy, an export or a backup. Entries are keyed by
+// HMAC-SHA256(item id, password) under HKDF-SHA256(vault key, "pass/breach-watch/v1") (kept in the state, so a new vault
+// key doesn't alert again): no password or plain hash is stored. Due: never checked, the password changed, or checked
+// more than 7 days ago (BREACH_RECHECK_MS); 1 hour after a failed check (BREACH_RETRY_MS). An error never alerts; each
+// item and password alerts once. Live logins with a password only (no trash, no quarantined copies).
+#[derive(uniffi::Record)] struct BreachCheck { prefix: String /* one GET .../range/<prefix> */, item_ids: Vec<String> }
+#[derive(uniffi::Record)] struct BreachAlert { item_id: String, title: String, count: u64, checked_at: i64 }
+impl Vault {
+    fn breach_watch_enabled(&self) -> bool;                    // "Check saved passwords for breaches automatically": OFF by default
+    fn set_breach_watch_enabled(&self, enabled: bool);          // marks the vault dirty: save as usual
+    fn breach_watch_plan(&self, now_ms: i64, max_requests: u32) -> Vec<BreachCheck>;   // due requests, never-checked first,
+        // then oldest; logins sharing a hash prefix share a request. Empty while off
+    fn breach_watch_record(&self, prefix: String, range_response: String, now_ms: i64) -> Result<u32>;
+        // the padded range answer for `prefix`: every login with that prefix is checked at now_ms; returns how many new
+        // alerts there are. Err(Network) for a body that isn't a range answer (recorded as an error); InvalidInput: bad prefix
+    fn breach_watch_record_error(&self, prefix: String, now_ms: i64);   // the request failed: backoff, no alert
+    fn breach_watch_alerts(&self) -> Vec<BreachAlert>;          // found and not notified yet, by title; empty while off.
+        // One notification for one, one grouped notification for several, then:
+    fn breach_watch_mark_notified(&self, item_ids: Vec<String>);
+    fn breach_watch_found(&self) -> Vec<BreachAlert>;           // every login whose current password was found (Password health)
+    fn breach_watch_next_due(&self, now_ms: i64) -> Option<i64>;   // when to wake up; None while off or without logins
+    fn breach_watch_check_next(&self, now_ms: i64) -> Result<Option<u32>>;   // feature webdav, blocking: plan 1 + hibp_range
+        // + record (or record_error); None: nothing due. For a desktop timer, one call per tick
+}
+
 // Import from other apps (offline). Parse → preview → commit; the parsed items stay in Rust inside ImportBatch.
 #[derive(uniffi::Enum)] enum ImportFormat {
     GoogleAuthenticator, OtpauthUris, Aegis, TwoFas, ChromeCsv, FirefoxCsv, AppleCsv, ProtonPass, ProtonPassCsv,
