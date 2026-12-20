@@ -125,6 +125,12 @@ pub const ALLOWED: &[&str] = &[
     "ai_tools_copy",
     "ai_tools_revoke",
     "ai_tools_clear_log",
+    // The SSH agent's switch, status, grants and setup lines (the agent itself signs nothing while read-only).
+    "ssh_agent_state",
+    "ssh_agent_set",
+    "ssh_agent_restart",
+    "ssh_agent_revoke",
+    "ssh_agent_copy",
     // Passyble Server account security and links (no vault changes, no sync).
     "server_link_check",
     "server_qr_from_file",

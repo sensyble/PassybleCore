@@ -54,6 +54,7 @@ mod setup_guide;
 mod signin;
 mod site_icons;
 mod sizes;
+mod ssh_agent;
 mod startup;
 mod state;
 mod teams;
@@ -620,6 +621,11 @@ fn main() {
             ai_tools::ai_tools_revoke,
             ai_tools::ai_tools_clear_log,
             ai_tools::ai_tools_copy,
+            ssh_agent::ssh_agent_state,
+            ssh_agent::ssh_agent_set,
+            ssh_agent::ssh_agent_restart,
+            ssh_agent::ssh_agent_revoke,
+            ssh_agent::ssh_agent_copy,
             shortcuts::shortcuts_state,
             shortcuts::set_shortcut,
             shortcuts::shortcuts_recording,

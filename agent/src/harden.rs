@@ -78,6 +78,13 @@ pub fn last() -> Option<Hardening> {
     LAST.get().copied()
 }
 
+/// The current user's SID (`S-1-5-21-...`), for security descriptors that admit only this user
+/// (the SSH agent's pipe).
+#[cfg(windows)]
+pub fn current_user_sid() -> Option<String> {
+    os::user_sid()
+}
+
 /// The access the user's own processes keep: `SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION |
 /// PROCESS_QUERY_INFORMATION | PROCESS_TERMINATE`.
 #[cfg(any(windows, test))]
@@ -122,7 +129,7 @@ mod os {
     }
 
     /// The current user's SID as a string (`S-1-5-21-...`).
-    fn user_sid() -> Option<String> {
+    pub fn user_sid() -> Option<String> {
         // SAFETY: the token handle is closed below; the buffer is sized by the first call and
         // 8-byte aligned for TOKEN_USER; the SID string is freed with LocalFree.
         unsafe {

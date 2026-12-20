@@ -215,6 +215,9 @@ pub struct Settings {
     pub extra_extension_ids: Vec<String>,
     /// Windows 11 system passkey provider (`passkey_provider.rs`). Off by default.
     pub passkey_provider: bool,
+    /// Passyble's SSH agent (`ssh_agent.rs`, Settings → Developer). Off by default.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ssh_agent: bool,
     /// [`DEFAULTS_VERSION`] this file was migrated to; missing in older files (0).
     #[serde(default)]
     pub defaults_version: u32,
@@ -317,6 +320,7 @@ impl Default for Settings {
             device_id: String::new(),
             extra_extension_ids: Vec::new(),
             passkey_provider: false,
+            ssh_agent: false,
             defaults_version: DEFAULTS_VERSION,
             last_server_url: None,
             last_server_user: None,

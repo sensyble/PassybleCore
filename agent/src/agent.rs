@@ -296,6 +296,11 @@ pub struct Agent {
     pub(crate) ai: Mutex<crate::ai::AiState>,
     /// One AI approval prompt at a time.
     pub(crate) ai_prompts: crate::ai::AiPrompts,
+    /// The SSH agent: grants, the session's confirmation, denials (`ssh/grants.rs`). Lock order:
+    /// never held while taking `state`.
+    pub(crate) ssh: Mutex<crate::ssh::grants::SshState>,
+    /// One SSH approval prompt at a time.
+    pub(crate) ssh_prompts: crate::ai::AiPrompts,
 }
 
 /// Longest item id an unlock request may name with `for` (ids are UUIDs); longer ones are ignored.
@@ -558,6 +563,8 @@ impl Agent {
             update_required: AtomicBool::new(false),
             ai: Mutex::default(),
             ai_prompts: Default::default(),
+            ssh: Mutex::default(),
+            ssh_prompts: Default::default(),
         })
     }
 
@@ -796,6 +803,7 @@ impl Agent {
         self.remember_dirty_linked();
         self.write_dirty_linked();
         self.ai_forget_grants();
+        self.ssh_forget_grants();
         let (was_unlocked, had_list) = {
             let _file = self.file_lock();
             let mut state = self.state();
@@ -1274,6 +1282,7 @@ impl Agent {
     pub fn lock_as(&self, kind: LockKind) {
         // "Allow until the vault locks" ends here, whatever kind of lock.
         self.ai_forget_grants();
+        self.ssh_forget_grants();
         let kind = if self.keeps_list() {
             kind
         } else {

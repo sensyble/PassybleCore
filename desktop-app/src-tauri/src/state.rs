@@ -182,6 +182,7 @@ impl AppState {
                 ));
                 agent.set_update_required(crate::app_versions::blocked());
                 start_ipc(app.clone(), agent.clone());
+                crate::ssh_agent::agent_ready(app, &agent);
                 agent
             })
             .clone();

@@ -1407,6 +1407,14 @@ body.has-version-bar #root { height: calc(100% - 44px); }
 .ai-tools .ai-snippet { gap: 6px; }
 .ai-tools .ai-code { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--fill-selected); font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
 .ai-tools .ai-log-command { font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.developer .ai-setup { gap: 14px; padding: 4px 0; }
+.developer .ai-snippet { gap: 6px; }
+.developer .ai-code { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--fill-selected); font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
+.developer .banner.col { gap: 6px; }
+.developer .banner code { font-size: 12px; word-break: break-all; }
+.prompt .ssh-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+.prompt .ssh-facts dt { color: var(--text-2); }
+.prompt .ssh-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 .quickaccess .list-item .pill { height: 22px; padding: 0 8px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .quickaccess .qa-badge { display: inline-flex; color: var(--text-2); }

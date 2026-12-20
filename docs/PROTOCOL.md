@@ -1670,6 +1670,17 @@ grants, log }`, `ai_tools_revoke { itemId, clientKey }`, `ai_tools_clear_log`, `
 "once" | "until_lock" }`) and `ai-reveal` (answer `{ reveal: true }`). The item DTO's `ai_access` is `"ask"`,
 `"allow"` or `null`, and its `fields` leave the mark out.
 
+### SSH agent (not this protocol)
+
+Passyble's SSH agent speaks the SSH agent protocol (draft-miller-ssh-agent) on a pipe or socket of its own, not
+this JSON protocol: `\\.\pipe\openssh-ssh-agent` when free, else `\\.\pipe\passyble-ssh-agent` (Windows),
+`~/.passyble/ssh-agent.sock` (macOS), `$XDG_RUNTIME_DIR/passyble/ssh-agent.sock` (Linux). Messages, approvals and
+limits: docs/SSH_AGENT.md. Desktop app commands (Settings → Developer, not on the wire): `ssh_agent_state` → `{
+enabled, running, address, default_address, default_held, service_running, windows, error, setup: { env, config, git
+}, uses_default, grants, locked, keys, max_keys }`, `ssh_agent_set { enabled }` and `ssh_agent_restart` (both answer
+the state), `ssh_agent_revoke { fingerprint, programKey }`, `ssh_agent_copy { what: "address" | "env" | "config" |
+"git" }`; event `ssh-activity`. Prompt kind `ssh-sign` (answer `{ decision: "deny" | "once" | "until_lock" }`).
+
 ### Extension notes (`Extension/src`, not on the wire)
 
 * **The vault in this browser** (browser mode, docs/EXTENSION_VAULT.md §13.8): the same messages go to the
@@ -2067,6 +2078,13 @@ trait Ui: Send + Sync {
     fn confirm_ai_reveal(&self, request: &AiRevealRequest) -> Option<bool> { None }
     fn ai_activity(&self) {}                                      // the AI log or grants changed: refresh Settings → AI tools
     fn ai_allows_vault(&self, vault: &VaultRef) -> bool { true }  // a shared vault for AI tools at all (desktop: the export policy)
+
+    // The SSH agent (docs/SSH_AGENT.md). A program asks to sign with a key that no "Allow this program until locked"
+    // grant covers: Deny / AllowOnce / AllowProgramUntilLock (closed or 2 min without an answer: Deny); None → nothing
+    // is signed (SSH_AGENT_FAILURE). With `request.verify` (the first yes since the unlock) the UI confirms the user
+    // after a yes (Windows Hello / Touch ID or the master password) and answers Deny if that fails.
+    fn confirm_ssh_sign(&self, request: &SshSignRequest) -> Option<SshDecision> { None }
+    fn ssh_activity(&self) {}                                     // the SSH grants changed: refresh Settings → Developer
 }
 struct CrossFillRequest { item_id: String, title: String, username: String, item_domain: String, page_host: String }
 enum Verification { Verified /* just verified: Windows Hello, or the unlock this request triggered */,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ssh-agent-copy"
+description = "Enables the ssh_agent_copy command without any pre-configured scope."
+commands.allow = ["ssh_agent_copy"]
+
+[[permission]]
+identifier = "deny-ssh-agent-copy"
+description = "Denies the ssh_agent_copy command without any pre-configured scope."
+commands.deny = ["ssh_agent_copy"]

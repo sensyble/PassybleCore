@@ -670,7 +670,7 @@ impl Server {
 /// The peer of a unix socket on macOS. interprocess's `PeerCreds` has no PID on Darwin, so this
 /// asks the socket itself.
 #[cfg(target_os = "macos")]
-mod mac {
+pub(crate) mod mac {
     use std::ffi::c_void;
     use std::os::fd::{AsFd, AsRawFd};
     use std::os::unix::ffi::OsStringExt;
@@ -818,7 +818,7 @@ mod mac {
 
 /// The peer of a unix socket on Linux.
 #[cfg(target_os = "linux")]
-mod linux {
+pub(crate) mod linux {
     use std::ffi::c_void;
     use std::os::fd::{AsFd, AsRawFd};
     use std::path::PathBuf;
@@ -859,7 +859,7 @@ mod linux {
 }
 
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::io::{AsHandle, AsRawHandle};
