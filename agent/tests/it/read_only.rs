@@ -280,6 +280,8 @@ fn the_allowed_list_is_what_the_docs_say() {
             "items.list",
             "items.get",
             "items.reveal",
+            "attachments.list",
+            "attachments.read",
             "app.show_item",
             "icons.get",
             "password.check",

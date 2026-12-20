@@ -8,8 +8,12 @@ use std::time::Duration;
 
 use pass_core::{registrable_domain, Item, ItemKind, ItemSummary, PassError, Vault};
 
+#[path = "files.rs"]
+mod files;
 #[path = "linked.rs"]
 mod linked;
+pub use files::FileRemote;
+pub(crate) use files::{OpenFile as OpenFileGrant, READ_GRANT as FILE_READ_GRANT};
 pub(crate) use linked::{payload, ListStamp, Listed, Opened};
 pub use linked::{
     LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig, PasswordPolicy, PasswordPolicyMode,
@@ -296,6 +300,9 @@ pub struct Agent {
     pub(crate) ai: Mutex<crate::ai::AiState>,
     /// One AI approval prompt at a time.
     pub(crate) ai_prompts: crate::ai::AiPrompts,
+    /// Attachments: the file `attachments.read` keeps open, the folder clean-up (`files.rs`).
+    /// Lock order: never held while taking `state`.
+    files: Mutex<files::FilesRuntime>,
 }
 
 /// Longest item id an unlock request may name with `for` (ids are UUIDs); longer ones are ignored.
@@ -558,6 +565,7 @@ impl Agent {
             update_required: AtomicBool::new(false),
             ai: Mutex::default(),
             ai_prompts: Default::default(),
+            files: Mutex::default(),
         })
     }
 
@@ -1227,6 +1235,7 @@ impl Agent {
                 }
             }
             state.linked.home_id = Some(vault.vault_id());
+            self.attach_file_cache(&vault, path);
             state.vault = Some(vault);
             state.index = None;
             state.last_activity = self.now();
@@ -1274,6 +1283,8 @@ impl Agent {
     pub fn lock_as(&self, kind: LockKind) {
         // "Allow until the vault locks" ends here, whatever kind of lock.
         self.ai_forget_grants();
+        // A file handed out in chunks closes with the vault.
+        self.close_open_file();
         let kind = if self.keeps_list() {
             kind
         } else {
@@ -1436,6 +1447,9 @@ impl Agent {
         };
         self.write_dirty_linked();
         self.announce_changes();
+        if result.is_ok() {
+            self.files_after_save();
+        }
         result
     }
 
@@ -1473,6 +1487,8 @@ impl Agent {
         if !vault.is_dirty() && !state.unsaved && self.store.exists(&path) {
             return Ok(None);
         }
+        // Files go before the vault file that names them (folder storage).
+        self.files_before_write(&vault, &path);
         // `serialize` clears the dirty flag, so a failed write is remembered in `unsaved`.
         let bytes = vault.serialize()?;
         state.unsaved = true;

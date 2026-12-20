@@ -8531,3 +8531,185 @@ fn typed_data_unknown_keys_and_attachments_survive_agent_edits() {
     assert_eq!(wifi.attachments, [attachment]);
     assert_eq!(wifi.extra, extra);
 }
+
+// ---- attachments.list and attachments.read --------------------------------------------------
+
+/// A note with a 1.2 MB file attached (demo bytes), and the file's id.
+fn note_with_file(agent: &Agent) -> (Item, String, Vec<u8>) {
+    let vault = agent.vault().unwrap();
+    let note = vault
+        .upsert(Item {
+            kind: ItemKind::Note,
+            title: "Lease".into(),
+            notes: "Signed".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let data: Vec<u8> = (0..1_200_000u32).map(|i| (i % 251) as u8).collect();
+    let added = vault
+        .attachment_add(
+            note.id.clone(),
+            "scan.pdf".into(),
+            "application/pdf".into(),
+            data.clone(),
+        )
+        .unwrap();
+    agent.save().unwrap();
+    (added.item, added.attachment.id, data)
+}
+
+#[test]
+fn attachments_are_listed_and_read_in_chunks_after_one_verification() {
+    let ui = Arc::new(FakeUi {
+        verify: Some(true),
+        ..Default::default()
+    });
+    let (dir, agent) = setup(ui.clone());
+    agent.create_vault("master").unwrap();
+    let (note, file_id, data) = note_with_file(&agent);
+    let status = call(&agent, "status", json!({}));
+    assert!(
+        status["result"]["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("attachments")),
+        "{status}"
+    );
+
+    let listed = call(&agent, "attachments.list", json!({ "item": note.id }));
+    let files = &listed["result"]["attachments"];
+    assert_eq!(files[0]["id"], file_id.as_str(), "{listed}");
+    assert_eq!(files[0]["name"], "scan.pdf");
+    assert_eq!(files[0]["size"], 1_200_000);
+    assert!(files[0].get("key").is_none());
+    assert_eq!(
+        ui.verifications.lock().unwrap().last().map(String::as_str),
+        Some("Show your Lease item")
+    );
+
+    // Chunks of at most 512 KiB, one verification for the whole file.
+    let before = ui.verifications.lock().unwrap().len();
+    let mut offset = 0u64;
+    let mut joined = Vec::new();
+    let mut chunks = 0;
+    loop {
+        let r = call(
+            &agent,
+            "attachments.read",
+            json!({ "item": note.id, "id": file_id, "offset": offset }),
+        );
+        let result = &r["result"];
+        assert_eq!(result["offset"], offset, "{r}");
+        assert_eq!(result["size"], 1_200_000);
+        let bytes = b64url_decode(result["data"].as_str().unwrap().to_string()).unwrap();
+        assert!(bytes.len() <= 512 * 1024);
+        offset += bytes.len() as u64;
+        joined.extend(bytes);
+        chunks += 1;
+        if result["eof"] == true {
+            break;
+        }
+    }
+    assert_eq!(chunks, 3);
+    assert_eq!(joined, data);
+    let checks = ui.verifications.lock().unwrap()[before..].to_vec();
+    assert_eq!(checks, ["Open the file scan.pdf from Lease"]);
+
+    // Once read to the end, a later chunk is verified again.
+    let again = call(
+        &agent,
+        "attachments.read",
+        json!({ "item": note.id, "id": file_id, "offset": 1000, "length": 10 }),
+    );
+    assert_eq!(
+        b64url_decode(again["result"]["data"].as_str().unwrap().to_string()).unwrap(),
+        data[1000..1010]
+    );
+    assert_eq!(ui.verifications.lock().unwrap().len(), before + 2);
+
+    // Bad requests.
+    for params in [
+        json!({ "item": note.id, "id": file_id, "length": 512 * 1024 + 1 }),
+        json!({ "item": note.id, "id": file_id, "offset": 2_000_000 }),
+        json!({ "item": note.id, "id": file_id, "extra": 1 }),
+    ] {
+        assert_eq!(
+            call(&agent, "attachments.read", params.clone())["error"]["code"],
+            "invalid_params",
+            "{params}"
+        );
+    }
+    for params in [
+        json!({ "item": note.id, "id": "00000000000000000000000000000000" }),
+        json!({ "item": "no-such-item", "id": file_id }),
+    ] {
+        assert_eq!(
+            call(&agent, "attachments.read", params.clone())["error"]["code"],
+            "not_found",
+            "{params}"
+        );
+    }
+
+    // A file this device lost and its storage (the folder beside the vault) lacks.
+    std::fs::remove_file(dir.path().join("pass.vault.files").join(&file_id)).unwrap();
+    let gone = call(
+        &agent,
+        "attachments.read",
+        json!({ "item": note.id, "id": file_id }),
+    );
+    assert_eq!(gone["result"]["not_available"], true, "{gone}");
+
+    // Locked: nothing.
+    agent.lock();
+    assert_eq!(
+        call(&agent, "attachments.read", json!({ "item": note.id, "id": file_id }))["error"]
+            ["code"],
+        "locked"
+    );
+}
+
+#[test]
+fn a_refused_file_read_gives_nothing() {
+    let ui = Arc::new(FakeUi {
+        verify: Some(false),
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui.clone());
+    agent.create_vault("master").unwrap();
+    let (note, file_id, _) = note_with_file(&agent);
+    let read = call(
+        &agent,
+        "attachments.read",
+        json!({ "item": note.id, "id": file_id }),
+    );
+    assert_eq!(read["error"]["code"], "cancelled", "{read}");
+    assert!(read["result"].is_null());
+    let listed = call(&agent, "attachments.list", json!({ "item": note.id }));
+    assert_eq!(listed["error"]["code"], "cancelled", "{listed}");
+    assert!(!listed.to_string().contains("scan.pdf"));
+}
+
+#[test]
+fn files_go_beside_the_vault_file_and_survive_a_restart() {
+    let ui = Arc::new(FakeUi {
+        verify: Some(true),
+        ..Default::default()
+    });
+    let (dir, agent) = setup(ui.clone());
+    agent.create_vault("master").unwrap();
+    let (note, file_id, data) = note_with_file(&agent);
+    // Folder storage: the blob sits beside the vault file and nothing waits for upload.
+    let blob = dir.path().join("pass.vault.files").join(&file_id);
+    assert!(blob.is_file());
+    assert!(agent.vault().unwrap().attachments_pending().is_empty());
+    agent.lock();
+    agent.unlock("master").unwrap();
+    let vault = agent.vault().unwrap();
+    assert_eq!(
+        vault
+            .attachment_read_local(note.id.clone(), file_id.clone())
+            .unwrap()
+            .unwrap(),
+        data
+    );
+}

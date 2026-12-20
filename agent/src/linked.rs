@@ -1085,6 +1085,9 @@ impl Agent {
                 .shared_info()
                 .map(|i| VaultKind::from(i.kind))
                 .unwrap_or(VaultKind::Org);
+            if let Some(config) = state.linked.config(&key) {
+                self.attach_file_cache(&vault, &config.path);
+            }
             let rt = state.linked.runtime.entry(key.clone()).or_default();
             rt.vault_id = Some(vault.vault_id());
             rt.kind = Some(kind);

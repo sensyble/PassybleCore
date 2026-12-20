@@ -25,7 +25,7 @@ pub mod timing;
 #[cfg(feature = "gdrive")]
 pub use agent::GDriveTarget;
 pub use agent::{
-    Agent, AgentConfig, AgentHost, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
+    Agent, AgentConfig, AgentHost, FileRemote, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
     LockKind, PasswordPolicy, PasswordPolicyMode, PendingOtp, TeamsSummary, Timers, VaultKind,
     VaultRef, WindowMatch, DELETE_UNDO_WINDOW, USE_SAVE_DELAY,
 };
@@ -296,6 +296,8 @@ pub enum Reason {
     ShowItem { title: String },
     /// `items.reveal` with `copy`: "Copy from your {title} item".
     CopyFromItem { title: String },
+    /// `attachments.read`: "Open the file {name} from {title}".
+    OpenFile { title: String, name: String },
     /// `passkey.create`: "Save a passkey for {site}" (the relying party ID).
     SavePasskey { site: String },
     /// `passkey.get`: "Sign in to {site} with a passkey" (the relying party ID).
@@ -323,6 +325,7 @@ impl std::fmt::Display for Reason {
             Reason::CopyNote { title } => write!(f, "Copy your {title} note"),
             Reason::ShowItem { title } => write!(f, "Show your {title} item"),
             Reason::CopyFromItem { title } => write!(f, "Copy from your {title} item"),
+            Reason::OpenFile { title, name } => write!(f, "Open the file {name} from {title}"),
             Reason::SavePasskey { site } => write!(f, "Save a passkey for {site}"),
             Reason::PasskeySignIn { site } => write!(f, "Sign in to {site} with a passkey"),
         }
@@ -437,6 +440,17 @@ pub trait Ui: Send + Sync {
     fn copy_to_clipboard(&self, text: &str) -> bool {
         let _ = text;
         false
+    }
+    /// Downloads file `attachment_id` of item `item_id` in `vault` from Google Drive, whose token
+    /// only the host has. Blocks. `None` (the default): this host can't.
+    fn download_file(
+        &self,
+        vault: &std::sync::Arc<pass_core::Vault>,
+        item_id: &str,
+        attachment_id: &str,
+    ) -> Option<Result<Vec<u8>, pass_core::PassError>> {
+        let _ = (vault, item_id, attachment_id);
+        None
     }
     /// Asks before a login is filled into another site's page. Blocks. `None` if this UI has no
     /// such prompt.

@@ -1297,3 +1297,55 @@ fn notes_append_only_where_the_member_may_edit() {
     assert_eq!(got["result"]["notes"], "Demo handbook\nDemo article", "{got}");
     assert_eq!(*ui.vault_changes.lock().unwrap(), 1);
 }
+
+#[test]
+fn a_fill_only_members_files_are_never_listed_or_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Arc::new(TeamUi::default());
+    let agent = agent_at(dir.path(), ui.clone());
+    agent.create_vault("demo master").unwrap();
+    let bob = agent.vault().unwrap().ensure_user_keyset(BOB).unwrap();
+    agent.save().unwrap();
+    let alice = UserKeyset::generate("acc_alice").unwrap();
+    let cfg = configs(dir.path());
+    let shared =
+        Vault::create_shared(&alice, SharedKind::Org, Some("org_acme".into()), "alice").unwrap();
+    let bob_keys = bob.public_keys();
+    shared
+        .add_member(
+            bob_keys.clone(),
+            MemberRole::Fill,
+            None,
+            &home_verifying(&bob_keys),
+        )
+        .unwrap();
+    let note = shared
+        .upsert(Item {
+            kind: ItemKind::Note,
+            title: "Deploy runbook".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let added = shared
+        .attachment_add(
+            note.id.clone(),
+            "runbook.pdf".into(),
+            "application/pdf".into(),
+            b"demo file".to_vec(),
+        )
+        .unwrap();
+    std::fs::create_dir_all(cfg[2].path.parent().unwrap()).unwrap();
+    std::fs::write(&cfg[2].path, shared.serialize().unwrap()).unwrap();
+    agent.set_linked_vaults(vec![cfg[2].clone()]);
+
+    let list = call(&agent, "attachments.list", json!({ "item": note.id }));
+    assert_eq!(code(&list), "fill_only", "{list}");
+    assert!(!list.to_string().contains("runbook.pdf"));
+    let read = call(
+        &agent,
+        "attachments.read",
+        json!({ "item": note.id, "id": added.attachment.id }),
+    );
+    assert_eq!(code(&read), "fill_only", "{read}");
+    assert!(read["result"].is_null());
+}
