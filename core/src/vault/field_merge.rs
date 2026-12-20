@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::model::{Item, PasswordHistoryEntry, MAX_PASSWORD_HISTORY};
+use crate::model::{Item, ItemKind, PasswordHistoryEntry, MAX_PASSWORD_HISTORY};
 
 /// A write's version: the `(updated_at, device_id)` of the `upsert` that set a value.
 pub(crate) type Stamp = (i64, String);
@@ -34,22 +34,37 @@ pub(crate) const CONFLICT_SUFFIX: &str = " (conflict)";
 /// The password part: the password with when it was set and the history of earlier ones.
 const PASSWORD: &str = "password";
 /// Object fields whose own fields are parts of their own (`card.number`, `identity.email`); the
-/// object's name is a part too, holding whether it is there at all.
-const NESTED: [&str; 2] = ["card", "identity"];
+/// object's name is a part too, holding whether it is there at all. One per kind with data of its
+/// own ([`ItemKind::nested_key`]).
+const NESTED: [&str; 10] = [
+    "card",
+    "identity",
+    "ssh_key",
+    "api",
+    "bank",
+    "passport",
+    "driver_licence",
+    "wifi",
+    "licence",
+    "wallet",
+];
 /// Lists whose concurrent changes are joined (nothing either side added is dropped). Entries are
 /// told apart by [`entry_key`]: for the same entry, the kept side's version wins.
-const LISTS: [&str; 6] = [
+const LISTS: [&str; 7] = [
     "urls",
     "url_rules",
     "android_apps",
     "passkeys",
     "tags",
     "fields",
+    "attachments",
 ];
 /// Parts whose losing value is no data worth a copy: the newer value is simply kept. (Whether an
-/// item has a card or identity at all is one of them: its fields are parts of their own, and a
-/// field that would be left without its card is handled by [`canonicalize`].)
-const NO_COPY: [&str; 4] = ["favorite", "trashed_at", "card", "identity"];
+/// item has a nested object ([`NESTED`]) at all is one of them: its fields are parts of their own,
+/// and a field that would be left without its object is handled by [`canonicalize`].)
+fn no_copy(name: &str) -> bool {
+    matches!(name, "favorite" | "trashed_at") || NESTED.contains(&name)
+}
 
 /// Merge metadata of one item version.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,12 +188,18 @@ pub(crate) struct Outcome {
     pub copies: Vec<ConflictCopy>,
 }
 
-/// The parts of `item`: each top-level field, each field of a card or identity, and the password
-/// with its history. Absent ones are left out.
+/// The parts of `item`: each top-level field (keys a newer client added included), each field of a
+/// nested object (a card, an SSH key...), and the password with its history. Absent ones are left
+/// out. A kind newer than 0.1.4 is the part `kind: "note"`, as 0.1.4 sees it: an edit there keeps
+/// the stamp of the kind (and of every field it doesn't know), so nothing differs but the parts
+/// it changed. Its nested object tells the kind ([`rebuild`]).
 fn parts(item: &Item) -> BTreeMap<String, Value> {
     let Ok(Value::Object(mut obj)) = serde_json::to_value(item) else {
         return BTreeMap::new();
     };
+    if item.kind.is_newer_than_0_1_4() {
+        obj.insert("kind".into(), ItemKind::Note.as_str().into());
+    }
     for key in ["id", "updated_at", "created_at"] {
         obj.remove(key);
     }
@@ -248,7 +269,9 @@ fn rebuild(
     obj.insert("id".into(), id.into());
     obj.insert("created_at".into(), created_at.into());
     obj.insert("updated_at".into(), updated_at.into());
-    serde_json::from_value(Value::Object(obj)).ok()
+    serde_json::from_value::<Item>(Value::Object(obj))
+        .ok()
+        .map(Item::read_back)
 }
 
 /// The password part as typed fields (serialized exactly as `Item` serializes them).
@@ -344,8 +367,8 @@ fn join_lists(name: &str, kept: Option<&Value>, other: Option<&Value>) -> Option
 }
 
 /// What tells two entries of list `name` apart: a passkey by its credential, a website's rule by
-/// its website, a linked app by its package and certificate (not whether it is hidden), a tag by
-/// its letters in any case (as `normalize_tags` compares them, so the kept side's spelling, the
+/// its website, an attachment by its id, a linked app by its package and certificate (not whether
+/// it is hidden), a tag by its letters in any case (as `normalize_tags` compares them, so the kept side's spelling, the
 /// newer one, stays), anything else by its whole value.
 fn entry_key(name: &str, v: &Value) -> Value {
     let field = |key: &str| v.get(key).cloned().unwrap_or(Value::Null);
@@ -356,6 +379,7 @@ fn entry_key(name: &str, v: &Value) -> Value {
         },
         "passkeys" => field("credential_id"),
         "url_rules" => field("url"),
+        "attachments" => field("id"),
         "android_apps" => Value::Array(vec![field("package"), field("cert_sha256")]),
         _ => v.clone(),
     }
@@ -412,6 +436,13 @@ fn join_part(
     if vl == vr {
         return (vl.cloned(), sl.max(sr).clone(), false);
     }
+    if sl == sr && (vl.is_none() || vr.is_none()) {
+        // One write, held by one side only: the other side is a client that doesn't know this
+        // part (0.1.4 and a typed kind's field, an attachment, a key a newer client added). Its
+        // edits keep the stamp of what they can't see, so this is no change of theirs: the value
+        // stays, with no conflict.
+        return (vl.or(vr).cloned(), sl.clone(), false);
+    }
     let joined = |value: Option<Value>| {
         let stamp = if value.as_ref() == vl {
             sl.clone()
@@ -450,22 +481,32 @@ fn join_part(
     if LISTS.contains(&name) {
         joined(join_lists(name, kept, other))
     } else {
-        (kept.cloned(), kept_stamp.clone(), !NO_COPY.contains(&name))
+        (kept.cloned(), kept_stamp.clone(), !no_copy(name))
     }
 }
 
 /// Gives merged parts the shape `Item::normalize` gives an item, which is also the shape that
 /// reads back the same from the file: a card only on a card, an identity only on an identity (a
-/// secure note with a card would read back as a card). Fields dropped that way (one device
-/// changed the item's kind while another edited its card) are conflicts like any other.
+/// secure note with a card would read back as a card), and on a note at most one nested object of
+/// a kind newer than 0.1.4 (its parts say `kind: "note"`, see [`parts`]). Fields dropped that way
+/// (one device changed the item's kind while another edited its card) are conflicts like any
+/// other.
 fn canonicalize(merged: &mut BTreeMap<String, Value>, conflicts: &mut BTreeSet<String>) {
     let kind = merged
         .get("kind")
         .and_then(Value::as_str)
         .unwrap_or("login")
         .to_string();
+    let keep: Option<&str> = match kind.as_str() {
+        "card" | "identity" => Some(kind.as_str()),
+        "note" => NESTED
+            .into_iter()
+            .filter(|outer| !matches!(*outer, "card" | "identity"))
+            .find(|outer| merged.get(*outer) == Some(&Value::Bool(true))),
+        _ => None,
+    };
     for outer in NESTED {
-        if kind == outer {
+        if keep == Some(outer) {
             merged.insert(outer.to_string(), Value::Bool(true));
             continue;
         }

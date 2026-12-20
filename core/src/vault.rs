@@ -1205,6 +1205,44 @@ fn is_rescue(device_id: &str) -> bool {
     device_id.ends_with(RESCUE_MARK)
 }
 
+/// What a version that loses a merge by the whole-item rule leaves for the winner: its passwords
+/// the winner never saw ([`unseen_passwords`]) and, when the winner has no merge metadata, the
+/// version itself, for [`carry_over`].
+#[derive(Default)]
+struct Rescue {
+    passwords: Vec<PasswordHistoryEntry>,
+    losers: Vec<Item>,
+}
+
+impl Rescue {
+    fn is_empty(&self) -> bool {
+        self.passwords.is_empty() && self.losers.is_empty()
+    }
+}
+
+/// Gives `kept`, a version without merge metadata that wins over `lost` by the whole-item rule,
+/// what only a newer client could have written and `kept` lacks: the nested object of a typed
+/// kind (on a note without one), attachments (by id) and keys a newer client added
+/// ([`Item::extra`]). A version without metadata comes from a client too old for these (or from a
+/// conflict copy, which has them all), so their absence there is no deletion. Every device that
+/// sees the same two versions carries over the same things.
+fn carry_over(kept: &mut Item, lost: &Item) {
+    if kept.kind == ItemKind::Note && kept.nested_kind().is_none() {
+        if let Some(kind) = lost.nested_kind() {
+            kept.take_nested_from(kind, lost);
+            kept.kind = kind;
+        }
+    }
+    for attachment in &lost.attachments {
+        if !kept.attachments.iter().any(|a| a.id == attachment.id) {
+            kept.attachments.push(attachment.clone());
+        }
+    }
+    for (key, value) in &lost.extra {
+        kept.extra.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+}
+
 /// `kept` with the `rescued` passwords in its history: newest first by date (then by password,
 /// so every device that rescues the same passwords ends with the same list), at most
 /// [`MAX_PASSWORD_HISTORY`].
@@ -3496,7 +3534,7 @@ impl Vault {
         let mut stats = MergeStats::default();
         // Passwords of the version that lost a merge that the winner shows no sign of having
         // seen ([`unseen_passwords`]): kept in the winner's password history below.
-        let mut rescued: BTreeMap<String, Vec<PasswordHistoryEntry>> = BTreeMap::new();
+        let mut rescued: BTreeMap<String, Rescue> = BTreeMap::new();
         for remote_record in &remote.items {
             match on_old_key {
                 OnOldKey::Merge => {}
@@ -3535,23 +3573,25 @@ impl Vault {
                 // exception is a rescue version ([`RESCUE_MARK`]) of the same item on both
                 // sides: two devices may each have rescued other passwords into it, so both are
                 // read and joined into the next one.
-                let local_item = inner
-                    .records
-                    .get(&remote_record.id)
-                    .filter(|local| {
-                        remote_version < local.version()
-                            || (remote_version == local.version()
-                                && is_rescue(&local.device_id))
-                    })
-                    .and_then(|local| local.item.as_ref());
+                let local = inner.records.get(&remote_record.id).filter(|local| {
+                    remote_version < local.version()
+                        || (remote_version == local.version() && is_rescue(&local.device_id))
+                });
+                let local_item = local.and_then(|local| local.item.as_ref());
+                let local_has_meta = local.is_some_and(|local| local.meta.is_some());
                 if let (Some(local_item), false) = (local_item, remote_record.deleted) {
                     if let Ok((older, true)) =
                         decrypt_record(&remote.vault_id, &remote_key, remote_record)
                     {
-                        if let Some(older) = older.item.as_ref() {
-                            let lost = unseen_passwords(older, local_item);
-                            if !lost.is_empty() {
-                                rescued.entry(remote_record.id.clone()).or_default().extend(lost);
+                        if let Some(older) = older.item {
+                            let rescue = Rescue {
+                                passwords: unseen_passwords(&older, local_item),
+                                losers: if local_has_meta { Vec::new() } else { vec![older] },
+                            };
+                            if !rescue.is_empty() {
+                                let entry = rescued.entry(remote_record.id.clone()).or_default();
+                                entry.passwords.extend(rescue.passwords);
+                                entry.losers.extend(rescue.losers);
                             }
                         }
                     }
@@ -3604,9 +3644,18 @@ impl Vault {
             // The remote version replaces ours: keep our password if it never saw it.
             let local_item = inner.records.get(&record.id).and_then(|r| r.item.as_ref());
             if let (Some(kept), Some(local_item)) = (record.item.as_ref(), local_item) {
-                let lost = unseen_passwords(local_item, kept);
-                if !lost.is_empty() {
-                    rescued.entry(record.id.clone()).or_default().extend(lost);
+                let rescue = Rescue {
+                    passwords: unseen_passwords(local_item, kept),
+                    losers: if record.meta.is_some() {
+                        Vec::new()
+                    } else {
+                        vec![local_item.clone()]
+                    },
+                };
+                if !rescue.is_empty() {
+                    let entry = rescued.entry(record.id.clone()).or_default();
+                    entry.passwords.extend(rescue.passwords);
+                    entry.losers.extend(rescue.losers);
                 }
             }
             inner.note_merged_ts(record.updated_at);
@@ -3618,15 +3667,22 @@ impl Vault {
         // device that sees the same versions makes the same rescue (password, date and order are
         // fixed), so the copies agree, and nothing is rescued twice: afterwards the password is in
         // the history.
-        for (id, lost) in rescued {
+        // A winner without merge metadata also gets what only newer clients write
+        // ([`carry_over`]) from the versions it beat.
+        for (id, rescue) in rescued {
             let Some(winner) = inner.records.get(&id) else {
                 continue;
             };
             let Some(item) = winner.item.as_ref() else {
                 continue;
             };
-            let mut kept = with_rescued(item, &lost);
-            if kept.password_history == item.password_history {
+            let mut kept = with_rescued(item, &rescue.passwords);
+            if winner.meta.is_none() {
+                for lost in &rescue.losers {
+                    carry_over(&mut kept, lost);
+                }
+            }
+            if kept == *item {
                 continue;
             }
             let ts = winner.updated_at;
@@ -4545,5 +4601,456 @@ mod tests {
         let plain = stored_plain(&laptop.serialize().unwrap(), &key, &x.id);
         let meta = serde_json::to_vec(&plain[META_KEY]).unwrap();
         assert!(meta.len() < 400, "{} bytes: {}", meta.len(), plain[META_KEY]);
+    }
+
+    /// One item of each kind newer than 0.1.4, filled in, with a file attached and a key a newer
+    /// client added.
+    fn typed_samples() -> Vec<Item> {
+        use crate::model::*;
+        use std::collections::HashMap;
+        let attachment = AttachmentRef {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            name: "scan.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 1234,
+            key: vec![7; 32],
+            created_at: 5,
+        };
+        let base = |kind: ItemKind, title: &str| Item {
+            kind,
+            title: title.into(),
+            notes: "first notes".into(),
+            attachments: vec![attachment.clone()],
+            extra: HashMap::from([("future".to_string(), r#"{"a":[1,"x"]}"#.to_string())]),
+            ..Default::default()
+        };
+        let doc = IdDocument {
+            number: "X1234567".into(),
+            full_name: "Ada Demo".into(),
+            nationality: "Demo".into(),
+            issuing_country: "DM".into(),
+            birth_date: "1990-01-02".into(),
+            expires_on: "2031-05-06".into(),
+            ..Default::default()
+        };
+        vec![
+            Item {
+                ssh_key: Some(SshKeyData {
+                    private_key: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEA\n-----END OPENSSH PRIVATE KEY-----\n".into(),
+                    public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemo demo@host".into(),
+                    fingerprint: "SHA256:demofingerprint".into(),
+                    key_type: "ed25519".into(),
+                    comment: "demo@host".into(),
+                    agent: true,
+                }),
+                ..base(ItemKind::SshKey, "Server key")
+            },
+            Item {
+                username: "key-id-1".into(),
+                password: "api-secret-1".into(),
+                urls: vec!["https://api.example.com".into()],
+                api: Some(ApiCredentialData {
+                    credential_type: "bearer".into(),
+                    valid_from: "2026-01-01".into(),
+                    expires: "2027-01-01".into(),
+                }),
+                ..base(ItemKind::ApiCredential, "API")
+            },
+            Item {
+                bank: Some(BankAccountData {
+                    bank_name: "Demo Bank".into(),
+                    holder: "Ada Demo".into(),
+                    account_type: "checking".into(),
+                    account_number: "000123455678".into(),
+                    routing_number: "110000000".into(),
+                    iban: "DE89370400440532013000".into(),
+                    bic: "DEMODEFF".into(),
+                    branch: "Main".into(),
+                    pin: "9876".into(),
+                }),
+                ..base(ItemKind::BankAccount, "Bank")
+            },
+            Item {
+                passport: Some(doc.clone()),
+                ..base(ItemKind::Passport, "Passport")
+            },
+            Item {
+                driver_licence: Some(DriverLicenceData {
+                    document: doc,
+                    licence_class: "B".into(),
+                    region: "Demo State".into(),
+                }),
+                ..base(ItemKind::DriverLicence, "Licence")
+            },
+            Item {
+                password: "wifi-pass".into(),
+                wifi: Some(WifiData {
+                    ssid: "Home Net".into(),
+                    security: "wpa3".into(),
+                    hidden: true,
+                }),
+                ..base(ItemKind::Wifi, "Wi-Fi")
+            },
+            Item {
+                username: "me@example.com".into(),
+                urls: vec!["https://example.com/download".into()],
+                licence: Some(SoftwareLicenceData {
+                    product: "Demo Editor".into(),
+                    version: "3".into(),
+                    license_key: "LKEY-1111-2222".into(),
+                    licensed_to: "Ada Demo".into(),
+                    order_number: "ORD-1".into(),
+                    purchase_date: "2025-03-04".into(),
+                    ..Default::default()
+                }),
+                ..base(ItemKind::SoftwareLicence, "Editor")
+            },
+            Item {
+                password: "wallet-pass".into(),
+                wallet: Some(CryptoWalletData {
+                    wallet_type: "hardware".into(),
+                    recovery_phrase: "demo seed words one two three".into(),
+                    address: "bc1qdemo".into(),
+                    network: "bitcoin".into(),
+                    derivation_path: "m/84'/0'/0'".into(),
+                }),
+                ..base(ItemKind::CryptoWallet, "Wallet")
+            },
+        ]
+    }
+
+    /// The keys 0.1.4's `Item` reads; it drops every other key when it re-seals an item.
+    const KEYS_OF_0_1_4: [&str; 21] = [
+        "id",
+        "kind",
+        "title",
+        "username",
+        "password",
+        "urls",
+        "android_apps",
+        "totp",
+        "passkeys",
+        "notes",
+        "favorite",
+        "created_at",
+        "updated_at",
+        "password_history",
+        "card",
+        "identity",
+        "fields",
+        "tags",
+        "trashed_at",
+        "password_changed_at",
+        "url_rules",
+    ];
+
+    /// What 0.1.4 seals after editing item `id` of `file` with `edit` at `updated_at`: it reads
+    /// the item without what it doesn't know (a typed kind's nested object, attachments, keys of
+    /// newer clients, so a typed item is a plain note), and re-seals it with the merge metadata
+    /// its own field merge makes, which keeps the stamps of everything it didn't change, the parts
+    /// it can't see included.
+    fn as_0_1_4_edit(
+        file: &[u8],
+        vk: &[u8],
+        id: &str,
+        updated_at: i64,
+        edit: impl FnOnce(&mut Item),
+    ) -> Vec<u8> {
+        let key = key_from_vec(vk).unwrap();
+        let parsed = parse_file(file).unwrap();
+        let r = parsed.items.iter().find(|r| r.id == id).unwrap();
+        let (record, authentic) = decrypt_record(&parsed.vault_id, &key, r).unwrap();
+        assert!(authentic && record.meta.is_some());
+        let mut plain = stored_plain(file, vk, id);
+        plain
+            .as_object_mut()
+            .unwrap()
+            .retain(|k, _| KEYS_OF_0_1_4.contains(&k.as_str()));
+        let before: Item = serde_json::from_value(plain).unwrap();
+        assert_eq!(before.kind, ItemKind::Note);
+        let mut after = before.clone();
+        edit(&mut after);
+        after.updated_at = updated_at;
+        let meta = ItemMeta::after_edit(
+            &before,
+            record.meta.as_ref(),
+            (r.updated_at, &r.device_id),
+            &after,
+            (updated_at, "old-client".into()),
+        );
+        let sealed: serde_json::Value =
+            serde_json::from_slice(&sealed_item_json(&after, Some(&meta)).unwrap()).unwrap();
+        as_old_client_edit(file, vk, id, &sealed, updated_at)
+    }
+
+    #[test]
+    fn typed_items_are_stored_as_notes_and_read_back() {
+        let vault = Vault::create_with_kdf("pw", "d", fast_kdf()).unwrap();
+        let saved: Vec<Item> = typed_samples()
+            .into_iter()
+            .map(|i| vault.upsert(i).unwrap())
+            .collect();
+        let key = vault.export_vault_key();
+        let file = vault.serialize().unwrap();
+        let reopened = Vault::unlock(file.clone(), "pw".into(), "d".into()).unwrap();
+        for item in &saved {
+            let nested = item.kind.nested_key().unwrap();
+            let plain = stored_plain(&file, &key, &item.id);
+            assert_eq!(plain["kind"], "note", "{}", item.kind.as_str());
+            assert!(plain.get(nested).is_some(), "{plain}");
+            assert_eq!(plain["future"], serde_json::json!({"a": [1, "x"]}));
+            assert_eq!(plain["attachments"][0]["id"], "0123456789abcdef0123456789abcdef");
+            // 0.1.4 opens the vault (the item is a note to it).
+            let old: OldItem = serde_json::from_value(plain).unwrap();
+            assert!(matches!(old.kind, OldKind::Note));
+            assert_eq!(reopened.get(item.id.clone()).as_ref(), Some(item));
+            // The Passyble JSON export round-trips it too (without the files, which it lacks).
+            let report =
+                crate::parse_import(crate::export::items_json(&[item.clone()], 1).as_bytes(), "e.json", None)
+                    .unwrap();
+            let mut imported = report.items[0].clone();
+            assert!(imported.attachments.is_empty());
+            imported.attachments = item.attachments.clone();
+            assert_eq!(imported, *item);
+        }
+        // Each kind keeps only its own nested object.
+        let mut mixed = saved[0].clone();
+        mixed.wifi = Some(Default::default());
+        let mixed = vault.upsert(mixed).unwrap();
+        assert!(mixed.wifi.is_none() && mixed.ssh_key.is_some());
+        let mut empty = Item {
+            kind: ItemKind::Wifi,
+            ..item("")
+        };
+        empty = vault.upsert(empty).unwrap();
+        assert_eq!(empty.wifi, Some(Default::default()));
+        let empty_back = Vault::unlock(vault.serialize().unwrap(), "pw".into(), "d".into())
+            .unwrap()
+            .get(empty.id.clone())
+            .unwrap();
+        assert_eq!(empty_back.kind, ItemKind::Wifi, "an empty network is still a network");
+    }
+
+    /// 0.1.4 sees a typed item as a note. Its edit keeps the stamps of what it can't see, so a
+    /// newer device merging it, in either order, keeps the typed data, the files and the keys of
+    /// newer clients, takes 0.1.4's change, and makes no conflict copy. A concurrent edit of the
+    /// typed data on the newer device is kept too.
+    #[test]
+    fn edits_by_0_1_4_lose_no_typed_data_and_make_no_conflict_copy() {
+        for sample in typed_samples() {
+            let kind = sample.kind;
+            let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+            let x = laptop.upsert(sample).unwrap();
+            let key = laptop.export_vault_key();
+            let base = laptop.serialize().unwrap();
+            let old = as_0_1_4_edit(&base, &key, &x.id, crate::now_ms() + 5_000, |i| {
+                i.notes = "notes from 0.1.4".into();
+                i.title = "Renamed on 0.1.4".into();
+            });
+
+            // The 0.2 device merges 0.1.4's version.
+            let phone = Vault::unlock(base.clone(), "pw".into(), "phone".into()).unwrap();
+            phone.merge_remote(old.clone()).unwrap();
+            // A device that has only 0.1.4's version merges the 0.2 one.
+            let other = Vault::unlock(old.clone(), "pw".into(), "other".into()).unwrap();
+            assert_eq!(other.get(x.id.clone()).unwrap().kind, ItemKind::Note);
+            other.merge_remote(base.clone()).unwrap();
+            for v in [&phone, &other] {
+                let got = v.get(x.id.clone()).unwrap();
+                assert_eq!(got.kind, kind);
+                assert_eq!(
+                    (got.title.as_str(), got.notes.as_str()),
+                    ("Renamed on 0.1.4", "notes from 0.1.4")
+                );
+                let want = Item {
+                    title: got.title.clone(),
+                    notes: got.notes.clone(),
+                    updated_at: got.updated_at,
+                    ..x.clone()
+                };
+                assert_eq!(got, want, "{}", kind.as_str());
+                assert_eq!(v.items().len(), 1, "no conflict copy for {}", kind.as_str());
+            }
+            assert_eq!(phone.items(), other.items());
+
+            // The typed data edited on 0.2 while 0.1.4 edited the notes: both kept.
+            let mut typed_edit = x.clone();
+            typed_edit.attachments.clear();
+            typed_edit.extra.insert("future".into(), "2".into());
+            match kind {
+                ItemKind::SshKey => typed_edit.ssh_key.as_mut().unwrap().agent = false,
+                ItemKind::ApiCredential => typed_edit.api.as_mut().unwrap().expires = "2028-01-01".into(),
+                ItemKind::BankAccount => typed_edit.bank.as_mut().unwrap().pin = "1111".into(),
+                ItemKind::Passport => typed_edit.passport.as_mut().unwrap().number = "Y1".into(),
+                ItemKind::DriverLicence => typed_edit.driver_licence.as_mut().unwrap().region = "R".into(),
+                ItemKind::Wifi => typed_edit.wifi.as_mut().unwrap().ssid = "New Net".into(),
+                ItemKind::SoftwareLicence => typed_edit.licence.as_mut().unwrap().version = "4".into(),
+                ItemKind::CryptoWallet => typed_edit.wallet.as_mut().unwrap().network = "ethereum".into(),
+                _ => unreachable!(),
+            }
+            let laptop_edit = laptop.upsert(typed_edit).unwrap();
+            laptop.merge_remote(old.clone()).unwrap();
+            let fresh = Vault::unlock(old, "pw".into(), "fresh".into()).unwrap();
+            fresh.merge_remote(laptop.serialize().unwrap()).unwrap();
+            laptop.merge_remote(fresh.serialize().unwrap()).unwrap();
+            for v in [&laptop, &fresh] {
+                let got = v.get(x.id.clone()).unwrap();
+                assert_eq!(got.notes, "notes from 0.1.4");
+                let want = Item {
+                    title: got.title.clone(),
+                    notes: got.notes.clone(),
+                    updated_at: got.updated_at,
+                    ..laptop_edit.clone()
+                };
+                assert_eq!(got, want, "{}", kind.as_str());
+                assert_eq!(v.items().len(), 1, "no conflict copy for {}", kind.as_str());
+            }
+            assert_eq!(laptop.items(), fresh.items());
+        }
+    }
+
+    /// Keys a newer client added ([`Item::extra`]) survive this version's edits (through the
+    /// whole item, as the apps save it), merges both ways and a concurrent edit of another field.
+    #[test]
+    fn unknown_keys_survive_edits_and_merges() {
+        let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+        let x = laptop.upsert(item("X")).unwrap();
+        let key = laptop.export_vault_key();
+        // A newer client adds two keys (its version has no valid metadata here, so the
+        // whole-item rule takes it: it is newer).
+        let mut plain = stored_plain(&laptop.serialize().unwrap(), &key, &x.id);
+        plain["boarding"] = serde_json::json!({"seat": "12A", "gate": 4});
+        plain["level"] = 3.into();
+        plain.as_object_mut().unwrap().remove(META_KEY);
+        let newer = as_old_client_edit(
+            &laptop.serialize().unwrap(),
+            &key,
+            &x.id,
+            &plain,
+            crate::now_ms() + 1_000,
+        );
+        laptop.merge_remote(newer).unwrap();
+        let got = laptop.get(x.id.clone()).unwrap();
+        assert_eq!(got.extra.len(), 2);
+        assert_eq!(got.extra["level"], "3");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&got.extra["boarding"]).unwrap(),
+            serde_json::json!({"seat": "12A", "gate": 4})
+        );
+        let phone = Vault::unlock(laptop.serialize().unwrap(), "pw".into(), "phone".into()).unwrap();
+        // Concurrent edits: the laptop renames, the phone edits a key and the notes.
+        let mut renamed = laptop.get(x.id.clone()).unwrap();
+        renamed.title = "X renamed".into();
+        laptop.upsert(renamed).unwrap();
+        let mut noted = phone.get(x.id.clone()).unwrap();
+        noted.notes = "phone".into();
+        noted.extra.insert("level".into(), "4".into());
+        phone.upsert(noted).unwrap();
+        laptop.merge_remote(phone.serialize().unwrap()).unwrap();
+        phone.merge_remote(laptop.serialize().unwrap()).unwrap();
+        for v in [&laptop, &phone] {
+            let got = v.get(x.id.clone()).unwrap();
+            assert_eq!((got.title.as_str(), got.notes.as_str()), ("X renamed", "phone"));
+            assert_eq!(got.extra["level"], "4");
+            assert!(got.extra.contains_key("boarding"));
+            assert_eq!(v.items().len(), 1);
+            let sealed = stored_plain(&v.serialize().unwrap(), &key, &x.id);
+            assert_eq!(sealed["boarding"]["seat"], "12A");
+            assert_eq!(sealed["level"], 4);
+        }
+        assert_eq!(laptop.items(), phone.items());
+    }
+
+    /// An item of a kind this version doesn't know reads as a note and keeps its data: a newer
+    /// client's kind comes back from its nested object, kept among the unknown keys.
+    #[test]
+    fn an_unknown_kind_reads_as_a_note_and_keeps_its_data() {
+        let vault = Vault::create_with_kdf("pw", "d", fast_kdf()).unwrap();
+        let x = vault.upsert(item("Trip")).unwrap();
+        let key = vault.export_vault_key();
+        let future = serde_json::json!({"id": x.id, "kind": "boarding_pass", "title": "Trip",
+            "boarding_pass": {"seat": "1A"}});
+        let file = as_old_client_edit(&vault.serialize().unwrap(), &key, &x.id, &future, crate::now_ms() + 1_000);
+        let reopened = Vault::unlock(file, "pw".into(), "d".into()).unwrap();
+        let mut got = reopened.get(x.id.clone()).unwrap();
+        assert_eq!(got.kind, ItemKind::Note);
+        assert!(got.extra.contains_key("boarding_pass"));
+        got.notes = "edited".into();
+        reopened.upsert(got).unwrap();
+        let plain = stored_plain(&reopened.serialize().unwrap(), &key, &x.id);
+        assert_eq!(plain["kind"], "note");
+        assert_eq!(plain["boarding_pass"]["seat"], "1A");
+    }
+
+    /// A version without merge metadata (a client older than field merge) that wins by the
+    /// whole-item rule gets back what only newer clients write: the typed data, the files and
+    /// the unknown keys of the version it beat. In either order.
+    #[test]
+    fn the_whole_item_rule_carries_over_typed_data_files_and_unknown_keys() {
+        let wifi = typed_samples()
+            .into_iter()
+            .find(|i| i.kind == ItemKind::Wifi)
+            .unwrap();
+        let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+        let x = laptop.upsert(wifi).unwrap();
+        let key = laptop.export_vault_key();
+        let base = laptop.serialize().unwrap();
+        let ancient = serde_json::json!({"id": x.id, "kind": "note", "title": "Wi-Fi (old app)",
+            "password": "wifi-pass", "notes": "old app"});
+        let old = as_old_client_edit(&base, &key, &x.id, &ancient, crate::now_ms() + 5_000);
+        laptop.merge_remote(old.clone()).unwrap();
+        let phone = Vault::unlock(old, "pw".into(), "phone".into()).unwrap();
+        phone.merge_remote(base).unwrap();
+        for v in [&laptop, &phone] {
+            let got = v.get(x.id.clone()).unwrap();
+            assert_eq!(got.kind, ItemKind::Wifi);
+            assert_eq!((got.title.as_str(), got.notes.as_str()), ("Wi-Fi (old app)", "old app"));
+            assert_eq!(got.wifi, x.wifi);
+            assert_eq!(got.attachments, x.attachments);
+            assert_eq!(got.extra, x.extra);
+            assert_eq!(v.items().len(), 1);
+        }
+        assert_eq!(laptop.items(), phone.items());
+    }
+
+    /// Secrets of typed items stay out of summaries, search and Debug output.
+    #[test]
+    fn typed_secrets_stay_out_of_summaries_search_and_debug() {
+        let vault = Vault::create_with_kdf("pw", "d", fast_kdf()).unwrap();
+        let saved: Vec<Item> = typed_samples()
+            .into_iter()
+            .map(|i| vault.upsert(i).unwrap())
+            .collect();
+        let secrets = [
+            "BEGIN OPENSSH",
+            "b3BlbnNzaC1rZXktdjEA",
+            "000123455678",
+            "DE89370400440532013000",
+            "9876",
+            "LKEY-1111-2222",
+            "demo seed words",
+            "wifi-pass",
+            "api-secret-1",
+            "wallet-pass",
+        ];
+        let summaries = format!("{:?}", vault.summaries());
+        let debug = format!("{saved:?}");
+        for secret in secrets {
+            assert!(!summaries.contains(secret), "{secret} in summaries");
+            assert!(!debug.contains(secret), "{secret} in Debug");
+            assert!(vault.search(secret.into()).is_empty(), "{secret} found by search");
+        }
+        let bank = vault
+            .summaries()
+            .into_iter()
+            .find(|s| s.kind == ItemKind::BankAccount)
+            .unwrap();
+        assert_eq!(bank.detail, "Demo Bank, •••• 5678");
+        assert_eq!(bank.attachment_count, 1);
+        let found = |q: &str| vault.search(q.into()).into_iter().map(|i| i.kind).collect::<Vec<_>>();
+        assert_eq!(found("Home Net"), [ItemKind::Wifi]);
+        assert_eq!(found("Demo Editor"), [ItemKind::SoftwareLicence]);
+        assert_eq!(found("demofingerprint"), [ItemKind::SshKey]);
+        assert!(found("5678").contains(&ItemKind::BankAccount));
     }
 }

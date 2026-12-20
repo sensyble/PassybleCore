@@ -12,6 +12,7 @@ mod crypto;
 mod encoding;
 mod error;
 mod export;
+mod fields;
 #[cfg(feature = "gdrive-core")]
 mod gdrive;
 mod generator;
@@ -124,7 +125,7 @@ pub use similar::{similar_logins, site_name, SimilarLogin, SimilarReason};
 pub use model::{AndroidApp, Item, ItemKind, Passkey, PasswordHistoryEntry, MAX_PASSWORD_HISTORY};
 pub use limits::{
     check_notes_length, MAX_FIELD_NAME_CHARS, MAX_FIELD_VALUE_CHARS, MAX_ITEM_FIELDS, MAX_ITEM_URLS,
-    MAX_NOTES_CHARS,
+    MAX_NOTES_CHARS, MAX_SSH_KEY_CHARS, MAX_TYPED_FIELD_CHARS,
 };
 pub use otpauth::{
     otpauth_matches, otpauth_parse_link, OtpauthLink, OtpauthMatch, MAX_OTPAUTH_LINK,
@@ -242,6 +243,12 @@ pub use model::{
     card_brand, card_brand_name, card_number_valid, url_rule_of, CardData, CustomField, FieldKind,
     IdentityData, UrlMatch, UrlRule, TRASH_RETENTION_MS,
 };
+// Typed items (SSH keys, bank accounts, Wi-Fi networks...) and file attachments.
+pub use fields::{item_named_fields, item_named_fields_of, NamedField};
+pub use model::{
+    item_kind_label, ApiCredentialData, AttachmentRef, BankAccountData, CryptoWalletData,
+    DriverLicenceData, IdDocument, SoftwareLicenceData, SshKeyData, WifiData, WIFI_SECURITY,
+};
 pub use password_check::{
     check_master_password, master_password_check, password_issues, password_issues_in,
     require_master_password, strength_label, IssueSeverity, MasterPasswordCheck,
@@ -255,6 +262,7 @@ pub use popular_sites::{
 };
 pub use summary::{app_pin, APP_PIN_PREFIXES};
 pub use summary::{summaries_tags, summaries_with_tag, CardSummary, IdentitySummary, TagCount};
+pub use summary::item_detail;
 pub use recovery::recovery_code_valid_format;
 
 #[cfg(feature = "uniffi")]

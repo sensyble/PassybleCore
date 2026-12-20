@@ -1129,8 +1129,9 @@ impl Collector {
                         .filter(|n| !n.is_empty())
                         .unwrap_or_else(|| tr!("import.title.identity")),
                     _ if !username.is_empty() => username.clone(),
-                    ItemKind::Note => tr!("import.title.note"),
                     ItemKind::Login => tr!("import.title.login"),
+                    // Drafts of other apps' exports are logins, notes, cards and identities.
+                    _ => tr!("import.title.note"),
                 });
         }
         self.seen += 1;

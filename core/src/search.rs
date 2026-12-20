@@ -492,6 +492,32 @@ impl<'a> Doc<'a> {
                         .as_ref()
                         .map(|i| (i.full_name(), i.email.as_str(), i.company.as_str())),
                 );
+                // A typed item's public line, as its summary has it, and its other fields that
+                // aren't secret (never a private key, account number, IBAN, PIN, licence key or
+                // recovery phrase).
+                let typed = item.kind.is_newer_than_0_1_4();
+                let detail = if typed {
+                    crate::summary::item_detail(item)
+                } else {
+                    String::new()
+                };
+                if !detail.is_empty() {
+                    extra.push((detail, W_APP));
+                }
+                let named = if typed {
+                    crate::fields::item_named_fields(item)
+                } else {
+                    Vec::new()
+                };
+                for f in named {
+                    let flag_or_key = matches!(
+                        f.name.as_str(),
+                        "ssh_key.agent" | "ssh_key.public_key" | "wifi.hidden"
+                    );
+                    if !f.secret && !flag_or_key {
+                        extra.push((f.value, W_FIELD));
+                    }
+                }
                 // The "Available to AI tools" mark is a setting, not the item's data.
                 for f in item.fields.iter().filter(|f| !crate::is_ai_access_field(f)) {
                     extra.push((f.name.clone(), W_FIELD));
@@ -537,6 +563,9 @@ impl<'a> Doc<'a> {
                         .as_ref()
                         .map(|i| (i.full_name.clone(), i.email.as_str(), i.company.as_str())),
                 );
+                if !item.detail.is_empty() {
+                    extra.push((item.detail.clone(), W_APP));
+                }
                 extra
             },
         }

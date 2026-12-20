@@ -80,6 +80,79 @@ pub struct ItemSummary {
     /// never matched to a page, an app or a passkey's site, nor suggested.
     #[cfg_attr(feature = "uniffi", uniffi(default = false))]
     pub quarantined: bool,
+    /// A typed item's public line for lists ([`item_detail`]): the network of a Wi-Fi item, the
+    /// bank and last four digits of an account... Never a secret. `""` for other kinds.
+    #[cfg_attr(feature = "uniffi", uniffi(default = ""))]
+    pub detail: String,
+    /// How many files are attached ([`Item::attachments`]).
+    #[cfg_attr(feature = "uniffi", uniffi(default = 0))]
+    pub attachment_count: u32,
+}
+
+/// The public line lists show under a typed item's title, its parts joined with `, `: an SSH
+/// key's type and fingerprint, an API credential's type, a bank account's bank and `•••• 1234`, a
+/// document's name, a Wi-Fi network's name, a licence's product and version, a wallet's type and
+/// network. `""` for a login, a note, a card or an identity (they have summaries of their own).
+/// Never a private key, account number, IBAN, PIN, licence key or recovery phrase.
+pub fn item_detail(item: &Item) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut push = |s: &str| {
+        let s = s.trim();
+        if !s.is_empty() {
+            parts.push(s.to_string());
+        }
+    };
+    match item.kind {
+        ItemKind::SshKey => {
+            if let Some(k) = &item.ssh_key {
+                push(&k.key_type);
+                push(&k.fingerprint);
+            }
+        }
+        ItemKind::ApiCredential => {
+            if let Some(a) = &item.api {
+                push(&a.credential_type);
+            }
+        }
+        ItemKind::BankAccount => {
+            if let Some(b) = &item.bank {
+                push(&b.bank_name);
+                let last4 = b.last4();
+                if !last4.is_empty() {
+                    push(&format!("•••• {last4}"));
+                }
+            }
+        }
+        ItemKind::Passport => {
+            if let Some(d) = &item.passport {
+                push(&d.full_name);
+            }
+        }
+        ItemKind::DriverLicence => {
+            if let Some(d) = &item.driver_licence {
+                push(&d.document.full_name);
+            }
+        }
+        ItemKind::Wifi => {
+            if let Some(w) = &item.wifi {
+                push(&w.ssid);
+            }
+        }
+        ItemKind::SoftwareLicence => {
+            if let Some(l) = &item.licence {
+                push(&l.product);
+                push(&l.version);
+            }
+        }
+        ItemKind::CryptoWallet => {
+            if let Some(w) = &item.wallet {
+                push(&w.wallet_type);
+                push(&w.network);
+            }
+        }
+        ItemKind::Login | ItemKind::Note | ItemKind::Card | ItemKind::Identity => {}
+    }
+    parts.join(", ")
 }
 
 /// What lists show of a card: the brand, the last four digits and the expiry.
@@ -171,6 +244,8 @@ impl ItemSummary {
             trashed_at: item.trashed_at,
             // Set by `Vault::summaries`, which knows the record's version.
             quarantined: false,
+            detail: item_detail(item),
+            attachment_count: u32::try_from(item.attachments.len()).unwrap_or(u32::MAX),
         }
     }
 

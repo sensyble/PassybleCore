@@ -16,6 +16,11 @@ pub const MAX_FIELD_NAME_CHARS: usize = 500;
 pub const MAX_ITEM_FIELDS: usize = 100;
 /// Most websites per item.
 pub const MAX_ITEM_URLS: usize = 100;
+/// Most characters in an SSH key's private or public key (an OpenSSH RSA 4096 key with a
+/// passphrase is about 3,400).
+pub const MAX_SSH_KEY_CHARS: usize = 16_000;
+/// Most characters in any other field of a typed kind (a bank account, a Wi-Fi network...).
+pub const MAX_TYPED_FIELD_CHARS: usize = 1_000;
 
 fn chars(s: &str) -> usize {
     s.chars().count()
@@ -54,6 +59,33 @@ pub(crate) fn check_item(item: &Item, prev: Option<&Item>) -> Result<()> {
         }
         if chars(&f.name) > MAX_FIELD_NAME_CHARS && !had(|f| &f.name, &f.name) {
             return Err(PassError::InvalidInput(tr!("limits.field_name")));
+        }
+    }
+    check_typed(item, prev)
+}
+
+/// The caps on a typed kind's fields: [`MAX_SSH_KEY_CHARS`] for the keys of an SSH key,
+/// [`MAX_TYPED_FIELD_CHARS`] for every other field. A field over its cap is fine only with the
+/// value the stored copy has already.
+fn check_typed(item: &Item, prev: Option<&Item>) -> Result<()> {
+    let before = prev.map(crate::fields::item_named_fields).unwrap_or_default();
+    for field in crate::fields::item_named_fields(item) {
+        let ssh_key = matches!(field.name.as_str(), "ssh_key.private_key" | "ssh_key.public_key");
+        let max = if ssh_key {
+            MAX_SSH_KEY_CHARS
+        } else {
+            MAX_TYPED_FIELD_CHARS
+        };
+        if chars(&field.value) > max
+            && !before
+                .iter()
+                .any(|b| b.name == field.name && b.value == field.value)
+        {
+            return Err(PassError::InvalidInput(if ssh_key {
+                tr!("limits.ssh_key")
+            } else {
+                tr!("limits.typed_field")
+            }));
         }
     }
     Ok(())
@@ -264,5 +296,41 @@ Site,https://site.example,u,p,{}
         let mut short = "ok".to_string();
         assert!(!truncate_chars(&mut short, MAX_NOTES_CHARS));
         assert_eq!(short, "ok");
+    }
+
+    #[test]
+    fn typed_fields_have_caps() {
+        use crate::{BankAccountData, ItemKind, SshKeyData};
+        let v = vault();
+        let key = |private_key: String| Item {
+            kind: ItemKind::SshKey,
+            title: "Key".into(),
+            ssh_key: Some(SshKeyData {
+                private_key,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let saved = v.upsert(key("k".repeat(MAX_SSH_KEY_CHARS))).unwrap();
+        let e = v.upsert(key("k".repeat(MAX_SSH_KEY_CHARS + 1))).unwrap_err();
+        assert!(is_cap(e, "limits.ssh_key"));
+        assert_eq!(tr!("limits.ssh_key"), "An SSH key can be up to 16,000 characters.");
+        // An item already over a cap (saved by another client) still saves unchanged there.
+        let mut over = saved.clone();
+        over.ssh_key.as_mut().unwrap().private_key = "k".repeat(MAX_SSH_KEY_CHARS + 5);
+        assert!(check_item(&over, Some(&over)).is_ok());
+        assert!(check_item(&over, Some(&saved)).is_err());
+        let bank = |bank_name: String| Item {
+            kind: ItemKind::BankAccount,
+            title: "Bank".into(),
+            bank: Some(BankAccountData {
+                bank_name,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        v.upsert(bank("b".repeat(MAX_TYPED_FIELD_CHARS))).unwrap();
+        let e = v.upsert(bank("b".repeat(MAX_TYPED_FIELD_CHARS + 1))).unwrap_err();
+        assert!(is_cap(e, "limits.typed_field"));
     }
 }

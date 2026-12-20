@@ -201,6 +201,20 @@ fn field_lines(item: &Item) -> String {
             push(name, value);
         }
     }
+    if item.kind.is_newer_than_0_1_4() {
+        // A typed item is a note in the CSV: the top-level fields its kind reuses, then its own
+        // (the private key of an SSH key goes into the notes column, its line breaks intact).
+        push("Username", &item.username);
+        push("Password", &item.password);
+        for url in &item.urls {
+            push("Website", url);
+        }
+        for f in crate::fields::item_named_fields(item) {
+            if f.name != "ssh_key.private_key" {
+                push(crate::fields::english_label(&f.name), &f.value);
+            }
+        }
+    }
     for f in &item.fields {
         push(&f.name, &f.value);
     }
@@ -212,6 +226,15 @@ fn field_lines(item: &Item) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The CSV's `notes` column: the item's notes, then an SSH key's private key.
+fn csv_notes(item: &Item) -> std::borrow::Cow<'_, str> {
+    match item.ssh_key.as_ref().filter(|k| !k.private_key.is_empty()) {
+        Some(key) if item.notes.trim().is_empty() => key.private_key.as_str().into(),
+        Some(key) => format!("{}\n\n{}", item.notes.trim_end(), key.private_key).into(),
+        None => item.notes.as_str().into(),
+    }
 }
 
 pub(crate) fn items_csv(items: &[Item]) -> String {
@@ -246,7 +269,7 @@ pub(crate) fn items_csv(items: &[Item]) -> String {
             if item.favorite { "1" } else { "" },
             if login { "login" } else { "note" },
             item.title.as_str(),
-            item.notes.as_str(),
+            csv_notes(item).as_ref(),
             field_lines(item).as_str(),
             "0",
             if login { uris.join(",") } else { String::new() }.as_str(),
@@ -331,6 +354,10 @@ pub(crate) fn parse_passyble(v: &Value, c: &mut Collector) -> Result<()> {
         if item.kind != ItemKind::Identity {
             item.identity = None;
         }
+        // Only the nested object of the item's own kind (an empty one if the file has none).
+        item.normalize_typed();
+        // A plain JSON export has no files, so references to them would point at nothing.
+        item.attachments.clear();
         item.fields
             .retain(|f| !(f.name.trim().is_empty() && f.value.is_empty()));
         item.tags = crate::model::normalize_tags(&item.tags);

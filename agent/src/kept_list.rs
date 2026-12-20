@@ -138,6 +138,15 @@ struct StoredItem {
     /// A quarantined copy (`Vault::is_quarantined`): never matched, also while soft-locked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     quarantined: bool,
+    /// A typed item's public line (`ItemSummary::detail`), never a secret.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    detail: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    attachment_count: u32,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 /// [`CardSummary`] as stored: the public part of a card only (never the number, code or PIN).
@@ -220,6 +229,8 @@ impl StoredItem {
             has_fields: s.has_fields,
             url_rules: s.url_rules.clone(),
             quarantined: s.quarantined,
+            detail: s.detail.clone(),
+            attachment_count: s.attachment_count,
         }
     }
 
@@ -272,6 +283,8 @@ impl StoredItem {
             trashed_at: None,
             url_rules: self.url_rules,
             quarantined: self.quarantined,
+            detail: self.detail,
+            attachment_count: self.attachment_count,
         })
     }
 }
