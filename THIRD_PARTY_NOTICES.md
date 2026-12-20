@@ -165,25 +165,24 @@ named; their full texts ship with the crates' sources.
 | crate | version | licence | used for |
 |---|---|---|---|
 | [keepass](https://github.com/sseemayer/keepass-rs) | 0.15.3 | MIT | KeePass `.kdbx` / `.kdb` databases (feature `import-kdbx`) |
-| [pgp](https://github.com/rpgp/rpgp) (rPGP) | 0.21.0 | MIT OR Apache-2.0 | passphrase-encrypted OpenPGP messages, Proton Pass (feature `import-pgp`) |
+| [ocb3](https://github.com/RustCrypto/AEADs) | 0.1.0 | Apache-2.0 OR MIT | OpenPGP v2 SEIPD with OCB, Proton Pass (feature `import-pgp`) |
+| [eax](https://github.com/RustCrypto/AEADs) | 0.5.0 | MIT OR Apache-2.0 | OpenPGP v2 SEIPD with EAX (feature `import-pgp`) |
 | [aes](https://github.com/RustCrypto/block-ciphers) | 0.8.4 | MIT OR Apache-2.0 | Bitwarden AES-256-CBC |
 | [cbc](https://github.com/RustCrypto/block-modes) | 0.1.2 | MIT OR Apache-2.0 | Bitwarden AES-256-CBC |
-| [aes-gcm](https://github.com/RustCrypto/AEADs) | 0.10.3 | Apache-2.0 OR MIT | Aegis and 2FAS AES-256-GCM |
+| [aes-gcm](https://github.com/RustCrypto/AEADs) | 0.10.3 | Apache-2.0 OR MIT | Aegis and 2FAS AES-256-GCM, OpenPGP v2 SEIPD with GCM |
 | [hkdf](https://github.com/RustCrypto/KDFs) | 0.12.4 | MIT OR Apache-2.0 | Bitwarden key stretching |
 | [pbkdf2](https://github.com/RustCrypto/password-hashes) | 0.12.2 | MIT OR Apache-2.0 | Bitwarden and 2FAS key derivation |
 | [scrypt](https://github.com/RustCrypto/password-hashes) | 0.11.0 | MIT OR Apache-2.0 | Aegis key derivation |
 | [zip](https://github.com/zip-rs/zip2) feature `aes-crypto` | 9.x (already used) | MIT | AES-encrypted ZIP members |
 
-Pulled in by `keepass` and `pgp` (all permissive): RustCrypto ciphers, hashes, curves and modes (MIT OR Apache-2.0:
-`aes` 0.9, `cipher` 0.5, `cbc` 0.2, `block-modes`, `salsa20`, `chacha20` 0.10, `twofish`, `blowfish`, `cast5`, `des`,
-`idea`, `camellia`, `cfb-mode`, `ctr`, `eax`, `ocb3`, `aes-kw`, `cmac`, `ghash`, `polyval`, `md-5`, `ripemd`, `sha3`,
-`sha1-checked`, `rsa`, `dsa`, `k256`, `p384`, `p521`, `ed25519`, `pkcs1`), `rust-argon2` (MIT/Apache-2.0),
-`secrecy`, `snafu`, `derive_builder`, `num-bigint-dig`, `buffer-redux`, `crc24`, `replace_with`, `hex-literal`
-(MIT OR Apache-2.0), `bitfields`, `bitvec`, `funty`, `radium`, `tap`, `wyz`, `darling`, `spin`, `libm`,
-`blake2b_simd`, `convert_case` (MIT), `curve25519-dalek`, `ed25519-dalek`, `x25519-dalek`, `cx448` (BSD-3-Clause),
-`fiat-crypto` (MIT OR Apache-2.0 OR BSD-1-Clause) and `constant_time_eq` (CC0-1.0 OR MIT-0 OR Apache-2.0). Only
-symmetric (password) decryption is used from `pgp`; its public-key code, including `rsa` (RUSTSEC-2023-0071, a timing
-side channel in RSA decryption), is never called. `zip` 9 also pulls in `typed-path` (MIT OR Apache-2.0) and, on
+Passphrase-encrypted OpenPGP messages (`Core/core/src/import/pgp.rs`) are read by Passyble's own symmetric-only
+code, with no OpenPGP library and no public-key (RSA) code: AES in CFB mode or with OCB, EAX or GCM, SHA-1 and SHA-2,
+`hkdf`, `argon2` and `flate2`, crates the core already uses. `eax` and `ocb3` pull in `cmac` and `ctr` (MIT OR Apache-2.0).
+
+Pulled in by `keepass` (all permissive): RustCrypto ciphers, hashes and modes (MIT OR Apache-2.0: `aes` 0.9, `cipher`
+0.5, `cbc` 0.2, `block-modes`, `salsa20`, `chacha20` 0.10, `twofish`, `hmac` 0.13, `sha2` 0.11), `rust-argon2`
+(MIT/Apache-2.0), `secrecy`, `hex-literal` (MIT OR Apache-2.0), `blake2b_simd` (MIT) and `constant_time_eq` (CC0-1.0 OR
+MIT-0 OR Apache-2.0). `zip` 9 also pulls in `typed-path` (MIT OR Apache-2.0) and, on
 Unix-like systems (Android, iOS, macOS, Linux), `nix` and `cfg_aliases` (MIT).
 
 ## Rust crate for Wi-Fi QR codes

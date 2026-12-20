@@ -395,7 +395,7 @@ by path, with the lock file copied from the workspace; a second one (`kdf-bench`
 | step | result |
 |---|---|
 | `pass-core`, `default-features = false` | First error: `uuid` needs a randomness source on wasm32 (`compile_error!`). With `uuid/js` and `getrandom 0.2/js`: **compiles** (3 dead-code warnings for sync-only helpers) |
-| + `import-kdbx`, `import-pgp` (KeePass, rPGP) | compiles |
+| + `import-kdbx`, `import-pgp` (KeePass, OpenPGP; rPGP then, Passyble's own symmetric-only reader since 2026-12-20) | compiles |
 | + `import-qr` (image, rqrr) | compiles |
 | + `webdav` (ureq, rustls with ring) | **fails**: ring's build script needs clang for wasm32. Even if it built, ureq opens TCP sockets, which a browser doesn't offer. Networking must move to `fetch` |
 | `pass-agent`, `default-features = false` | **fails only in `interprocess`** ("target operating system is not supported") |

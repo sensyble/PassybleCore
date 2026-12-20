@@ -630,32 +630,19 @@ fn zip_with(files: &[(&str, &[u8])], password: Option<&str>) -> Vec<u8> {
 
 #[cfg(feature = "import-pgp")]
 mod pgp_tests {
-    use ::pgp::composed::{ArmorOptions, MessageBuilder};
-    use ::pgp::crypto::hash::HashAlgorithm;
-    use ::pgp::crypto::sym::SymmetricKeyAlgorithm;
-    use ::pgp::types::{Password, StringToKey};
-
+    use super::super::pgp::tests::{seal_v1, TestS2k};
     use super::*;
 
     /// A passphrase-encrypted message like OpenPGP.js makes for Proton Pass (SEIPD v1, AES-256,
-    /// iterated and salted SHA-256 S2K).
-    fn encrypt(plain: &[u8], password: &str, s2k: Option<StringToKey>, armored: bool) -> Vec<u8> {
-        let mut rng = rand::thread_rng();
-        let s2k =
-            s2k.unwrap_or_else(|| StringToKey::new_iterated(&mut rng, HashAlgorithm::Sha256, 96));
-        let mut builder = MessageBuilder::from_bytes("", plain.to_vec())
-            .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
-        builder
-            .encrypt_with_password(s2k, &Password::from(password))
-            .unwrap();
-        if armored {
-            builder
-                .to_armored_string(&mut rng, ArmorOptions::default())
-                .unwrap()
-                .into_bytes()
-        } else {
-            builder.to_vec(&mut rng).unwrap()
-        }
+    /// iterated and salted SHA-256 S2K unless `s2k` says otherwise).
+    fn encrypt(plain: &[u8], password: &str, s2k: Option<TestS2k>, armored: bool) -> Vec<u8> {
+        seal_v1(
+            plain,
+            password,
+            s2k.unwrap_or(TestS2k::Iterated),
+            false,
+            armored,
+        )
     }
 
     #[test]
@@ -707,9 +694,8 @@ mod pgp_tests {
 
     #[test]
     fn pgp_heavy_argon2_is_refused() {
-        let mut rng = rand::thread_rng();
         // Made with 1 MiB, then patched to ask for 2^30 KiB (1 TiB).
-        let s2k = StringToKey::new_argon2(&mut rng, 1, 1, 10);
+        let s2k = TestS2k::Argon2 { t: 1, p: 1, m: 10 };
         let mut sealed = encrypt(b"{}", "pw", Some(s2k), false);
         // New-format SKESK, one-octet length: version, cipher, S2K type, salt (16), t, p, m.
         assert_eq!((sealed[0], sealed[2], sealed[4]), (0xC3, 4, 4));

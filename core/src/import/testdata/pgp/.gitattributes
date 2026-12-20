@@ -1,0 +1,3 @@
+# GnuPG messages: bytes, never line-ending conversion.
+*.gpg binary
+*.asc -text

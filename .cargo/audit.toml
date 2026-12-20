@@ -1,10 +1,13 @@
 # cargo audit configuration (RustSec advisories), read from this folder by `cargo audit`, also when it
 # checks desktop-app/src-tauri/Cargo.lock (.github/workflows/dependency-audit.yml). Keep the ignore list
-# the same as deny.toml's [advisories] ignore, where each entry's reason is written down.
+# the same as deny.toml's [advisories] ignore, where each entry's reason is written down. One
+# exception: cargo audit reads only the lockfile, which also lists the optional dependencies of
+# ssh-key's features that no build turns on (rsa, p256/p384/p521 0.13), so RUSTSEC-2023-0071 is
+# ignored here but not in deny.toml, whose graph has only what is built.
 [advisories]
 ignore = [
-    "RUSTSEC-2023-0071", # rsa via pgp: public-key decryption is never called
-    "RUSTSEC-2026-0387", # crypto-bigint 0.5 via pgp (public-key code never called) and pass-macos (no secret input)
+    "RUSTSEC-2023-0071", # rsa: only listed in the lockfiles as ssh-key's optional `rsa` feature, which no build turns on; Passyble has no RSA code
+    "RUSTSEC-2026-0387", # crypto-bigint 0.5: lockfile-only through ssh-key's optional curves, and pass-macos (no secret input)
     "RUSTSEC-2026-0620", # curve25519-dalek 4.1.3 AVX-512 backend: nightly only, Passyble builds with stable Rust
 ]
 
