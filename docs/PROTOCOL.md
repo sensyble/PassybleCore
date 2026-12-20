@@ -1670,6 +1670,56 @@ grants, log }`, `ai_tools_revoke { itemId, clientKey }`, `ai_tools_clear_log`, `
 "once" | "until_lock" }`) and `ai-reveal` (answer `{ reveal: true }`). The item DTO's `ai_access` is `"ask"`,
 `"allow"` or `null`, and its `fields` leave the mark out.
 
+### Command-line tool (`cli.*`)
+
+`passyble` (`Core/cli`, docs/CLI.md) sends one request per run over the same pipe or socket, with the same envelope.
+The app starts the IPC server with `ipc::Server::start_restricted_with`, a list of (executable, `ipc::Role`): the
+native host and the app as `Browser`, `passyble-mcp` as `Ai`, and the installed tool as `Cli` (Windows
+`<install>\bin\passyble.exe`, macOS `Passyble.app/Contents/MacOS/passyble`, Linux `/usr/bin/passyble`). A `Cli`
+connection may send `cli.*` and nothing else, gets no events and no `ipc::request_client_pid`; no other connection may
+send `cli.*` (`invalid_params`, "unknown method"). The tool checks the server with `ipc::server_is_allowed` against the
+app installed with it (`<install>\Pass.exe` on Windows, `Pass` beside it elsewhere). `Server::start` (tests) routes by
+method name.
+
+The agent works out the caller from the connection's client process (`pass_agent::process::terminal_session`): the
+process that started the tool (its shell) by id and start time is the terminal session, which grants are bound to,
+and the first program above it that isn't a shell names the terminal (`WindowsTerminal.exe`, `Code.exe`). An unknown
+session (`""`) is asked every time. This keeps an approval from outliving its terminal; it is no boundary against
+programs of the same user, which can start the tool under any shell.
+
+Approval: `cli.list`, `cli.get` and `cli.totp` ask `Ui::confirm_cli { program, terminal, action, item, verify,
+can_remember }` unless the session has a grant; `cli.add` asks every time (`can_remember: false`). Deny (and closing,
+or 2 minutes) answers `cancelled`; "Allow this terminal until locked" (`CliDecision::AllowTerminalUntilLock`) grants
+the session until the next lock of any kind, `reconfigure`, or 10 minutes without a request from it
+(`CLI_GRANT_IDLE`). `verify` is set on the first approval since the unlock: the app confirms with Windows Hello, Touch
+ID or the master password after the yes. One prompt at a time, up to 3 more waiting (`rate_limited`); after 3 denials
+of a session within 2 minutes it is refused without asking. A lock while a prompt waits answers `locked`.
+`Agent::cli_grants` / `cli_revoke(session)` serve Settings > Developer (`Ui::cli_activity` when they change).
+
+None of these requests counts as activity for the auto-lock. All `cli.*` requests together: at most 60 a minute
+(`rate_limited`). While the vault is locked, `cli.list`, `cli.get`, `cli.totp` and `cli.add` ask `Ui::request_unlock`
+first; still locked: `locked`. The rules of `ai.*` apply: no vault opened through emergency access; a fill-only
+member's secret fields answer `fill_only`; a shared vault that `Ui::ai_allows_vault` refuses (`export_allowed:
+false`) is listed but its secret fields answer `read_only`; in read-only mode (update required) `cli.get`, `cli.totp`
+and `cli.add` answer `update_required`. Items are named by id, or by a title (case ignored) that one item has; several
+answer `ambiguous` with `error.data.candidates` (up to 20 entries as `cli.list` lists them). Fields are named as for
+`ai.*` (`password`, `username`, `totp`, `notes`, `website`, `card_number`..., `wifi.ssid`..., custom field names);
+a field without a value answers `not_found` with `error.data.fields`.
+
+| method | params | result |
+|---|---|---|
+| `cli.status` | none | `{ "locked", "version", "update_required", "allowed" }` (`allowed`: this terminal has a grant). Never prompts. |
+| `cli.list` | `{ "query"?, "kind"?, "vault"? }` | `{ "items": [ { "id", "title", "kind", "username", "website", "detail", "vault" } ] }` (`vault`: `""` for the home vault). No secrets. |
+| `cli.get` | `{ "item", "fields"? (default `["password"]`, at most 32) }` | the item as listed plus `"fields": [ { "name", "value" } ]` |
+| `cli.totp` | `{ "item" }` | the item as listed plus `"code", "period", "remaining"` |
+| `cli.add` | `{ "item": { "kind": "login", "title", "username"?, "url"?, "password"? \| "generate"? { "length"?, "symbols"? }, "notes"? }, "vault"? }` | `{ "id", "title", "kind", "vault", "vault_ref", "generated" }` |
+| `cli.generate` | `{ "mode"?: "password" \| "pin", "length"?, "symbols"? }` | `{ "value" }`. No vault, no prompt. |
+| `cli.lock` | none | `{ "locked": true }` (saves first, as `lock`) |
+
+`cli.add` writes only logins, to a vault the user can edit (`vault`: a name or id; the default save vault when
+missing; a host without a scheme gets `https://`). The password comes from the tool's standard input or is generated
+here; it is never an argument of the tool. The agent clears its response line from memory once written.
+
 ### SSH agent (not this protocol)
 
 Passyble's SSH agent speaks the SSH agent protocol (draft-miller-ssh-agent) on a pipe or socket of its own, not

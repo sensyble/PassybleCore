@@ -5,6 +5,7 @@ members = [
     "agent",
     "native-host",
     "mcp",
+    "cli",
     "wasm",
     "wasm/kdf",
 ]
@@ -12,7 +13,7 @@ members = [
 # builds with.
 exclude = ["desktop-app/src-tauri"]
 # The WebAssembly crates are tested on their own: cargo test -p pass-wasm.
-default-members = ["core", "agent", "native-host", "mcp"]
+default-members = ["core", "agent", "native-host", "mcp", "cli"]
 
 [workspace.package]
 version = "0.1.4"

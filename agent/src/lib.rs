@@ -6,6 +6,8 @@ mod agent;
 pub mod app_versions;
 mod ai;
 pub mod clock;
+/// The `passyble` command-line tool's approvals (docs/CLI.md); its requests are in `protocol/cli.rs`.
+mod cli;
 /// Process hardening of the desktop app and the native host (no crash dumps, memory closed to
 /// other processes of the user).
 #[cfg(feature = "native")]
@@ -17,6 +19,9 @@ mod otp_history;
 mod pins;
 #[cfg(feature = "native")]
 mod platform_passkey;
+/// Processes by id: parents, start times, the terminal session of the command-line tool.
+#[cfg(feature = "native")]
+pub mod process;
 mod protocol;
 mod read_only;
 /// The SSH agent (`ssh`, `git` and `ssh-keygen -Y sign` with the vault's SSH keys).
@@ -35,6 +40,10 @@ pub use ai::{
     command_line as ai_command_line, AiAction, AiClient, AiDecision, AiGrant, AiLogEntry,
     AiOutcome, AiRevealRequest, AiRunRequest, AiSecretUse, MAX_LOG as AI_MAX_LOG,
 };
+pub use cli::{
+    CliAction, CliCaller, CliDecision, CliGrant, CliRequest, GRANT_IDLE as CLI_GRANT_IDLE,
+};
+pub use protocol::cli::{CliError, CLI_REQUESTS_PER_MINUTE};
 pub use ssh::{SshClient, SshDecision, SshGrant, SshSignRequest};
 pub use kept_list::{set_default_sealer as set_default_kept_sealer, Sealer as KeptSealer};
 
@@ -593,6 +602,21 @@ pub trait Ui: Send + Sync {
     /// The SSH agent's grants changed (the Developer page may refresh). Must not block. Default:
     /// nothing.
     fn ssh_activity(&self) {}
+    /// The `passyble` command-line tool asks to read the vault (`list`, `get`, `totp`) and no
+    /// "Allow this terminal until locked" grant covers its terminal, or it asks to add an item
+    /// (asked every time). Show the program, its terminal, the action and the item it names, with
+    /// Deny and (when [`CliRequest::can_remember`]) "Allow this terminal until locked", else Allow
+    /// once. With [`CliRequest::verify`] (the first yes since the unlock) confirm the user after a
+    /// yes (Windows Hello, Touch ID or the master password), and answer [`CliDecision::Deny`] if
+    /// that fails. Blocks; no answer within about 2 minutes is [`CliDecision::Deny`]. `None` (the
+    /// default): no such prompt, the request answers `not_supported`.
+    fn confirm_cli(&self, request: &CliRequest) -> Option<CliDecision> {
+        let _ = request;
+        None
+    }
+    /// The command-line tool's grants changed (the Developer page may refresh). Must not block.
+    /// Default: nothing.
+    fn cli_activity(&self) {}
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

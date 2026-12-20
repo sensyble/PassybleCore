@@ -3,102 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// Shells and launchers between the MCP client and this connector, skipped when naming the
-/// client's program (`cmd /c passyble-mcp.exe` still names Claude Code's `claude.exe`).
-const WRAPPERS: &[&str] = &[
-    "cmd.exe",
-    "powershell.exe",
-    "pwsh.exe",
-    "conhost.exe",
-    "bash.exe",
-    "sh.exe",
-    "wsl.exe",
-    "sh",
-    "bash",
-    "dash",
-    "zsh",
-    "fish",
-    "env",
-    "sudo",
-];
-
-/// The file name of the first program up the parent chain that isn't a shell ([`WRAPPERS`]), at
-/// most four levels up; `""` if unknown.
-pub fn client_program() -> String {
-    let mut pid = std::process::id();
-    for _ in 0..4 {
-        let Some((parent, name)) = parent_of(pid) else {
-            return String::new();
-        };
-        if !WRAPPERS.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
-            return name;
-        }
-        pid = parent;
-    }
-    String::new()
-}
-
-/// The parent of process `pid`: its id and executable file name.
-#[cfg(windows)]
-fn parent_of(pid: u32) -> Option<(u32, String)> {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
-    // SAFETY: plain Win32 calls on a snapshot handle that is closed before returning; `entry`
-    // has its size set as the API requires.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        let mut entries: Vec<(u32, u32, String)> = Vec::new();
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut ok = Process32FirstW(snapshot, &mut entry);
-        while ok != 0 {
-            let len = entry
-                .szExeFile
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            entries.push((
-                entry.th32ProcessID,
-                entry.th32ParentProcessID,
-                String::from_utf16_lossy(&entry.szExeFile[..len]),
-            ));
-            ok = Process32NextW(snapshot, &mut entry);
-        }
-        CloseHandle(snapshot);
-        let parent = entries.iter().find(|e| e.0 == pid)?.1;
-        let name = entries.iter().find(|e| e.0 == parent)?.2.clone();
-        Some((parent, name))
-    }
-}
-
-/// Linux: `/proc/<pid>/stat` names the parent, `/proc/<parent>/exe` (or `comm`) its program.
-#[cfg(target_os = "linux")]
-fn parent_of(pid: u32) -> Option<(u32, String)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // `pid (comm) state ppid ...`; comm may contain spaces and parentheses.
-    let after = &stat[stat.rfind(')')? + 1..];
-    let parent: u32 = after.split_whitespace().nth(1)?.parse().ok()?;
-    let name = std::fs::read_link(format!("/proc/{parent}/exe"))
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .or_else(|| {
-            std::fs::read_to_string(format!("/proc/{parent}/comm"))
-                .ok()
-                .map(|c| c.trim().to_string())
-        })?;
-    Some((parent, name))
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn parent_of(_pid: u32) -> Option<(u32, String)> {
-    None
-}
+/// The file name of the first program up the parent chain that isn't a shell, at most four levels
+/// up (`cmd /c passyble-mcp.exe` still names Claude Code's `claude.exe`); `""` if unknown. The
+/// agent's process code, which the command-line tool's terminal sessions use too.
+pub use pass_agent::process::client_program;
 
 /// The program `command` names: a path (relative to `cwd`), or a name looked up in `PATH`, never
 /// in the working directory (a repository can't plant a `git.exe` that way). On Windows a name
@@ -204,10 +112,9 @@ mod tests {
     }
 
     #[test]
-    fn names_a_parent() {
+    fn names_the_program_that_started_it() {
         // The test runner has a parent; whatever it is, it has a name or the lookup says "".
-        let _ = client_program();
-        #[cfg(any(windows, target_os = "linux"))]
-        assert!(parent_of(std::process::id()).is_some());
+        let name = client_program();
+        assert!(!pass_agent::process::is_wrapper(&name));
     }
 }
