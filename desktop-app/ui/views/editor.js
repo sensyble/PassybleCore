@@ -7,11 +7,11 @@
 // Up front only what the item is; the rest sits under "More details" (closed for a new item, see `detailsOpen`).
 // A login's password is checked as typed (`password_check`, on this PC only); it only warns, saving is never blocked.
 
-import { errorText, formatCode, formatDate, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, mount, pressEscape, t, toast, tx } from "../lib.js";
+import { errorText, formatCode, formatDate, formatNumber, h, icon, iconButton, modal, infoTip, invoke, keyLabel, mount, pressEscape, t, toast, tx } from "../lib.js";
 import { generatorControls, generatorOptions, saveGeneratorOptions, usernamePanel } from "./generator.js";
 import { siteOf } from "./generator-model.js";
 import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "./editor-model.js";
-import { CLASSIC_KINDS, formValues, isTypedKind, KIND_ICONS, kindLabel, selectOptions, TYPED_KINDS, titleFromFields, typedForm, typedHeading, typedSave, typedTitlePlaceholder } from "./item-types-model.js";
+import { CLASSIC_KINDS, formValues, isTypedKind, KIND_ICONS, kindLabel, selectOptions, sshCanSign, sshFileName, TYPED_KINDS, titleFromFields, typedForm, typedHeading, typedSave, typedTitlePlaceholder } from "./item-types-model.js";
 import { checkContext, passwordFeedback } from "./password-issues-model.js";
 import { roleLabel, saveVaultChoices } from "./teams-model.js";
 import { hidden, isMac, platformName } from "../platform.js";
@@ -98,14 +98,6 @@ function secretArea(props, onInput) {
   }, "");
   eye.setAttribute("aria-pressed", "false");
   return { input: area, el: h("div", { class: "input-group secret-area-group" }, area, eye) };
-}
-
-/**
- * Package A3 (SSH keys) puts Generate and Import here: a new key's private and public key filled
- * in by the app. Until then the user pastes both, and the app stores them as entered.
- */
-function sshKeyActions() {
-  return null;
 }
 
 function secretInput(props, onInput) {
@@ -325,6 +317,7 @@ export class Editor {
     this.item.identity = this.item.identity || {};
     // A typed kind's form values by field key (`wifi.ssid`, `password`...).
     this.typedValues = formValues(this.item, this.item.kind);
+    this.pasteSeq = 0;
     this.fieldRows = (this.item.fields || []).map((f) => ({ name: f.name || "", value: f.value || "", kind: f.kind || "text" }));
     // "Save in": new items only, and only with more than one editable vault.
     this.saveChoices = item ? [] : saveVaultChoices(options.vaults || []);
@@ -626,18 +619,24 @@ export class Editor {
     const values = this.typedValues;
     const fields = typedForm(kind).map((f, i) => {
       const id = `e-typed-${i}`;
-      const set = (value) => { values[f.key] = value; mark(); };
+      const set = (value) => {
+        values[f.key] = value;
+        mark();
+        if (f.key === "ssh_key.private_key") this.schedulePastedKey();
+      };
       const props = { id, value: values[f.key] || "", spellcheck: "false", autocomplete: "off" };
       let control;
       if (f.type === "secret") {
         const secret = secretInput({ ...props, class: `input${f.mono ? " mono" : ""}` }, () => set(secret.input.value));
+        this.typedInputs[f.key] = secret.input;
         control = secret.el;
       } else if (f.type === "secret_area") {
         const secret = secretArea({ id, spellcheck: "false" }, () => set(secret.input.value));
         secret.input.value = values[f.key] || "";
+        this.typedInputs[f.key] = secret.input;
         control = secret.el;
       } else if (f.type === "area") {
-        control = h("textarea", { class: `input${f.mono ? " mono" : ""}`, id, rows: "3", spellcheck: "false" });
+        control = h("textarea", { class: `input${f.mono ? " mono" : ""}`, id, rows: "3", spellcheck: "false", readonly: f.readonly ? "readonly" : null });
         control.value = values[f.key] || "";
         control.addEventListener("input", () => set(control.value));
       } else if (f.type === "select") {
@@ -647,18 +646,223 @@ export class Editor {
       } else if (f.type === "check") {
         const box = h("input", { type: "checkbox", id, checked: !!values[f.key] });
         box.addEventListener("change", () => set(box.checked));
-        return h("label", { class: "check field wide" }, box, f.label);
+        this.typedInputs[f.key] = box;
+        const row = h("div", { class: "field wide" }, h("label", { class: "check" }, box, f.label), f.hint ? h("span", { class: "hint", text: f.hint }) : null);
+        if (f.key === "ssh_key.agent") {
+          // Only for a key the SSH agent can sign with; other keys say so instead.
+          this.agentRow = row;
+          this.agentCannot = h("div", { class: "field wide hint", text: t("typed.ssh_agent_cannot") });
+          return [row, this.agentCannot];
+        }
+        return row;
       } else {
         const type = { date: "date", email: "email", url: "url" }[f.type] || "text";
         control = h("input", { ...props, class: `input${f.mono ? " mono" : ""}`, type, placeholder: f.type === "url" ? "https://…" : "" });
         control.addEventListener("input", () => set(control.value));
       }
-      this.typedInputs[f.key] = control;
+      if (!this.typedInputs[f.key]) this.typedInputs[f.key] = control;
       const wide = f.type === "area" || f.type === "secret_area";
       return h("div", { class: `field${wide ? " wide" : ""}` }, h("label", { for: id, text: f.label }), control,
         f.hint ? h("span", { class: "hint", text: f.hint }) : null);
     });
-    return h("div", { class: "col typed-edit" }, h("div", { class: "two" }, fields), kind === "ssh_key" ? sshKeyActions() : null);
+    const el = h("div", { class: "col typed-edit" }, kind === "ssh_key" ? this.sshActions() : null, h("div", { class: "two" }, fields));
+    if (kind === "ssh_key") this.paintSshKey();
+    return el;
+  }
+
+  /** An SSH key's buttons: Import key, Generate key, Copy public key, Export private key. */
+  sshActions() {
+    this.sshCopy = h("button", { class: "btn small", type: "button", on: { click: () => this.copySshPublic() } }, icon("copy"), t("typed.ssh_copy_public"));
+    this.sshExport = h("button", { class: "btn small", type: "button", on: { click: () => this.exportSshKey() } }, icon("download"), t("typed.ssh_export"));
+    return h("div", { class: "row ssh-actions" },
+      h("button", { class: "btn small", type: "button", on: { click: () => this.importSshKey() } }, icon("upload"), t("typed.ssh_import")),
+      h("button", { class: "btn small", type: "button", on: { click: () => this.generateSshKey() } }, icon("dice"), t("typed.ssh_generate")),
+      this.sshCopy,
+      this.sshExport);
+  }
+
+  /** What depends on the key: Copy and Export need one, the agent switch a key it can sign with. */
+  paintSshKey() {
+    const v = this.typedValues;
+    const key = this.item.ssh_key || {};
+    const has = !!String(v["ssh_key.private_key"] || "").trim();
+    if (this.sshCopy) this.sshCopy.disabled = !String(v["ssh_key.public_key"] || "").trim();
+    if (this.sshExport) this.sshExport.disabled = !has;
+    const known = this.sshSigns !== undefined ? this.sshSigns : this.item.ssh_can_sign === true || sshCanSign(key.key_type || "");
+    const canSign = has && known;
+    if (this.agentRow) this.agentRow.hidden = !canSign;
+    if (this.agentCannot) this.agentCannot.hidden = canSign || !has;
+  }
+
+  /** A key pasted into the field is read once typing stops: its public key shows, and whether the agent can use it. */
+  schedulePastedKey() {
+    clearTimeout(this.pasteTimer);
+    const n = ++this.pasteSeq;
+    this.pasteTimer = setTimeout(async () => {
+      const text = String(this.typedValues["ssh_key.private_key"] || "");
+      if (!text.trim()) {
+        this.sshSigns = false;
+        this.paintSshKey();
+        return;
+      }
+      const found = await invoke("ssh_key_read", { text, passphrase: null }).catch((e) => ({ error: errorText(e) }));
+      if (n !== this.pasteSeq || !this.title.isConnected) return;
+      if (found && found.key) {
+        this.useSshKey({ ...found, key: { ...found.key, comment: this.typedValues["ssh_key.comment"] || found.key.comment } });
+        this.error.textContent = "";
+      } else {
+        this.sshSigns = false;
+        this.paintSshKey();
+        this.error.textContent = found && found.needs_passphrase ? t("typed.ssh_use_import") : (found && found.error) || "";
+      }
+    }, CHECK_DELAY_MS);
+  }
+
+  /** Puts an imported or generated key (`{ key, can_sign }` from Rust) into the form. */
+  useSshKey(found) {
+    const key = found.key || {};
+    this.item.ssh_key = { ...(this.item.ssh_key || {}), ...key, agent: !!(this.item.ssh_key && this.item.ssh_key.agent) && !!found.can_sign };
+    this.sshSigns = !!found.can_sign;
+    const values = this.typedValues;
+    values["ssh_key.private_key"] = key.private_key || "";
+    values["ssh_key.public_key"] = key.public_key || "";
+    values["ssh_key.comment"] = key.comment || values["ssh_key.comment"] || "";
+    values["ssh_key.agent"] = !!this.item.ssh_key.agent;
+    for (const name of ["ssh_key.private_key", "ssh_key.public_key", "ssh_key.comment"]) {
+      if (this.typedInputs[name]) this.typedInputs[name].value = values[name];
+    }
+    if (this.typedInputs["ssh_key.agent"]) this.typedInputs["ssh_key.agent"].checked = values["ssh_key.agent"];
+    if (!this.title.value.trim() && values["ssh_key.comment"]) this.title.placeholder = values["ssh_key.comment"];
+    this.dirty = true;
+    this.paintSshKey();
+  }
+
+  /** "Import key": paste a private key or pick its file; an encrypted key asks for its passphrase. The key is stored decrypted. */
+  importSshKey() {
+    if (String(this.typedValues["ssh_key.private_key"] || "").trim() && !confirm(t("typed.ssh_replace"))) return;
+    const dialog = modal({ label: t("typed.ssh_import") });
+    const text = h("textarea", { class: "input mono secret-area masked", rows: "6", spellcheck: "false", autocomplete: "off", "aria-label": t("typed.private_key"), placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----" });
+    const file = h("input", { type: "file", hidden: true });
+    const pick = h("button", { class: "btn small", type: "button", on: { click: () => file.click() } }, icon("folder"), t("typed.ssh_choose_file"));
+    const pass = secretInput({ id: nextId("ssh-pass"), "aria-label": t("typed.ssh_passphrase") }, () => {});
+    const passRow = h("div", { class: "field", hidden: true }, h("label", { for: pass.input.id, text: t("typed.ssh_passphrase") }), pass.el,
+      h("span", { class: "hint", text: t("typed.ssh_passphrase_hint") }));
+    const error = h("div", { class: "error-text", role: "alert" });
+    const ok = h("button", { class: "btn primary", type: "button", text: t("typed.ssh_import") });
+    file.addEventListener("change", async () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > 64 * 1024) {
+        error.textContent = t("errors.ssh_invalid");
+        return;
+      }
+      text.value = await f.text();
+      error.textContent = "";
+    });
+    let busy = false;
+    const run = async () => {
+      if (busy) return;
+      busy = true;
+      ok.disabled = true;
+      error.textContent = "";
+      try {
+        const found = await invoke("ssh_key_read", { text: text.value, passphrase: passRow.hidden ? null : pass.input.value });
+        if (found && found.needs_passphrase) {
+          passRow.hidden = false;
+          error.textContent = t("errors.ssh_needs_passphrase");
+          pass.input.focus();
+          return;
+        }
+        dialog.close();
+        this.useSshKey(found);
+        toast(t("typed.ssh_imported"));
+      } catch (e) {
+        error.textContent = errorText(e);
+      } finally {
+        busy = false;
+        ok.disabled = false;
+      }
+    };
+    ok.addEventListener("click", run);
+    mount(dialog.box, h("div", { class: "col" },
+      h("h2", { text: t("typed.ssh_import") }),
+      h("p", { class: "hint", text: t("typed.private_key_hint") }),
+      h("div", { class: "input-group secret-area-group" }, text, iconButton("eye", t("common.show"), () => text.classList.toggle("masked"), "")),
+      h("div", { class: "row" }, pick, file),
+      passRow,
+      error,
+      h("div", { class: "row" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => dialog.close() } }), ok)));
+    text.focus();
+  }
+
+  /** "Generate key": a new ed25519 key (or ECDSA P-256 for servers that want a NIST curve) with the comment typed. */
+  generateSshKey() {
+    if (String(this.typedValues["ssh_key.private_key"] || "").trim() && !confirm(t("typed.ssh_replace"))) return;
+    const dialog = modal({ label: t("typed.ssh_generate") });
+    const algorithm = h("select", { class: "input", id: nextId("ssh-alg") },
+      h("option", { value: "ed25519", text: t("typed.ssh_ed25519") }),
+      h("option", { value: "ecdsa-p256", text: t("typed.ssh_ecdsa_p256") }));
+    const comment = h("input", { class: "input", id: nextId("ssh-comment"), value: this.typedValues["ssh_key.comment"] || "", spellcheck: "false", autocomplete: "off", placeholder: "you@laptop" });
+    const error = h("div", { class: "error-text", role: "alert" });
+    const ok = h("button", { class: "btn primary", type: "button", text: t("typed.ssh_generate") });
+    ok.addEventListener("click", async () => {
+      ok.disabled = true;
+      try {
+        const made = await invoke("ssh_key_new", { algorithm: algorithm.value, comment: comment.value });
+        dialog.close();
+        this.useSshKey(made);
+        toast(t("typed.ssh_generated"));
+      } catch (e) {
+        error.textContent = errorText(e);
+        ok.disabled = false;
+      }
+    });
+    mount(dialog.box, h("div", { class: "col" },
+      h("h2", { text: t("typed.ssh_generate") }),
+      h("div", { class: "field" }, h("label", { for: algorithm.id, text: t("typed.ssh_algorithm") }), algorithm),
+      h("div", { class: "field" }, h("label", { for: comment.id, text: t("typed.comment") }), comment,
+        h("span", { class: "hint", text: t("typed.ssh_comment_hint") })),
+      error,
+      h("div", { class: "row" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => dialog.close() } }), ok)));
+    algorithm.focus();
+  }
+
+  copySshPublic() {
+    const text = String(this.typedValues["ssh_key.public_key"] || "").trim();
+    if (!text) return;
+    invoke("copy_secret", { text }).then(() => toast(t("vault.copied_label", { label: t("typed.public_key") }))).catch((e) => { this.error.textContent = errorText(e); });
+  }
+
+  /** "Export private key": an OpenSSH key file, protected by a passphrase if one is typed, saved where the user picks. */
+  exportSshKey() {
+    const privateKey = String(this.typedValues["ssh_key.private_key"] || "");
+    if (!privateKey.trim()) return;
+    const dialog = modal({ label: t("typed.ssh_export") });
+    const pass = secretInput({ id: nextId("ssh-export-pass") }, () => {});
+    const error = h("div", { class: "error-text", role: "alert" });
+    const ok = h("button", { class: "btn primary", type: "button", text: t("typed.ssh_export") });
+    ok.addEventListener("click", async () => {
+      ok.disabled = true;
+      try {
+        const keyType = (this.item.ssh_key && this.item.ssh_key.key_type) || "";
+        const path = await invoke("ssh_key_export", { privateKey, passphrase: pass.input.value || null, fileName: sshFileName(keyType) });
+        dialog.close();
+        if (path) toast(t("typed.ssh_exported"));
+      } catch (e) {
+        error.textContent = errorText(e);
+        ok.disabled = false;
+      }
+    });
+    mount(dialog.box, h("div", { class: "col" },
+      h("h2", { text: t("typed.ssh_export") }),
+      h("div", { class: "field" }, h("label", { for: pass.input.id, text: t("typed.ssh_export_passphrase") }), pass.el,
+        h("span", { class: "hint", text: t("typed.ssh_export_hint") })),
+      error,
+      h("div", { class: "row" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => dialog.close() } }), ok)));
+    pass.input.focus();
   }
 
   showKind() {

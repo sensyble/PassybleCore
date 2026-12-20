@@ -184,10 +184,12 @@ const idDocument = (prefix, number) => [
 
 /** The editor's fields of each typed kind, in order. */
 const FORMS = {
+  // The public key, type and fingerprint come from the private key (read when imported or saved).
   ssh_key: [
     F("ssh_key.private_key", t("typed.private_key"), "secret_area", { mono: true, hint: t("typed.private_key_hint") }),
-    F("ssh_key.public_key", t("typed.public_key"), "area", { mono: true }),
+    F("ssh_key.public_key", t("typed.public_key"), "area", { mono: true, readonly: true }),
     F("ssh_key.comment", t("typed.comment")),
+    F("ssh_key.agent", t("typed.ssh_agent"), "check", { hint: t("typed.ssh_agent_hint") }),
   ],
   api_credential: [
     F("username", t("typed.key_id"), "text", { mono: true }),
@@ -250,6 +252,17 @@ const READ_ONLY = {
     F("ssh_key.fingerprint", t("typed.fingerprint"), "text", { mono: true }),
   ],
 };
+
+/** Whether Passyble's SSH agent can sign with an SSH key of `keyType` (pass-core `ssh_can_sign`). */
+export const sshCanSign = (keyType) => keyType === "ed25519" || keyType === "ecdsa-p256";
+
+/** The usual file name of an exported private key of `keyType`: `id_ed25519`, `id_ecdsa`, `id_rsa`. */
+export function sshFileName(keyType) {
+  const type = String(keyType || "");
+  if (type.startsWith("ecdsa")) return "id_ecdsa";
+  if (type.startsWith("rsa")) return "id_rsa";
+  return "id_ed25519";
+}
 
 /** A new item's starting values: a Wi-Fi network is WPA2 unless the user picks another. */
 const DEFAULTS = { wifi: { "wifi.security": "wpa2" } };
@@ -349,6 +362,13 @@ export function detailRows(item) {
       return;
     }
     const value = fieldValue(item, f.key);
+    if (f.key === "ssh_key.agent") {
+      // The agent switch: on, or a key the agent can't sign with.
+      const keyType = fieldValue(item, "ssh_key.key_type");
+      if (keyType && !sshCanSign(keyType)) rows.push({ ...f, secret: false, value: t("typed.ssh_agent_cannot") });
+      else if (value === true) rows.push({ ...f, secret: false, value: t("typed.yes") });
+      return;
+    }
     if (f.type === "check") {
       if (value === true) rows.push({ ...f, secret: false, value: t("typed.yes") });
       return;

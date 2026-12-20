@@ -432,6 +432,9 @@ pub struct ItemDto {
     /// Read-only: how many files are attached. A save never changes the attachments.
     #[serde(skip_deserializing)]
     attachment_count: u32,
+    /// Read-only: an SSH key the SSH agent can sign with (`pass_core::ssh::ssh_can_sign`).
+    #[serde(skip_deserializing)]
+    ssh_can_sign: bool,
 }
 
 /// The named secret fields of `item` that have a value (`bank.iban`...).
@@ -557,6 +560,10 @@ impl ItemDto {
             detail: pass_core::item_detail(&i),
             bank_last4: i.bank.as_ref().map(BankAccountData::last4).unwrap_or_default(),
             attachment_count: u32::try_from(i.attachments.len()).unwrap_or(u32::MAX),
+            ssh_can_sign: i
+                .ssh_key
+                .as_ref()
+                .is_some_and(|k| pass_core::ssh::ssh_can_sign(&k.key_type)),
             site: crate::site_icons::item_site(&i),
             locked: false,
             partial: !with_secrets,
@@ -1778,11 +1785,105 @@ fn typed_title(item: &ItemDto) -> String {
     .unwrap_or_default()
 }
 
-/// Package A3 (pass-core `ssh.rs`) fills this in: parse the private key the user pasted (or
-/// generated), derive its public key, type and fingerprint, and refuse a key that doesn't parse.
-/// Until then an SSH key item keeps the fields as entered.
+/// An SSH key as saved: the private key read (`pass_core::ssh`), its public key line, type and
+/// fingerprint taken from it, the comment the editor shows written into both, and "Use with SSH
+/// agent" only for a key the agent can sign with. A key that doesn't read is refused (an encrypted
+/// one too: the editor imports keys decrypted). Without a private key, a public key line alone is
+/// kept with its fingerprint.
 fn ssh_key_derive_hook(key: SshKeyData) -> Res<SshKeyData> {
-    Ok(key)
+    use pass_core::ssh;
+    if key.private_key.is_empty() {
+        let fingerprint = ssh::ssh_public_key_fingerprint(&key.public_key).unwrap_or_default();
+        return Ok(SshKeyData {
+            fingerprint,
+            agent: false,
+            ..key
+        });
+    }
+    let mut read = ssh::ssh_key_data_from_private(&key.private_key, None).map_err(ssh_err)?;
+    if read.comment != key.comment {
+        read = ssh::ssh_key_set_comment(read, &key.comment).map_err(ssh_err)?;
+    }
+    read.agent = key.agent && ssh::ssh_can_sign(&read.key_type);
+    Ok(read)
+}
+
+/// The user's text for an SSH key error (pass-core's own text is English, for logs).
+fn ssh_err(e: pass_core::ssh::SshKeyError) -> String {
+    use pass_core::ssh::SshKeyError;
+    match e {
+        SshKeyError::NeedsPassphrase => tr!("errors.ssh_needs_passphrase"),
+        SshKeyError::WrongPassphrase => tr!("errors.ssh_wrong_passphrase"),
+        SshKeyError::Invalid { .. } => tr!("errors.ssh_invalid"),
+        SshKeyError::UnsupportedType { key_type } => {
+            tr!("errors.ssh_unsupported_type", key_type = key_type)
+        }
+        SshKeyError::UnsupportedForSigning { .. } => tr!("errors.ssh_cannot_sign"),
+    }
+}
+
+/// An SSH key for the editor: the key's data and whether the SSH agent can sign with it.
+fn ssh_key_json(data: SshKeyData) -> Value {
+    let can_sign = pass_core::ssh::ssh_can_sign(&data.key_type);
+    json!({ "key": data, "can_sign": can_sign })
+}
+
+/// The editor's "Import key": the private key `text` (pasted or read from a file) with its
+/// `passphrase` if it has one. `{ "needs_passphrase": true }` for an encrypted key without it,
+/// else `{ "key": SshKeyData, "can_sign" }` with the key stored decrypted.
+#[tauri::command]
+pub fn ssh_key_read(text: String, passphrase: Option<String>) -> Res<Value> {
+    let passphrase = passphrase.filter(|p| !p.is_empty());
+    match pass_core::ssh::ssh_key_data_from_private(&text, passphrase) {
+        Ok(data) => Ok(ssh_key_json(data)),
+        Err(pass_core::ssh::SshKeyError::NeedsPassphrase) => Ok(json!({ "needs_passphrase": true })),
+        Err(e) => Err(ssh_err(e)),
+    }
+}
+
+/// The editor's "Generate key": a new `ed25519` (default) or `ecdsa-p256` key with `comment`.
+#[tauri::command]
+pub fn ssh_key_new(algorithm: Option<String>, comment: String) -> Res<Value> {
+    use pass_core::ssh::SshKeyAlgorithm;
+    let algorithm = match algorithm.as_deref() {
+        Some("ecdsa-p256") => SshKeyAlgorithm::EcdsaP256,
+        _ => SshKeyAlgorithm::Ed25519,
+    };
+    pass_core::ssh::ssh_key_generate(algorithm, comment.trim())
+        .map(ssh_key_json)
+        .map_err(ssh_err)
+}
+
+/// The editor's "Export private key": the key as an OpenSSH key file, encrypted with `passphrase`
+/// unless it is empty, written where the user picks. `None` if the dialog was cancelled.
+#[tauri::command]
+pub async fn ssh_key_export(
+    app: AppHandle,
+    private_key: String,
+    passphrase: Option<String>,
+    file_name: Option<String>,
+) -> Res<Option<String>> {
+    blocking(move || {
+        let text = pass_core::ssh::ssh_key_export_private(&private_key, passphrase).map_err(ssh_err)?;
+        let name = file_name
+            .map(|n| n.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect::<String>())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "id_ed25519".to_string());
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title(tr!("typed.ssh_export_title"))
+            .set_file_name(name);
+        if let Some(main) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&main);
+        }
+        let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        std::fs::write(&path, text.as_bytes()).map_err(crate::errors::file_not_saved)?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
 }
 
 /// A typed field as saved: without spaces around it (a private key keeps its inner line breaks, a
@@ -3489,6 +3590,53 @@ mod tests {
     }
 
     #[test]
+    fn ssh_keys_import_with_their_passphrase_and_generate() {
+        let made = ssh_key_new(Some("ecdsa-p256".into()), " laptop ".into()).unwrap();
+        assert_eq!(made["key"]["key_type"], "ecdsa-p256");
+        assert_eq!(made["key"]["comment"], "laptop");
+        assert_eq!(made["can_sign"], true);
+        let private = made["key"]["private_key"].as_str().unwrap().to_string();
+        let locked =
+            pass_core::ssh::ssh_key_export_private(&private, Some("demo pass".into())).unwrap();
+        assert_ne!(locked, private);
+        assert_eq!(
+            ssh_key_read(locked.clone(), None).unwrap(),
+            json!({ "needs_passphrase": true })
+        );
+        assert!(ssh_key_read(locked.clone(), Some("wrong".into())).is_err());
+        let opened = ssh_key_read(locked, Some("demo pass".into())).unwrap();
+        assert_eq!(opened["key"]["fingerprint"], made["key"]["fingerprint"]);
+        assert!(!opened["key"]["private_key"]
+            .as_str()
+            .unwrap()
+            .contains("ENCRYPTED"));
+        assert!(ssh_key_read("hello".into(), None).is_err());
+        assert_eq!(
+            ssh_key_new(None, "x".into()).unwrap()["key"]["key_type"],
+            "ed25519"
+        );
+
+        // The detail copy says whether the agent can sign; an RSA-style type can't.
+        let item = Item {
+            kind: ItemKind::SshKey,
+            ssh_key: Some(SshKeyData {
+                key_type: "rsa-4096".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(ItemDto::from(item)).unwrap()["ssh_can_sign"], false);
+        let kept = ssh_key_derive_hook(SshKeyData {
+            public_key: "not a key".into(),
+            agent: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!kept.agent);
+        assert_eq!(kept.public_key, "not a key");
+    }
+
+    #[test]
     fn saving_a_typed_item_keeps_its_files_and_unknown_keys() {
         let vault = test_vault();
         let mut item = bank_item();
@@ -3529,8 +3677,11 @@ mod tests {
     #[test]
     fn a_new_typed_item_of_each_kind_saves_its_data() {
         let vault = test_vault();
+        let generated =
+            pass_core::ssh::ssh_key_generate(pass_core::ssh::SshKeyAlgorithm::Ed25519, "old@example")
+                .unwrap();
         let cases = [
-            ("ssh_key", json!({ "ssh_key": { "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nZGVtbw==\n-----END OPENSSH PRIVATE KEY-----\n", "public_key": " ssh-ed25519 AAAA demo ", "comment": "demo@example" } })),
+            ("ssh_key", json!({ "ssh_key": { "private_key": format!("\n{}\n", generated.private_key), "public_key": "pasted, replaced", "comment": "demo@example", "agent": true } })),
             ("api_credential", json!({ "title": "Demo API", "username": "id-1", "password": "tok", "api": { "credential_type": "bearer" } })),
             ("passport", json!({ "passport": { "number": "X1", "full_name": "Alex Demo", "expires_on": "2031-05-01" } })),
             ("driver_licence", json!({ "driver_licence": { "number": "D-42", "full_name": "Alex Demo", "licence_class": "B" } })),
@@ -3549,9 +3700,16 @@ mod tests {
             assert!(!saved.title.is_empty(), "{kind}: a name from its fields");
             match saved.kind {
                 ItemKind::SshKey => {
+                    // Read back from the private key: public key, type and fingerprint; the
+                    // editor's comment written into the key.
                     let k = saved.ssh_key.unwrap();
-                    assert!(k.private_key.ends_with("-----END OPENSSH PRIVATE KEY-----"));
-                    assert_eq!(k.public_key, "ssh-ed25519 AAAA demo");
+                    assert!(k.private_key.contains("-----END OPENSSH PRIVATE KEY-----"));
+                    assert!(k.public_key.starts_with("ssh-ed25519 "), "{}", k.public_key);
+                    assert!(k.public_key.ends_with(" demo@example"));
+                    assert_eq!(k.key_type, "ed25519");
+                    assert_eq!(k.fingerprint, generated.fingerprint);
+                    assert_eq!(k.comment, "demo@example");
+                    assert!(k.agent);
                     assert_eq!(saved.title, "demo@example");
                 }
                 ItemKind::ApiCredential => {
@@ -3584,6 +3742,11 @@ mod tests {
                 _ => unreachable!(),
             }
         }
+        // A private key that doesn't read isn't saved.
+        let dto: ItemDto = serde_json::from_value(json!({ "kind": "ssh_key", "title": "Bad",
+            "ssh_key": { "private_key": "not a key" } }))
+        .unwrap();
+        assert!(edited(Item::default(), dto).is_err());
         // A wallet has no field to name it: without a title it isn't saved.
         let dto: ItemDto =
             serde_json::from_value(json!({ "kind": "crypto_wallet", "title": " " })).unwrap();

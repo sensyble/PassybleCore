@@ -20,6 +20,8 @@ import {
   NESTED_KEY,
   qrPath,
   selectOptions,
+  sshCanSign,
+  sshFileName,
   titleFromFields,
   TYPED_KINDS,
   typedForm,
@@ -207,4 +209,19 @@ test("the QR code's path: one rectangle per run of dark modules, inside the quie
   assert.equal(qrPath(["0"], 4), "");
   assert.equal(qrPath(["1"], 0), "M0 0h1v1h-1z");
   assert.equal(qrPath(null), "");
+});
+
+test("SSH keys: which ones the agent can use, and their file names", () => {
+  assert.ok(sshCanSign("ed25519"));
+  assert.ok(sshCanSign("ecdsa-p256"));
+  for (const type of ["ecdsa-p384", "ecdsa-p521", "rsa-4096", ""]) assert.ok(!sshCanSign(type), type);
+  assert.equal(sshFileName("ed25519"), "id_ed25519");
+  assert.equal(sshFileName("ecdsa-p256"), "id_ecdsa");
+  assert.equal(sshFileName("rsa-3072"), "id_rsa");
+  const rsa = { id: "r", kind: "ssh_key", ssh_key: { key_type: "rsa-4096", agent: false }, secrets: ["ssh_key.private_key"] };
+  assert.equal(detailRows(rsa).find((r) => r.key === "ssh_key.agent").value, "Can't be used with the SSH agent yet");
+  const ed = { id: "e", kind: "ssh_key", ssh_key: { key_type: "ed25519", agent: true } };
+  assert.equal(detailRows(ed).find((r) => r.key === "ssh_key.agent").value, "Yes");
+  assert.equal(detailRows({ ...ed, ssh_key: { key_type: "ed25519" } }).find((r) => r.key === "ssh_key.agent"), undefined);
+  assert.equal(typedForm("ssh_key").find((f) => f.key === "ssh_key.public_key").readonly, true);
 });
