@@ -136,6 +136,12 @@ pub const ALLOWED: &[&str] = &[
     "ssh_agent_restart",
     "ssh_agent_revoke",
     "ssh_agent_copy",
+    // The command-line tool's status, Revoke, copy lines and the macOS link (the agent itself lets only lists out
+    // while read-only).
+    "cli_tool_state",
+    "cli_tool_revoke",
+    "cli_tool_copy",
+    "cli_tool_install",
     // Passyble Server account security and links (no vault changes, no sync).
     "server_link_check",
     "server_qr_from_file",

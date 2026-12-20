@@ -277,6 +277,22 @@ fn is_allowed_client_with(exe: &Path, allowed: &[PathBuf], fold_case: bool) -> b
 
 type Writer = Arc<Mutex<SendHalf>>;
 
+/// The process at the other end of a connection the agent accepted.
+fn client_pid(conn: &Stream) -> Option<u32> {
+    #[cfg(windows)]
+    let pid = win::pipe_process_id(conn, win::PipeEnd::Client);
+    #[cfg(target_os = "macos")]
+    let pid = mac::peer_pid(conn);
+    #[cfg(target_os = "linux")]
+    let pid = linux::peer_pid(conn);
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    let pid: Option<u32> = {
+        let _ = conn;
+        None
+    };
+    pid
+}
+
 /// Events waiting for a host that hasn't read the ones before: a host this far behind has stopped
 /// reading, and gets no more events.
 const EVENT_QUEUE: usize = 64;
@@ -315,15 +331,26 @@ pub fn request_client_pid() -> Option<u32> {
 
 /// What a connection may ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Role {
+pub enum Role {
     /// The browser protocol ([`Agent::handle_line`]): the native host, the app itself.
     Browser,
     /// The connector for AI tools: `ai.*` only ([`Agent::handle_ai_line`]), no pushed events.
     Ai,
-    /// [`Server::start`] (tests): `ai.*` methods go to [`Agent::handle_ai_line`], the rest to
-    /// [`Agent::handle_line`].
+    /// The `passyble` command-line tool: `cli.*` only ([`Agent::handle_cli_line`], with the
+    /// terminal session worked out from the client process), no pushed events.
+    Cli,
+    /// [`Server::start`] (tests): `ai.*` methods go to [`Agent::handle_ai_line`], `cli.*` to
+    /// [`Agent::handle_cli_line`], the rest to [`Agent::handle_line`]. Never matches an entry of
+    /// [`Server::start_restricted_with`].
     Any,
 }
+
+/// The roles an allowed executable can have, in the order they are tried.
+#[cfg_attr(
+    not(any(windows, target_os = "macos", target_os = "linux")),
+    allow(dead_code)
+)]
+const CLIENT_ROLES: [Role; 3] = [Role::Browser, Role::Ai, Role::Cli];
 
 /// The IPC server. Keeps track of connected hosts so events can be pushed to them.
 #[derive(Default)]
@@ -338,12 +365,12 @@ pub struct Server {
     allowed_clients: Option<Vec<(PathBuf, Role)>>,
 }
 
-/// Whether a request line asks for an `ai.*` method (for [`Role::Any`]).
-fn is_ai_request(line: &str) -> bool {
+/// The method a request line asks for (for [`Role::Any`]); `""` if none.
+fn request_method(line: &str) -> String {
     serde_json::from_str::<Value>(line)
         .ok()
         .and_then(|v| v.get("method").and_then(Value::as_str).map(str::to_string))
-        .is_some_and(|m| m.starts_with("ai."))
+        .unwrap_or_default()
 }
 
 fn write_line(writer: &Writer, line: &str) -> io::Result<()> {
@@ -377,14 +404,27 @@ impl Server {
         allowed_clients: Vec<PathBuf>,
         ai_clients: Vec<PathBuf>,
     ) -> io::Result<Arc<Server>> {
-        let allowed = allowed_clients
-            .iter()
-            .map(|p| (canonical(p.as_path()), Role::Browser))
-            .chain(
-                ai_clients
-                    .iter()
-                    .map(|p| (canonical(p.as_path()), Role::Ai)),
-            )
+        let clients = allowed_clients
+            .into_iter()
+            .map(|p| (p, Role::Browser))
+            .chain(ai_clients.into_iter().map(|p| (p, Role::Ai)))
+            .collect();
+        Self::start_restricted_with(agent, clients)
+    }
+
+    /// Only processes running one of the executables in `clients` may connect, each with what its
+    /// [`Role`] allows: [`Role::Browser`] the browser protocol (the native host, the app),
+    /// [`Role::Ai`] `ai.*` only (`passyble-mcp`), [`Role::Cli`] `cli.*` only (`passyble`). An
+    /// executable listed under several roles gets the first of browser, AI, command line.
+    /// [`Role::Any`] entries match nothing. Others are disconnected and logged.
+    pub fn start_restricted_with(
+        agent: Arc<Agent>,
+        clients: Vec<(PathBuf, Role)>,
+    ) -> io::Result<Arc<Server>> {
+        let allowed = clients
+            .into_iter()
+            .filter(|(_, role)| *role != Role::Any)
+            .map(|(p, role)| (canonical(p.as_path()), role))
             .collect();
         Self::listen(agent, Some(allowed))
     }
@@ -444,7 +484,7 @@ impl Server {
         };
         let pid = win::pipe_process_id(conn, win::PipeEnd::Client);
         let exe = pid.and_then(win::process_image);
-        for role in [Role::Browser, Role::Ai] {
+        for role in CLIENT_ROLES {
             let paths = Self::allowed_of(allowed, role);
             if exe
                 .as_deref()
@@ -464,7 +504,7 @@ impl Server {
         };
         let pid = mac::peer_pid(conn);
         let exe = pid.and_then(mac::process_path).map(|e| canonical(&e));
-        for role in [Role::Browser, Role::Ai] {
+        for role in CLIENT_ROLES {
             let paths = Self::allowed_of(allowed, role);
             if exe.as_deref().is_some_and(|e| is_allowed_client(e, &paths)) {
                 return Some(role);
@@ -485,7 +525,7 @@ impl Server {
         };
         let pid = linux::peer_pid(conn);
         let exe = pid.and_then(linux::process_path);
-        for role in [Role::Browser, Role::Ai] {
+        for role in CLIENT_ROLES {
             let paths = Self::allowed_of(allowed, role);
             if linux_peer_allowed(exe.as_deref(), &paths, "pass-agent") {
                 return Some(role);
@@ -512,14 +552,12 @@ impl Server {
             return Self::serve_ai(agent, conn);
         }
         // Asked once per connection: every request on it comes from the same process.
-        #[cfg(windows)]
-        let client_pid = win::pipe_process_id(&conn, win::PipeEnd::Client);
-        #[cfg(target_os = "macos")]
-        let client_pid = mac::peer_pid(&conn);
-        #[cfg(target_os = "linux")]
-        let client_pid = linux::peer_pid(&conn);
-        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-        let client_pid: Option<u32> = None;
+        let client_pid = client_pid(&conn);
+        if role == Role::Cli {
+            return Self::serve_cli(agent, conn, client_pid);
+        }
+        // Worked out when the first `cli.*` request comes (tests only, [`Role::Any`]).
+        let cli_caller: Arc<std::sync::OnceLock<crate::CliCaller>> = Arc::default();
         let (recv, send) = conn.split();
         let writer: Writer = Arc::new(Mutex::new(send));
         let (events, queued) = mpsc::sync_channel::<Arc<str>>(EVENT_QUEUE);
@@ -550,9 +588,23 @@ impl Server {
             // thread so a pending dialog doesn't hold up other requests from the same browser.
             let agent = agent.clone();
             let writer = writer.clone();
+            let cli_caller = cli_caller.clone();
             thread::spawn(move || {
-                if role == Role::Any && is_ai_request(&line) {
+                let method = if role == Role::Any {
+                    request_method(&line)
+                } else {
+                    String::new()
+                };
+                if method.starts_with("ai.") {
                     let mut response = agent.handle_ai_line(&line);
+                    let _ = write_line(&writer, &response);
+                    zeroize::Zeroize::zeroize(&mut response);
+                    return;
+                }
+                if method.starts_with("cli.") {
+                    let caller =
+                        cli_caller.get_or_init(|| crate::CliCaller::of_process(client_pid));
+                    let mut response = agent.handle_cli_line(&line, caller);
                     let _ = write_line(&writer, &response);
                     zeroize::Zeroize::zeroize(&mut response);
                     return;
@@ -587,6 +639,25 @@ impl Server {
                 let _ = write_line(&writer, &response);
                 zeroize::Zeroize::zeroize(&mut response);
             });
+        }
+    }
+
+    /// A connection of the command-line tool: `cli.*` requests only, answered in order (the tool
+    /// sends one request per run), no pushed events. The terminal session is worked out once, from
+    /// the client process. Responses can carry secrets (`cli.get`): cleared from memory once
+    /// written.
+    fn serve_cli(agent: Arc<Agent>, conn: Stream, client_pid: Option<u32>) {
+        let caller = crate::CliCaller::of_process(client_pid);
+        let (recv, send) = conn.split();
+        let writer: Writer = Arc::new(Mutex::new(send));
+        for line in BufReader::new(recv).lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut response = agent.handle_cli_line(&line, &caller);
+            let _ = write_line(&writer, &response);
+            zeroize::Zeroize::zeroize(&mut response);
         }
     }
 

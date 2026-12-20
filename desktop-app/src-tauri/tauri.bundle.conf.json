@@ -9,7 +9,8 @@
     "resources": {
       "package/": "package/",
       "extension/": "extension/",
-      "extension-firefox.zip": "extension-firefox.zip"
+      "extension-firefox.zip": "extension-firefox.zip",
+      "cli/passyble.exe": "bin/passyble.exe"
     }
   }
 }

@@ -47,3 +47,26 @@ export function setupSnippets(s) {
   if (s.setup.git) out.push({ what: "git", title: "developer.setup_git", note: "developer.setup_git_note", text: s.setup.git });
   return out;
 }
+
+/**
+ * The command-line tool's status line, from `cli_tool_state` (cli_tool.rs): `{ key, params, cls }`
+ * for t(). `reach`: `path` (terminals find it), `link` (macOS, through /usr/local/bin),
+ * `link_missing` (macOS, not linked yet), `not_on_path`, `missing` (not installed with this app).
+ */
+export function cliStatus(c) {
+  if (!c || c.reach === "missing") return { key: "developer.cli_missing", params: {}, cls: "warn" };
+  if (c.reach === "path") return { key: "developer.cli_ready", params: {}, cls: "ok" };
+  if (c.reach === "link") return { key: "developer.cli_ready_link", params: { link: c.link || "" }, cls: "ok" };
+  if (c.reach === "link_missing") return { key: "developer.cli_not_linked", params: {}, cls: "" };
+  return { key: "developer.cli_not_on_path", params: {}, cls: "warn" };
+}
+
+/**
+ * What the tool's group offers: `install` (macOS: link it into /usr/local/bin, with the system's
+ * administrator prompt) and `pathLine` (the shell line that puts its folder on PATH instead).
+ */
+export function cliActions(c) {
+  if (!c || c.reach === "missing") return { install: false, pathLine: false };
+  const unreachable = c.reach === "not_on_path" || c.reach === "link_missing";
+  return { install: !!c.mac && c.reach === "link_missing", pathLine: unreachable && !!c.path_line };
+}

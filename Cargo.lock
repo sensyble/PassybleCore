@@ -2001,6 +2001,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "passyble-cli"
+version = "0.1.4"
+dependencies = [
+ "clap",
+ "embed-resource",
+ "interprocess",
+ "pass-agent",
+ "pass-core",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "passyble-mcp"
 version = "0.1.4"
 dependencies = [

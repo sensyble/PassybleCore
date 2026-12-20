@@ -22,9 +22,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pass_agent::{
-    Agent, AiDecision, AiRevealRequest, AiRunRequest, CardFillRequest, Consent, CrossFillRequest,
-    ItemSecret, PasskeyChoice, PasskeyPick, Reason, SshDecision, SshSignRequest, Ui, UnlockAttempt,
-    UnlockOptions, Verification,
+    Agent, AiDecision, AiRevealRequest, AiRunRequest, CardFillRequest, CliDecision, CliRequest, Consent,
+    CrossFillRequest, ItemSecret, PasskeyChoice, PasskeyPick, Reason, SshDecision, SshSignRequest, Ui,
+    UnlockAttempt, UnlockOptions, Verification,
 };
 use pass_core::PassError;
 use serde_json::{json, Value};
@@ -1480,6 +1480,29 @@ impl Ui for AppUi {
 
     fn ssh_activity(&self) {
         let _ = self.app.emit_to("main", "ssh-activity", ());
+    }
+
+    fn confirm_cli(&self, request: &CliRequest) -> Option<CliDecision> {
+        // The command-line tool wants to read the vault (or add an item): Deny (the default) or "Allow this terminal
+        // until locked" (Allow once when the terminal is unknown, and for adding, which asks every time). Closing it
+        // or the 2-minute timeout counts as Deny. The first yes since the unlock is confirmed with Windows Hello
+        // (Touch ID on a Mac) or the master password.
+        let state = self.state();
+        let answer = state
+            .prompts
+            .ask(&self.app, "cli", crate::cli_tool::prompt_data(request), PROMPT_TIMEOUT);
+        let decision = crate::cli_tool::decision(answer.as_ref(), request.can_remember);
+        if decision == CliDecision::Deny {
+            return Some(CliDecision::Deny);
+        }
+        if request.verify && !self.verify_for_ai(&tr!("reason.cli")) {
+            return Some(CliDecision::Deny);
+        }
+        Some(decision)
+    }
+
+    fn cli_activity(&self) {
+        let _ = self.app.emit_to("main", "cli-activity", ());
     }
 
     /// Also called for a soft lock (list kept) and soft to full (list dropped); `soft` in the payload says

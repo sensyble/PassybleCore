@@ -68,7 +68,7 @@ names. The Passyble setup replaces an installed SenPass or Pass.
 
 ## Repository
 
-Code shared by every Passyble product: the Rust core (`core/`, pass-core), the desktop agent (`agent/`), the browser native-messaging host (`native-host/`), the connector for AI tools (`mcp/`), the browser vault's WebAssembly (`wasm/`), the Tauri desktop app shared by Windows, macOS and Linux (`desktop-app/`), and the cross-product docs (`docs/`).
+Code shared by every Passyble product: the Rust core (`core/`, pass-core), the desktop agent (`agent/`), the browser native-messaging host (`native-host/`), the connector for AI tools (`mcp/`), the `passyble` command-line tool (`cli/`), the browser vault's WebAssembly (`wasm/`), the Tauri desktop app shared by Windows, macOS and Linux (`desktop-app/`), and the cross-product docs (`docs/`).
 
 This is one of the Passyble repositories (Core, Windows, macOS, Linux, iOS, Android, Extension, Firefox, Safari, Server, Website). They are cloned side by side into one folder, each under its own name, so the relative paths between them (`../Core/core`, `../../Extension`, ...) work.
 
@@ -98,7 +98,7 @@ git clone https://github.com/sensyble/PassybleServer.git Server
 Test (from this repository's root):
 
 ```sh
-cargo test                                   # pass-core, pass-agent, pass-native-host, passyble-mcp (default members)
+cargo test                                   # pass-core, pass-agent, pass-native-host, passyble-mcp, passyble-cli (default members)
 cargo test -p pass-wasm -p pass-wasm-kdf     # the browser vault's crates
 node --test desktop-app/ui/test/*.test.mjs   # desktop UI
 # The desktop app is its own workspace (needs ../Windows, ../macOS and ../Linux; on Windows, WebView2):
@@ -123,6 +123,7 @@ specific to it. Crate names did not change with the split (`pass-core`, `pass-ag
 | [`agent/`](agent) | Rust `pass-agent`: unlocked session, auto-lock, browser protocol over named pipe / Unix socket | tested |
 | [`native-host/`](native-host) | Rust `pass-native-host`: browser Native Messaging to agent relay | tested |
 | [`mcp/`](mcp) | Rust `passyble-mcp`: the connector for AI tools, an MCP server over stdio that runs commands with secrets from the vault ([docs/AI_TOOLS.md](docs/AI_TOOLS.md)) | tested |
+| [`cli/`](cli) | Rust `passyble`: the command-line tool, which reads items, 2FA codes and generated passwords from the running app after the user's approval per terminal ([docs/CLI.md](docs/CLI.md)) | tested |
 | [`wasm/`](wasm) | Rust `pass-wasm`, `pass-wasm-kdf`: the browser extension's own vault (pass-agent and pass-core as WebAssembly) | tested |
 | [`desktop-app/`](desktop-app) | Rust `pass-desktop`: the Tauri v2 desktop app and its `ui/`, shared by Windows, macOS and Linux (cfg dispatch to the platform crates in Passyble-Windows, Passyble-macOS and Passyble-Linux); `src-tauri` is a Cargo workspace of its own, the only part of this repository that needs those three. Cargo loads every path dependency whatever the target, so all three must be cloned | see its README |
 | [`docs/`](docs) | design, protocol, testing, translating, brand, user guide | |

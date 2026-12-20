@@ -5,6 +5,7 @@ mod ai;
 mod attachments;
 mod card_save;
 pub mod check;
+pub(crate) mod cli;
 mod edit;
 mod forms;
 mod generate;

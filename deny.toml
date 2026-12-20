@@ -68,6 +68,7 @@ exceptions = [
     { allow = ["AGPL-3.0-or-later"], crate = "pass-wasm" },
     { allow = ["AGPL-3.0-or-later"], crate = "pass-wasm-kdf" },
     { allow = ["AGPL-3.0-or-later"], crate = "passyble-mcp" },
+    { allow = ["AGPL-3.0-or-later"], crate = "passyble-cli" },
 ]
 # The list covers every feature combination; not every build uses every licence.
 unused-allowed-license = "allow"

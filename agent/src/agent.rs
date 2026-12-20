@@ -308,6 +308,11 @@ pub struct Agent {
     /// Attachments: the file `attachments.read` keeps open, the folder clean-up (`files.rs`).
     /// Lock order: never held while taking `state`.
     files: Mutex<files::FilesRuntime>,
+    /// The command-line tool: grants, the session's confirmation, denials (`cli.rs`). Lock order:
+    /// never held while taking `state`.
+    pub(crate) cli: Mutex<crate::cli::CliState>,
+    /// One command-line approval prompt at a time.
+    pub(crate) cli_prompts: crate::ai::AiPrompts,
 }
 
 /// Longest item id an unlock request may name with `for` (ids are UUIDs); longer ones are ignored.
@@ -573,6 +578,8 @@ impl Agent {
             ssh: Mutex::default(),
             ssh_prompts: Default::default(),
             files: Mutex::default(),
+            cli: Mutex::default(),
+            cli_prompts: Default::default(),
         })
     }
 
@@ -812,6 +819,7 @@ impl Agent {
         self.write_dirty_linked();
         self.ai_forget_grants();
         self.ssh_forget_grants();
+        self.cli_forget_grants();
         let (was_unlocked, had_list) = {
             let _file = self.file_lock();
             let mut state = self.state();
@@ -1294,6 +1302,7 @@ impl Agent {
         self.ssh_forget_grants();
         // A file handed out in chunks closes with the vault.
         self.close_open_file();
+        self.cli_forget_grants();
         let kind = if self.keeps_list() {
             kind
         } else {

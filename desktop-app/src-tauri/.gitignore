@@ -6,3 +6,5 @@
 # Browser extension staged by scripts/stage-extension.mjs (bundle resource)
 /extension
 /extension-firefox.zip
+# The command-line tool staged by Windows/installer/build-native-host.ps1 (bundle resource, installed as bin\passyble.exe)
+/cli

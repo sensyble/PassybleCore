@@ -188,9 +188,9 @@ struct SharedItem {
 }
 
 /// One field of an item as AI tools name it, with its value.
-struct FieldValue {
-    name: String,
-    value: Zeroizing<String>,
+pub(super) struct FieldValue {
+    pub(super) name: String,
+    pub(super) value: Zeroizing<String>,
 }
 
 /// The fields of `item` an AI tool may use, by name: built-in fields with a value, then custom
@@ -198,7 +198,7 @@ struct FieldValue {
 /// [`pass_core::item_named_fields`] names them (`wifi.ssid`, `bank.iban`). Without `can_reveal` (a
 /// fill-only member) no password, 2FA code, card number, security code, PIN, hidden field or
 /// typed secret (private key, account number, IBAN, licence key, recovery phrase).
-fn item_fields(item: &Item, now_secs: i64, can_reveal: bool) -> Vec<FieldValue> {
+pub(super) fn item_fields(item: &Item, now_secs: i64, can_reveal: bool) -> Vec<FieldValue> {
     const SECRETS: &[&str] = &["password", "totp", "card_number", "card_security_code", "card_pin"];
     let mut out: Vec<FieldValue> = Vec::new();
     let push = |out: &mut Vec<FieldValue>, name: &str, value: String| {
@@ -269,7 +269,7 @@ fn item_fields(item: &Item, now_secs: i64, can_reveal: bool) -> Vec<FieldValue> 
 }
 
 /// The field `name` of `fields`: exact, then ignoring case, then `custom:<name>`.
-fn find_field(fields: Vec<FieldValue>, name: &str) -> Option<FieldValue> {
+pub(super) fn find_field(fields: Vec<FieldValue>, name: &str) -> Option<FieldValue> {
     let name = name.trim();
     let custom = format!("custom:{name}");
     let bare = name.strip_prefix("custom:").unwrap_or(name).trim();

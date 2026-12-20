@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cli-tool-state"
+description = "Enables the cli_tool_state command without any pre-configured scope."
+commands.allow = ["cli_tool_state"]
+
+[[permission]]
+identifier = "deny-cli-tool-state"
+description = "Denies the cli_tool_state command without any pre-configured scope."
+commands.deny = ["cli_tool_state"]

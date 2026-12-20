@@ -166,8 +166,8 @@
       "wix": {
         "upgradeCode": "D4B7ACC3-C438-4E5D-AA8F-EC10FAB82A61",
         "language": "en-US",
-        "fragmentPaths": ["../../../Windows/installer/passkey-cleanup.wxs"],
-        "componentRefs": ["PassPasskeyCleanup"]
+        "fragmentPaths": ["../../../Windows/installer/passkey-cleanup.wxs", "../../../Windows/installer/cli-path.wxs"],
+        "componentRefs": ["PassPasskeyCleanup", "PassCliPath"]
       }
     }
   }

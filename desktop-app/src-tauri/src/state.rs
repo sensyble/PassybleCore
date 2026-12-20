@@ -273,7 +273,8 @@ pub fn webdav_config(settings: &Settings) -> Option<pass_core::WebDavConfig> {
 }
 
 /// The processes the agent's pipe accepts for the browser protocol: the native messaging host beside
-/// `Pass.exe` and Pass itself. The AI tools connector (`ai_tools::connector_path`) is accepted for `ai.*` only.
+/// `Pass.exe` and Pass itself. The AI tools connector (`ai_tools::connector_path`) is accepted for `ai.*` only, the
+/// command-line tool (`cli_tool::tool_path`) for `cli.*` only ([`ipc_clients`]).
 fn allowed_ipc_clients() -> Vec<PathBuf> {
     let Ok(exe) = std::env::current_exe() else {
         return Vec::new();
@@ -292,6 +293,16 @@ fn allowed_ipc_clients() -> Vec<PathBuf> {
     clients
 }
 
+/// Every executable the agent's pipe accepts, with what it may ask for.
+fn ipc_clients() -> Vec<(PathBuf, ipc::Role)> {
+    allowed_ipc_clients()
+        .into_iter()
+        .map(|p| (p, ipc::Role::Browser))
+        .chain(crate::ai_tools::connector_path().map(|p| (p, ipc::Role::Ai)))
+        .chain(crate::cli_tool::tool_path().map(|p| (p, ipc::Role::Cli)))
+        .collect()
+}
+
 fn start_ipc(app: AppHandle, agent: Arc<Agent>) {
     let _ = thread::Builder::new()
         .name("pass-ipc-start".into())
@@ -299,11 +310,7 @@ fn start_ipc(app: AppHandle, agent: Arc<Agent>) {
             let state = app.state::<Arc<AppState>>();
             let mut last_error = String::new();
             for _ in 0..40 {
-                match ipc::Server::start_restricted_with_ai(
-                    agent.clone(),
-                    allowed_ipc_clients(),
-                    crate::ai_tools::connector_path().into_iter().collect(),
-                ) {
+                match ipc::Server::start_restricted_with(agent.clone(), ipc_clients()) {
                     Ok(server) => {
                         // Safari's sandboxed extension can't reach the socket above.
                         #[cfg(target_os = "macos")]
