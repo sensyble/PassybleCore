@@ -49,6 +49,10 @@ pub(crate) fn check_item(item: &Item, prev: Option<&Item>) -> Result<()> {
     if grew(item.urls.len(), MAX_ITEM_URLS, prev.map(|p| p.urls.len())) {
         return Err(PassError::InvalidInput(tr!("limits.urls")));
     }
+    let files = crate::attachments::MAX_ITEM_FILES;
+    if grew(item.attachments.len(), files, prev.map(|p| p.attachments.len())) {
+        return Err(PassError::InvalidInput(tr!("limits.attachments")));
+    }
     // A field over a cap is fine only with a value (or name) the stored copy has already.
     let had = |pick: fn(&crate::CustomField) -> &str, v: &str| {
         prev.is_some_and(|p| p.fields.iter().any(|f| pick(f) == v))

@@ -378,6 +378,11 @@ pub(crate) struct VaultFile {
     /// clients drop it; the checks then start over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     breach_watch: Option<Sealed>,
+    /// Local file only, never uploaded: the file attachments' device-local state
+    /// ([`crate::attachments::LocalFiles`]: blobs waiting for upload, when each unreferenced blob
+    /// was first seen), sealed with the vault key (AAD [`local_files_aad`]). Older clients ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_files: Option<Sealed>,
     /// Vault keys this vault replaced (a password change, a shared vault's key rotation), each
     /// sealed with the current key (AAD `pass/prevkey/v1:<vault_id>`), so copies encrypted with an
     /// older key can still be read. Such a copy never changes what the vault has
@@ -516,6 +521,9 @@ struct Inner {
     /// This device's breach-watch state ([`VaultFile::breach_watch`]); local file only. `None`
     /// until first used.
     breach_watch: Option<crate::breach_watch::BreachWatchState>,
+    /// File attachments kept on this device: blobs waiting for upload, the garbage collector's
+    /// map ([`VaultFile::local_files`]), and in memory only the staged blobs and the local cache.
+    files: crate::attachments::FilesState,
     /// Bumped on every change to the contents (edits and merges); see [`Vault::revision`].
     revision: u64,
     /// Earlier vault keys (after a key rotation) with their sealed form for the file.
@@ -620,6 +628,10 @@ fn local_members_aad(vault_id: &str) -> Vec<u8> {
 
 fn breach_watch_aad(vault_id: &str) -> Vec<u8> {
     format!("pass/breach-watch/v1:{vault_id}").into_bytes()
+}
+
+fn local_files_aad(vault_id: &str) -> Vec<u8> {
+    format!("pass/local-files/v1:{vault_id}").into_bytes()
 }
 
 /// Unconfirmed member changes of shared vaults, kept in the home vault: by shared vault id, the
@@ -2055,6 +2067,11 @@ impl Inner {
                 file.breach_watch =
                     Some(seal(&self.vk, &json, &breach_watch_aad(&self.vault_id))?);
             }
+            if !self.files.local.is_empty() {
+                let json = serde_json::to_vec(&self.files.local)
+                    .map_err(|_| PassError::Crypto(tr!("error.internal")))?;
+                file.local_files = Some(seal(&self.vk, &json, &local_files_aad(&self.vault_id))?);
+            }
         }
         serde_json::to_vec(&file).map_err(|_| PassError::Crypto(tr!("error.internal")))
     }
@@ -2151,6 +2168,7 @@ impl Inner {
                 sync: None,
                 local_members: None,
                 breach_watch: None,
+                local_files: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
                 header_auth: None,
                 usage,
@@ -2176,6 +2194,7 @@ impl Inner {
                 sync: None,
                 local_members: None,
                 breach_watch: None,
+                local_files: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
                 header_auth: self.header_auth.clone(),
                 usage,
@@ -2200,6 +2219,7 @@ impl Inner {
             sync: None,
             local_members: None,
             breach_watch: None,
+            local_files: None,
             previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
             header_auth: self.header_auth.clone(),
             usage,
@@ -2276,6 +2296,7 @@ impl Vault {
             sync: None,
             pending_members: BTreeMap::new(),
             breach_watch: None,
+            files: Default::default(),
             revision: 0,
             previous_keys: Vec::new(),
             header_auth: None,
@@ -2332,6 +2353,12 @@ impl Vault {
             .as_ref()
             .and_then(|sealed| open(&vk, sealed, &breach_watch_aad(&file.vault_id)).ok()?)
             .and_then(|json| serde_json::from_slice(&json).ok());
+        let local_files: crate::attachments::LocalFiles = file
+            .local_files
+            .as_ref()
+            .and_then(|sealed| open(&vk, sealed, &local_files_aad(&file.vault_id)).ok()?)
+            .and_then(|json| serde_json::from_slice(&json).ok())
+            .unwrap_or_default();
         let last_ts = records
             .values()
             .map(|r| r.updated_at)
@@ -2358,6 +2385,7 @@ impl Vault {
             sync: file.sync,
             pending_members,
             breach_watch,
+            files: crate::attachments::FilesState::with_local(local_files),
             revision: 0,
             previous_keys,
             header_auth: file.header_auth.filter(|_| authentic),
@@ -3409,6 +3437,46 @@ impl Vault {
     /// When the recovery code was made (Unix ms); `None` without one.
     pub fn recovery_code_created_at(&self) -> Option<i64> {
         self.lock().recovery.as_ref().map(|r| r.created_at)
+    }
+}
+
+/// File attachments ([`crate::attachments`]): the device-local state and the references.
+impl Vault {
+    /// Runs `f` on the attachments' local state. The vault is marked dirty (to be saved) when the
+    /// part kept in the local file changed. `f` must not call back into the vault.
+    pub(crate) fn files_state<R>(
+        &self,
+        f: impl FnOnce(&mut crate::attachments::FilesState) -> R,
+    ) -> R {
+        let mut inner = self.lock();
+        let before = inner.files.local.clone();
+        let out = f(&mut inner.files);
+        if inner.files.local != before {
+            inner.mark_dirty();
+        }
+        out
+    }
+
+    /// Every file reference of every item the vault holds (live, in the trash or quarantined),
+    /// with its item's id. Deleted items (tombstones) have none.
+    pub(crate) fn attachment_refs(&self) -> Vec<(String, crate::model::AttachmentRef)> {
+        let inner = self.lock();
+        inner
+            .records
+            .values()
+            .filter_map(|r| r.item.as_ref())
+            .flat_map(|i| i.attachments.iter().map(|a| (i.id.clone(), a.clone())))
+            .collect()
+    }
+
+    /// Item `id`, live or in the trash.
+    pub(crate) fn item_live_or_trashed(&self, id: &str) -> Option<Item> {
+        self.lock().records.get(id).and_then(|r| r.item.clone())
+    }
+
+    /// `Ok` when this device may change the vault's contents.
+    pub(crate) fn check_writable(&self) -> Result<()> {
+        self.lock().check_writable()
     }
 }
 
@@ -4965,6 +5033,60 @@ mod tests {
                 assert_eq!(v.items().len(), 1, "no conflict copy for {}", kind.as_str());
             }
             assert_eq!(laptop.items(), fresh.items());
+        }
+    }
+
+    /// 0.1.4 can't see file attachments and drops them when it edits the item; a 0.2 device
+    /// merging that edit (either way round) gets them back. A file removed on purpose on a 0.2
+    /// device stays removed, the 0.1.4 edit merged or not.
+    #[test]
+    fn files_dropped_by_0_1_4_come_back_and_a_removal_sticks() {
+        let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+        // A note: what 0.1.4 sees is then the item itself, less the files.
+        let x = laptop
+            .upsert(Item {
+                kind: ItemKind::Note,
+                ..item("Car")
+            })
+            .unwrap();
+        let a = laptop
+            .attachment_add(x.id.clone(), "insurance.pdf".into(), String::new(), b"a".to_vec())
+            .unwrap()
+            .attachment;
+        let b = laptop
+            .attachment_add(x.id.clone(), "photo.jpg".into(), String::new(), b"b".to_vec())
+            .unwrap()
+            .attachment;
+        let key = laptop.export_vault_key();
+        let base = laptop.serialize().unwrap();
+        let old = as_0_1_4_edit(&base, &key, &x.id, crate::now_ms() + 5_000, |i| {
+            i.notes = "edited on 0.1.4".into();
+        });
+        let dropped = stored_plain(&old, &key, &x.id);
+        assert!(dropped.get("attachments").is_none(), "0.1.4 dropped them");
+
+        let phone = Vault::unlock(base.clone(), "pw".into(), "phone".into()).unwrap();
+        phone.merge_remote(old.clone()).unwrap();
+        let other = Vault::unlock(old.clone(), "pw".into(), "other".into()).unwrap();
+        assert!(other.get(x.id.clone()).unwrap().attachments.is_empty());
+        other.merge_remote(base.clone()).unwrap();
+        for v in [&phone, &other] {
+            let got = v.get(x.id.clone()).unwrap();
+            assert_eq!(got.notes, "edited on 0.1.4");
+            assert_eq!(got.attachments, vec![a.clone(), b.clone()]);
+            assert_eq!(v.items().len(), 1, "no conflict copy");
+        }
+
+        // The laptop removes one file on purpose; 0.1.4's edit merged before or after.
+        laptop.attachment_remove(x.id.clone(), a.id.clone()).unwrap();
+        let removed = laptop.serialize().unwrap();
+        laptop.merge_remote(old.clone()).unwrap();
+        phone.merge_remote(removed).unwrap();
+        other.merge_remote(laptop.serialize().unwrap()).unwrap();
+        for v in [&laptop, &phone, &other] {
+            let got = v.get(x.id.clone()).unwrap();
+            assert_eq!(got.attachments, vec![b.clone()]);
+            assert_eq!(got.notes, "edited on 0.1.4");
         }
     }
 

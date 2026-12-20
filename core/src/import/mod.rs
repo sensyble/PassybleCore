@@ -81,6 +81,8 @@ pub enum ImportFormat {
     PassybleJson,
     /// A KeePass database (`.kdbx`, or KeePass 1 `.kdb`), opened with its password / key file.
     Keepass,
+    /// The FIDO Credential Exchange Format (`crate::cxf`): its JSON, or a ZIP holding it.
+    Cxf,
 }
 
 impl ImportFormat {
@@ -105,6 +107,7 @@ impl ImportFormat {
             Self::GenericCsv => "CSV",
             Self::PassybleJson => "Passyble (JSON)",
             Self::Keepass => "KeePass (KDBX)",
+            Self::Cxf => "Credential Exchange (CXF)",
         }
     }
 
@@ -130,6 +133,7 @@ impl ImportFormat {
             Self::GenericCsv => tr!("import.format.generic_csv"),
             Self::PassybleJson => tr!("import.format.passyble_json"),
             Self::Keepass => tr!("import.format.keepass"),
+            Self::Cxf => tr!("import.format.cxf"),
         }
     }
 
@@ -764,6 +768,11 @@ fn parse_text(
     }
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         let value = parse_json(text)?;
+        // Before the others: a CXF header has `accounts` like a 1Password export.
+        if crate::cxf::is_header(&value) {
+            crate::cxf::parse(&value, c)?;
+            return Ok(ImportFormat::Cxf);
+        }
         let format =
             json_formats::detect(&value).ok_or_else(|| invalid(tr!("import.unknown_json")))?;
         json_formats::parse(&value, format, c)?;
@@ -796,6 +805,7 @@ fn parse_as(text: &str, format: ImportFormat, c: &mut Collector) -> Result<Impor
             otp_formats::parse_otp_text(text, c)?;
         }
         f if f.is_csv() => csv_formats::parse(text, f, c)?,
+        ImportFormat::Cxf => crate::cxf::parse(&parse_json(text)?, c)?,
         f => {
             let value = parse_json(text)?;
             json_formats::parse(&value, f, c)?;

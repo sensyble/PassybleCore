@@ -117,7 +117,7 @@ pub(crate) struct Endpoints {
 }
 
 impl Endpoints {
-    fn google() -> Self {
+    pub(crate) fn google() -> Self {
         Self {
             api: "https://www.googleapis.com/drive/v3".into(),
             upload: "https://www.googleapis.com/upload/drive/v3".into(),
@@ -129,10 +129,10 @@ impl Endpoints {
 /// Drive's `File` resource (the fields we ask for). `int64` values come as JSON strings.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DriveFile {
-    id: String,
+pub(crate) struct DriveFile {
+    pub(crate) id: String,
     #[serde(default)]
-    name: String,
+    pub(crate) name: String,
     #[serde(default)]
     version: Option<String>,
     #[serde(default)]
@@ -144,7 +144,7 @@ struct DriveFile {
     #[serde(default)]
     size: Option<String>,
     #[serde(default)]
-    app_properties: HashMap<String, String>,
+    pub(crate) app_properties: HashMap<String, String>,
     /// The revision holding the current contents (blob files only).
     #[serde(default)]
     head_revision_id: Option<String>,
@@ -287,7 +287,7 @@ impl<'a, T: Transport> Api<'a, T> {
     }
 
     /// Every not-trashed file in the app folder matching `q` (all pages).
-    async fn list(&self, q: &str) -> Result<Vec<DriveFile>> {
+    pub(crate) async fn list(&self, q: &str) -> Result<Vec<DriveFile>> {
         let action = tr!("action.list");
         let mut files = Vec::new();
         let mut page: Option<String> = None;
@@ -322,7 +322,7 @@ impl<'a, T: Transport> Api<'a, T> {
 
     /// The files named `name`, oldest first (`createdTime`, then id): the first is the canonical
     /// one when two devices created the file at the same time.
-    async fn find(&self, name: &str) -> Result<Vec<DriveFile>> {
+    pub(crate) async fn find(&self, name: &str) -> Result<Vec<DriveFile>> {
         let mut files = self
             .list(&format!(
                 "name = '{}' and trashed = false",
@@ -335,7 +335,7 @@ impl<'a, T: Transport> Api<'a, T> {
     }
 
     /// The file's contents; `None` on 404.
-    async fn download(&self, id: &str) -> Result<Maybe<Vec<u8>>> {
+    pub(crate) async fn download(&self, id: &str) -> Result<Maybe<Vec<u8>>> {
         let action = tr!("action.download");
         let r = self
             .send(self.get(&self.file_url(id), &[("alt", "media")]), &action)
@@ -370,6 +370,22 @@ impl<'a, T: Transport> Api<'a, T> {
             "gdrive.refused",
             action = tr!("action.upload")
         )))
+    }
+
+    /// Creates `name` without pinning its revision (a file attachment's blob: it never changes).
+    pub(crate) async fn create_unpinned(
+        &self,
+        name: &str,
+        props: &HashMap<String, String>,
+        bytes: &[u8],
+    ) -> Result<DriveFile> {
+        match self.create_once(name, props, bytes, false).await? {
+            Sent::Done(file) => Ok(file),
+            Sent::PinRefused => Err(PassError::Network(tr!(
+                "gdrive.refused",
+                action = tr!("action.upload")
+            ))),
+        }
     }
 
     async fn create_once(
@@ -598,7 +614,7 @@ impl<'a, T: Transport> Api<'a, T> {
     }
 
     /// Deletes a file for good (app-folder files never go to the trash). 404 is fine.
-    async fn delete(&self, id: &str) -> Result<()> {
+    pub(crate) async fn delete(&self, id: &str) -> Result<()> {
         let action = tr!("action.delete");
         let r = self
             .send(self.request("DELETE", &self.file_url(id), &[]), &action)
@@ -720,7 +736,7 @@ fn encode(segment: &str) -> String {
 }
 
 /// A string literal inside a Drive `q` query.
-fn escape_query(value: &str) -> String {
+pub(crate) fn escape_query(value: &str) -> String {
     value.replace('\\', "\\\\").replace('\'', "\\'")
 }
 
@@ -957,8 +973,9 @@ fn push_unique(list: &mut Vec<String>, id: &str) {
     }
 }
 
-/// The sync itself (see [`gdrive_sync`]), over any transport.
-async fn sync_flow<T: Transport>(
+/// The sync itself (see [`gdrive_sync`]), over any transport. Without the file attachments'
+/// steps, which `crate::attachments::gdrive::sync_flow_with_files` adds around it.
+pub(crate) async fn sync_flow<T: Transport>(
     api: &Api<'_, T>,
     vault: &Vault,
     config: &GDriveConfig,
@@ -1562,6 +1579,7 @@ async fn remove_flow<T: Transport>(api: &Api<'_, T>, vault_id: &str) -> Result<u
         .filter(|f| {
             f.name == name
                 || f.app_properties.get(PROP_VAULT_ID).map(String::as_str) == Some(vault_id)
+                || crate::attachments::gdrive::is_blob_of(f, vault_id)
         })
         .collect();
     // The marker first: should a delete fail, other devices still don't upload the vault again.
@@ -1613,7 +1631,7 @@ async fn download_flow<T: Transport>(api: &Api<'_, T>, file_id: &str) -> Result<
 // ---- the apps: blocking calls over ureq ----------------------------------------------------------
 
 #[cfg(feature = "gdrive")]
-mod blocking {
+pub(crate) mod blocking {
     use std::io::Read;
     use std::time::Duration;
 
@@ -1703,7 +1721,7 @@ pub(crate) fn sync_with(
     config: &GDriveConfig,
 ) -> Result<SyncResult> {
     blocking::run(base, &config.access_token, async |api| {
-        sync_flow(api, vault, config).await
+        crate::attachments::gdrive::sync_flow_with_files(api, vault, config).await
     })
 }
 
@@ -1821,7 +1839,7 @@ pub fn gdrive_account(access_token: String) -> Result<GDriveAccount> {
 // ---- the browser extension: the same code, one request at a time --------------------------------
 
 /// An [`Exchange`] running `f` against `base` (a token refused before any request: `Done` at once).
-fn exchange_with<R: 'static>(
+pub(crate) fn exchange_with<R: 'static>(
     base: Endpoints,
     token: String,
     f: impl AsyncFnOnce(&Api<'_, crate::http::HostTransport>) -> Result<R> + 'static,
@@ -1839,7 +1857,7 @@ pub(crate) fn sync_exchange_with(
 ) -> (Exchange<SyncResult>, Step<SyncResult>) {
     let token = config.access_token.clone();
     exchange_with(base, token, async move |api| {
-        sync_flow(api, &vault, &config).await
+        crate::attachments::gdrive::sync_flow_with_files(api, &vault, &config).await
     })
 }
 

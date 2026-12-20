@@ -1,0 +1,317 @@
+//! Blobs on a WebDAV server, Passyble Server and Passyble Cloud: the collection
+//! `<vault file URL>.files/` beside the vault file (`/dav/{owner}/{vault}.files/{id}` on Passyble
+//! Server), with the vault's credentials and certificate pins.
+//!
+//! - `PUT` with `If-None-Match: *`. A 412 means the blob is there already (an upload whose answer
+//!   was lost): fine when its ETag is this blob's (Passyble Server sends the first 32 hex digits
+//!   of its SHA-256). `MKCOL` of the collection when the server says it is missing (404 or 409).
+//! - `GET` (404: not there), `DELETE` (404 is fine), `PROPFIND` with `Depth: 1` to list.
+
+use std::cell::OnceCell;
+use std::io::Read;
+use std::sync::Arc;
+
+use crate::i18n::tr;
+use crate::vault::Vault;
+use crate::webdav::{auth, client, Client, WebDavConfig};
+use crate::{PassError, Result};
+
+use super::blob::{self, MAX_BLOB_BYTES};
+use super::{not_available, ready, Remote};
+
+/// Largest PROPFIND answer read.
+const MAX_LISTING_BYTES: u64 = 16 * 1024 * 1024;
+const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"#;
+
+/// The blob collection of the vault at `config.url`. The HTTP client is made on first use, so a
+/// sync with nothing to do for files costs nothing.
+pub(crate) struct WebDavBlobs {
+    config: WebDavConfig,
+    client: OnceCell<Client>,
+}
+
+/// `<vault file URL>.files/` (with `id`: `.files/<id>`), query kept.
+pub(crate) fn files_url(vault_url: &str, id: Option<&str>) -> Result<String> {
+    let mut url = url::Url::parse(vault_url.trim())
+        .map_err(|_| PassError::InvalidInput(tr!("server.invalid_address")))?;
+    let path = format!(
+        "{}.files/{}",
+        url.path().trim_end_matches('/'),
+        id.unwrap_or_default()
+    );
+    url.set_path(&path);
+    Ok(url.to_string())
+}
+
+/// Whether `etag` (Passyble Server's: the first 32 hex digits of the blob's SHA-256, quoted) is
+/// that of `bytes`. An ETag of another form can't be checked and counts as a match.
+fn same_blob(etag: &str, bytes: &[u8]) -> bool {
+    use sha2::{Digest, Sha256};
+    let tag = etag.trim().trim_start_matches("W/").trim_matches('"');
+    if tag.len() != 32 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return true;
+    }
+    let digest: String = Sha256::digest(bytes)[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    tag.eq_ignore_ascii_case(&digest)
+}
+
+/// The blob ids among the `href`s of a PROPFIND answer (any namespace prefix).
+fn listed_ids(xml: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for segment in xml.split('<') {
+        let Some((tag, text)) = segment.split_once('>') else {
+            continue;
+        };
+        let name = tag.split_whitespace().next().unwrap_or_default();
+        if name != "href" && !name.ends_with(":href") {
+            continue;
+        }
+        let last = text
+            .trim()
+            .trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or_default();
+        let decoded = percent_encoding::percent_decode_str(last).decode_utf8_lossy();
+        if blob::is_id(&decoded) && !ids.iter().any(|i| i == &*decoded) {
+            ids.push(decoded.into_owned());
+        }
+    }
+    ids
+}
+
+impl WebDavBlobs {
+    pub(crate) fn new(config: &WebDavConfig) -> WebDavBlobs {
+        WebDavBlobs {
+            config: config.clone(),
+            client: OnceCell::new(),
+        }
+    }
+
+    fn client(&self) -> Result<&Client> {
+        if let Some(c) = self.client.get() {
+            return Ok(c);
+        }
+        let made = client(&self.config)?;
+        Ok(self.client.get_or_init(|| made))
+    }
+
+    fn request(&self, method: &str, url: &str) -> Result<ureq::Request> {
+        Ok(self
+            .client()?
+            .agent
+            .request(method, url)
+            .set("Authorization", &auth(&self.config)))
+    }
+
+    fn make_collection(&self) -> Result<()> {
+        let url = files_url(&self.config.url, None)?;
+        match self.request("MKCOL", &url)?.call() {
+            Ok(_) => Ok(()),
+            // 405: it exists already.
+            Err(ureq::Error::Status(405, _)) => Ok(()),
+            Err(err) => Err(self.client()?.error(&tr!("action.upload"), err)),
+        }
+    }
+
+    pub(crate) fn put_now(&self, id: &str, bytes: &[u8]) -> Result<()> {
+        let url = files_url(&self.config.url, Some(id))?;
+        for first in [true, false] {
+            let sent = self
+                .request("PUT", &url)?
+                .set("Content-Type", "application/octet-stream")
+                .set("If-None-Match", "*")
+                .send_bytes(bytes);
+            match sent {
+                Ok(_) => return Ok(()),
+                // There already (an upload whose answer was lost): fine when it is this blob.
+                Err(ureq::Error::Status(412, response)) => {
+                    return match response.header("ETag").map(str::to_string) {
+                        Some(etag) if !same_blob(&etag, bytes) => {
+                            Err(PassError::Conflict(tr!("webdav.kept_changing")))
+                        }
+                        _ => Ok(()),
+                    };
+                }
+                // No collection yet.
+                Err(ureq::Error::Status(404 | 409, _)) if first => self.make_collection()?,
+                Err(err) => return Err(self.client()?.error(&tr!("action.upload"), err)),
+            }
+        }
+        Err(PassError::Network(tr!(
+            "webdav.no_parent_folder",
+            action = tr!("action.upload")
+        )))
+    }
+
+    pub(crate) fn get_now(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        let url = files_url(&self.config.url, Some(id))?;
+        match self.request("GET", &url)?.call() {
+            Ok(response) => {
+                let mut bytes = Vec::new();
+                response
+                    .into_reader()
+                    .take(MAX_BLOB_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| {
+                        let action = tr!("action.download");
+                        crate::net::read_error(&action, &e, || {
+                            crate::net::unexpected_answer(&action)
+                        })
+                    })?;
+                Ok(Some(bytes))
+            }
+            Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
+            Err(err) => Err(self.client()?.error(&tr!("action.download"), err)),
+        }
+    }
+
+    fn delete_now(&self, id: &str) -> Result<()> {
+        let url = files_url(&self.config.url, Some(id))?;
+        match self.request("DELETE", &url)?.call() {
+            Ok(_) | Err(ureq::Error::Status(404 | 410, _)) => Ok(()),
+            Err(err) => Err(self.client()?.error(&tr!("action.delete"), err)),
+        }
+    }
+
+    fn list_now(&self) -> Result<Vec<String>> {
+        let url = files_url(&self.config.url, None)?;
+        let sent = self
+            .request("PROPFIND", &url)?
+            .set("Depth", "1")
+            .set("Content-Type", "application/xml; charset=utf-8")
+            .send_string(PROPFIND_BODY);
+        match sent {
+            Ok(response) => {
+                let mut bytes = Vec::new();
+                response
+                    .into_reader()
+                    .take(MAX_LISTING_BYTES)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| {
+                        let action = tr!("action.list");
+                        crate::net::read_error(&action, &e, || {
+                            crate::net::unexpected_answer(&action)
+                        })
+                    })?;
+                Ok(listed_ids(&String::from_utf8_lossy(&bytes)))
+            }
+            Err(ureq::Error::Status(404, _)) => Ok(Vec::new()),
+            Err(err) => Err(self.client()?.error(&tr!("action.list"), err)),
+        }
+    }
+}
+
+impl Remote for WebDavBlobs {
+    async fn put(&self, id: &str, blob: &[u8]) -> Result<()> {
+        self.put_now(id, blob)
+    }
+
+    async fn get(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        self.get_now(id)
+    }
+
+    async fn delete(&self, id: &str) -> Result<()> {
+        self.delete_now(id)
+    }
+
+    async fn list(&self) -> Result<Vec<String>> {
+        self.list_now()
+    }
+}
+
+/// File `attachment_id` of item `item_id`: from this device if it has it, else downloaded from
+/// the vault's WebDAV server (or Passyble Server / Cloud) and kept in the cache. `NotFound` with
+/// `attachments.not_available` ("File not available yet") while the blob isn't there. Blocking.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn webdav_file_read(
+    vault: Arc<Vault>,
+    config: WebDavConfig,
+    item_id: String,
+    attachment_id: String,
+) -> Result<Vec<u8>> {
+    let files = WebDavBlobs::new(&config);
+    ready(super::read_file(&vault, &files, &item_id, &attachment_id))
+}
+
+/// The encrypted blob `blob_id` stored beside the vault file at `config`, for copying a file to
+/// another vault ([`Vault::attachments_unavailable`], then `Vault::attachment_stage`). `NotFound`
+/// with `attachments.not_available` if it isn't there. Blocking.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn webdav_file_get(config: WebDavConfig, blob_id: String) -> Result<Vec<u8>> {
+    if !blob::is_id(&blob_id) {
+        return Err(not_available());
+    }
+    WebDavBlobs::new(&config)
+        .get_now(&blob_id)?
+        .ok_or_else(not_available)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_collection_sits_beside_the_vault_file() {
+        assert_eq!(
+            files_url(
+                "https://dav.example.com/remote.php/dav/files/me/pass.vault",
+                None
+            )
+            .unwrap(),
+            "https://dav.example.com/remote.php/dav/files/me/pass.vault.files/"
+        );
+        assert_eq!(
+            files_url(
+                "https://pass.example.com/dav/ann/home",
+                Some("0123456789abcdef0123456789abcdef")
+            )
+            .unwrap(),
+            "https://pass.example.com/dav/ann/home.files/0123456789abcdef0123456789abcdef"
+        );
+        assert_eq!(
+            files_url("https://x.example/v/my%20vault.vault?a=1", Some("ab")).unwrap(),
+            "https://x.example/v/my%20vault.vault.files/ab?a=1"
+        );
+    }
+
+    #[test]
+    fn a_stored_blob_is_recognised_by_its_server_etag() {
+        use sha2::{Digest, Sha256};
+        let blob = b"PSBF\x01 some blob".to_vec();
+        let hex: String = Sha256::digest(&blob)[..16]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert!(same_blob(&format!("\"{hex}\""), &blob));
+        assert!(!same_blob(&format!("\"{hex}\""), b"other"));
+        // ETags of other servers can't be checked.
+        assert!(same_blob("\"v3\"", &blob));
+        assert!(same_blob("W/\"abc\"", &blob));
+    }
+
+    #[test]
+    fn propfind_answers_are_read_with_any_prefix() {
+        let xml = r#"<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+ <d:response><d:href>/dav/ann/home.files/</d:href></d:response>
+ <d:response><d:href>/dav/ann/home.files/0123456789abcdef0123456789abcdef</d:href></d:response>
+ <D:response><D:href>https://h/dav/ann/home.files/fedcba9876543210fedcba9876543210</D:href></D:response>
+ <response><href> /x/ffffffffffffffffffffffffffffffff/ </href></response>
+ <d:response><d:href>/dav/ann/home.files/readme.txt</d:href></d:response>
+ <D:response><D:href>/dav/ann/home.files//abcdefabcdefabcdefabcdefabcdefab</D:href><D:propstat><D:prop><D:getcontentlength>45</D:getcontentlength></D:prop></D:propstat></D:response>
+</d:multistatus>"#;
+        assert_eq!(
+            listed_ids(xml),
+            vec![
+                "0123456789abcdef0123456789abcdef",
+                "fedcba9876543210fedcba9876543210",
+                "ffffffffffffffffffffffffffffffff",
+                "abcdefabcdefabcdefabcdefabcdefab"
+            ]
+        );
+    }
+}
