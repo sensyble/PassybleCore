@@ -3702,6 +3702,7 @@
   "typed.ssh_agent": "Mit SSH-Agent verwenden",
   "typed.ssh_agent_hint": "Der SSH-Agent von Passyble bietet ssh und git diesen Schlüssel an, wenn der Agent eingeschaltet ist.",
   "typed.ssh_agent_cannot": "Kann noch nicht mit dem SSH-Agent verwendet werden",
+  "typed.ssh_agent_rsa": "RSA-Schlüssel können nicht mit dem SSH-Agent verwendet werden. Erzeuge stattdessen einen Ed25519-Schlüssel",
   "typed.ssh_copy_public": "Öffentlichen Schlüssel kopieren",
   "typed.ssh_export": "Privaten Schlüssel exportieren",
   "typed.ssh_import": "Schlüssel importieren",
@@ -3726,5 +3727,6 @@
   "errors.ssh_invalid": "Passyble kann diesen SSH-Schlüssel nicht lesen. Füge den ganzen privaten Schlüssel ein, von der BEGIN-Zeile bis zur END-Zeile.",
   "errors.ssh_unsupported_type": "{key_type}-SSH-Schlüssel werden nicht unterstützt.",
   "errors.ssh_cannot_sign": "Der SSH-Agent kann diese Art von Schlüssel noch nicht verwenden.",
+  "errors.ssh_rsa_cannot_sign": "RSA-Schlüssel können nicht mit dem SSH-Agent verwendet werden. Erzeuge stattdessen einen Ed25519-Schlüssel.",
   "editor.generate_pin": "PIN erzeugen"
 }

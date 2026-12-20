@@ -3794,6 +3794,7 @@
   "typed.ssh_agent": "Utiliser avec l’agent SSH",
   "typed.ssh_agent_hint": "L’agent SSH de Passyble propose cette clé à ssh et git quand l’agent est activé.",
   "typed.ssh_agent_cannot": "Pas encore utilisable avec l’agent SSH",
+  "typed.ssh_agent_rsa": "Les clés RSA ne peuvent pas être utilisées avec l’agent SSH. Générez plutôt une clé Ed25519",
   "typed.ssh_copy_public": "Copier la clé publique",
   "typed.ssh_export": "Exporter la clé privée",
   "typed.ssh_import": "Importer une clé",
@@ -3818,5 +3819,6 @@
   "errors.ssh_invalid": "Passyble ne peut pas lire cette clé SSH. Collez la clé privée entière, de la ligne BEGIN à la ligne END.",
   "errors.ssh_unsupported_type": "Les clés SSH {key_type} ne sont pas prises en charge.",
   "errors.ssh_cannot_sign": "L’agent SSH ne peut pas encore utiliser ce type de clé.",
+  "errors.ssh_rsa_cannot_sign": "Les clés RSA ne peuvent pas être utilisées avec l’agent SSH. Générez plutôt une clé Ed25519.",
   "editor.generate_pin": "Générer un code PIN"
 }

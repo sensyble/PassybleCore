@@ -3610,6 +3610,7 @@
   "typed.ssh_agent": "配合 SSH 代理使用",
   "typed.ssh_agent_hint": "SSH 代理开启时，Passyble 的 SSH 代理会把此密钥提供给 ssh 和 git。",
   "typed.ssh_agent_cannot": "暂时无法配合 SSH 代理使用",
+  "typed.ssh_agent_rsa": "RSA 密钥无法用于 SSH 代理。请改为生成 Ed25519 密钥",
   "typed.ssh_copy_public": "复制公钥",
   "typed.ssh_export": "导出私钥",
   "typed.ssh_import": "导入密钥",
@@ -3634,5 +3635,6 @@
   "errors.ssh_invalid": "Passyble 无法读取此 SSH 密钥。请粘贴完整的私钥，从 BEGIN 行到 END 行。",
   "errors.ssh_unsupported_type": "不支持 {key_type} SSH 密钥。",
   "errors.ssh_cannot_sign": "SSH 代理暂时无法使用此类密钥。",
+  "errors.ssh_rsa_cannot_sign": "RSA 密钥无法用于 SSH 代理。请改为生成 Ed25519 密钥。",
   "editor.generate_pin": "生成 PIN"
 }

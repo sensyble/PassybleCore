@@ -8,8 +8,10 @@ This page is the user guide (sections 1 to 3) and the design (sections 4 to 7). 
 
 ## 1. Turn it on
 
-1. Add or import an SSH key (New item, SSH key). Passyble signs with ed25519 and ECDSA P-256 keys. RSA, P-384 and
-   P-521 keys are stored, shown and exported, but not offered to SSH clients yet.
+1. Add or import an SSH key (New item, SSH key). Passyble signs with ed25519 and ECDSA P-256 keys. P-384 and P-521
+   keys are stored, shown and exported, but not offered to SSH clients yet. RSA keys are stored, shown and exported as
+   your data, but never offered: Passyble uses no RSA (it never generates RSA keys or signs with them), and the
+   editor suggests generating an Ed25519 key instead.
 2. In the key's editor, turn on **Use with SSH agent**.
 3. Open **Settings → Developer** and turn on **SSH agent**. The page shows where it listens and how many keys are
    ready. Passyble offers at most 10 keys, since SSH servers count every key tried (6 by default).
@@ -82,14 +84,15 @@ brings up the unlock first.
 * Keys of a shared vault where you may fill but not see secrets (fill-only members) are not offered, nor are keys of
   a vault opened through emergency access. View and edit members' keys are offered, and the prompt names the vault.
 * Read-only mode (an app below the minimum version) signs nothing.
-* RSA signatures (`rsa-sha2-256`, `rsa-sha2-512`) wait for a stable `rsa` 0.10 crate.
+* No RSA signatures (`ssh-rsa`, `rsa-sha2-256`, `rsa-sha2-512`), now or later: Passyble uses no RSA. Use an Ed25519
+  key (or ECDSA P-256 where a server requires a NIST curve).
 
 ## 4. Design
 
 * `Core/agent/src/ssh/proto.rs`: the SSH agent protocol (draft-miller-ssh-agent). Messages: `REQUEST_IDENTITIES`
   (11) answered with `IDENTITIES_ANSWER` (12), `SIGN_REQUEST` (13) with `SIGN_RESPONSE` (14), the
   `session-bind@openssh.com` extension (27) with `SUCCESS` (6), everything else with `FAILURE` (5). Sign flags only
-  choose an RSA hash and are ignored for ed25519 and ECDSA.
+  choose an RSA hash, so they are ignored: RSA keys are never offered.
 * `keys.rs`: the keys offered, from the unlocked vaults (the home vault first, each public key once). The private
   key is parsed into a `pass_core::ssh::SshSigner` for the request and wiped when it is dropped.
 * `grants.rs`: "Allow until locked" grants (program path and key fingerprint), whether the session was confirmed with
@@ -132,6 +135,6 @@ auto-lock waits while a prompt is up. A vault locked or reopened while the promp
 
 ## 7. Not done yet
 
-* RSA, P-384 and P-521 signing.
+* P-384 and P-521 signing. (RSA is not planned: Passyble uses no RSA.)
 * macOS: the transport is written for it (socket, `LOCAL_PEERPID`) but was not compiled or run on a Mac yet.
 * Restricting a key to some hosts (`ssh-add -h`-style destination constraints).

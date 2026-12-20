@@ -3792,6 +3792,7 @@
   "typed.ssh_agent": "Usar con el agente SSH",
   "typed.ssh_agent_hint": "El agente SSH de Passyble ofrece esta clave a ssh y git cuando el agente está activado.",
   "typed.ssh_agent_cannot": "Aún no se puede usar con el agente SSH",
+  "typed.ssh_agent_rsa": "Las claves RSA no se pueden usar con el agente SSH. Genera una clave Ed25519 en su lugar",
   "typed.ssh_copy_public": "Copiar clave pública",
   "typed.ssh_export": "Exportar clave privada",
   "typed.ssh_import": "Importar clave",
@@ -3816,5 +3817,6 @@
   "errors.ssh_invalid": "Passyble no puede leer esta clave SSH. Pega la clave privada completa, desde la línea BEGIN hasta la línea END.",
   "errors.ssh_unsupported_type": "Las claves SSH {key_type} no son compatibles.",
   "errors.ssh_cannot_sign": "El agente SSH aún no puede usar este tipo de clave.",
+  "errors.ssh_rsa_cannot_sign": "Las claves RSA no se pueden usar con el agente SSH. Genera una clave Ed25519 en su lugar.",
   "editor.generate_pin": "Generar PIN"
 }

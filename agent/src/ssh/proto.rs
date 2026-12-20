@@ -34,7 +34,7 @@ pub enum Request {
         key_blob: Vec<u8>,
         data: Vec<u8>,
         /// `SSH_AGENT_RSA_SHA2_256` (2) and `SSH_AGENT_RSA_SHA2_512` (4) choose an RSA
-        /// signature's hash. Ed25519 and ECDSA have one hash only, so they are ignored.
+        /// signature's hash. Ignored: Passyble uses no RSA, and Ed25519 and ECDSA have one hash.
         flags: u32,
     },
     /// `session-bind@openssh.com`.

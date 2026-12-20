@@ -3689,6 +3689,7 @@
   "typed.ssh_agent": "Use with SSH agent",
   "typed.ssh_agent_hint": "Passyble's SSH agent offers this key to ssh and git when the agent is on.",
   "typed.ssh_agent_cannot": "Can't be used with the SSH agent yet",
+  "typed.ssh_agent_rsa": "RSA keys can't be used with the SSH agent. Generate an Ed25519 key instead",
   "typed.ssh_copy_public": "Copy public key",
   "typed.ssh_export": "Export private key",
   "typed.ssh_import": "Import key",
@@ -3713,5 +3714,6 @@
   "errors.ssh_invalid": "Passyble can't read this SSH key. Paste the whole private key, from its BEGIN line to its END line.",
   "errors.ssh_unsupported_type": "{key_type} SSH keys aren't supported.",
   "errors.ssh_cannot_sign": "The SSH agent can't use this kind of key yet.",
+  "errors.ssh_rsa_cannot_sign": "RSA keys can't be used with the SSH agent. Generate an Ed25519 key instead.",
   "editor.generate_pin": "Generate PIN"
 }

@@ -3610,6 +3610,7 @@
   "typed.ssh_agent": "Gunakan dengan agen SSH",
   "typed.ssh_agent_hint": "Agen SSH Passyble menawarkan kunci ini ke ssh dan git saat agen aktif.",
   "typed.ssh_agent_cannot": "Belum dapat digunakan dengan agen SSH",
+  "typed.ssh_agent_rsa": "Kunci RSA tidak dapat digunakan dengan agen SSH. Buat kunci Ed25519 sebagai gantinya",
   "typed.ssh_copy_public": "Salin kunci publik",
   "typed.ssh_export": "Ekspor kunci privat",
   "typed.ssh_import": "Impor kunci",
@@ -3634,5 +3635,6 @@
   "errors.ssh_invalid": "Passyble tidak dapat membaca kunci SSH ini. Tempel seluruh kunci privat, dari baris BEGIN sampai baris END.",
   "errors.ssh_unsupported_type": "Kunci SSH {key_type} tidak didukung.",
   "errors.ssh_cannot_sign": "Agen SSH belum dapat menggunakan jenis kunci ini.",
+  "errors.ssh_rsa_cannot_sign": "Kunci RSA tidak dapat digunakan dengan agen SSH. Buat kunci Ed25519 sebagai gantinya.",
   "editor.generate_pin": "Buat PIN"
 }

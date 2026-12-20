@@ -3610,6 +3610,7 @@
   "typed.ssh_agent": "SSH エージェントで使用",
   "typed.ssh_agent_hint": "エージェントがオンのとき、Passyble の SSH エージェントがこのキーを ssh と git に提供します。",
   "typed.ssh_agent_cannot": "まだ SSH エージェントでは使用できません",
+  "typed.ssh_agent_rsa": "RSA キーは SSH エージェントでは使用できません。代わりに Ed25519 キーを生成してください",
   "typed.ssh_copy_public": "公開鍵をコピー",
   "typed.ssh_export": "秘密鍵をエクスポート",
   "typed.ssh_import": "キーをインポート",
@@ -3634,5 +3635,6 @@
   "errors.ssh_invalid": "Passyble はこの SSH キーを読み取れません。秘密鍵を BEGIN の行から END の行まですべて貼り付けてください。",
   "errors.ssh_unsupported_type": "{key_type} の SSH キーには対応していません。",
   "errors.ssh_cannot_sign": "SSH エージェントはこの種類のキーをまだ使用できません。",
+  "errors.ssh_rsa_cannot_sign": "RSA キーは SSH エージェントでは使用できません。代わりに Ed25519 キーを生成してください。",
   "editor.generate_pin": "PIN を生成"
 }

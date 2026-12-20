@@ -3610,6 +3610,7 @@
   "typed.ssh_agent": "SSH 에이전트에서 사용",
   "typed.ssh_agent_hint": "에이전트가 켜져 있으면 Passyble의 SSH 에이전트가 이 키를 ssh와 git에 제공해요.",
   "typed.ssh_agent_cannot": "아직 SSH 에이전트에서 사용할 수 없어요",
+  "typed.ssh_agent_rsa": "RSA 키는 SSH 에이전트에서 사용할 수 없어요. 대신 Ed25519 키를 생성하세요",
   "typed.ssh_copy_public": "공개 키 복사",
   "typed.ssh_export": "개인 키 내보내기",
   "typed.ssh_import": "키 가져오기",
@@ -3634,5 +3635,6 @@
   "errors.ssh_invalid": "Passyble에서 이 SSH 키를 읽을 수 없어요. BEGIN 줄부터 END 줄까지 개인 키 전체를 붙여 넣으세요.",
   "errors.ssh_unsupported_type": "{key_type} SSH 키는 지원되지 않아요.",
   "errors.ssh_cannot_sign": "SSH 에이전트는 아직 이 유형의 키를 사용할 수 없어요.",
+  "errors.ssh_rsa_cannot_sign": "RSA 키는 SSH 에이전트에서 사용할 수 없어요. 대신 Ed25519 키를 생성하세요.",
   "editor.generate_pin": "PIN 생성"
 }
