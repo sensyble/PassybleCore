@@ -433,6 +433,10 @@ pub struct ItemDto {
     /// Read-only: how many files are attached. A save never changes the attachments.
     #[serde(skip_deserializing)]
     attachment_count: u32,
+    /// Read-only: the files (`attachments.rs`), never their keys; none while soft-locked or for a
+    /// fill-only member.
+    #[serde(skip_deserializing)]
+    attachments: Vec<crate::attachments::FileInfo>,
     /// Read-only: an SSH key the SSH agent can sign with (`pass_core::ssh::ssh_can_sign`).
     #[serde(skip_deserializing)]
     ssh_can_sign: bool,
@@ -475,6 +479,7 @@ impl ItemDto {
         self.vault_id = Some(vault.id.clone());
         self.vault = serde_json::to_value(vault).ok();
         if !vault.can_reveal {
+            self.attachments.clear();
             self.password_hidden = !self.password.is_empty() || self.has_password;
             self.password = String::new();
             self.password_history_at.clear();
@@ -561,6 +566,7 @@ impl ItemDto {
             detail: pass_core::item_detail(&i),
             bank_last4: i.bank.as_ref().map(BankAccountData::last4).unwrap_or_default(),
             attachment_count: u32::try_from(i.attachments.len()).unwrap_or(u32::MAX),
+            attachments: crate::attachments::infos(&i.attachments),
             ssh_can_sign: i
                 .ssh_key
                 .as_ref()

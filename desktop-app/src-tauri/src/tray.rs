@@ -313,6 +313,7 @@ pub fn quit(app: &AppHandle) {
     lock_completely(app);
     // The 45 s clear timer dies with the process: don't leave a copied secret behind.
     clipboard::clear_now();
+    crate::attachments::on_lock();
     app.exit(0);
 }
 

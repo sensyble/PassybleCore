@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-attachments-usage"
+description = "Enables the attachments_usage command without any pre-configured scope."
+commands.allow = ["attachments_usage"]
+
+[[permission]]
+identifier = "deny-attachments-usage"
+description = "Denies the attachments_usage command without any pre-configured scope."
+commands.deny = ["attachments_usage"]

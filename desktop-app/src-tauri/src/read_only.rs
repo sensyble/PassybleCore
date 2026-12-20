@@ -52,6 +52,11 @@ pub const ALLOWED: &[&str] = &[
     "item_secret",
     // A Wi-Fi network's QR code and the SSH key editor's helpers read, never change the vault.
     "wifi_qr",
+    // Files are opened and saved, never changed.
+    "breach_watch_status",
+    "attachment_open",
+    "attachment_save_as",
+    "attachments_usage",
     "ssh_key_read",
     "ssh_key_new",
     "ssh_key_export",
@@ -236,6 +241,10 @@ pub const ALLOWED: &[&str] = &[
 /// auto-type, vault settings kept in the vault and recovery codes. [`refuses`] only needs [`ALLOWED`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub const BLOCKED: &[&str] = &[
+    "breach_watch_set",
+    "attachment_add",
+    "attachment_rename",
+    "attachment_remove",
     "account_keys_setup",
     "vault_link",
     "vault_link_decline",

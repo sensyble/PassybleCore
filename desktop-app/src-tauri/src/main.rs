@@ -16,10 +16,12 @@ mod ai_tools;
 mod app_menu;
 mod applog;
 mod app_versions;
+mod attachments;
 mod auto_lock;
 mod autostart;
 mod autotype;
 mod background;
+mod breach_watch;
 mod clipboard;
 mod commands;
 mod contact_pins;
@@ -212,6 +214,9 @@ fn main() {
             updates::start(&handle);
             support::start(&handle);
             app_versions::start(&handle);
+            breach_watch::start(&handle);
+            // Files opened from the vault before a crash.
+            attachments::on_lock();
             passkey_provider::start(&handle, settings.passkey_provider);
 
             // Win+L, sleep, a Mac's screen lock: locks unless the vault stays unlocked until a restart (auto_lock.rs).
@@ -453,6 +458,14 @@ fn main() {
             export::export_vault,
             export::export_choices,
             health::password_health,
+            breach_watch::breach_watch_status,
+            breach_watch::breach_watch_set,
+            attachments::attachment_add,
+            attachments::attachment_open,
+            attachments::attachment_save_as,
+            attachments::attachment_rename,
+            attachments::attachment_remove,
+            attachments::attachments_usage,
             health::password_check,
             health::master_password_check,
             health::master_password_tip_dismiss,

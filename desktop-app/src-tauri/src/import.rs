@@ -12,6 +12,10 @@
 //! `{ needs_password: true, kind, key_file }`, the file stays here, and the window asks for the password
 //! (`import_with_password`). A KeePass database can also use a key file (`import_key_file`; its bytes stay here
 //! too). A wrong password can be retried. Neither the password nor the decrypted file is kept or logged.
+//!
+//! A Passyble export with files (`pass_core::attachments::import_archive`, a ZIP or an encrypted export holding
+//! one) brings its files back: the preview says how many (`files`), and the commit keeps them for the next sync.
+//! Credential Exchange (CXF) `.json` and `.zip` files are recognised by the import itself.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -32,8 +36,49 @@ type Res<T> = Result<T, String>;
 const MAX_PREVIEW_ROWS: usize = 2000;
 
 struct Pending {
-    batch: ImportBatch,
+    batch: Batch,
     vault_id: String,
+}
+
+/// What an import holds until it is committed: entries, or entries with files.
+enum Batch {
+    Plain(ImportBatch),
+    Archive(Arc<pass_core::attachments::ArchiveImport>),
+}
+
+impl Batch {
+    fn preview(&self, vault: Arc<pass_core::Vault>) -> ImportPreview {
+        match self {
+            Batch::Plain(b) => b.preview(vault),
+            Batch::Archive(a) => a.preview(vault),
+        }
+    }
+
+    fn commit_with(
+        &self,
+        vault: Arc<pass_core::Vault>,
+        decisions: Vec<ImportGroupDecision>,
+    ) -> pass_core::Result<pass_core::ImportResult> {
+        match self {
+            Batch::Plain(b) => b.commit_with(vault, decisions),
+            Batch::Archive(a) => a.commit_with(vault, decisions),
+        }
+    }
+
+    fn files(&self) -> u32 {
+        match self {
+            Batch::Plain(_) => 0,
+            Batch::Archive(a) => a.file_count(),
+        }
+    }
+}
+
+/// A Passyble export with files: a ZIP holding `export.json`. `None` for any other file.
+fn passyble_archive(data: &[u8]) -> Option<Arc<pass_core::attachments::ArchiveImport>> {
+    if !data.starts_with(b"PK\x03\x04") {
+        return None;
+    }
+    pass_core::attachments::import_archive(data.to_vec(), None).ok()
 }
 
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
@@ -102,7 +147,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static
         .map_err(|e| crate::errors::internal("background task", e))?
 }
 
-fn preview_json(source: &str, mut preview: ImportPreview) -> Value {
+fn preview_json(source: &str, mut preview: ImportPreview, files: u32) -> Value {
     let total = preview.entries.len();
     preview.entries.truncate(MAX_PREVIEW_ROWS);
     let groups = preview.groups.len();
@@ -110,6 +155,8 @@ fn preview_json(source: &str, mut preview: ImportPreview) -> Value {
     json!({
         "source": source,
         "preview": preview,
+        // Files a Passyble export with files brings along.
+        "files": files,
         "hidden_rows": total.saturating_sub(MAX_PREVIEW_ROWS),
         "hidden_groups": groups.saturating_sub(MAX_PREVIEW_ROWS),
     })
@@ -129,8 +176,11 @@ fn stage(app: &AppHandle, data: &[u8], source: &str) -> Res<Value> {
             "key_file": enc.key_file,
         }));
     }
+    if let Some(archive) = passyble_archive(data) {
+        return stage_batch(app, Batch::Archive(archive), source);
+    }
     let report = pass_core::parse_import(data, source, None).map_err(parse_error)?;
-    stage_batch(app, ImportBatch::new(report), source)
+    stage_batch(app, Batch::Plain(ImportBatch::new(report)), source)
 }
 
 fn parse_error(e: pass_core::PassError) -> String {
@@ -140,14 +190,15 @@ fn parse_error(e: pass_core::PassError) -> String {
     }
 }
 
-fn stage_batch(app: &AppHandle, batch: ImportBatch, source: &str) -> Res<Value> {
+fn stage_batch(app: &AppHandle, batch: Batch, source: &str) -> Res<Value> {
     let vault = app_state(app).vault()?;
     let preview = batch.preview(vault.clone());
+    let files = batch.files();
     *pending() = Some(Pending {
         batch,
         vault_id: vault.vault_id(),
     });
-    Ok(preview_json(source, preview))
+    Ok(preview_json(source, preview, files))
 }
 
 fn capitalize(s: &str) -> String {
@@ -218,18 +269,34 @@ pub async fn import_with_password(app: AppHandle, password: String) -> Res<Value
             return Err(tr!("errors.enter_export_password"));
         }
         let with_key = key.is_some();
-        let batch =
-            pass_core::import_parse_with_key_file(data, source.clone(), password.to_string(), key)
-                .map_err(|e| match e {
-                    pass_core::PassError::InvalidPassword if with_key => {
-                        tr!("errors.wrong_export_password_or_key_file")
-                    }
-                    pass_core::PassError::InvalidPassword => tr!("errors.wrong_export_password"),
-                    other => parse_error(other),
-                })?;
+        let wrong = |e: pass_core::PassError| match e {
+            pass_core::PassError::InvalidPassword if with_key => {
+                tr!("errors.wrong_export_password_or_key_file")
+            }
+            pass_core::PassError::InvalidPassword => tr!("errors.wrong_export_password"),
+            other => parse_error(other),
+        };
+        // A Passyble export (with files or not) opens through the archive import, which restores files.
+        let passyble = pass_core::import_encryption(data.clone(), source.clone())
+            .is_some_and(|e| e.format == Some(pass_core::ImportFormat::PassybleJson));
+        let batch = if passyble && !with_key {
+            Batch::Archive(
+                pass_core::attachments::import_archive(data, Some(password.to_string()))
+                    .map_err(wrong)?,
+            )
+        } else {
+            let batch = pass_core::import_parse_with_key_file(
+                data,
+                source.clone(),
+                password.to_string(),
+                key,
+            )
+            .map_err(wrong)?;
+            Batch::Plain(ImportBatch::new(batch.report().clone()))
+        };
         *encrypted() = None;
         *key_file() = None;
-        stage_batch(&app, ImportBatch::new(batch.report().clone()), &source)
+        stage_batch(&app, batch, &source)
     })
     .await
 }
