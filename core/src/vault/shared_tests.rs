@@ -1715,3 +1715,71 @@ fn a_removed_member_writes_nothing_with_the_old_key() {
             .is_empty());
     }
 }
+
+#[test]
+fn a_0_1_keyset_gets_an_xwing_seed_and_two_devices_keep_both() {
+    // A home vault with Alice's keyset from Passyble 0.1, opened on two devices.
+    let old = keys("acc_alice").without_kem_seeds();
+    let laptop = Vault::create_with_kdf("demo master", "laptop", fast_kdf()).unwrap();
+    laptop.store_user_keyset(&old).unwrap();
+    let file = bytes(&laptop);
+    let phone = Vault::unlock(file.clone(), "demo master".into(), "phone".into()).unwrap();
+    let published_by_0_1 = old.public_keys();
+    assert!(laptop
+        .keys_need_publish("acc_alice", Some(published_by_0_1.clone()))
+        .unwrap());
+
+    // Each updates to 0.2 before the other's change syncs: each adds a seed.
+    let on_laptop = laptop.ensure_user_keyset("acc_alice").unwrap();
+    tick();
+    let on_phone = phone.ensure_user_keyset("acc_alice").unwrap();
+    assert_eq!(on_laptop.fingerprint(), old.fingerprint());
+    assert!(on_laptop.public_keys().has_kem() && on_phone.public_keys().has_kem());
+    assert_ne!(
+        on_laptop.public_keys().kem_pub,
+        on_phone.public_keys().kem_pub
+    );
+    // Asking again changes nothing.
+    assert_eq!(
+        laptop
+            .ensure_user_keyset("acc_alice")
+            .unwrap()
+            .public_keys(),
+        on_laptop.public_keys()
+    );
+    // Each publishes its own; then they sync both ways.
+    let wrap_to_laptop =
+        crate::hybrid_seal(&on_laptop.public_keys(), b"pass/test/v1", b"", b"vk-1").unwrap();
+    laptop.merge_remote(bytes(&phone)).unwrap();
+    phone.merge_remote(bytes(&laptop)).unwrap();
+    let a = laptop.user_keyset("acc_alice").unwrap().unwrap();
+    let b = phone.user_keyset("acc_alice").unwrap().unwrap();
+    assert_eq!(a.public_keys(), b.public_keys());
+    // The phone's seed is newer: it is the current one, and the laptop's key opens still.
+    assert_eq!(a.public_keys().kem_pub, on_phone.public_keys().kem_pub);
+    assert_eq!(
+        crate::hybrid_open(&b, &wrap_to_laptop, b"pass/test/v1", b"")
+            .unwrap()
+            .as_slice(),
+        b"vk-1"
+    );
+    assert!(laptop
+        .keys_need_publish("acc_alice", Some(on_laptop.public_keys()))
+        .unwrap());
+    assert!(!phone
+        .keys_need_publish("acc_alice", Some(on_phone.public_keys()))
+        .unwrap());
+    assert!(laptop.keys_need_publish("acc_bob", None).unwrap());
+    assert!(!laptop
+        .keys_need_publish(
+            "acc_alice",
+            Some(laptop.publish_keys_for("acc_alice").unwrap())
+        )
+        .unwrap());
+
+    // The same keys under a self-hosted server's id share the seeds.
+    let server = laptop.publish_keys_for("alice").unwrap();
+    assert!(server.has_kem());
+    assert_eq!(server.kem_pub, a.public_keys().kem_pub);
+    assert_eq!(server.fingerprint(), old.fingerprint());
+}

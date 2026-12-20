@@ -77,6 +77,11 @@ unused-allowed-license = "allow"
 ignore = false
 
 [bans]
+# Known duplicates: libcrux-ml-kem (post-quantum X-Wing wraps, src/share/xwing.rs) names rand 0.10's
+# traits next to the rand 0.8 the core uses (no default features, no second RNG: randomness still
+# comes from the OS). Its hax-lib, core-models and crabgrind entries in the lockfile, and bindgen
+# and clang-sys behind crabgrind, are only built under cfg(hax) and cfg(valgrind_ct_test), the
+# formal-verification and constant-time test builds, never by Passyble.
 multiple-versions = "warn"
 # agent and native-host depend on core by path without a version; that is fine inside this workspace.
 wildcards = "warn"

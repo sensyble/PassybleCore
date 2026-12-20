@@ -96,13 +96,33 @@ impl VaultSettings {
 
     /// Per key, the later version (then the greater device id, then the greater value, so every
     /// device picks the same one). Commutative and idempotent.
+    ///
+    /// A keyset (`account.keys.v1.*`) present on both sides keeps the later version with the
+    /// X-Wing seeds of both ([`crate::share::keys::merge_stored`]): two devices that each added a
+    /// seed keep both, and every device ends with the same text.
     pub fn merge(&mut self, other: &VaultSettings) {
         for (key, theirs) in &other.entries {
-            match self.entries.get(key) {
-                Some(ours) if ours.version() >= theirs.version() => {}
-                _ => {
-                    self.entries.insert(key.clone(), theirs.clone());
+            let ours = self.entries.get(key);
+            let theirs_wins = ours.is_none_or(|o| o.version() < theirs.version());
+            let mut merged = if theirs_wins {
+                theirs.clone()
+            } else {
+                ours.cloned().expect("ours")
+            };
+            if let Some(ours) =
+                ours.filter(|_| key.starts_with(crate::share::keys::KEYSET_SETTING_PREFIX))
+            {
+                let loser = if theirs_wins { ours } else { theirs };
+                if let (Some(w), Some(l)) = (merged.value.as_deref(), loser.value.as_deref()) {
+                    if let Some(union) = crate::share::keys::merge_stored(w, l) {
+                        if union.as_str() != w {
+                            merged.value = Some(union.to_string());
+                        }
+                    }
                 }
+            }
+            if ours != Some(&merged) {
+                self.entries.insert(key.clone(), merged);
             }
         }
     }

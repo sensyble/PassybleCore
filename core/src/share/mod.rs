@@ -7,12 +7,16 @@ pub(crate) mod emergency;
 pub(crate) mod keys;
 pub(crate) mod members;
 pub(crate) mod org_recovery;
+pub(crate) mod xwing;
 
 use serde::{Deserialize, Serialize};
 
 pub use contacts::{ContactPin, PinProblem, PinSource, PinStatus, ORG_SCOPE_PREFIX, PERSONAL_SCOPE};
 pub use emergency::{EmergencyAccess, EmergencyGrant, EmergencyGrantCreated};
-pub use keys::{public_keys_fingerprint, public_keys_verify, PublicKeys, UserKeyset};
+pub use keys::{
+    all_have_kem, hybrid_open, hybrid_seal, public_keys_fingerprint, public_keys_has_kem,
+    public_keys_verify, HybridWrap, PublicKeys, UserKeyset, WrapSuite,
+};
 pub(crate) use members::CertRef;
 pub use org_recovery::{
     admin_recovery_approve, admin_recovery_request, org_recovery_create, org_recovery_rewrap,

@@ -32,7 +32,7 @@ use crate::share::{
 pub(super) const ACCESS_MEMBERS: &str = "members";
 
 /// Prefix of the home vault setting that holds a keyset; the rest is a hash of the account id.
-pub(super) const KEYSET_SETTING: &str = "account.keys.v1.";
+pub(super) const KEYSET_SETTING: &str = crate::share::keys::KEYSET_SETTING_PREFIX;
 /// Prefix of the home vault setting that holds a [`ShareTrust`]; the rest is a hash of the vault id.
 const TRUST_SETTING: &str = "share.trust.v1.";
 
@@ -1151,23 +1151,51 @@ impl Vault {
 
     /// The keyset of `account`, made and stored here first if there is none (joining an
     /// organisation). Upload its [`UserKeyset::public_keys`] to the account service, and save.
+    ///
+    /// A keyset from Passyble 0.1 gets its X-Wing seed here: the one the keysets of this person's
+    /// other account ids already have, else a new random one. Call it after syncing the home
+    /// vault, so a seed another device made comes in first (two made at once both stay, see
+    /// [`crate::share::keys::merge_stored`]); then [`UserKeyset::needs_publish`] says whether to
+    /// upload the keys again.
     pub fn ensure_user_keyset(&self, account: &str) -> Result<Arc<UserKeyset>> {
-        if let Some(keyset) = self.user_keyset(account)? {
-            return Ok(keyset);
+        let kept = self.user_keyset(account)?;
+        if let Some(keyset) = kept.as_ref().filter(|k| k.has_kem_seed()) {
+            return Ok(keyset.clone());
         }
         // One person, one keyset: the keys kept for another backend's account id (Passyble
-        // Cloud and a self-hosted server name the person differently) under this id too.
-        let existing = self
+        // Cloud and a self-hosted server name the person differently) under this id too, with
+        // their X-Wing seeds.
+        let siblings: Vec<UserKeyset> = self
             .setting_keys(KEYSET_SETTING)
             .into_iter()
             .filter_map(|k| self.setting(&k).map(zeroize::Zeroizing::new))
-            .find_map(|stored| UserKeyset::from_stored(&stored).ok());
-        let keyset = match existing {
-            Some(other) => other.with_account(account)?,
-            None => UserKeyset::generate(account)?,
+            .filter_map(|stored| UserKeyset::from_stored(&stored).ok())
+            .filter(|k| k.account() != account)
+            .collect();
+        let mut keyset = match (kept, siblings.first()) {
+            (Some(kept), _) => (*kept).clone(),
+            (None, Some(other)) => other.with_account(account)?,
+            (None, None) => UserKeyset::generate(account)?,
         };
+        for sibling in &siblings {
+            keyset.adopt_seeds(sibling);
+        }
+        if !keyset.has_kem_seed() {
+            keyset.add_kem_seed();
+        }
         self.store_user_keyset(&keyset)?;
         Ok(Arc::new(keyset))
+    }
+
+    /// Whether the keys the account service has for `account` (`published`, `None` if it has
+    /// none) need uploading again ([`UserKeyset::needs_publish`]): `true` too when this vault
+    /// keeps no keyset for `account` yet, or one from 0.1 without an X-Wing seed
+    /// ([`Vault::publish_keys_for`] makes or upgrades it). Ask after each sync of this vault.
+    pub fn keys_need_publish(&self, account: &str, published: Option<PublicKeys>) -> Result<bool> {
+        Ok(match self.user_keyset(account)? {
+            Some(keyset) => !keyset.has_kem_seed() || keyset.needs_publish(published),
+            None => true,
+        })
     }
 
     /// The public keys to publish on the backend that knows this user as `account` (Passyble
