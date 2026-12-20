@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 
 use pass_agent::{
     Agent, AiDecision, AiRevealRequest, AiRunRequest, CardFillRequest, Consent, CrossFillRequest,
-    ItemSecret, PasskeyChoice, PasskeyPick, Reason, Ui, UnlockAttempt, UnlockOptions, Verification,
+    ItemSecret, PasskeyChoice, PasskeyPick, Reason, SshDecision, SshSignRequest, Ui, UnlockAttempt,
+    UnlockOptions, Verification,
 };
 use pass_core::PassError;
 use serde_json::{json, Value};
@@ -816,7 +817,8 @@ impl AppUi {
 }
 
 impl AppUi {
-    /// Confirms the user after a yes to an AI tool's request (Settings → AI tools) in the prompt window:
+    /// Confirms the user after a yes to an AI tool's request (Settings → AI tools) or an SSH signature (Settings →
+    /// Developer) in the prompt window:
     /// Windows Hello (master password as the other way) where available, else the master password. `true`
     /// when confirmed. Not shown over the browser: these requests come from the connector.
     fn verify_for_ai(&self, reason: &str) -> bool {
@@ -1440,6 +1442,32 @@ impl Ui for AppUi {
 
     fn ai_allows_vault(&self, vault: &pass_agent::VaultRef) -> bool {
         crate::ai_tools::vault_allowed(&self.app, vault)
+    }
+
+    fn confirm_ssh_sign(&self, request: &SshSignRequest) -> Option<SshDecision> {
+        // A program wants to sign with an SSH key: Deny (the default), Allow once or "Allow this program until
+        // locked". Closing it or the 2-minute timeout counts as Deny. The first yes since the unlock is confirmed
+        // with Windows Hello (Touch ID on a Mac) or the master password.
+        let state = self.state();
+        let parent = request.client.pid.and_then(crate::ssh_agent::parent_name);
+        let answer = state.prompts.ask(
+            &self.app,
+            "ssh-sign",
+            crate::ssh_agent::sign_prompt_data(request, parent.as_deref()),
+            PROMPT_TIMEOUT,
+        );
+        let decision = crate::ssh_agent::sign_decision(answer.as_ref(), request.can_remember);
+        if decision == SshDecision::Deny {
+            return Some(SshDecision::Deny);
+        }
+        if request.verify && !self.verify_for_ai(&tr!("reason.ssh_sign", title = request.key_title)) {
+            return Some(SshDecision::Deny);
+        }
+        Some(decision)
+    }
+
+    fn ssh_activity(&self) {
+        let _ = self.app.emit_to("main", "ssh-activity", ());
     }
 
     /// Also called for a soft lock (list kept) and soft to full (list dropped); `soft` in the payload says

@@ -1,6 +1,7 @@
 // Prompt window: passkey consent and choice, Windows Hello ("unlock", "verify"), "fill-cross" (a
 // login filled into another site's page; Cancel is the default) and AI tool requests ("ai-run" to
-// run a command with secrets, Deny is the default; "ai-reveal" to show a value, asked every time).
+// run a command with secrets, Deny is the default; "ai-reveal" to show a value, asked every time) and
+// "ssh-sign" (a program signs with an SSH key through Passyble's SSH agent; Deny is the default).
 // Windows' Hello dialog is a modal window owned by this one; if it doesn't open or come to the
 // front within 2 s the state turns "stalled" / "unfocused" and the buttons here cancel it. The
 // agent blocks on these until answered; closing the window or Esc counts as "no".
@@ -76,6 +77,7 @@ function render(prompt) {
   else if (prompt.kind === "fill-card") renderFillCard(prompt.data);
   else if (prompt.kind === "ai-run") renderAiRun(prompt.data);
   else if (prompt.kind === "ai-reveal") renderAiReveal(prompt.data);
+  else if (prompt.kind === "ssh-sign") renderSshSign(prompt.data);
   else {
     console.warn("prompt: unknown kind", prompt.kind);
     mount(root, h("p", { text: t("prompt.unknown") }));
@@ -496,6 +498,53 @@ function renderAiReveal(data) {
   cancel.focus();
 }
 
+/**
+ * Deny is the default. The program, server and user come from the client (untrusted, shown as
+ * facts the program gave); "Allow this program until locked" only when the program is known.
+ */
+function renderSshSign(data) {
+  const strong = (text) => h("strong", { class: "selectable", text });
+  const key = data.vault ? t("prompt.ssh_key_in_vault", { key: data.key_title || "", vault: data.vault }) : data.key_title || "";
+  const deny = h("button", { class: "btn", type: "button", text: t("prompt.ssh_deny"), on: { click: () => answer({ decision: "deny" }) } });
+  const once = h("button", { class: "btn primary", type: "button", text: t("prompt.ssh_allow_once"), on: { click: () => answer({ decision: "once" }) } });
+  const untilLock = data.can_remember
+    ? h("button", {
+        class: "btn", type: "button", text: t("prompt.ssh_allow_until_lock"), title: t("prompt.ssh_allow_until_lock_title"),
+        on: { click: () => answer({ decision: "until_lock" }) },
+      })
+    : null;
+  const fact = (label, value, mono = false) => (value
+    ? [h("dt", { text: label }), h("dd", { class: mono ? "mono selectable" : "selectable", text: value })]
+    : []);
+  const program = data.program
+    ? (data.parent ? t("prompt.ssh_program_from", { program: data.program, parent: data.parent }) : data.program)
+    : t("prompt.ssh_program_unknown");
+  const purpose = data.user
+    ? t("prompt.ssh_purpose_login", { user: data.user })
+    : data.namespace
+      ? t("prompt.ssh_purpose_signature", { namespace: data.namespace })
+      : null;
+  mount(
+    root,
+    h("div", { class: "head" },
+      icon("key"),
+      h("div", { class: "col" },
+        h("h2", {}, t("prompt.ssh_title")),
+        h("p", { class: "muted" }, tx("prompt.ssh_body", { program: strong(data.program || t("prompt.ssh_a_program")), key: strong(key) })))),
+    h("dl", { class: "ssh-facts" },
+      fact(t("prompt.ssh_fingerprint"), data.fingerprint, true),
+      fact(t("prompt.ssh_program"), program),
+      fact(t("prompt.ssh_path"), data.program_path, true),
+      fact(t("prompt.ssh_server"), data.host ? (data.host_key_type ? `${data.host} (${data.host_key_type})` : data.host) : null, true),
+      fact(t("prompt.ssh_for"), purpose)),
+    data.forwarded
+      ? h("div", { class: "banner warn", role: "note" }, icon("alert"), h("span", {}, t("prompt.ssh_forwarded")))
+      : null,
+    h("div", { class: "actions" }, counter(), h("span", { class: "spacer" }), deny, untilLock, once),
+  );
+  deny.focus();
+}
+
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && current) {
     e.preventDefault();
@@ -506,6 +555,7 @@ document.addEventListener("keydown", (e) => {
     }
     if (current.kind === "ai-run") { answer({ decision: "deny" }); return; }
     if (current.kind === "ai-reveal") { answer({ reveal: false }); return; }
+    if (current.kind === "ssh-sign") { answer({ decision: "deny" }); return; }
     answer(current.kind === "passkey-create" || current.kind === "fill-cross" || current.kind === "fill-card" ? { approve: false } : null);
   }
 });

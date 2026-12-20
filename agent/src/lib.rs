@@ -19,6 +19,8 @@ mod pins;
 mod platform_passkey;
 mod protocol;
 mod read_only;
+/// The SSH agent (`ssh`, `git` and `ssh-keygen -Y sign` with the vault's SSH keys).
+pub mod ssh;
 pub mod store;
 pub mod timing;
 
@@ -33,6 +35,7 @@ pub use ai::{
     command_line as ai_command_line, AiAction, AiClient, AiDecision, AiGrant, AiLogEntry,
     AiOutcome, AiRevealRequest, AiRunRequest, AiSecretUse, MAX_LOG as AI_MAX_LOG,
 };
+pub use ssh::{SshClient, SshDecision, SshGrant, SshSignRequest};
 pub use kept_list::{set_default_sealer as set_default_kept_sealer, Sealer as KeptSealer};
 
 /// A hook that is set once at start was already set; the existing one is kept.
@@ -569,6 +572,21 @@ pub trait Ui: Send + Sync {
         let _ = vault;
         true
     }
+    /// A program asks the SSH agent to sign with a key (`ssh` signing in, `git` signing a commit),
+    /// and no "Allow this program until locked" grant covers it. Show the key's title and
+    /// fingerprint, the program, the server's host key and the user name when known, with Deny,
+    /// Allow once and (when [`SshSignRequest::can_remember`]) "Allow this program until locked".
+    /// With [`SshSignRequest::verify`] (the first yes since the unlock) confirm the user after a
+    /// yes (Windows Hello, Touch ID or the master password), and answer
+    /// [`SshDecision::Deny`] if that fails. Blocks; no answer within about 2 minutes is
+    /// [`SshDecision::Deny`]. `None` (the default): no such prompt, nothing is signed.
+    fn confirm_ssh_sign(&self, request: &SshSignRequest) -> Option<SshDecision> {
+        let _ = request;
+        None
+    }
+    /// The SSH agent's grants changed (the Developer page may refresh). Must not block. Default:
+    /// nothing.
+    fn ssh_activity(&self) {}
 }
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

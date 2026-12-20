@@ -5,6 +5,7 @@
 
 import { agoText, errorText, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, mount, passwordField, sensybleCredit, settingsGroup, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 import { AiToolsPage } from "./aitools.js";
+import { DeveloperPage } from "./developer.js";
 import { GeneratorSettings } from "./aliases.js";
 import { DevicesList } from "./devices.js";
 import { openExtensionGuide } from "./extension.js";
@@ -120,6 +121,7 @@ export class SettingsView {
       activity: h("div", { class: "settings" }, this.activityPage()),
       generator: h("div", { class: "settings" }, this.generatorPage()),
       ai: h("div", { class: "settings" }, (this.aiTools = new AiToolsPage()).el),
+      developer: h("div", { class: "settings" }, (this.developer = new DeveloperPage()).el),
     };
     const intro = {
       [t("settings.this_vault")]: t("settings.this_vault_sub"),
@@ -211,7 +213,7 @@ export class SettingsView {
   syncActions() {
     const page = this.page;
     this.closeBtn.hidden = page !== "main";
-    this.actions.hidden = page === "devices" || page === "activity" || page === "help" || page === "generator" || page === "ai"
+    this.actions.hidden = page === "devices" || page === "activity" || page === "help" || page === "generator" || page === "ai" || page === "developer"
       || (page === "security" && !(this.hello && this.hello.checked));
   }
 
@@ -220,13 +222,14 @@ export class SettingsView {
     const from = this.page;
     this.page = page;
     for (const [name, el] of Object.entries(this.pages)) el.hidden = name !== page;
-    this.title.textContent = { main: t("settings.title"), security: t("settings.more_security"), devices: t("settings.devices"), activity: t("twofactor.activity"), help: t("help.title"), generator: t("settings.generator"), ai: t("aitools.title") }[page];
+    this.title.textContent = { main: t("settings.title"), security: t("settings.more_security"), devices: t("settings.devices"), activity: t("twofactor.activity"), help: t("help.title"), generator: t("settings.generator"), ai: t("aitools.title"), developer: t("developer.title") }[page];
     this.back.hidden = page === "main";
     // Devices, activity, help and the generator have no settings to save; their buttons act at once.
     this.syncActions();
     if (page === "activity" && from !== "activity") this.activity.load();
     if (page === "generator" && from !== "generator") this.generator.load();
     if (page === "ai" && from !== "ai") this.aiTools.load();
+    if (page === "developer" && from !== "developer") this.developer.load();
     if (this.hooks.onPage) this.hooks.onPage(page);
     const opener = page === "main" ? null : this.pages.main.querySelector(`[data-page="${page}"]`);
     const owner = opener && opener.closest(".set-group[data-section]");
@@ -533,6 +536,10 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         info: t("aitools.how_it_works"),
         onClick: () => this.showPage("ai"),
       }), "ai"),
+      this.pageRow(settingsRow("keyboard", t("developer.title"), {
+        value: t("developer.row_value"),
+        onClick: () => this.showPage("developer"),
+      }), "developer"),
       dev
         ? h("details", { class: "more" },
             h("summary", {}, t("settings.developer"), icon("chevronDown")),

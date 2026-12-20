@@ -22,6 +22,8 @@ mod platform_passkey;
 mod protocol;
 #[cfg(feature = "native")]
 mod read_only;
+#[cfg(feature = "native")]
+mod ssh;
 
 /// Held by the tests that move the IPC socket through the environment (`USERNAME`,
 /// `XDG_RUNTIME_DIR`), so no two of them run at once in this one process.
