@@ -3817,7 +3817,6 @@
   "errors.ssh_invalid": "Passyble no puede leer esta clave SSH. Pega la clave privada completa, desde la línea BEGIN hasta la línea END.",
   "errors.ssh_unsupported_type": "Las claves SSH {key_type} no son compatibles.",
   "errors.ssh_cannot_sign": "El agente SSH aún no puede usar este tipo de clave.",
-  "editor.generate_pin": "Generar PIN",
   "reason.open_file": "Abrir el archivo {name} de {title}",
   "dialog.attach_title": "Elige archivos para adjuntar",
   "dialog.save_file_title": "Guardar el archivo",

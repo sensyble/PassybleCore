@@ -3635,7 +3635,6 @@
   "errors.ssh_invalid": "Passyble はこの SSH キーを読み取れません。秘密鍵を BEGIN の行から END の行まですべて貼り付けてください。",
   "errors.ssh_unsupported_type": "{key_type} の SSH キーには対応していません。",
   "errors.ssh_cannot_sign": "SSH エージェントはこの種類のキーをまだ使用できません。",
-  "editor.generate_pin": "PIN を生成",
   "reason.open_file": "{title} のファイル {name} を開く",
   "dialog.attach_title": "添付するファイルを選択",
   "dialog.save_file_title": "ファイルを保存",

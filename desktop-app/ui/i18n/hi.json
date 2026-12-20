@@ -3727,7 +3727,6 @@
   "errors.ssh_invalid": "Passyble यह SSH कुंजी नहीं पढ़ सकता। पूरी प्राइवेट कुंजी चिपकाएं, BEGIN लाइन से END लाइन तक।",
   "errors.ssh_unsupported_type": "{key_type} SSH कुंजियां समर्थित नहीं हैं।",
   "errors.ssh_cannot_sign": "SSH एजेंट अभी इस तरह की कुंजी इस्तेमाल नहीं कर सकता।",
-  "editor.generate_pin": "PIN बनाएं",
   "reason.open_file": "{title} से फ़ाइल {name} खोलें",
   "dialog.attach_title": "जोड़ने के लिए फ़ाइलें चुनें",
   "dialog.save_file_title": "फ़ाइल सेव करें",

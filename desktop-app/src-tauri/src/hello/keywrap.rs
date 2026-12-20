@@ -74,9 +74,9 @@ pub fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8]) -> Zeroizing<[u8; 32]> 
     let mut extract =
         <Hmac<Sha256> as Mac>::new_from_slice(salt).expect("HMAC accepts any key length");
     extract.update(ikm);
-    let prk = Zeroizing::new(extract.finalize().into_bytes());
+    let prk: Zeroizing<[u8; 32]> = Zeroizing::new(extract.finalize().into_bytes().into());
     let mut expand =
-        <Hmac<Sha256> as Mac>::new_from_slice(&prk).expect("HMAC accepts any key length");
+        <Hmac<Sha256> as Mac>::new_from_slice(prk.as_slice()).expect("HMAC accepts any key length");
     expand.update(info);
     expand.update(&[1]);
     Zeroizing::new(expand.finalize().into_bytes().into())

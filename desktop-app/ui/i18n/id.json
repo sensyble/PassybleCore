@@ -3635,7 +3635,6 @@
   "errors.ssh_invalid": "Passyble tidak dapat membaca kunci SSH ini. Tempel seluruh kunci privat, dari baris BEGIN sampai baris END.",
   "errors.ssh_unsupported_type": "Kunci SSH {key_type} tidak didukung.",
   "errors.ssh_cannot_sign": "Agen SSH belum dapat menggunakan jenis kunci ini.",
-  "editor.generate_pin": "Buat PIN",
   "reason.open_file": "Buka file {name} dari {title}",
   "dialog.attach_title": "Pilih file untuk dilampirkan",
   "dialog.save_file_title": "Simpan file",

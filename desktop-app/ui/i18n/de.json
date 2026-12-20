@@ -3727,7 +3727,6 @@
   "errors.ssh_invalid": "Passyble kann diesen SSH-Schlüssel nicht lesen. Füge den ganzen privaten Schlüssel ein, von der BEGIN-Zeile bis zur END-Zeile.",
   "errors.ssh_unsupported_type": "{key_type}-SSH-Schlüssel werden nicht unterstützt.",
   "errors.ssh_cannot_sign": "Der SSH-Agent kann diese Art von Schlüssel noch nicht verwenden.",
-  "editor.generate_pin": "PIN erzeugen",
   "reason.open_file": "Die Datei {name} aus {title} öffnen",
   "dialog.attach_title": "Dateien zum Anhängen auswählen",
   "dialog.save_file_title": "Datei speichern",
