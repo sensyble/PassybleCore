@@ -7,6 +7,7 @@ import { adminKeyRow, errorCode, lockedWays, namesKey, resetStep, SECRET_KEY_NEE
 import { askFingerprintMatch, button, cancelButton, choice, codeInput, field, formOf, openKitDialog, showKeysDropped, withAccountKey, withFreshSignIn } from "./account-keys.js";
 import { newPasswordFields } from "./signin.js";
 import { enrolComparing, fingerprintBox, formDialog, requestCodeBox } from "./teams-dialogs.js";
+import { recoveryMemberQuantum } from "./teams-model.js";
 
 /** "Start fresh": what happens, then the 72-hour wait, then a new password and Emergency Kit. */
 export async function openStartFreshDialog({ email = "", onDone = null } = {}) {
@@ -455,7 +456,7 @@ export async function adminKeyRows(card, { reload = () => {}, failed = (e) => to
       offered: t("recoveryadmin.not_enrolled"),
     }[view.state];
     card.append(settingsRow("lifeBuoy", t("recoveryadmin.row", { org: r.name }), {
-      value,
+      value: [value, view.state === "enrolled" ? recoveryMemberQuantum(r) : ""].filter(Boolean).join(" · "),
       valueClass: view.state === "enrolled" ? "ok" : view.state === "required" ? "warn" : "",
       info: t("account_admin.info"),
       control: controls,

@@ -497,3 +497,55 @@ export function emergencyState(grant, side, now = Date.now()) {
   if (side === "owner") actions.push("remove");
   return { text, cls, actions };
 }
+
+/**
+ * The quantum-resistant line of an emergency access record (`side`: "owner" or "contact"): every granted vault
+ * sealed with X-Wing ("Quantum-resistant"); for the owner, a contact still on an older Passyble (waiting) or a grant
+ * made again at the next unlock (pending). Null with nothing granted, or from a service that doesn't say.
+ */
+export function emergencyQuantum(grant, side) {
+  const ids = Array.isArray(grant.vault_ids) ? grant.vault_ids : [];
+  const quantum = Array.isArray(grant.quantum_vault_ids) ? grant.quantum_vault_ids : null;
+  if (!quantum || !ids.length) return null;
+  if (ids.every((v) => quantum.includes(v))) return { text: t("quantum.resistant"), cls: "ok" };
+  if (side !== "owner") return null;
+  if (grant.contact_kem === false) return { text: t("emergency.quantum_waiting", { contact: grant.contact || "" }), cls: "" };
+  return { text: t("emergency.quantum_pending"), cls: "" };
+}
+
+/**
+ * What an admin sees about the organisation's recovery key (`org_admin_recovery_quantum`): `{ text, cls, action }`,
+ * `action` "upgrade" (make the quantum-resistant key now) or "compare" (an admin's keys to compare first), or null.
+ */
+export function recoveryQuantum(s) {
+  if (!s) return null;
+  if (s.needs_compare && s.needs_compare.length) {
+    return { text: t("admin.recovery_quantum_compare"), cls: "warn", action: "compare" };
+  }
+  switch (s.state) {
+    case "quantum": {
+      const u = s.upgrade;
+      const left = u ? (Number(u.waiting) || 0) + (Number(u.locked_waiting) || 0) : 0;
+      if (u && left > 0) {
+        const done = Number(u.re_enrolled) || 0;
+        return { text: t("admin.recovery_quantum_progress", { done, total: done + left }), cls: "", action: null };
+      }
+      return { text: t("admin.recovery_quantum"), cls: "ok", action: null };
+    }
+    case "waiting": {
+      const admins = (s.admins || []).filter(Boolean);
+      return { text: t("admin.recovery_quantum_waiting", { admins: admins.join(", ") }), cls: "", action: null };
+    }
+    case "ready":
+      if (s.holder === false) return { text: t("admin.recovery_quantum_ready_other"), cls: "", action: null };
+      return { text: t("admin.recovery_quantum_ready"), cls: "warn", action: "upgrade" };
+    default:
+      return null;
+  }
+}
+
+/** A member's admin recovery row: "Quantum-resistant", or moving to the new key at the next unlock. */
+export function recoveryMemberQuantum(r) {
+  if (!r || !r.enrolled || !r.quantum) return "";
+  return r.upgrade_pending ? t("recoveryadmin.quantum_pending") : t("quantum.resistant");
+}

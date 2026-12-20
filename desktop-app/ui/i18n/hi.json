@@ -3841,5 +3841,17 @@
   "import.also_files": {"one": "साथ में {count} फ़ाइल", "other": "साथ में {count} फ़ाइलें"},
   "import.files_note": {"one": "इस इंपोर्ट के साथ {count} फ़ाइल भी आएगी।", "other": "इस इंपोर्ट के साथ {count} फ़ाइलें भी आएंगी।"},
   "errors.ssh_rsa_cannot_sign": "RSA कुंजियां SSH एजेंट के साथ इस्तेमाल नहीं हो सकतीं। इसके बजाय Ed25519 कुंजी बनाएं।",
-  "editor.generate_pin": "PIN बनाएं"
+  "editor.generate_pin": "PIN बनाएं",
+  "quantum.resistant": "क्वांटम-प्रतिरोधी",
+  "emergency.quantum_waiting": "{contact} के Passyble अपडेट करने पर क्वांटम-प्रतिरोधी हो जाएगा",
+  "emergency.quantum_pending": "अगली बार अनलॉक करने पर क्वांटम-प्रतिरोधी हो जाएगा",
+  "admin.recovery_quantum": "रिकवरी कुंजी: क्वांटम-प्रतिरोधी",
+  "admin.recovery_quantum_progress": "क्वांटम-प्रतिरोधी रिकवरी कुंजी: {total} में से {done} सदस्य इस पर आ गए हैं। बाकी अगली बार Passyble अनलॉक करने पर आ जाएँगे",
+  "admin.recovery_quantum_waiting": "इन एडमिन के Passyble अपडेट करने पर रिकवरी कुंजी क्वांटम-प्रतिरोधी हो जाएगी: {admins}",
+  "admin.recovery_quantum_ready": "सभी एडमिन ने Passyble अपडेट कर लिया है। अभी क्वांटम-प्रतिरोधी रिकवरी कुंजी बनाएँ: सदस्य अगली बार अनलॉक करने पर इस पर आ जाएँगे",
+  "admin.recovery_quantum_ready_other": "सभी एडमिन ने Passyble अपडेट कर लिया है। जिस एडमिन ने रिकवरी सेट की थी, वे अगली बार यह पेज खोलने पर नई कुंजी बनाएँगे",
+  "admin.recovery_quantum_upgrade": "अभी अपग्रेड करें",
+  "admin.recovery_quantum_done": "रिकवरी कुंजी अब क्वांटम-प्रतिरोधी है",
+  "admin.recovery_quantum_compare": "क्वांटम-प्रतिरोधी रिकवरी कुंजी बनाने के लिए दूसरे एडमिन की कुंजियों की तुलना करें",
+  "recoveryadmin.quantum_pending": "अगली बार अनलॉक करने पर क्वांटम-प्रतिरोधी हो जाएगा"
 }

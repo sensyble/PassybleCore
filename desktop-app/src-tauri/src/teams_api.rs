@@ -1259,6 +1259,16 @@ impl<'a> AccountApi<'a> {
         )
     }
 
+    /// `PUT /orgs/{g}/recovery/key { key }` (an admin, fresh sign-in): a new recovery key, or new
+    /// wraps of the current one.
+    pub fn recovery_put_key(&self, g: &str, key: &pass_core::OrgRecoveryKey) -> Result<Value, ApiError> {
+        self.call(
+            "PUT",
+            &format!("{}/recovery/key", Self::org(g)),
+            Some(json!({ "key": serde_json::to_value(key).unwrap_or_default() })),
+        )
+    }
+
     pub fn recovery_withdraw(&self, g: &str) -> Result<Value, ApiError> {
         self.call(
             "DELETE",

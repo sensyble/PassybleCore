@@ -3749,5 +3749,17 @@
   "import.also_files": {"other": "파일 {count}개도 포함"},
   "import.files_note": {"other": "이번 가져오기로 파일 {count}개도 함께 가져와요."},
   "errors.ssh_rsa_cannot_sign": "RSA 키는 SSH 에이전트에서 사용할 수 없어요. 대신 Ed25519 키를 생성하세요.",
-  "editor.generate_pin": "PIN 생성"
+  "editor.generate_pin": "PIN 생성",
+  "quantum.resistant": "양자 내성",
+  "emergency.quantum_waiting": "{contact}님이 Passyble을 업데이트하면 양자 내성이 됩니다",
+  "emergency.quantum_pending": "다음에 잠금을 해제하면 양자 내성이 됩니다",
+  "admin.recovery_quantum": "복구 키: 양자 내성",
+  "admin.recovery_quantum_progress": "양자 내성 복구 키: 구성원 {total}명 중 {done}명이 전환했습니다. 나머지는 다음에 Passyble 잠금을 해제할 때 전환됩니다",
+  "admin.recovery_quantum_waiting": "다음 관리자가 Passyble을 업데이트하면 복구 키가 양자 내성이 됩니다: {admins}",
+  "admin.recovery_quantum_ready": "모든 관리자가 Passyble을 업데이트했습니다. 지금 양자 내성 복구 키를 만드세요. 구성원은 다음 잠금 해제 때 전환됩니다",
+  "admin.recovery_quantum_ready_other": "모든 관리자가 Passyble을 업데이트했습니다. 복구를 설정한 관리자가 다음에 이 페이지를 열 때 새 키를 만듭니다",
+  "admin.recovery_quantum_upgrade": "지금 전환",
+  "admin.recovery_quantum_done": "이제 복구 키가 양자 내성입니다",
+  "admin.recovery_quantum_compare": "양자 내성 복구 키를 만들려면 다른 관리자의 키를 비교하세요",
+  "recoveryadmin.quantum_pending": "다음에 잠금을 해제하면 양자 내성이 됩니다"
 }

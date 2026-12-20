@@ -327,6 +327,48 @@ fn keep_grant(account: &str, record: &str, grant: &pass_core::EmergencyGrant, pa
     });
 }
 
+/// Whether this PC or the service saw a quantum-resistant key for the contact of emergency record
+/// `record` (`row`: the record as the service lists it): then no classic grant is made for them.
+pub fn kem_seen(cache: &crate::account_keys::device::Cache, record: &str, row: Option<&Value>) -> bool {
+    cache.emergency_kem.iter().any(|r| r == record)
+        || cache
+            .emergency
+            .iter()
+            .any(|k| k.record == record && k.grant.get("v").and_then(Value::as_u64) == Some(2))
+        || row.is_some_and(|r| {
+            r.get("contact_kem").and_then(Value::as_bool) == Some(true)
+                || r.get("quantum_vault_ids")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+        })
+}
+
+/// Remembers that `record`'s contact has a quantum-resistant key.
+fn note_kem(account: &str, record: &str) {
+    let _ = crate::account_keys::device::update(account, |c| {
+        if !c.emergency_kem.iter().any(|r| r == record) {
+            c.emergency_kem.push(record.to_string());
+        }
+    });
+}
+
+/// Whether `row`'s grant for `vault_id` is classic while the contact has a quantum-resistant key:
+/// the next open of the vault grants it again (version 2) and the service drops the classic one.
+pub fn grant_upgrade_due(row: &Value, vault_id: &str, kept: Option<&pass_core::EmergencyGrant>) -> bool {
+    if row.get("contact_kem").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    if let Some(g) = kept {
+        return !g.is_quantum_resistant();
+    }
+    let has = |k: &str| {
+        row.get(k)
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(vault_id)))
+    };
+    has("vault_ids") && !has("quantum_vault_ids")
+}
+
 fn same_fingerprint(a: &str, b: &str) -> bool {
     let norm = |f: &str| -> String {
         f.chars()
@@ -365,6 +407,14 @@ pub async fn emergency_grant(
             _ => EmergencyAccess::View,
         };
         let wait = wait_hours.clamp(1, pass_core::EMERGENCY_MAX_WAIT_HOURS);
+        if keys.has_kem() {
+            note_kem(&me.id, &id);
+        }
+        let row = with_api(&app, |api, _| api.emergency())
+            .ok()
+            .and_then(|a| a.get("as_owner").and_then(Value::as_array).cloned())
+            .and_then(|rows| rows.into_iter().find(|r| r.get("id").and_then(Value::as_str) == Some(id.as_str())));
+        let seen = kem_seen(&crate::account_keys::device::load(&me.id), &id, row.as_ref());
         let targets = grant_targets(&app, &me.id, include_open.unwrap_or(true), password.as_deref().map(|p| p.as_str()))?;
         if targets.is_empty() {
             return Err(tr!("emergency.no_vault_open"));
@@ -372,7 +422,7 @@ pub async fn emergency_grant(
         let mut granted = 0;
         for (vault, cloud, path) in &targets {
             let created = vault
-                .emergency_grant(&me.id, keys.clone(), access, wait)
+                .emergency_grant_checked(&me.id, keys.clone(), access, wait, seen)
                 .map_err(pass_err)?;
             with_api(&app, |api, _| api.emergency_grant(&id, &created, cloud.as_deref()))?;
             keep_grant(&me.id, &id, &created.grant, path);
@@ -392,9 +442,14 @@ pub enum GrantStep {
     Renew,
 }
 
-pub fn grant_step(linked: bool, granted: bool, kept_current: Option<bool>) -> GrantStep {
+/// `upgrade`: the grant is classic and the contact now has a quantum-resistant key
+/// ([`grant_upgrade_due`]).
+pub fn grant_step(linked: bool, granted: bool, kept_current: Option<bool>, upgrade: bool) -> GrantStep {
     if !linked && !granted {
         return GrantStep::Keep;
+    }
+    if upgrade {
+        return GrantStep::Renew;
     }
     match kept_current {
         Some(true) => GrantStep::Keep,
@@ -415,6 +470,9 @@ pub fn renew_soon(app: &AppHandle) {
         .spawn(move || {
             if let Err(e) = renew(&app) {
                 crate::applog::plog!("emergency access: grants not renewed: {e}");
+            }
+            if let Err(e) = recovery_reenroll(&app) {
+                crate::applog::plog!("admin recovery: not enrolled again: {e}");
             }
         });
 }
@@ -477,6 +535,7 @@ fn renew(app: &AppHandle) -> Res<()> {
     let mut added: Vec<KeptGrant> = Vec::new();
     let mut dropped: Vec<(String, String)> = Vec::new();
     let mut pending = false;
+    let mut noted: Vec<String> = Vec::new();
     for row in rows.iter().filter(|r| r.get("status").and_then(Value::as_str) == Some("ready")) {
         let Some(record) = row.get("id").and_then(Value::as_str) else { continue };
         let granted_ids: Vec<&str> = row
@@ -499,7 +558,8 @@ fn renew(app: &AppHandle) -> Res<()> {
         let parsed = |k: &KeptGrant| serde_json::from_value::<pass_core::EmergencyGrant>(k.grant.clone()).ok();
         let kept = mine.iter().find(|k| k.vault_id == vault_id).and_then(|k| parsed(k));
         let current = kept.as_ref().map(|g| vault.emergency_grant_current(g.clone()));
-        if grant_step(linked, granted_ids.contains(&vault_id.as_str()), current) == GrantStep::Keep {
+        let upgrade = grant_upgrade_due(row, &vault_id, kept.as_ref());
+        if grant_step(linked, granted_ids.contains(&vault_id.as_str()), current, upgrade) == GrantStep::Keep {
             continue;
         }
         // The contact the owner confirmed: the fingerprint of any grant of this record made here.
@@ -525,7 +585,18 @@ fn renew(app: &AppHandle) -> Res<()> {
             .map(|w| w as u32)
             .unwrap_or(168)
             .clamp(1, pass_core::EMERGENCY_MAX_WAIT_HOURS);
-        let Ok(created) = vault.emergency_grant(&me.id, stored.keys, access, wait) else { continue };
+        if stored.keys.has_kem() && !noted.iter().any(|r| r == record) {
+            noted.push(record.to_string());
+        }
+        let seen = noted.iter().any(|r| r == record) || kem_seen(&cache, record, Some(row));
+        let created = match vault.emergency_grant_checked(&me.id, stored.keys, access, wait, seen) {
+            Ok(c) => c,
+            Err(e) => {
+                // A contact whose quantum-resistant key went missing: the grant stays as it is.
+                crate::applog::plog!("emergency access: not renewed: {e}");
+                continue;
+            }
+        };
         match with_api(app, |api, _| api.emergency_grant(record, &created, cloud.as_deref())) {
             Ok(_) => added.push(KeptGrant {
                 record: record.to_string(),
@@ -547,6 +618,11 @@ fn renew(app: &AppHandle) -> Res<()> {
             k.path = path.clone();
         }
         c.emergency_pending = pending;
+        for r in &noted {
+            if !c.emergency_kem.contains(r) {
+                c.emergency_kem.push(r.clone());
+            }
+        }
     })?;
     Ok(())
 }
@@ -802,8 +878,11 @@ pub async fn admin_recovery_status(app: AppHandle) -> Res<Value> {
         for org in orgs.iter().filter(|o| o.kind == "team") {
             let mine = enrolled.iter().find(|e| e.org == org.id);
             let info = with_api(&app, |api, _| api.recovery(&org.id)).unwrap_or_default();
+            let (quantum, upgrade_pending) = quantum_enrollment(&info);
             out.push(json!({
                 "org": org.id, "name": org.name,
+                "quantum": quantum,
+                "upgrade_pending": mine.is_some() && upgrade_pending,
                 "enrolled": mine.is_some(),
                 "enrolled_at": mine.map(|e| e.enrolled_at),
                 "available": info.get("enabled").and_then(Value::as_bool).unwrap_or(false)
@@ -981,6 +1060,216 @@ pub async fn admin_recovery_finish(
     .await
 }
 
+/// The recovery key an enrolment names (`key_id`): the organisation's current key (`info.key`), or
+/// the classic key a quantum-resistant one replaces (`info.previous_key`), which the service keeps
+/// until every member enrolled again. Else the current key (the core then says the enrolment is
+/// stale).
+pub fn key_for_enrollment(info: &Value, key_id: &str) -> Option<pass_core::OrgRecoveryKey> {
+    let keys: Vec<pass_core::OrgRecoveryKey> = ["key", "previous_key"]
+        .iter()
+        .filter_map(|k| info.get(*k).filter(|v| !v.is_null()))
+        .filter_map(|v| serde_json::from_value(v.clone()).ok())
+        .collect();
+    let first = keys.first().cloned();
+    keys.into_iter().find(|k| k.key_id == key_id).or(first)
+}
+
+/// From an organisation's recovery overview: whether its key is quantum-resistant, and whether
+/// this member's enrolment still names the key it replaces (enrolled again at the next unlock).
+pub fn quantum_enrollment(info: &Value) -> (bool, bool) {
+    let quantum = info.get("quantum_resistant").and_then(Value::as_bool) == Some(true);
+    let stale = info
+        .get("enrollment")
+        .filter(|e| !e.is_null())
+        .is_some_and(|e| e.get("current").and_then(Value::as_bool) == Some(false));
+    (quantum, quantum && stale)
+}
+
+/// What an admin sees about the organisation's recovery key: `state` is `none` (no key), `classic`
+/// (a service that doesn't report it, or a key holder left), `waiting` (`admins`: who still has to
+/// update Passyble), `ready` (every admin updated: an admin's app makes the quantum-resistant key)
+/// or `quantum` (with `upgrade`: how many members enrolled again, while the old key is kept).
+pub fn recovery_quantum_row(info: &Value) -> Value {
+    let Some(key) = info.get("key").filter(|k| !k.is_null()) else {
+        return json!({ "state": "none" });
+    };
+    let quantum = info
+        .get("quantum_resistant")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| key.get("v").and_then(Value::as_u64) == Some(2));
+    if quantum {
+        return json!({ "state": "quantum", "upgrade": info.get("upgrade").cloned().unwrap_or(Value::Null) });
+    }
+    let Some(without) = info.get("admins_without_kem").and_then(Value::as_array) else {
+        return json!({ "state": "classic" });
+    };
+    if info.get("key_holders_left").and_then(Value::as_bool) == Some(true) {
+        return json!({ "state": "classic" });
+    }
+    if !without.is_empty() {
+        let admins: Vec<Value> = without
+            .iter()
+            .filter_map(|a| a.get("email").or_else(|| a.get("account")).cloned())
+            .collect();
+        return json!({ "state": "waiting", "admins": admins });
+    }
+    json!({ "state": "ready" })
+}
+
+/// The quantum-resistant status of `org`'s recovery key for its admins ([`recovery_quantum_row`]).
+/// Once every admin updated, the first admin's app that holds the key makes the quantum-resistant
+/// one: in the background when it can (`upgrade` unset: a refusal leaves `ready`), or with `upgrade`
+/// (after a fresh sign-in, `reauth_required` otherwise). Every other admin must be compared first:
+/// `{ needs_compare }` until then, and `fingerprint` pins the first one not compared yet.
+#[tauri::command]
+pub async fn org_admin_recovery_quantum(
+    app: AppHandle,
+    org: String,
+    upgrade: Option<bool>,
+    fingerprint: Option<String>,
+) -> Res<Value> {
+    blocking(move || {
+        is_team_or_family(&app, &org)?;
+        let info = with_api(&app, |api, _| api.recovery(&org))?;
+        let row = recovery_quantum_row(&info);
+        if row["state"] != "ready" {
+            return Ok(row);
+        }
+        match upgrade_recovery_key(&app, &org, &info, fingerprint.as_deref()) {
+            Ok(r) => Ok(r),
+            Err(e) if upgrade != Some(true) && e != "reauth_required" => {
+                crate::applog::plog!("admin recovery: the quantum-resistant key wasn't made: {e}");
+                Ok(row)
+            }
+            Err(e) if upgrade != Some(true) => {
+                let _ = e;
+                Ok(row)
+            }
+            Err(e) => Err(e),
+        }
+    })
+    .await
+}
+
+fn upgrade_recovery_key(app: &AppHandle, org: &str, info: &Value, fingerprint: Option<&str>) -> Res<Value> {
+    let me = crate::account::signed_in(app).ok_or_else(|| tr!("errors.teams_sign_in_first"))?;
+    let key: pass_core::OrgRecoveryKey = serde_json::from_value(info.get("key").cloned().unwrap_or_default())
+        .map_err(|_| tr!("errors.admin_recovery_not_offered"))?;
+    if !key.wraps.iter().any(|w| w.admin == me.id) {
+        // An admin who holds the key finishes it.
+        return Ok(json!({ "state": "ready", "holder": false }));
+    }
+    let state = app_state(app);
+    let home = state.vault()?;
+    let keyset = home
+        .user_keyset(&me.id)
+        .map_err(pass_err)?
+        .ok_or_else(|| tr!("errors.teams_keys_missing"))?;
+    let mut admins = Vec::new();
+    for w in key.wraps.iter().filter(|w| w.admin != me.id) {
+        admins.push(org_keys(app, org, &w.admin)?);
+    }
+    let mut everyone = admins.clone();
+    everyone.push(keyset.public_keys());
+    if !pass_core::org_recovery_upgrade_ready(key.clone(), everyone.clone()) {
+        let waiting: Vec<String> = everyone.iter().filter(|k| !k.has_kem()).map(|k| k.account.clone()).collect();
+        return Ok(json!({ "state": "waiting", "admins": waiting }));
+    }
+    let mut pinned = false;
+    let mut compared = fingerprint;
+    for admin in &admins {
+        let unpinned = crate::contact_pins::to_compare(admin, &crate::contact_pins::status_of(&home, admin)).is_some();
+        if !unpinned {
+            continue;
+        }
+        if let Some(c) = crate::contact_pins::check(&home, admin, compared.take(), &mut pinned)? {
+            if pinned {
+                state.require_agent()?.save().map_err(pass_err)?;
+            }
+            return Ok(json!({ "state": "ready", "needs_compare": [c] }));
+        }
+    }
+    if pinned {
+        state.require_agent()?.save().map_err(pass_err)?;
+    }
+    let kind = match crate::teams::cached_org(app, org) {
+        Some(o) if o.kind == "family" => OrgKind::Family,
+        _ => OrgKind::Team,
+    };
+    let new_key = pass_core::org_recovery_create(&keyset, org, kind, admins, &home).map_err(pass_err)?;
+    if !pass_core::org_recovery_quantum_resistant(new_key.clone()) {
+        return Err(tr!("errors.teams_unexpected_answer"));
+    }
+    let sent = with_api(app, |api, _| {
+        Ok(api.recovery_put_key(org, &new_key).map_err(|e| (e.code().to_string(), e.message())))
+    })?;
+    match sent {
+        Ok(_) => Ok(json!({ "state": "quantum", "upgraded": true })),
+        Err((code, _)) if code == "reauth_required" => Err("reauth_required".into()),
+        Err((_, message)) => Err(message),
+    }
+}
+
+/// After an unlock: enrols again, in the background, every enrolment that still names the classic
+/// key a quantum-resistant one replaced (the home vault's, or the account key's when it is in memory),
+/// with the same admin the member compared before. Signed with the account key when it is here, so
+/// no fresh sign-in is needed. An admin not compared, or a step refused, leaves "Turn on again".
+fn recovery_reenroll(app: &AppHandle) -> Res<()> {
+    let Some(me) = crate::account::signed_in(app) else {
+        return Ok(());
+    };
+    let state = app_state(app);
+    let Ok(home) = state.quiet_vault() else {
+        return Ok(());
+    };
+    if home.is_shared() || home.is_read_only() {
+        return Ok(());
+    }
+    let orgs = state.settings().teams.map(|t| t.orgs).unwrap_or_default();
+    for org in orgs.iter().filter(|o| o.kind == "team" || o.kind == "family") {
+        let Ok(info) = with_api(app, |api, _| api.recovery(&org.id)) else { continue };
+        if quantum_enrollment(&info) != (true, true)
+            || info.pointer("/enrollment/locked_at").is_some_and(|l| !l.is_null())
+        {
+            continue;
+        }
+        let vault_id = info.pointer("/enrollment/vault_id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let Ok((key, creator)) = recovery_key(app, &org.id, &info) else { continue };
+        if crate::contact_pins::to_compare(&creator, &crate::contact_pins::status_of(&home, &creator)).is_some() {
+            continue;
+        }
+        let kind = if org.kind == "family" { OrgKind::Family } else { OrgKind::Team };
+        let ak = crate::account_keys::held_now(app, &me.id);
+        let enrollment = if let Some(ak_id) = vault_id.strip_prefix("ak:") {
+            let Some(ak) = ak.as_ref().filter(|a| a.ak_id() == ak_id) else { continue };
+            ak.admin_recovery_enroll(key, creator, kind, &home).map_err(pass_err)?
+        } else {
+            if home.vault_id() != vault_id {
+                continue;
+            }
+            let e = home.admin_recovery_enroll(key, creator, &me.id, kind).map_err(pass_err)?;
+            state.require_agent()?.save().map_err(pass_err)?;
+            e
+        };
+        let sent = match &ak {
+            Some(ak) => with_api(app, |api, _| {
+                crate::account_keys::api::signed(
+                    api,
+                    ak,
+                    "PUT",
+                    &format!("/orgs/{}/recovery/enrollment", crate::teams_api::segment(&org.id)),
+                    &json!({ "enrollment": serde_json::to_value(&enrollment).unwrap_or_default() }),
+                )
+            }),
+            None => with_api(app, |api, _| api.recovery_enroll(&org.id, &enrollment)),
+        };
+        if let Err(e) = sent {
+            crate::applog::plog!("admin recovery: an enrolment wasn't sent again: {e}");
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn org_admin_recovery_requests(app: AppHandle, org: String) -> Res<Value> {
     blocking(move || {
@@ -1035,9 +1324,6 @@ pub async fn org_admin_recovery_approve(
             .map_err(pass_err)?
             .ok_or_else(|| tr!("errors.teams_keys_missing"))?;
         let info = with_api(&app, |api, _| api.recovery(&org))?;
-        let key: pass_core::OrgRecoveryKey =
-            serde_json::from_value(info.get("key").cloned().unwrap_or_default())
-                .map_err(|_| tr!("errors.admin_recovery_not_offered"))?;
         let pending = info
             .get("pending")
             .and_then(Value::as_array)
@@ -1047,6 +1333,14 @@ pub async fn org_admin_recovery_approve(
             })
             .cloned()
             .ok_or_else(|| tr!("errors.item_not_found"))?;
+        // The key the member's enrolment names: the current one, or the classic key a
+        // quantum-resistant one is replacing while members enrol again.
+        let key_id = pending
+            .pointer("/enrollment/key_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let key = key_for_enrollment(&info, key_id)
+            .ok_or_else(|| tr!("errors.admin_recovery_not_offered"))?;
         let approval = approve_pending(key, &keyset, &pending, code.as_deref().unwrap_or(""))?;
         with_api(&app, |api, _| {
             api.recovery_approve(&org, &request_id, &approval)
@@ -1150,18 +1444,136 @@ mod tests {
     #[test]
     fn a_vault_open_renews_missing_and_stale_grants_only() {
         // A linked vault the record doesn't cover yet (linked later): granted.
-        assert_eq!(grant_step(true, false, None), GrantStep::Renew);
+        assert_eq!(grant_step(true, false, None, false), GrantStep::Renew);
         // Covered, and the grant made here still holds its key: nothing to do.
-        assert_eq!(grant_step(true, true, Some(true)), GrantStep::Keep);
+        assert_eq!(grant_step(true, true, Some(true), false), GrantStep::Keep);
         // A new vault key (a separate password, a rotation): renewed.
-        assert_eq!(grant_step(true, true, Some(false)), GrantStep::Renew);
-        assert_eq!(grant_step(false, true, Some(false)), GrantStep::Renew);
+        assert_eq!(grant_step(true, true, Some(false), false), GrantStep::Renew);
+        assert_eq!(grant_step(false, true, Some(false), false), GrantStep::Renew);
         // Covered by a grant another device made: left as it is.
-        assert_eq!(grant_step(true, true, None), GrantStep::Keep);
+        assert_eq!(grant_step(true, true, None, false), GrantStep::Keep);
         // A separate-password vault the owner didn't tick: never granted by itself.
-        assert_eq!(grant_step(false, false, None), GrantStep::Keep);
+        assert_eq!(grant_step(false, false, None, false), GrantStep::Keep);
+        // A classic grant for a contact who now has a quantum-resistant key: granted again.
+        assert_eq!(grant_step(true, true, Some(true), true), GrantStep::Renew);
+        assert_eq!(grant_step(false, true, None, true), GrantStep::Renew);
+        assert_eq!(grant_step(false, false, None, true), GrantStep::Keep);
         assert!(same_fingerprint("ab-cd 12", "ABCD12"));
         assert!(!same_fingerprint("", ""));
+    }
+
+    fn grant_v(v: u32) -> pass_core::EmergencyGrant {
+        serde_json::from_value(json!({
+            "grant_id": "g", "vault_id": "v1", "owner": "acc_o", "contact": "acc_c",
+            "contact_fingerprint": "F", "access": "view", "wait_hours": 1, "created_at": 1,
+            "key_check": "k", "blob": "b", "v": v,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn classic_grants_are_made_again_once_the_contact_has_a_quantum_resistant_key() {
+        let row = json!({ "id": "em_1", "vault_ids": ["v1", "v2"], "quantum_vault_ids": ["v2"], "contact_kem": true });
+        // Made here: the kept grant says it.
+        assert!(grant_upgrade_due(&row, "v1", Some(&grant_v(1))));
+        assert!(!grant_upgrade_due(&row, "v1", Some(&grant_v(2))));
+        // Made elsewhere: the service's list says it.
+        assert!(grant_upgrade_due(&row, "v1", None));
+        assert!(!grant_upgrade_due(&row, "v2", None));
+        assert!(!grant_upgrade_due(&row, "v3", None));
+        // The contact hasn't updated (or an older service): nothing to do.
+        let old = json!({ "id": "em_1", "vault_ids": ["v1"], "contact_kem": false });
+        assert!(!grant_upgrade_due(&old, "v1", Some(&grant_v(1))));
+        assert!(!grant_upgrade_due(&json!({ "vault_ids": ["v1"] }), "v1", None));
+    }
+
+    #[test]
+    fn a_contact_seen_with_a_quantum_resistant_key_is_remembered() {
+        use crate::account_keys::device::{Cache, KeptGrant};
+        let mut cache = Cache::default();
+        assert!(!kem_seen(&cache, "em_1", None));
+        assert!(!kem_seen(&cache, "em_1", Some(&json!({ "contact_kem": false, "quantum_vault_ids": [] }))));
+        // The service's list.
+        assert!(kem_seen(&cache, "em_1", Some(&json!({ "contact_kem": true }))));
+        assert!(kem_seen(&cache, "em_1", Some(&json!({ "quantum_vault_ids": ["v1"] }))));
+        // A quantum-resistant grant this PC made, even if the service now says otherwise.
+        cache.emergency.push(KeptGrant {
+            record: "em_1".into(),
+            vault_id: "v1".into(),
+            grant: serde_json::to_value(grant_v(2)).unwrap(),
+            path: String::new(),
+        });
+        assert!(kem_seen(&cache, "em_1", Some(&json!({ "contact_kem": false }))));
+        assert!(!kem_seen(&cache, "em_2", None));
+        // Noted from the contact's keys.
+        cache.emergency_kem.push("em_2".into());
+        assert!(kem_seen(&cache, "em_2", None));
+        // And the core refuses the classic grant then.
+        let carol = pass_core::UserKeyset::generate("acc_carol").unwrap();
+        let mut stripped = carol.public_keys();
+        stripped.kem_pub = None;
+        stripped.sig2 = None;
+        let home = crate::contact_pins::tests::home();
+        assert!(home
+            .emergency_grant_checked("acc_olivia", stripped.clone(), EmergencyAccess::View, 24, true)
+            .is_err());
+        let classic = home.emergency_grant_checked("acc_olivia", stripped, EmergencyAccess::View, 24, false).unwrap();
+        assert!(!classic.grant.is_quantum_resistant());
+        let quantum = home.emergency_grant("acc_olivia", carol.public_keys(), EmergencyAccess::View, 24).unwrap();
+        assert!(quantum.grant.is_quantum_resistant());
+        assert!(serde_json::to_value(&quantum.grant).unwrap()["v"] == 2);
+    }
+
+    #[test]
+    fn admins_see_where_the_quantum_resistant_recovery_key_stands() {
+        assert_eq!(recovery_quantum_row(&json!({ "key": null }))["state"], "none");
+        let classic = json!({ "org": "o", "key_id": "k1" });
+        // An older service that doesn't report the admins' keys: nothing is upgraded.
+        assert_eq!(recovery_quantum_row(&json!({ "key": classic }))["state"], "classic");
+        let waiting = recovery_quantum_row(&json!({
+            "key": classic, "quantum_resistant": false, "key_holders_left": false,
+            "admins_without_kem": [{ "account": "acc_bob", "email": "bob@example.com" }],
+        }));
+        assert_eq!(waiting["state"], "waiting");
+        assert_eq!(waiting["admins"], json!(["bob@example.com"]));
+        let ready = json!({ "key": classic, "quantum_resistant": false, "key_holders_left": false, "admins_without_kem": [] });
+        assert_eq!(recovery_quantum_row(&ready)["state"], "ready");
+        let left = json!({ "key": classic, "quantum_resistant": false, "key_holders_left": true, "admins_without_kem": [] });
+        assert_eq!(recovery_quantum_row(&left)["state"], "classic");
+        let upgrade = json!({ "from_key_id": "k1", "to_key_id": "k2", "re_enrolled": 3, "waiting": 2, "locked_waiting": 0 });
+        let quantum = recovery_quantum_row(&json!({ "key": { "key_id": "k2", "v": 2 }, "quantum_resistant": true, "upgrade": upgrade }));
+        assert_eq!(quantum["state"], "quantum");
+        assert_eq!(quantum["upgrade"]["waiting"], 2);
+        // The member's side.
+        let info = json!({ "quantum_resistant": true, "enrollment": { "key_id": "k1", "current": false } });
+        assert_eq!(quantum_enrollment(&info), (true, true));
+        let info = json!({ "quantum_resistant": true, "enrollment": { "key_id": "k2", "current": true } });
+        assert_eq!(quantum_enrollment(&info), (true, false));
+        assert_eq!(quantum_enrollment(&json!({ "enrollment": { "current": false } })), (false, false));
+    }
+
+    #[test]
+    fn an_old_enrolment_is_approved_with_the_key_it_names_during_the_upgrade() {
+        // The key Mia enrolled with, then a new one (what an upgrade or a new admin makes).
+        let (alice, first, ak, old) = recovery_org();
+        let home = crate::contact_pins::tests::home();
+        let quantum =
+            pass_core::org_recovery_create(&alice, "org_acme", OrgKind::Team, vec![], &home).unwrap();
+        assert!(pass_core::org_recovery_quantum_resistant(quantum.clone()));
+        let info = json!({ "key": quantum, "previous_key": first });
+        assert_eq!(key_for_enrollment(&info, &old.key_id).unwrap().key_id, old.key_id);
+        assert_eq!(key_for_enrollment(&info, &quantum.key_id).unwrap().key_id, quantum.key_id);
+        assert_eq!(key_for_enrollment(&info, "other").unwrap().key_id, quantum.key_id);
+        assert!(key_for_enrollment(&json!({ "key": null }), "x").is_none());
+        let req = pass_core::admin_recovery_request("org_acme", "acc_mia", &old.vault_id).unwrap();
+        let code = pass_core::recovery_request_code(req.request.clone()).unwrap();
+        let key = key_for_enrollment(&info, &old.key_id).unwrap();
+        let approval = approve_pending(key, &alice, &pending_of(&req.request, &old), &code).unwrap();
+        assert!(pass_core::recovery_approval_quantum_resistant(approval.clone()));
+        let opened =
+            pass_core::account_key_from_admin_recovery(approval, req.secret.to_string(), alice.public_keys())
+                .unwrap();
+        assert_eq!(opened.ak_id(), ak.ak_id());
     }
 
     #[test]
@@ -1196,6 +1608,7 @@ mod tests {
                 created_at: 1,
                 key_check: "k".into(),
                 blob: "b".into(),
+                v: 1,
             })
             .unwrap()
         };

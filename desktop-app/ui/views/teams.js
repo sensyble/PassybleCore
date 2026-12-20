@@ -34,6 +34,7 @@ import {
 import {
   directShareAllowed,
   emergencyAccessLabel,
+  emergencyQuantum,
   emergencyState,
   fingerprintText,
   isOrgManager,
@@ -46,6 +47,7 @@ import {
   orgRoleLabel,
   passwordNotices,
   policyLines,
+  recoveryMemberQuantum,
   roleLabel,
   sendState,
   sharedVaultLine,
@@ -612,7 +614,8 @@ export class TeamsView {
       card.append(settingsRow("lifeBuoy", t("recoveryadmin.row", { org: name }), {
         value: !r.enrolled
           ? t("recoveryadmin.not_enrolled")
-          : r.enrolled_at ? t("recoveryadmin.enrolled_on", { date: formatDate(r.enrolled_at) }) : t("recoveryadmin.enrolled"),
+          : [r.enrolled_at ? t("recoveryadmin.enrolled_on", { date: formatDate(r.enrolled_at) }) : t("recoveryadmin.enrolled"),
+            recoveryMemberQuantum(r)].filter(Boolean).join(" · "),
         valueClass: r.enrolled ? "ok" : "",
         info: t("recoveryadmin.info"),
         control: btn,
@@ -908,6 +911,7 @@ export class TeamsView {
     };
     const contactRow = (g) => {
       const st = emergencyState(g, "owner");
+      const q = emergencyQuantum(g, "owner");
       const controls = [];
       if (st.actions.includes("setup")) {
         controls.push(rowButton(t("emergency.setup"), async () => {
@@ -933,7 +937,7 @@ export class TeamsView {
       }
       return settingsRow("user", g.contact, {
         value: [emergencyAccessLabel(g.access), t("emergency.after_wait", { wait: waitText(g.wait_hours) }),
-          Array.isArray(g.vault_ids) && g.vault_ids.length ? tn("emergency.vaults_covered", g.vault_ids.length) : "", st.text].filter(Boolean).join(" · "),
+          Array.isArray(g.vault_ids) && g.vault_ids.length ? tn("emergency.vaults_covered", g.vault_ids.length) : "", st.text, q && q.text].filter(Boolean).join(" · "),
         valueClass: st.cls,
         info: g.fingerprint ? t("teams.member_fingerprint", { fingerprint: fingerprintText(g.fingerprint) }) : null,
         control: controls,
@@ -946,6 +950,7 @@ export class TeamsView {
     };
     const trusterRow = (g) => {
       const st = emergencyState(g, "contact");
+      const q = emergencyQuantum(g, "contact");
       const controls = [];
       if (st.actions.includes("accept")) {
         controls.push(rowButton(t("emergency.accept"), async () => {
@@ -993,7 +998,7 @@ export class TeamsView {
         }
       }
       return settingsRow("lifeBuoy", g.owner, {
-        value: [emergencyAccessLabel(g.access), st.text].filter(Boolean).join(" · "),
+        value: [emergencyAccessLabel(g.access), st.text, q && q.text].filter(Boolean).join(" · "),
         valueClass: st.cls,
         control: controls,
       });

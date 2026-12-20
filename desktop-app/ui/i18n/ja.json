@@ -3749,5 +3749,17 @@
   "import.also_files": {"other": "ファイル {count} 件も"},
   "import.files_note": {"other": "このインポートでは、ファイル {count} 件も読み込まれます。"},
   "errors.ssh_rsa_cannot_sign": "RSA キーは SSH エージェントでは使用できません。代わりに Ed25519 キーを生成してください。",
-  "editor.generate_pin": "PIN を生成"
+  "editor.generate_pin": "PIN を生成",
+  "quantum.resistant": "耐量子",
+  "emergency.quantum_waiting": "{contact} が Passyble を更新すると耐量子になります",
+  "emergency.quantum_pending": "次回のロック解除で耐量子になります",
+  "admin.recovery_quantum": "復旧キー: 耐量子",
+  "admin.recovery_quantum_progress": "耐量子復旧キー: {total} 人中 {done} 人が移行済みです。残りのメンバーは次に Passyble のロックを解除したときに移行します",
+  "admin.recovery_quantum_waiting": "次の管理者が Passyble を更新すると、復旧キーが耐量子になります: {admins}",
+  "admin.recovery_quantum_ready": "すべての管理者が Passyble を更新しました。今すぐ耐量子復旧キーを作成してください。メンバーは次回のロック解除時に移行します",
+  "admin.recovery_quantum_ready_other": "すべての管理者が Passyble を更新しました。復旧を設定した管理者が次にこのページを開いたときに新しいキーを作成します",
+  "admin.recovery_quantum_upgrade": "今すぐ移行",
+  "admin.recovery_quantum_done": "復旧キーが耐量子になりました",
+  "admin.recovery_quantum_compare": "耐量子復旧キーを作成するには、ほかの管理者の鍵を照合してください",
+  "recoveryadmin.quantum_pending": "次回のロック解除で耐量子になります"
 }

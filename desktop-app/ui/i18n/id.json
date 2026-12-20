@@ -3749,5 +3749,17 @@
   "import.also_files": {"other": "Juga {count} file"},
   "import.files_note": {"other": "Impor ini juga membawa {count} file."},
   "errors.ssh_rsa_cannot_sign": "Kunci RSA tidak dapat digunakan dengan agen SSH. Buat kunci Ed25519 sebagai gantinya.",
-  "editor.generate_pin": "Buat PIN"
+  "editor.generate_pin": "Buat PIN",
+  "quantum.resistant": "Tahan kuantum",
+  "emergency.quantum_waiting": "Menjadi tahan kuantum setelah {contact} memperbarui Passyble",
+  "emergency.quantum_pending": "Menjadi tahan kuantum saat Anda membuka kunci berikutnya",
+  "admin.recovery_quantum": "Kunci pemulihan: tahan kuantum",
+  "admin.recovery_quantum_progress": "Kunci pemulihan tahan kuantum: {done} dari {total} anggota sudah pindah. Yang lain pindah saat membuka kunci Passyble berikutnya",
+  "admin.recovery_quantum_waiting": "Kunci pemulihan menjadi tahan kuantum setelah admin ini memperbarui Passyble: {admins}",
+  "admin.recovery_quantum_ready": "Semua admin sudah memperbarui Passyble. Buat kunci pemulihan tahan kuantum sekarang: anggota pindah saat membuka kunci berikutnya",
+  "admin.recovery_quantum_ready_other": "Semua admin sudah memperbarui Passyble. Admin yang menyiapkan pemulihan akan membuat kunci baru saat membuka halaman ini berikutnya",
+  "admin.recovery_quantum_upgrade": "Tingkatkan sekarang",
+  "admin.recovery_quantum_done": "Kunci pemulihan kini tahan kuantum",
+  "admin.recovery_quantum_compare": "Bandingkan kunci admin lain untuk membuat kunci pemulihan tahan kuantum",
+  "recoveryadmin.quantum_pending": "Menjadi tahan kuantum saat Anda membuka kunci berikutnya"
 }

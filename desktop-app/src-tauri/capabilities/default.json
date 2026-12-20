@@ -277,6 +277,7 @@
         "allow-admin-recovery-finish",
         "allow-org-admin-recovery-requests",
         "allow-org-admin-recovery-approve",
+        "allow-org-admin-recovery-quantum",
         "allow-teams-overview",
         "allow-teams-refresh",
         "allow-teams-publish-keys",

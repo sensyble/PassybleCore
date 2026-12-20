@@ -29,8 +29,9 @@ import {
   ssoReady,
   validEmail,
 } from "./admin-model.js";
-import { formDialog, labelled, leaveOrg, openConfirmKeysDialog, openNeedsCompareDialog, selectOf } from "./teams-dialogs.js";
-import { durationText, fingerprintText, orgKindLabel, orgRoleLabel, passwordModeLabel, roleLabel, ROLES, strengthName } from "./teams-model.js";
+import { withFreshSignIn } from "./account-keys.js";
+import { compareFirst, formDialog, labelled, leaveOrg, openConfirmKeysDialog, openNeedsCompareDialog, selectOf } from "./teams-dialogs.js";
+import { durationText, fingerprintText, orgKindLabel, orgRoleLabel, passwordModeLabel, recoveryQuantum, roleLabel, ROLES, strengthName } from "./teams-model.js";
 
 function rowButton(label, onClick, cls = "") {
   return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: onClick } }, label);
@@ -710,7 +711,44 @@ export class OrgAdminView {
           : settingsRow("lifeBuoy", t("admin.recovery_none"), {}));
       })
       .catch(() => mount(card, settingsRow("lifeBuoy", t("admin.recovery_none"), {})));
-    return settingsGroup(t("admin.recovery"), card, { info: t("admin.recovery_info") });
+    const quantum = h("div", { class: "set-rows" });
+    this.paintRecoveryQuantum(quantum, {});
+    return settingsGroup(t("admin.recovery"), h("div", { class: "col" }, quantum, card), { info: t("admin.recovery_info") });
+  }
+
+  /**
+   * The recovery key's quantum-resistant status for admins, from `org_admin_recovery_quantum` (which makes the new key
+   * itself once every admin updated, when it can). "Upgrade now" signs in again if needed; an admin's keys not
+   * compared yet are compared first.
+   */
+  paintRecoveryQuantum(box, args) {
+    const run = (more) => invoke("org_admin_recovery_quantum", { org: this.org.id, ...more });
+    run(args)
+      .then((s) => {
+        if (this.destroyed) return;
+        const view = recoveryQuantum(s);
+        if (!view) return mount(box);
+        const upgrade = async (fingerprint) => {
+          try {
+            const r = await withFreshSignIn(() => run({ upgrade: true, fingerprint }));
+            if (r && r.needs_compare && r.needs_compare.length) {
+              await compareFirst(r.needs_compare, (fp) => upgrade(fp));
+              return r;
+            }
+            if (r && r.upgraded) toast(t("admin.recovery_quantum_done"));
+            this.paintRecoveryQuantum(box, {});
+            return r;
+          } catch (e) {
+            toast(errorText(e), "error");
+            return null;
+          }
+        };
+        const control = view.action === "upgrade" || view.action === "compare"
+          ? rowButton(view.action === "compare" ? t("teams.compare") : t("admin.recovery_quantum_upgrade"), () => upgrade(null), "tonal")
+          : null;
+        mount(box, settingsRow("shield", view.text, { valueClass: view.cls, control }));
+      })
+      .catch(() => mount(box));
   }
 
   /**
