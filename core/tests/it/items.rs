@@ -120,7 +120,19 @@ fn cards_are_normalised_and_never_leak_their_number() {
         ),
         ("1111", "visa", 7, 2031)
     );
-    let dump = format!("{summaries:?}");
+    // Random ids and timestamps are left out: they can contain "987" or "2468" by chance.
+    let scrubbed: Vec<_> = summaries
+        .iter()
+        .cloned()
+        .map(|mut s| {
+            s.id.clear();
+            s.created_at = 0;
+            s.updated_at = 0;
+            s.last_used = 0;
+            s
+        })
+        .collect();
+    let dump = format!("{scrubbed:?}");
     for secret in ["4111111111111111", "411111", "987", "2468"] {
         assert!(!dump.contains(secret), "{secret} in {dump}");
     }

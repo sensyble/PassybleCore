@@ -628,6 +628,8 @@ fn local_members_aad(vault_id: &str) -> Vec<u8> {
 
 fn breach_watch_aad(vault_id: &str) -> Vec<u8> {
     format!("pass/breach-watch/v1:{vault_id}").into_bytes()
+}
+
 fn local_files_aad(vault_id: &str) -> Vec<u8> {
     format!("pass/local-files/v1:{vault_id}").into_bytes()
 }
