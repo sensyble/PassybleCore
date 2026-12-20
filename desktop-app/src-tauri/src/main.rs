@@ -14,6 +14,7 @@ mod account_keys;
 mod account_vaults;
 mod ai_tools;
 mod app_menu;
+mod cli_tool;
 mod applog;
 mod app_versions;
 mod auto_lock;
@@ -101,6 +102,10 @@ fn main() {
     pass_agent::harden::harden_process();
     // `--passkey-setup <action>`: passkey provider registration from the command line; exits before anything else.
     if let Some(code) = passkey_provider::cli() {
+        std::process::exit(code);
+    }
+    // `--cli-path add|remove`: the installer puts the command-line tool's folder on PATH or takes it off; exits.
+    if let Some(code) = cli_tool::path_cli() {
         std::process::exit(code);
     }
     // `--background` and `--passkey-provider` (started by COM for a passkey request): tray only.
@@ -626,6 +631,10 @@ fn main() {
             ssh_agent::ssh_agent_restart,
             ssh_agent::ssh_agent_revoke,
             ssh_agent::ssh_agent_copy,
+            cli_tool::cli_tool_state,
+            cli_tool::cli_tool_revoke,
+            cli_tool::cli_tool_install,
+            cli_tool::cli_tool_copy,
             shortcuts::shortcuts_state,
             shortcuts::set_shortcut,
             shortcuts::shortcuts_recording,

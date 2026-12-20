@@ -1,7 +1,8 @@
 // Prompt window: passkey consent and choice, Windows Hello ("unlock", "verify"), "fill-cross" (a
 // login filled into another site's page; Cancel is the default) and AI tool requests ("ai-run" to
 // run a command with secrets, Deny is the default; "ai-reveal" to show a value, asked every time) and
-// "ssh-sign" (a program signs with an SSH key through Passyble's SSH agent; Deny is the default).
+// "ssh-sign" (a program signs with an SSH key through Passyble's SSH agent; Deny is the default) and
+// "cli" (the passyble command-line tool reads or adds items; Deny is the default).
 // Windows' Hello dialog is a modal window owned by this one; if it doesn't open or come to the
 // front within 2 s the state turns "stalled" / "unfocused" and the buttons here cancel it. The
 // agent blocks on these until answered; closing the window or Esc counts as "no".
@@ -78,6 +79,7 @@ function render(prompt) {
   else if (prompt.kind === "ai-run") renderAiRun(prompt.data);
   else if (prompt.kind === "ai-reveal") renderAiReveal(prompt.data);
   else if (prompt.kind === "ssh-sign") renderSshSign(prompt.data);
+  else if (prompt.kind === "cli") renderCli(prompt.data);
   else {
     console.warn("prompt: unknown kind", prompt.kind);
     mount(root, h("p", { text: t("prompt.unknown") }));
@@ -545,6 +547,46 @@ function renderSshSign(data) {
   deny.focus();
 }
 
+/**
+ * Deny is the default. The program and terminal come from the OS (the process that started the
+ * tool and the app it runs in); the item is what the command named. "Allow this terminal until
+ * locked" when the terminal is known, else Allow once; adding an item is asked every time.
+ */
+function renderCli(data) {
+  const strong = (text) => h("strong", { class: "selectable", text });
+  const program = data.program || t("prompt.cli_unknown_program");
+  const where = data.terminal ? t("prompt.cli_program_in", { program, terminal: data.terminal }) : program;
+  const action = {
+    list: () => t("prompt.cli_action_list"),
+    get: () => t("prompt.cli_action_get", { item: data.item || "" }),
+    totp: () => t("prompt.cli_action_totp", { item: data.item || "" }),
+    add: () => t("prompt.cli_action_add", { item: data.item || "" }),
+  }[data.action];
+  const deny = h("button", { class: "btn", type: "button", text: t("prompt.cli_deny"), on: { click: () => answer({ decision: "deny" }) } });
+  const allow = data.can_remember
+    ? h("button", {
+        class: "btn primary", type: "button", text: t("prompt.cli_allow_until_lock"), title: t("prompt.cli_allow_until_lock_title"),
+        on: { click: () => answer({ decision: "until_lock" }) },
+      })
+    : h("button", { class: "btn primary", type: "button", text: t("prompt.cli_allow_once"), on: { click: () => answer({ decision: "once" }) } });
+  const fact = (label, value) => (value ? [h("dt", { text: label }), h("dd", { class: "selectable", text: value })] : []);
+  mount(
+    root,
+    h("div", { class: "head" },
+      icon("terminal"),
+      h("div", { class: "col" },
+        h("h2", {}, t(data.always ? "prompt.cli_title_add" : "prompt.cli_title")),
+        h("p", { class: "muted" }, tx("prompt.cli_body", { program: strong(where) })))),
+    h("dl", { class: "ssh-facts" },
+      fact(t("prompt.cli_wants"), action ? action() : data.action),
+      fact(t("prompt.cli_program"), program),
+      fact(t("prompt.cli_terminal"), data.terminal)),
+    h("p", { class: "hint" }, t(data.always ? "prompt.cli_add_note" : data.can_remember ? "prompt.cli_note" : "prompt.cli_note_once")),
+    h("div", { class: "actions" }, counter(), h("span", { class: "spacer" }), deny, allow),
+  );
+  deny.focus();
+}
+
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && current) {
     e.preventDefault();
@@ -556,6 +598,7 @@ document.addEventListener("keydown", (e) => {
     if (current.kind === "ai-run") { answer({ decision: "deny" }); return; }
     if (current.kind === "ai-reveal") { answer({ reveal: false }); return; }
     if (current.kind === "ssh-sign") { answer({ decision: "deny" }); return; }
+    if (current.kind === "cli") { answer({ decision: "deny" }); return; }
     answer(current.kind === "passkey-create" || current.kind === "fill-cross" || current.kind === "fill-card" ? { approve: false } : null);
   }
 });

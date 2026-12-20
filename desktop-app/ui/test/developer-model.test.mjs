@@ -78,3 +78,38 @@ test("Settings opens the Developer page and the prompt window renders ssh-sign",
   const rust = readFileSync(new URL("../../src-tauri/src/ssh_agent.rs", import.meta.url), "utf8");
   for (const decision of ['"once"', '"until_lock"']) assert.ok(rust.includes(`Some(${decision})`), decision);
 });
+
+test("the command-line tool: status line and what the group offers", async () => {
+  const { cliActions, cliStatus } = await import("../views/developer-model.js");
+  assert.deepEqual(cliStatus(null), { key: "developer.cli_missing", params: {}, cls: "warn" });
+  assert.equal(cliStatus({ reach: "path" }).key, "developer.cli_ready");
+  assert.deepEqual(cliStatus({ reach: "link", link: "/usr/local/bin/passyble" }), { key: "developer.cli_ready_link", params: { link: "/usr/local/bin/passyble" }, cls: "ok" });
+  assert.equal(cliStatus({ reach: "link_missing" }).key, "developer.cli_not_linked");
+  assert.equal(cliStatus({ reach: "not_on_path" }).cls, "warn");
+  // macOS without the link: Install, and the PATH line instead.
+  assert.deepEqual(cliActions({ reach: "link_missing", mac: true, path_line: "export PATH=..." }), { install: true, pathLine: true });
+  assert.deepEqual(cliActions({ reach: "link", mac: true, path_line: "export PATH=..." }), { install: false, pathLine: false });
+  // Windows when the installer couldn't change PATH: the PowerShell line only.
+  assert.deepEqual(cliActions({ reach: "not_on_path", windows: true, path_line: "[Environment]::..." }), { install: false, pathLine: true });
+  assert.deepEqual(cliActions({ reach: "missing", mac: true }), { install: false, pathLine: false });
+});
+
+test("the cli prompt: Deny by default, the page and prompt keys exist, the Rust side reads the answers", () => {
+  const en = JSON.parse(read("../i18n/en.json"));
+  const prompt = read("../prompt.js");
+  assert.match(prompt, /prompt\.kind === "cli"\) renderCli\(prompt\.data\)/);
+  assert.match(prompt, /current\.kind === "cli"\) \{ answer\(\{ decision: "deny" \}\); return; \}/);
+  assert.match(prompt, /function renderCli[\s\S]*?deny\.focus\(\);\n\}/);
+  // "Allow this terminal until locked" only for a known terminal; adding asks every time.
+  assert.match(prompt, /const allow = data\.can_remember/);
+  const sources = [read("../views/developer.js"), read("../views/developer-model.js"), prompt];
+  const keys = new Set();
+  for (const src of sources) for (const m of src.matchAll(/"((?:developer|prompt)\.cli[a-z_]*)"/g)) keys.add(m[1]);
+  assert.ok(keys.size > 30, `${keys.size} keys`);
+  for (const key of keys) assert.ok(key in en, key);
+  const rust = readFileSync(new URL("../../src-tauri/src/cli_tool.rs", import.meta.url), "utf8");
+  for (const decision of ['"once"', '"until_lock"']) assert.ok(rust.includes(`Some(${decision})`), decision);
+  for (const command of ["cli_tool_state", "cli_tool_revoke", "cli_tool_install", "cli_tool_copy"]) {
+    assert.ok(read("../views/developer.js").includes(`"${command}"`), command);
+  }
+});
