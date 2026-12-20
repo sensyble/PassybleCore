@@ -7,8 +7,14 @@
 mod account_key;
 mod ai;
 mod alias;
+// File attachments: encrypted blobs next to the vault file (work package A4).
+pub mod attachments;
+// Automatic breach alerts (work package A2).
+pub mod breach_watch;
 mod clock;
 mod crypto;
+// Passkey import and export in the FIDO Credential Exchange Format (work package A5).
+pub mod cxf;
 mod encoding;
 mod error;
 mod export;
@@ -54,6 +60,8 @@ mod settings;
 mod share;
 mod similar;
 mod sites;
+// SSH keys: parsing, fingerprints, generation and signing (work package A3).
+pub mod ssh;
 mod summary;
 mod totp;
 mod usage;
