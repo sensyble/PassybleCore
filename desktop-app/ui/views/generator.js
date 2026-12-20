@@ -4,7 +4,7 @@
 // only with "Mention the website".
 
 import { errorText, h, icon, invoke, mount, t, toast } from "../lib.js";
-import { emailSources } from "./generator-model.js";
+import { emailSources, PIN_MAX, PIN_MIN, pinLength } from "./generator-model.js";
 
 const STORE_KEY = "pass.generator";
 const DEFAULTS = {
@@ -16,6 +16,9 @@ const DEFAULTS = {
   avoid_ambiguous: true,
   passphrase: false,
   words: 6,
+  pin: false,
+  pin_length: 6,
+  avoid_weak: true,
 };
 
 function loadOptions() {
@@ -26,8 +29,9 @@ function loadOptions() {
   }
 }
 
+/** The options for the password field (the editor): never a PIN, that choice belongs to the generator page. */
 export function generatorOptions() {
-  return loadOptions();
+  return { ...loadOptions(), pin: false };
 }
 
 export function saveGeneratorOptions(options) {
@@ -38,8 +42,8 @@ export function saveGeneratorOptions(options) {
   }
 }
 
-/** The password options, changed in place; `onChange()` after each change, `sync()` shows `options` again. Returns `{ kindSwitch, charOpts, wordOpts, sync }`. */
-export function generatorControls(options, onChange) {
+/** The password options, changed in place; `onChange()` after each change, `sync()` shows `options` again. `pin: true` adds the PIN choice. Returns `{ kindSwitch, charOpts, wordOpts, pinOpts, sync }`. */
+export function generatorControls(options, onChange, { pin = false } = {}) {
   const lengthLabel = h("span", { class: "mono small value-pill" });
   const slider = h("input", { type: "range", min: "8", max: "64", value: String(options.length), "aria-label": t("generator.length") });
   const wordsSlider = h("input", { type: "range", min: "4", max: "10", value: String(options.words), "aria-label": t("generator.words") });
@@ -70,25 +74,44 @@ export function generatorControls(options, onChange) {
   const wordsLabel = h("span", { class: "mono small value-pill" });
   const wordOpts = h("div", { class: "row" }, h("span", { class: "label", text: t("generator.words") }), wordsSlider, wordsLabel);
 
-  const kindSwitch = h(
+  const pinLabel = h("span", { class: "mono small value-pill" });
+  const pinSlider = h("input", { type: "range", min: String(PIN_MIN), max: String(PIN_MAX), value: String(pinLength(options.pin_length)), "aria-label": t("generator.pin_length") });
+  const weakInput = h("input", { type: "checkbox", checked: options.avoid_weak !== false });
+  weakInput.addEventListener("change", () => {
+    options.avoid_weak = weakInput.checked;
+    onChange();
+  });
+  const pinOpts = h(
     "div",
-    { class: "segmented", role: "tablist" },
-    h("button", { type: "button", text: t("generator.characters"), on: { click: () => setKind(false) } }),
-    h("button", { type: "button", text: t("generator.passphrase"), on: { click: () => setKind(true) } }),
+    { class: "col" },
+    h("div", { class: "row" }, h("span", { class: "label", text: t("generator.length") }), pinSlider, pinLabel),
+    h("div", { class: "opts" }, h("label", { class: "check" }, weakInput, t("generator.avoid_weak_pins"))),
   );
 
-  function setKind(passphrase) {
-    options.passphrase = passphrase;
+  const kindButtons = [
+    h("button", { type: "button", text: t("generator.characters"), on: { click: () => setKind("characters") } }),
+    h("button", { type: "button", text: t("generator.passphrase"), on: { click: () => setKind("passphrase") } }),
+  ];
+  if (pin) kindButtons.push(h("button", { type: "button", text: t("generator.pin"), on: { click: () => setKind("pin") } }));
+  const kindSwitch = h("div", { class: "segmented", role: "tablist" }, ...kindButtons);
+
+  function setKind(kind) {
+    options.passphrase = kind === "passphrase";
+    options.pin = kind === "pin";
     onChange();
   }
 
   function sync() {
+    const kind = pin && options.pin ? "pin" : options.passphrase ? "passphrase" : "characters";
     lengthLabel.textContent = String(options.length);
     wordsLabel.textContent = String(options.words);
-    charOpts.hidden = options.passphrase;
-    wordOpts.hidden = !options.passphrase;
-    kindSwitch.children[0].classList.toggle("active", !options.passphrase);
-    kindSwitch.children[1].classList.toggle("active", options.passphrase);
+    pinLabel.textContent = String(pinLength(options.pin_length));
+    charOpts.hidden = kind !== "characters";
+    wordOpts.hidden = kind !== "passphrase";
+    pinOpts.hidden = kind !== "pin";
+    ["characters", "passphrase", "pin"].forEach((k, i) => {
+      if (kindSwitch.children[i]) kindSwitch.children[i].classList.toggle("active", k === kind);
+    });
   }
 
   slider.addEventListener("input", () => {
@@ -99,14 +122,18 @@ export function generatorControls(options, onChange) {
     options.words = Number(wordsSlider.value);
     onChange();
   });
+  pinSlider.addEventListener("input", () => {
+    options.pin_length = Number(pinSlider.value);
+    onChange();
+  });
   sync();
-  return { kindSwitch, charOpts, wordOpts, sync };
+  return { kindSwitch, charOpts, wordOpts, pinOpts, sync };
 }
 
 export function generatorPanel() {
   const options = loadOptions();
   const preview = h("div", { class: "preview selectable", "aria-live": "polite" });
-  const { kindSwitch, charOpts, wordOpts, sync } = generatorControls(options, () => generate());
+  const { kindSwitch, charOpts, wordOpts, pinOpts, sync } = generatorControls(options, () => generate(), { pin: true });
 
   let seq = 0;
   // The password on show; "" while the preview holds an error (Copy must not copy that).
@@ -137,6 +164,7 @@ export function generatorPanel() {
     preview,
     charOpts,
     wordOpts,
+    pinOpts,
     h(
       "div",
       { class: "row" },
