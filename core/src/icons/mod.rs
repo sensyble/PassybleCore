@@ -231,7 +231,7 @@ struct Fetcher<'a> {
 
 impl<'a> Fetcher<'a> {
     fn new(options: &'a Options) -> Self {
-        let agent = ureq::AgentBuilder::new()
+        let agent = crate::net::agent_builder()
             .timeout_connect(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirects(0)

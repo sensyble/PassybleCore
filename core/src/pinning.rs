@@ -66,7 +66,7 @@ impl PinVerifier {
     pub(crate) fn new(pins: Vec<String>) -> Arc<Self> {
         Arc::new(Self {
             pins,
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: crate::net::tls_provider(),
             rejected: Mutex::new(None),
         })
     }
@@ -175,7 +175,7 @@ pub fn fetch_server_pin(url: String) -> Result<String> {
     })?;
 
     let verifier = Arc::new(RecordingVerifier {
-        provider: Arc::new(rustls::crypto::ring::default_provider()),
+        provider: crate::net::tls_provider(),
         seen: Mutex::new(None),
     });
     let config = rustls::ClientConfig::builder_with_provider(verifier.provider.clone())

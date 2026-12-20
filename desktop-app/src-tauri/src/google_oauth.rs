@@ -508,6 +508,7 @@ pub fn parse_token_response(status: u16, body: &str) -> Result<Tokens, AuthError
 
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
+        .tls_connector(pass_core::ureq_tls(pass_core::tls_client_config()))
         .timeout_connect(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .build()

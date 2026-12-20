@@ -154,6 +154,10 @@ pub use passkey::{
 // The WebAuthn PRF extension.
 #[cfg(feature = "webdav")]
 pub use pinning::{fetch_server_pin, spki_pin};
+// The TLS of every HTTPS connection (aws-lc-rs, post-quantum X25519MLKEM768 first), for the apps'
+// own HTTPS clients.
+#[cfg(feature = "webdav")]
+pub use net::{tls_client_config, tls_provider, ureq_tls, UreqTls};
 pub use prf::{
     passkey_hmac_secret, passkey_prf_available, passkey_prf_eval, prf_authentication_check,
     prf_authentication_output, prf_registration_check, prf_registration_output, prf_salt,

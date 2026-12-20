@@ -348,7 +348,7 @@ struct Api {
 impl Api {
     fn new(server_url: &str, pins: &[String]) -> Result<Self> {
         let base = normalize_server_url(server_url.to_string())?;
-        let mut builder = ureq::AgentBuilder::new()
+        let mut builder = crate::net::agent_builder()
             .timeout_connect(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
             .middleware(with_language);
@@ -357,7 +357,7 @@ impl Api {
             None
         } else {
             let verifier = PinVerifier::new(pins);
-            builder = builder.tls_config(verifier.client_config()?);
+            builder = builder.tls_connector(crate::net::ureq_tls(verifier.client_config()?));
             Some(verifier)
         };
         Ok(Self {

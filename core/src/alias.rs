@@ -631,7 +631,7 @@ pub(crate) struct UreqTransport {
 impl UreqTransport {
     pub(crate) fn new(service: AliasService) -> Self {
         Self {
-            agent: ureq::AgentBuilder::new()
+            agent: crate::net::agent_builder()
                 .timeout_connect(std::time::Duration::from_secs(10))
                 .timeout(std::time::Duration::from_secs(30))
                 .redirects(0)

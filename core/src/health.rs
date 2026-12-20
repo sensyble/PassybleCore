@@ -1151,7 +1151,7 @@ pub fn hibp_range(prefix: &str) -> crate::Result<String> {
     if prefix.len() != 5 || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(PassError::Network(crate::net::unexpected_answer(&action)));
     }
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::net::agent_builder()
         .timeout_connect(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(30))
         .build();

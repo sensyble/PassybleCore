@@ -55,7 +55,7 @@ pub(crate) fn client(config: &WebDavConfig) -> Result<Client> {
     // Plain http:// only to this device or a private network (same rule as Passyble Server addresses),
     // so the app password and the vault never cross the internet unencrypted.
     crate::server::check_plain_http(&config.url)?;
-    let mut builder = ureq::AgentBuilder::new()
+    let mut builder = crate::net::agent_builder()
         .timeout_connect(Duration::from_secs(10))
         .timeout(Duration::from_secs(60));
     let pins = normalize_pins(&config.pins)?;
@@ -63,7 +63,7 @@ pub(crate) fn client(config: &WebDavConfig) -> Result<Client> {
         None
     } else {
         let verifier = PinVerifier::new(pins);
-        builder = builder.tls_config(verifier.client_config()?);
+        builder = builder.tls_connector(crate::net::ureq_tls(verifier.client_config()?));
         Some(verifier)
     };
     Ok(Client {
