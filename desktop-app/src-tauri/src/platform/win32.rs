@@ -94,8 +94,17 @@ pub fn show_without_activation(window: &tauri::WebviewWindow) {
 /// Moves a window Pass just showed to the foreground, also while Pass is a background process (see
 /// `pass_windows::window::force_foreground`).
 pub fn bring_to_front(window: &tauri::WebviewWindow) {
+    // Called on the UI thread: the joined input and the short sleeps of `force_foreground` run on a
+    // thread of their own, so a frozen app in front can never freeze Passyble's windows with it.
     if let Some(raw) = window_handle(window) {
-        window::force_foreground(raw, true);
+        let spawned = thread::Builder::new()
+            .name("pass-to-front".into())
+            .spawn(move || {
+                window::force_foreground(raw, true);
+            });
+        if spawned.is_err() {
+            crate::applog::plog!("window: no thread to bring the window to the front");
+        }
     }
 }
 

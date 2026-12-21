@@ -73,6 +73,7 @@ mod trash;
 mod tray;
 mod twofactor;
 mod ui;
+mod ui_watchdog;
 mod undo;
 mod updates;
 mod vaults;
@@ -233,6 +234,7 @@ fn main() {
             background::start(&handle);
             updates::start(&handle);
             support::start(&handle);
+            ui_watchdog::start(&handle);
             app_versions::start(&handle);
             breach_watch::start(&handle);
             // Files opened from the vault before a crash.

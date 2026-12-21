@@ -70,6 +70,7 @@ pub fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let shown = window.clone();
         webview_memory::shown(&window, move || {
+            let _step = crate::ui_watchdog::step("show the main window");
             let _ = shown.unminimize();
             let _ = shown.show();
             let _ = shown.set_focus();
@@ -119,6 +120,7 @@ pub fn show_prompt(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("prompt") {
         let shown = window.clone();
         webview_memory::shown(&window, move || {
+            let _step = crate::ui_watchdog::step("show the prompt window");
             let _ = shown.center();
             let _ = shown.show();
             let _ = shown.set_always_on_top(true);
@@ -152,6 +154,7 @@ pub fn show_quickpick(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("quickpick") {
         let shown = window.clone();
         webview_memory::shown(&window, move || {
+            let _step = crate::ui_watchdog::step("show the prompt window");
             let _ = shown.center();
             let _ = shown.show();
             let _ = shown.set_focus();
@@ -179,6 +182,7 @@ fn show_on_cursor_monitor(app: &AppHandle, label: &str, from_top: f64) {
     }
     let shown = window.clone();
     webview_memory::shown(&window, move || {
+        let _step = crate::ui_watchdog::step("show a window at the pointer");
         let _ = shown.show();
         let _ = shown.set_focus();
         platform::bring_to_front(&shown);
