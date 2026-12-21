@@ -567,6 +567,27 @@ fn org_people(app: &AppHandle, agent: &Agent, org: &str) -> Vec<(String, Option<
         .collect()
 }
 
+/// The keys of the people a new vault with `access` gives access to right away (`people` from
+/// [`org_people`], `members` the service's members list), this user (`me`) left out. The vault is
+/// quantum-resistant from the start only if every one of them has an X-Wing key
+/// ([`Vault::create_shared_for`]); with someone on an older Passyble it starts classic and
+/// becomes quantum-resistant once they update (teams_pq).
+pub fn first_members(
+    me: &str,
+    members: &Value,
+    people: &[(String, Option<PublicKeys>)],
+    access: &[Value],
+) -> Vec<PublicKeys> {
+    people
+        .iter()
+        .filter(|(account, _)| account != me)
+        .filter(|(account, _)| {
+            effective_role(account, &departments_of(members, account), access).is_some()
+        })
+        .filter_map(|(_, keys)| keys.clone())
+        .collect()
+}
+
 #[tauri::command]
 pub async fn org_vault_create(
     app: AppHandle,
@@ -590,8 +611,12 @@ pub async fn org_vault_create(
             .ensure_user_keyset(backend.account_id())
             .map_err(pass_err)?;
         let device = app_state(&app).settings().device_id;
-        let vault = Vault::create_shared(&keyset, SharedKind::Org, Some(org.clone()), &device)
-            .map_err(pass_err)?;
+        let people = org_people(&app, &agent, &org);
+        let listed = with_api(&app, |api, _| api.members(&org)).unwrap_or_default();
+        let first = first_members(backend.account_id(), &listed, &people, &access);
+        let vault =
+            Vault::create_shared_for(&keyset, SharedKind::Org, Some(org.clone()), &device, first)
+                .map_err(pass_err)?;
         let mut access = access;
         if !access
             .iter()
@@ -625,7 +650,6 @@ pub async fn org_vault_create(
         };
         agent.add_shared(config, vault.clone()).map_err(pass_err)?;
         save_and_upload(&agent, &vault.vault_id(), &key)?;
-        let people = org_people(&app, &agent, &org);
         let needs_compare = apply_access(&app, &agent, &org, &people, Some(&vault.vault_id()))
             .map(|(_, left_out)| left_out)
             .unwrap_or_default();
@@ -812,6 +836,44 @@ mod tests {
             Some(MemberRole::Fill)
         );
         assert_eq!(effective_role("acc_eve", &[], &access[..2]), None);
+    }
+
+    #[test]
+    fn a_new_vault_counts_the_people_its_access_lets_in() {
+        let members = json!({ "members": [
+            { "account_id": "acc_bob", "departments": ["dep_eng"] },
+            { "account_id": "acc_carol", "departments": ["dep_ops"] },
+            { "account_id": "acc_victor", "departments": ["dep_eng"] },
+        ] });
+        let (alice, alice_keys) = keys("acc_alice");
+        let (_, bob) = keys("acc_bob");
+        let (_, carol) = keys("acc_carol");
+        let (_, mut victor) = keys("acc_victor");
+        // Victor still on an older Passyble: no X-Wing key published.
+        victor.kem_pub = None;
+        victor.sig2 = None;
+        let people = vec![
+            ("acc_alice".to_string(), Some(alice_keys)),
+            ("acc_bob".to_string(), Some(bob.clone())),
+            ("acc_carol".to_string(), Some(carol)),
+            ("acc_victor".to_string(), Some(victor)),
+            ("acc_dan".to_string(), None),
+        ];
+        let eng = vec![json!({ "department": "dep_eng", "role": "edit" })];
+        let first = first_members("acc_alice", &members, &people, &eng);
+        let accounts: Vec<&str> = first.iter().map(|k| k.account.as_str()).collect();
+        assert_eq!(accounts, ["acc_bob", "acc_victor"]);
+        // Victor among them: the vault starts classic, so he can be added.
+        let vault =
+            Vault::create_shared_for(&alice, SharedKind::Org, None, "alice", first).unwrap();
+        assert!(!vault.shared_info().unwrap().quantum_resistant);
+        // Only Bob: quantum-resistant from the start.
+        let bob_only = vec![json!({ "account": "acc_bob", "role": "view" })];
+        let first = first_members("acc_alice", &members, &people, &bob_only);
+        assert_eq!(first, [bob]);
+        let vault =
+            Vault::create_shared_for(&alice, SharedKind::Org, None, "alice", first).unwrap();
+        assert!(vault.shared_info().unwrap().quantum_resistant);
     }
 
     #[test]

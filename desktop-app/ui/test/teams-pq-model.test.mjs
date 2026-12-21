@@ -37,6 +37,15 @@ test("before the upgrade a manager sees who is behind and may upgrade now", () =
   assert.equal(quantumLine(null), null);
 });
 
+test("a new vault made with someone on an older Passyble starts classic and names them", () => {
+  // shared_vault_info().pq of a vault just made for Bob (updated) and Victor (still on 0.1.4).
+  const line = quantumLine({ quantum_resistant: false, behind: ["acc_victor"], can_upgrade: true, can_grant: false, known: true });
+  assert.equal(line.state, "behind");
+  assert.equal(line.label, "Not yet quantum-resistant");
+  assert.equal(line.value, "acc_victor uses an older Passyble. This vault becomes quantum-resistant when they update.");
+  assert.equal(line.upgrade, true);
+});
+
 test("long lists of names end with a count", () => {
   assert.equal(namesText(["a", "b"]), "a, b");
   assert.equal(namesText(["a", "b", "c", "d", "e"]), "a, b, c and 2 more");
