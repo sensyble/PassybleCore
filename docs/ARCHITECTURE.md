@@ -1779,10 +1779,14 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
   record's entries carry `"pq": true` for v2 lists (older versions ignore it), `ShareTrust::quantum_resistant_seen`
   says so, and once a user's devices saw one, a v1 copy is refused as a rollback whatever its epochs (the host
   serving an old copy, or a manager on 0.1.4 signing a classic list on a stale copy).
-* **New vaults** are version 4 from the start when the creator's keyset has an X-Wing seed (every 0.2 keyset).
-  Adding someone (`Add`, `ReplaceKeys`) needs keys with a `kem_pub` signed by `sig2`, else `share.needs_update`
-  ("{account} uses an older Passyble. Ask them to update Passyble, then add them again"); `sync_group` leaves such
-  people out until a later sync.
+* **New vaults** are version 4 from the start when the creator's keyset has an X-Wing seed (every 0.2 keyset)
+  and so has everyone the app is about to add (`Vault::create_shared_for(.., members)`, `PublicKeys::has_kem`).
+  With someone still on an older Passyble among them, the vault starts as version 2 (classic wraps, they are
+  added as before) and the automatic upgrade below makes it version 4 once everyone has updated (owner decision
+  2026-12-21). A vault that is version 4 never goes back. Adding someone to a version 4 vault (`Add`,
+  `ReplaceKeys`) needs keys with a `kem_pub` signed by `sig2`, else `share.needs_update` ("{account} uses an
+  older Passyble. Ask them to update Passyble, then add them again"); `sync_group` leaves such people out until a
+  later sync. A version 2 vault adds them with classic wraps, as before.
 * **Automatic upgrade** (`Vault::pq_maintain(directory)`): a manager's app calls it after every open and sync with
   the members' `PublicKeys` from the account service. A key counts when it verifies, names the member, has the
   very `enc_pub` and `sig_pub` of the signed list and a `kem_pub` signed by that `sig_pub`; the host can't add one
