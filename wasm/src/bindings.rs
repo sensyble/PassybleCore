@@ -74,6 +74,21 @@ pub fn site_name_for(url: &str) -> Option<String> {
     pass_core::site_for_domain(url.to_string())
 }
 
+/// Whether `message` (a core error's text) is the core's text `key`, in English or any catalog language
+/// (`pass_core::core_message_is`), e.g. `share.needs_update`. A key ending in `*` stands for every key it
+/// starts. Needs no `BrowserAgent`.
+#[wasm_bindgen(js_name = coreMessageIs)]
+pub fn core_message_is(message: String, key: String) -> bool {
+    pass_core::core_message_is(message, key)
+}
+
+/// Sets the language of the core's messages from then on (`pass_core::set_language`): a BCP 47 tag such as
+/// `de` or `zh-CN`; empty or unknown gives English. Messages already made keep their language.
+#[wasm_bindgen(js_name = setLanguage)]
+pub fn set_language(tag: Option<String>) {
+    pass_core::set_language(tag);
+}
+
 /// A random PIN of `length` digits (4 to 12), never a weak one with `avoid_weak`
 /// (`pass_core::generate_pin`), for the extension's generator and card editors. Needs no
 /// `BrowserAgent`. Throws for a length outside 4 to 12.
