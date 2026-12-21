@@ -197,6 +197,65 @@ mod tests {
         assert_eq!(status["behind"], json!([]));
     }
 
+    /// Keys as a Passyble before 0.2 published them: no X-Wing key.
+    fn published_by_0_1(k: &UserKeyset) -> PublicKeys {
+        let mut keys = k.public_keys();
+        keys.kem_pub = None;
+        keys.sig2 = None;
+        keys
+    }
+
+    #[test]
+    fn a_new_vault_with_someone_on_an_older_passyble_starts_classic_and_names_them() {
+        let alice = UserKeyset::generate("acc_alice").unwrap();
+        let bob = UserKeyset::generate("acc_bob").unwrap();
+        let victor = UserKeyset::generate("acc_victor").unwrap();
+        let old_victor = published_by_0_1(&victor);
+        let home = home_of(&alice, &[&bob, &victor]);
+        let first = vec![bob.public_keys(), old_victor.clone()];
+        let vault = Vault::create_shared_for(&alice, SharedKind::Org, None, "d", first).unwrap();
+        vault
+            .change_members_pinned(
+                vec![
+                    pass_core::MemberChange::Add {
+                        keys: bob.public_keys(),
+                        role: MemberRole::Edit,
+                        group: None,
+                    },
+                    pass_core::MemberChange::Add {
+                        keys: old_victor.clone(),
+                        role: MemberRole::View,
+                        group: None,
+                    },
+                ],
+                &home,
+            )
+            .unwrap();
+        let info = vault.shared_info().unwrap();
+        assert!(!info.quantum_resistant);
+        // Before the upgrade every other member's keys are looked up.
+        assert_eq!(accounts_to_check(&info), ["acc_bob", "acc_victor"]);
+        // The page: "acc_victor uses an older Passyble. This vault becomes quantum-resistant when
+        // they update", with "Upgrade now".
+        let dir = vec![bob.public_keys(), old_victor];
+        assert!(!vault.pq_maintain(dir.clone()).unwrap());
+        let status = status_json(vault.pq_status(dir), true);
+        assert_eq!(status["quantum_resistant"], false);
+        assert_eq!(status["behind"], json!(["acc_victor"]));
+        assert_eq!(status["can_upgrade"], true);
+        // Victor updated: the next check makes it quantum-resistant.
+        let dir = vec![bob.public_keys(), victor.public_keys()];
+        assert!(vault.pq_maintain(dir.clone()).unwrap());
+        let status = status_json(vault.pq_status(dir), true);
+        assert_eq!(status["quantum_resistant"], true);
+        assert_eq!(status["behind"], json!([]));
+        // Everyone on 0.2: quantum-resistant from the start.
+        let vault =
+            Vault::create_shared_for(&alice, SharedKind::Org, None, "d", vec![bob.public_keys()])
+                .unwrap();
+        assert!(vault.shared_info().unwrap().quantum_resistant);
+    }
+
     #[test]
     fn the_page_status_hides_names_it_could_not_check() {
         let status = QuantumStatus {

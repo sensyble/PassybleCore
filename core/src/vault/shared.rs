@@ -791,13 +791,30 @@ impl Inner {
 impl Vault {
     /// A new, empty shared vault made by `keyset`'s account, its first manager. `kind` decides the
     /// apps' wording (an organisation's vault or a direct share); `org` names its organisation, if
-    /// any. Save and upload it.
+    /// any. Save and upload it. Quantum-resistant (file version 4) when the creator has X-Wing
+    /// keys; [`Vault::create_shared_for`] when the first members are known.
     #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn create_shared(
         keyset: &UserKeyset,
         kind: SharedKind,
         org: Option<String>,
         device_id: &str,
+    ) -> Result<Arc<Vault>> {
+        Vault::create_shared_for(keyset, kind, org, device_id, Vec::new())
+    }
+
+    /// [`Vault::create_shared`] for the people about to be added (`members`, their public keys;
+    /// add them afterwards as usual). Quantum-resistant (file version 4) when the creator and every
+    /// one of them have published X-Wing keys ([`PublicKeys::has_kem`]). Otherwise, with someone
+    /// still on an older Passyble, it starts classic (version 2) so they can be added, and a
+    /// manager's [`Vault::pq_maintain`] upgrades it once everyone has updated, as any older vault.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    pub fn create_shared_for(
+        keyset: &UserKeyset,
+        kind: SharedKind,
+        org: Option<String>,
+        device_id: &str,
+        members: Vec<PublicKeys>,
     ) -> Result<Arc<Vault>> {
         if org.as_deref().is_some_and(|o| !valid_id(o)) {
             return Err(PassError::InvalidInput(tr!("share.bad_org")));
@@ -809,9 +826,14 @@ impl Vault {
         let genesis = sign_genesis(&vault_id, keyset, now, kind.as_str(), org)?;
         let genesis_digest = verify_genesis(&vault_id, &genesis)?;
         let account = keyset.account().to_string();
-        // Quantum-resistant from the start (file version 4) when the creator has X-Wing keys,
-        // as every keyset of Passyble 0.2 has.
-        let kem = keyset.kem_pub();
+        // Quantum-resistant from the start (file version 4) when the creator has X-Wing keys, as
+        // every keyset of Passyble 0.2 has, and so has everyone about to be added. A version 4
+        // vault never takes classic keys, so with someone on an older Passyble it starts classic.
+        let others_ready = members
+            .iter()
+            .filter(|k| k.account != account)
+            .all(PublicKeys::has_kem);
+        let kem = keyset.kem_pub().filter(|_| others_ready);
         let pq = kem.is_some();
         let wrapped_key = match kem {
             Some(kem) => wrap_member_key_pq(kem.as_slice(), &vault_id, &account, 1, &vk)?,

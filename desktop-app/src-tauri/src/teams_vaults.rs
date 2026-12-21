@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use pass_agent::{Agent, LinkedVaultConfig, VaultRef};
-use pass_core::{MemberChange, MemberRole, PassError, SharedKind, Vault};
+use pass_core::{MemberChange, MemberRole, PassError, PublicKeys, SharedKind, Vault};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
@@ -1046,8 +1046,16 @@ pub async fn direct_share_start(
             .ensure_user_keyset(backend.account_id())
             .map_err(pass_err)?;
         let device = app_state(&app).settings().device_id;
-        let vault = Vault::create_shared(&keyset, SharedKind::Direct, Some(org.clone()), &device)
-            .map_err(pass_err)?;
+        // Quantum-resistant unless the person still uses an older Passyble: then it starts
+        // classic and becomes quantum-resistant once they update (teams_pq).
+        let vault = Vault::create_shared_for(
+            &keyset,
+            SharedKind::Direct,
+            Some(org.clone()),
+            &device,
+            vec![keys.keys.clone()],
+        )
+        .map_err(pass_err)?;
         vault
             .add_member(keys.keys.clone(), role, None, &home)
             .map_err(pass_err)?;
@@ -1202,7 +1210,16 @@ fn create_server_vault(
     } else {
         SharedKind::Org
     };
-    let vault = Vault::create_shared(&keyset, shared_kind, None, &device).map_err(pass_err)?;
+    // Quantum-resistant unless someone added still uses an older Passyble (teams_pq).
+    let first: Vec<PublicKeys> = changes
+        .iter()
+        .filter_map(|c| match c {
+            MemberChange::Add { keys, .. } => Some(keys.clone()),
+            _ => None,
+        })
+        .collect();
+    let vault =
+        Vault::create_shared_for(&keyset, shared_kind, None, &device, first).map_err(pass_err)?;
     if !changes.is_empty() {
         vault
             .change_members_pinned(changes, &home)

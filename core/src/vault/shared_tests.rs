@@ -3,7 +3,7 @@
 use super::*;
 use crate::share::members::{unwrap_member_key, wrap_member_key_pq, MemberWrap};
 use crate::share::members::{entries_digest, MembersFile};
-use crate::vault::{key_from_vec, RecordFile, FORMAT, VERSION, VERSION_SHARED_PQ};
+use crate::vault::{key_from_vec, RecordFile, FORMAT, VERSION, VERSION_SHARED, VERSION_SHARED_PQ};
 use crate::{
     GroupMember, Item, MemberChange, MemberRole, PinStatus, SharedKind, PERSONAL_SCOPE,
 };
@@ -68,7 +68,20 @@ fn tick() {
     std::thread::sleep(std::time::Duration::from_millis(3));
 }
 
-/// Alice makes a team vault and adds Bob (edit) and Victor (view).
+thread_local! {
+    /// Set by [`classic`]: [`team`] makes a classic vault (version 2) instead of a version 4 one.
+    static CLASSIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `test` with [`team`] making a classic vault (version 2): Victor is still on an older
+/// Passyble (no X-Wing key), so the new vault starts classic, as the apps make it then.
+fn classic(test: fn()) {
+    CLASSIC.with(|c| c.set(true));
+    test();
+}
+
+/// Alice makes a team vault and adds Bob (edit) and Victor (view). Version 4, or version 2 under
+/// [`classic`].
 struct Team {
     alice: UserKeyset,
     bob: UserKeyset,
@@ -79,12 +92,18 @@ struct Team {
 fn team() -> Team {
     let alice = keys("acc_alice");
     let bob = keys("acc_bob");
-    let victor = keys("acc_victor");
-    let vault = Vault::create_shared(
+    let classic = CLASSIC.with(|c| c.get());
+    let victor = if classic {
+        keys("acc_victor").without_kem_seeds()
+    } else {
+        keys("acc_victor")
+    };
+    let vault = Vault::create_shared_for(
         &alice,
         SharedKind::Org,
         Some("org_acme".into()),
         "alice-laptop",
+        vec![bob.public_keys(), victor.public_keys()],
     )
     .unwrap();
     vault
@@ -102,6 +121,7 @@ fn team() -> Team {
         ])
         .unwrap();
     vault.upsert(login("Router", "router-pass-1")).unwrap();
+    assert_eq!(vault.shared_info().unwrap().quantum_resistant, !classic);
     Team {
         alice,
         bob,
@@ -133,7 +153,9 @@ fn a_member_opens_the_vault_with_their_keys_and_edits_merge_back() {
     let file = bytes(&t.vault);
     let parsed = parse_file(&file).unwrap();
     assert!(parsed.is_shared());
-    assert_eq!(parsed.version, VERSION_SHARED_PQ);
+    let classic = CLASSIC.with(|c| c.get());
+    let expected = if classic { VERSION_SHARED } else { VERSION_SHARED_PQ };
+    assert_eq!(parsed.version, expected);
 
     let bob = Vault::open_shared(&file, &t.bob, None, "bob-phone").unwrap();
     assert_eq!(titles(&bob), ["Router"]);
@@ -1790,4 +1812,52 @@ fn a_0_1_keyset_gets_an_xwing_seed_and_two_devices_keep_both() {
     assert!(server.has_kem());
     assert_eq!(server.kem_pub, a.public_keys().kem_pub);
     assert_eq!(server.fingerprint(), old.fingerprint());
+}
+
+/// The sharing rules above on a classic vault (version 2, a member on an older Passyble), the
+/// vaults made before 0.2 and new ones with such a member, until they become version 4.
+mod on_a_classic_vault {
+    macro_rules! classic_twins {
+        ($($name:ident),* $(,)?) => {
+            $(
+                #[test]
+                fn $name() {
+                    super::classic(super::$name);
+                }
+            )*
+        };
+    }
+
+    classic_twins!(
+        a_change_built_on_is_not_applied_twice,
+        a_change_lost_before_the_restart_is_applied_again_on_open,
+        a_confirmed_change_is_not_applied_again_on_open,
+        a_group_syncs_its_members_and_leaves_direct_members_alone,
+        a_list_from_beyond_the_remembered_chain_is_not_trusted_blindly,
+        a_lost_change_is_dropped_when_its_manager_no_longer_manages,
+        a_lost_change_that_no_longer_makes_sense_is_dropped,
+        a_lost_leave_is_applied_again,
+        a_lost_member_change_is_applied_again_after_a_restart,
+        a_lost_member_change_is_applied_again_and_reported,
+        a_manager_can_leave_and_the_next_manager_replaces_the_key,
+        a_member_follows_a_key_rotation_without_losing_unsynced_edits,
+        a_member_opens_the_vault_with_their_keys_and_edits_merge_back,
+        a_removal_wins_over_a_concurrent_change_and_no_item_is_lost,
+        a_removed_member_can_open_neither_the_new_file_nor_its_key,
+        a_removed_member_writes_nothing_with_the_old_key,
+        a_viewer_cannot_forge_a_members_list,
+        an_older_members_list_is_not_accepted_again,
+        another_genesis_under_the_same_id_is_refused,
+        clients_that_predate_sharing_say_it_needs_a_newer_passyble,
+        entries_must_be_sorted_unique_and_match_the_certificate,
+        items_move_and_copy_between_personal_and_shared_vaults,
+        member_changes_keep_a_manager_and_refuse_self_removal,
+        passwords_device_keys_and_recovery_codes_never_open_a_shared_vault,
+        sync_notices_a_new_members_list,
+        the_host_cannot_swap_a_members_public_key,
+        the_signer_and_their_fingerprint_are_shown,
+        two_concurrent_removals_keep_both_keys_and_every_item,
+        two_managers_changing_members_at_once_converge,
+        view_and_fill_roles_limit_what_the_core_does,
+    );
 }

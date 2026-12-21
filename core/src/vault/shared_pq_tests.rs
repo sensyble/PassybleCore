@@ -801,3 +801,186 @@ fn each_member_adds_about_3_kb_to_a_version_4_file() {
         "{per_member} bytes per member"
     );
 }
+
+/// A home vault for `me` with `people`'s keys pinned (compared with them).
+fn home_pinning(me: &UserKeyset, people: &[PublicKeys]) -> Arc<Vault> {
+    let kdf = KdfParams {
+        m_kib: 64,
+        t: 1,
+        p: 1,
+        ..Default::default()
+    };
+    let home = Vault::create_with_kdf("demo master", "home", kdf).unwrap();
+    home.store_user_keyset(me).unwrap();
+    for k in people {
+        home.pin_contact(k.clone(), crate::PERSONAL_SCOPE, &k.fingerprint())
+            .unwrap();
+    }
+    home
+}
+
+#[test]
+fn a_new_vault_for_people_who_all_updated_is_version_4() {
+    let alice = Person::new("acc_alice");
+    let bob = Person::new("acc_bob");
+    let carol = Person::new("acc_carol");
+    // Alice's own keys in the list change nothing.
+    let people = vec![alice.updated(), bob.updated(), carol.updated()];
+    let v = Vault::create_shared_for(&alice.new, SharedKind::Org, None, "a1", people).unwrap();
+    assert!(v.shared_info().unwrap().quantum_resistant);
+    for (p, role) in [(&bob, MemberRole::Edit), (&carol, MemberRole::View)] {
+        v.add_member_unchecked(p.updated(), role, None).unwrap();
+    }
+    let file = bytes(&v);
+    assert_eq!(parse_file(&file).unwrap().version, VERSION_SHARED_PQ);
+    assert_xwing_only(&members_of(&file));
+    for p in [&bob, &carol] {
+        assert!(Vault::open_shared(&file, &p.new, None, "x").is_ok());
+    }
+    // Nobody named: as create_shared.
+    let v = Vault::create_shared_for(&alice.new, SharedKind::Direct, None, "a1", Vec::new())
+        .unwrap();
+    assert!(v.shared_info().unwrap().quantum_resistant);
+}
+
+#[test]
+fn a_new_vault_with_someone_on_an_older_passyble_starts_classic_then_upgrades_on_its_own() {
+    let alice = Person::new("acc_alice");
+    let bob = Person::new("acc_bob");
+    let victor = Person::new("acc_victor");
+    let people = vec![bob.updated(), victor.old.public_keys()];
+    let v = Vault::create_shared_for(&alice.new, SharedKind::Org, None, "a1", people).unwrap();
+    assert!(!v.shared_info().unwrap().quantum_resistant);
+    v.add_member_unchecked(bob.updated(), MemberRole::Edit, None)
+        .unwrap();
+    v.add_member_unchecked(victor.old.public_keys(), MemberRole::View, None)
+        .unwrap();
+    v.upsert(login("Router")).unwrap();
+    let file = bytes(&v);
+    assert_eq!(parse_file(&file).unwrap().version, VERSION_SHARED);
+    // Classic wraps only, for everyone (Alice's X-Wing key isn't in a version 2 list).
+    let m = members_of(&file);
+    assert!(!m.is_pq());
+    assert!(m.entries.iter().all(|e| e.kem_pub.is_none()
+        && e.wrapped_key.as_ref().is_some_and(|w| w.suite.is_none())));
+    // Victor, still on 0.1, opens it; so does Bob.
+    assert_eq!(titles(&Vault::open_shared(&file, &victor.old, None, "v0").unwrap()), ["Router"]);
+    assert!(Vault::open_shared(&file, &bob.new, None, "b1").is_ok());
+
+    // The page names Victor and offers "Upgrade now"; nothing happens on its own yet.
+    let partial = vec![bob.updated(), victor.old.public_keys()];
+    let status = v.pq_status(partial.clone()).unwrap();
+    assert!(!status.quantum_resistant);
+    assert_eq!(status.behind, ["acc_victor"]);
+    assert!(status.can_upgrade);
+    assert!(!v.pq_maintain(partial).unwrap());
+
+    // Victor updated and published his X-Wing key: the next sync makes it version 4.
+    let key_epoch = v.shared_info().unwrap().key_epoch;
+    let all = vec![bob.updated(), victor.updated()];
+    assert!(v.pq_maintain(all.clone()).unwrap());
+    assert!(!v.pq_maintain(all).unwrap());
+    let info = v.shared_info().unwrap();
+    assert!(info.quantum_resistant);
+    assert_eq!(info.key_epoch, key_epoch + 1);
+    assert!(info.members.iter().all(|m| !m.waiting));
+    let file = bytes(&v);
+    assert_eq!(parse_file(&file).unwrap().version, VERSION_SHARED_PQ);
+    assert_xwing_only(&members_of(&file));
+    for p in [&bob, &victor] {
+        assert_eq!(titles(&Vault::open_shared(&file, &p.new, None, "x").unwrap()), ["Router"]);
+    }
+
+    // It never goes back: someone else on 0.1 is asked to update.
+    let dan = Person::new("acc_dan");
+    assert!(err_is(
+        v.add_member_unchecked(dan.old.public_keys(), MemberRole::Edit, None),
+        "share.needs_update"
+    ));
+    assert!(v.shared_info().unwrap().quantum_resistant);
+}
+
+#[test]
+fn upgrade_now_is_offered_for_a_new_classic_vault() {
+    let alice = Person::new("acc_alice");
+    let victor = Person::new("acc_victor");
+    let v = Vault::create_shared_for(
+        &alice.new,
+        SharedKind::Direct,
+        None,
+        "a1",
+        vec![victor.old.public_keys()],
+    )
+    .unwrap();
+    v.add_member_unchecked(victor.old.public_keys(), MemberRole::Edit, None)
+        .unwrap();
+    let directory = vec![victor.old.public_keys()];
+    assert!(v.pq_status(directory.clone()).unwrap().can_upgrade);
+    let info = v.pq_upgrade_now(directory).unwrap();
+    assert!(info.quantum_resistant);
+    assert!(info.members.iter().find(|m| m.account == "acc_victor").unwrap().waiting);
+    assert!(err_is(
+        Vault::open_shared(&bytes(&v), &victor.old, None, "v0"),
+        "share.waiting_update"
+    ));
+    // Back once he has updated.
+    assert!(v.pq_maintain(vec![victor.updated()]).unwrap());
+    assert!(Vault::open_shared(&bytes(&v), &victor.new, None, "v1").is_ok());
+}
+
+#[test]
+fn a_group_sync_adds_people_on_older_apps_to_a_classic_vault_only() {
+    let alice = Person::new("acc_alice");
+    let erin = Person::new("acc_erin");
+    let frank = Person::new("acc_frank");
+    let home = home_pinning(&alice.new, &[erin.updated(), frank.old.public_keys()]);
+    let group = || {
+        vec![
+            crate::GroupMember {
+                keys: erin.updated(),
+                role: MemberRole::View,
+            },
+            crate::GroupMember {
+                keys: frank.old.public_keys(),
+                role: MemberRole::Edit,
+            },
+        ]
+    };
+    let accounts = |info: &crate::SharedInfo| -> Vec<String> {
+        info.members.iter().map(|m| m.account.clone()).collect()
+    };
+    // Classic (Frank was among the first members): both are added, with classic wraps.
+    let classic = Vault::create_shared_for(
+        &alice.new,
+        SharedKind::Org,
+        None,
+        "a1",
+        vec![erin.updated(), frank.old.public_keys()],
+    )
+    .unwrap();
+    let info = classic.sync_group("grp_ops", group(), &home).unwrap().unwrap();
+    assert!(!info.quantum_resistant);
+    assert_eq!(accounts(&info), ["acc_alice", "acc_erin", "acc_frank"]);
+    assert!(Vault::open_shared(&bytes(&classic), &frank.old, None, "f0").is_ok());
+    // Version 4: Frank waits outside until he updates; a later sync adds him.
+    let pq = Vault::create_shared_for(&alice.new, SharedKind::Org, None, "a1", vec![erin.updated()])
+        .unwrap();
+    let info = pq.sync_group("grp_ops", group(), &home).unwrap().unwrap();
+    assert!(info.quantum_resistant);
+    assert_eq!(accounts(&info), ["acc_alice", "acc_erin"]);
+    assert!(pq.sync_group("grp_ops", group(), &home).unwrap().is_none());
+    let home = home_pinning(&alice.new, &[erin.updated(), frank.updated()]);
+    let updated = vec![
+        crate::GroupMember {
+            keys: erin.updated(),
+            role: MemberRole::View,
+        },
+        crate::GroupMember {
+            keys: frank.updated(),
+            role: MemberRole::Edit,
+        },
+    ];
+    let info = pq.sync_group("grp_ops", updated, &home).unwrap().unwrap();
+    assert_eq!(accounts(&info), ["acc_alice", "acc_erin", "acc_frank"]);
+    assert_xwing_only(&members_of(&bytes(&pq)));
+}
