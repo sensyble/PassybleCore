@@ -16,7 +16,7 @@ exclude = ["desktop-app/src-tauri"]
 default-members = ["core", "agent", "native-host", "mcp", "cli"]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.2.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/sensyble/PassybleCore"

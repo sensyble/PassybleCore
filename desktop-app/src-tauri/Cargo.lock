@@ -4095,7 +4095,7 @@ dependencies = [
 
 [[package]]
 name = "pass-agent"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "interprocess",
  "libc",
@@ -4110,7 +4110,7 @@ dependencies = [
 
 [[package]]
 name = "pass-core"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -4159,7 +4159,7 @@ dependencies = [
 
 [[package]]
 name = "pass-desktop"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",

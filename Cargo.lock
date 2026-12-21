@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "pass-agent"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "image",
  "interprocess",
@@ -2184,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "pass-core"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -2236,7 +2236,7 @@ dependencies = [
 
 [[package]]
 name = "pass-native-host"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
  "interprocess",
@@ -2247,7 +2247,7 @@ dependencies = [
 
 [[package]]
 name = "pass-wasm"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.2.17",
  "js-sys",
@@ -2265,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "pass-wasm-kdf"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "argon2",
 ]
@@ -2283,7 +2283,7 @@ dependencies = [
 
 [[package]]
 name = "passyble-cli"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "clap",
  "embed-resource",
@@ -2297,7 +2297,7 @@ dependencies = [
 
 [[package]]
 name = "passyble-mcp"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "embed-resource",
