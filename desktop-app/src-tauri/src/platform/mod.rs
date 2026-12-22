@@ -22,6 +22,32 @@ mod stub;
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub use stub::*;
 
+/// Shows an error with one button, without a window of Passyble's own, and waits for it.
+#[cfg(windows)]
+pub fn system_message(title: &str, text: &str) {
+    pass_windows::dialog::tell(title, text);
+}
+
+/// Shows an error with "Try again" and "Close" (on Windows its own Retry and Cancel). `true`: try again.
+#[cfg(windows)]
+pub fn system_retry(title: &str, text: &str) -> bool {
+    pass_windows::dialog::retry(title, text)
+}
+
+#[cfg(not(windows))]
+pub fn system_retry(title: &str, text: &str) -> bool {
+    let again = crate::i18n::tr!("common.try_again");
+    let buttons =
+        rfd::MessageButtons::OkCancelCustom(again.clone(), crate::i18n::tr!("common.close"));
+    let answer = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(title)
+        .set_description(text)
+        .set_buttons(buttons)
+        .show();
+    answer == rfd::MessageDialogResult::Custom(again)
+}
+
 /// What keeps the person away from the desktop (`pass_windows::session`, `pass_macos::session` where there is a watcher).
 #[cfg(not(any(windows, target_os = "macos")))]
 #[allow(dead_code)]

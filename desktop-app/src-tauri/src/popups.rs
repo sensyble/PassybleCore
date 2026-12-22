@@ -38,11 +38,22 @@ pub fn set_titles(app: &AppHandle) {
 /// The user opened the main window (tray icon, Open, Start menu, a second launch, a start without `--background`,
 /// "Open in Passyble"): shows it, and its unlock screen may start Windows Hello once (`main-opened`,
 /// [`take_auto_hello`]). Anything else that brings the window up uses [`show_main`], which grants nothing.
+///
+/// On a thread of its own, wherever it is called: the tray, the shortcuts and the start call it on the UI thread, and
+/// an event sent from there runs its script in the webview at once, while the caller waits.
 pub fn open_main(app: &AppHandle) {
-    // On screen first: an unlock screen that asks in between gets `false` without using the grant,
-    // and asks again on `main-opened`.
-    show_main(app);
-    grant_auto_hello(app);
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("pass-open-main".into())
+        .spawn(move || {
+            // On screen first: an unlock screen that asks in between gets `false` without using the grant,
+            // and asks again on `main-opened`.
+            show_main(&app);
+            grant_auto_hello(&app);
+        });
+    if let Err(e) = spawned {
+        crate::applog::plog!("window: no thread to open the main window: {e}");
+    }
 }
 
 /// The user opened the main window, or brought it to the front locked (front.rs).

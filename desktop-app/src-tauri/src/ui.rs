@@ -677,7 +677,10 @@ impl AppUi {
     /// windows meanwhile (Windows' passkey dialog, which waits for this unlock).
     fn password_unlock(&self, state: &AppState, agent: &Arc<Agent>, on_top: bool) -> bool {
         let (tx, rx) = mpsc::channel();
-        lock(&state.unlock_waiters).push(tx);
+        lock(&state.unlock_waiters).push(crate::state::UnlockWaiter {
+            answer: tx,
+            owner: crate::passkey_provider::request_owner(),
+        });
         let _ = self.app.emit("unlock-requested", ());
         popups::show_main(&self.app);
         let main = on_top
