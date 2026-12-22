@@ -102,7 +102,7 @@ pub(crate) async fn collect<R: Remote>(
 /// After a sync of the vault with the storage `remote`: notes the time and runs the collector if
 /// it is due. A failure here doesn't fail the sync (the next one tries again).
 pub(crate) async fn after_sync<R: Remote>(vault: &Vault, remote: &R, now: i64) {
-    vault.files_state(|s| s.synced_at = Some(now));
+    vault.files_state(|s| s.synced(now));
     let _ = collect(vault, remote, now, false, true).await;
 }
 

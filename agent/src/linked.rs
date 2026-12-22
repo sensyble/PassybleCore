@@ -1484,11 +1484,12 @@ impl Agent {
                 uploaded: false,
                 created_remote: false,
                 remote_bytes: Some(size),
+                files_waiting: None,
             }));
         };
         let result = self.exchange_shared(config, &vault, webdav);
         // Kept whatever the exchange answered: it may have merged others' changes before it
-        // failed (a file the server has no room for).
+        // failed.
         self.remember_linked();
         {
             let _one = self.shared_lock();
@@ -1514,6 +1515,7 @@ impl Agent {
                 let again = pass_core::webdav_sync(vault.clone(), webdav)?;
                 result.uploaded |= again.uploaded;
                 result.remote_bytes = again.remote_bytes.or(result.remote_bytes);
+                result.files_waiting = again.files_waiting;
             }
             Ok(result)
         } else {
@@ -1525,6 +1527,7 @@ impl Agent {
                 uploaded: false,
                 created_remote: false,
                 remote_bytes: Some(size),
+                files_waiting: None,
             })
         }
     }

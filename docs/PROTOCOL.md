@@ -320,7 +320,13 @@ impl Vault {
 #[derive(uniffi::Record)] struct WebDavConfig {
     url: String /* full file URL, e.g. https://cloud/remote.php/dav/files/me/pass.vault */, username: String, password: String,
     pins: Vec<String> /* §3.2 certificate pins "sha256:<b64url>"; Kotlin default listOf() = normal CA validation */ }
-#[derive(uniffi::Record)] struct SyncResult { stats: MergeStats, uploaded: bool, created_remote: bool, remote_bytes: Option<u64> }
+#[derive(uniffi::Record)] struct SyncResult { stats: MergeStats, uploaded: bool, created_remote: bool, remote_bytes: Option<u64>,
+    files_waiting: Option<FilesWaiting> /* attached files that didn't go up; the vault synced all the same */ }
+#[derive(uniffi::Record)] struct FilesWaiting { files: u32, bytes: u64, reason: Option<FilesWaitReason>, message: String /* for the user */ }
+#[derive(uniffi::Enum)] enum FilesWaitReason { ServerTooOld, StorageFull, TooLarge, Offline, NotOnThisDevice, Failed }
+    // Vault::attachments_waiting() -> Option<FilesWaiting>: the same at any time, without network.
+    // Vault::attachments_mark_pending(item_id: Option<String>) -> Vec<String>: files go up again to a new storage; returns
+    // the ones this device lacks (fetch, attachment_stage, call again).
 fn webdav_sync(vault: Arc<Vault>, config: WebDavConfig) -> Result<SyncResult>;
     // Conditional (ARCHITECTURE.md §10): GET with If-None-Match: <ETag of the last sync>. 304 and nothing
     // pending → done (1 request, no body). 304 + pending → PUT If-Match. 200 → merge, PUT only if the remote
@@ -1537,7 +1543,7 @@ syncs the home vault's WebDAV or Passyble Server account and the shared vaults: 
 
 | method | params | result |
 |---|---|---|
-| `sync.now` | `{}` | `{ "synced": n, "failed": [ { "vault": name, "reason": text } ], "no_sync": bool }`: `synced` the vaults that synced (the home vault and shared vaults; Google Drive, WebDAV or Passyble Server), `failed` each vault that didn't with the reason in the user's language, `no_sync: true` when no open vault has sync set up (nothing was tried; the extension can offer "Set up sync", which the app does in Settings → Sync). Blocks until the sync is done (a few seconds at most for an unchanged vault). `locked` while locked (also soft-locked: unlock first); `update_required` in read-only mode. Not a background method: it counts as activity. Advertised as the `sync.now` feature in `status`; older desktop apps answer "unknown method" |
+| `sync.now` | `{}` | `{ "synced": n, "failed": [ { "vault": name, "reason": text } ], "no_sync": bool, "files_waiting"?: [ { "vault", "files", "bytes", "reason", "message" } ] }` (`files_waiting` only when attached files of a synced vault couldn't go up: `reason` is `server_too_old`, `storage_full`, `too_large`, `offline`, `not_on_this_device` or `failed`, `message` the words for it): `synced` the vaults that synced (the home vault and shared vaults; Google Drive, WebDAV or Passyble Server), `failed` each vault that didn't with the reason in the user's language, `no_sync: true` when no open vault has sync set up (nothing was tried; the extension can offer "Set up sync", which the app does in Settings → Sync). Blocks until the sync is done (a few seconds at most for an unchanged vault). `locked` while locked (also soft-locked: unlock first); `update_required` in read-only mode. Not a background method: it counts as activity. Advertised as the `sync.now` feature in `status`; older desktop apps answer "unknown method" |
 
 The extension asks `account.status` for its Options and setup pages and polls it for a while after "Sign in" or
 "Sign out" handed over to the app (`app.show_account`; Sign out happens in the app, after its own confirmation). When

@@ -11,9 +11,10 @@
 //!
 //! A new file is kept on the device (the local cache set with [`Vault::set_attachment_cache`],
 //! or in memory) and marked pending; the next sync uploads pending blobs before the vault file,
-//! so other devices never see a reference before its blob, except when the blob's bytes are gone
-//! from this device. A file downloads when opened ("File not available yet" while its blob
-//! hasn't arrived) and is kept in the cache.
+//! so other devices rarely see a reference before its blob. A blob that can't go up (a server
+//! without files, no room, too large, offline) never holds back the vault file: it stays pending
+//! and [`Vault::attachments_waiting`] says why. A file downloads when opened ("File not available
+//! yet" while its blob hasn't arrived) and is kept in the cache.
 //!
 //! Each device keeps, in its local vault file only, which blobs wait for upload and since when
 //! each stored blob has had no reference ([`gc`]): one without a reference for 30 days is
@@ -57,6 +58,13 @@ pub const MAX_FILE_BYTES: u64 = crate::SEND_MAX_BYTES;
 pub const MAX_ITEM_FILES: usize = 50;
 /// Past this much (1 GiB) in one vault's files, the apps say the storage may run short.
 pub const FILES_WARNING_BYTES: u64 = 1024 * 1024 * 1024;
+/// A server that can't hold files is asked again after an hour (or once the vault is opened again).
+const NO_FILES_FOR_MS: i64 = 60 * 60 * 1000;
+/// Uploaded files whose vault file didn't sync for this long go up again: 7 days, well before
+/// another device deletes a file it has seen without a reference for 30.
+const SENT_FOR_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// After this many files failed for no reason that names the storage, the rest wait too.
+const MAX_FAILURES: u32 = 3;
 /// Longest file name kept, in characters.
 const MAX_NAME_CHARS: usize = 255;
 
@@ -76,6 +84,11 @@ pub(crate) struct LocalFiles {
     /// This vault has had files on this device: only then does the collector list the storage.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub seen: bool,
+    /// Blobs uploaded since the vault file last synced, and when (Unix ms). Other devices don't
+    /// know them yet and may delete them as unused after 30 days, so when the vault file doesn't
+    /// follow in time they go up again ([`SENT_FOR_MS`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sent: BTreeMap<String, i64>,
     /// The storage the vault last synced with (a key of its address): with another one, the files
     /// it lacks go up again ([`entering_storage`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,9 +117,27 @@ pub(crate) struct FilesState {
     pub cache: Option<Arc<dyn BlobStore>>,
     /// The last sync that went through (Unix ms), in memory only.
     pub synced_at: Option<i64>,
+    /// Why the last upload left files waiting, with the words for it.
+    pub why_waiting: Option<(FilesWaitReason, String)>,
+    /// A storage that can't hold files (a server from before them) and until when it isn't asked
+    /// again (Unix ms).
+    pub no_files: Option<(String, i64)>,
 }
 
 impl FilesState {
+    /// The vault file synced at `now`: every other device can learn of the uploaded files.
+    pub(crate) fn synced(&mut self, now: i64) {
+        self.synced_at = Some(now);
+        self.local.sent.clear();
+    }
+
+    /// Whether `storage` said a moment ago that it can't hold files.
+    fn holds_no_files(&self, storage: &str, now: i64) -> bool {
+        self.no_files
+            .as_ref()
+            .is_some_and(|(s, until)| s == storage && (0..NO_FILES_FOR_MS).contains(&(until - now)))
+    }
+
     pub(crate) fn with_local(local: LocalFiles) -> FilesState {
         FilesState {
             local,
@@ -147,6 +178,53 @@ pub struct FilesUsage {
     pub bytes: u64,
     /// Past [`FILES_WARNING_BYTES`]: say the storage may run short.
     pub over_warning: bool,
+}
+
+/// Why attached files wait on this device ([`FilesWaiting`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum FilesWaitReason {
+    /// The server has no place for files: a Passyble Server from before 0.2.0.
+    ServerTooOld,
+    /// The storage or the account's quota is full.
+    StorageFull,
+    /// The server doesn't take files this large.
+    TooLarge,
+    /// The storage couldn't be reached.
+    Offline,
+    /// This device doesn't have the files (they were copied from another vault, say):
+    /// [`Vault::attachments_unavailable`].
+    NotOnThisDevice,
+    /// Anything else; the message has the storage's answer.
+    Failed,
+}
+
+impl FilesWaitReason {
+    /// `server_too_old`, `storage_full`, `too_large`, `offline`, `not_on_this_device`, `failed`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FilesWaitReason::ServerTooOld => "server_too_old",
+            FilesWaitReason::StorageFull => "storage_full",
+            FilesWaitReason::TooLarge => "too_large",
+            FilesWaitReason::Offline => "offline",
+            FilesWaitReason::NotOnThisDevice => "not_on_this_device",
+            FilesWaitReason::Failed => "failed",
+        }
+    }
+}
+
+/// Attached files on this device that the vault's storage doesn't have yet
+/// ([`Vault::attachments_waiting`]). They are tried again at every sync.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct FilesWaiting {
+    pub files: u32,
+    /// Their size in bytes, before encryption.
+    pub bytes: u64,
+    /// Why the last sync left them; `None` when none has tried yet.
+    pub reason: Option<FilesWaitReason>,
+    /// The reason in words for the user, in the core's language; empty without one.
+    pub message: String,
 }
 
 /// The limits on files, for the apps' messages.
@@ -304,20 +382,83 @@ pub(crate) fn adopt(source: &Vault, target: &Vault, item: &Item) {
     }
 }
 
-/// Whether the storage answered that it won't take a file: it is full, or the file is too large
-/// for it. Anything else (offline, signed out, a missing folder) concerns the vault file too.
-fn refused(e: &PassError) -> bool {
+/// Why a storage didn't take a blob ([`Remote::put`]).
+#[derive(Debug)]
+pub(crate) struct NotStored {
+    pub reason: FilesWaitReason,
+    pub error: PassError,
+}
+
+fn is_text(e: &PassError, keys: &[&str]) -> bool {
     let PassError::Network(message) = e else {
         return false;
     };
-    [
-        "webdav.quota_reached",
-        "webdav.quota_reached_detail",
-        "gdrive.storage_full",
-        "net.too_large",
-    ]
-    .iter()
-    .any(|key| crate::i18n::core_message_is(message.clone(), key.to_string()))
+    keys.iter()
+        .any(|key| crate::i18n::core_message_is(message.clone(), key.to_string()))
+}
+
+impl From<PassError> for NotStored {
+    fn from(error: PassError) -> NotStored {
+        let reason = if is_text(
+            &error,
+            &[
+                "webdav.quota_reached",
+                "webdav.quota_reached_detail",
+                "gdrive.storage_full",
+            ],
+        ) {
+            FilesWaitReason::StorageFull
+        } else if is_text(&error, &["net.too_large"]) {
+            FilesWaitReason::TooLarge
+        } else if is_text(&error, &["pinning.cant_connect"]) {
+            FilesWaitReason::Offline
+        } else {
+            FilesWaitReason::Failed
+        };
+        NotStored { reason, error }
+    }
+}
+
+impl NotStored {
+    /// The words for the user.
+    fn message(&self) -> String {
+        match self.reason {
+            // The server's own words say whose quota it is and what to do.
+            FilesWaitReason::StorageFull
+                if is_text(&self.error, &["webdav.quota_reached_detail"]) =>
+            {
+                error_words(&self.error)
+            }
+            FilesWaitReason::Failed => error_words(&self.error),
+            reason => reason_words(reason),
+        }
+    }
+}
+
+/// An error's text without its English kind prefix.
+fn error_words(e: &PassError) -> String {
+    match e {
+        PassError::AuthRequired(m)
+        | PassError::Network(m)
+        | PassError::Conflict(m)
+        | PassError::NotFound(m)
+        | PassError::Corrupt(m)
+        | PassError::Crypto(m)
+        | PassError::InvalidInput(m)
+        | PassError::CertificateChanged(m) => m.clone(),
+        PassError::InvalidPassword => e.to_string(),
+    }
+}
+
+fn reason_words(reason: FilesWaitReason) -> String {
+    match reason {
+        FilesWaitReason::ServerTooOld => tr!("attachments.waiting.server_too_old"),
+        FilesWaitReason::StorageFull => tr!("attachments.waiting.storage_full"),
+        FilesWaitReason::TooLarge => tr!("attachments.waiting.too_large"),
+        FilesWaitReason::Offline => tr!("attachments.waiting.offline"),
+        FilesWaitReason::NotOnThisDevice => tr!("attachments.waiting.not_on_device"),
+        FilesWaitReason::Failed => String::new(),
+    }
 }
 
 /// Marks the vault's files this device has and `remote` lacks for upload, when the vault wasn't
@@ -325,8 +466,17 @@ fn refused(e: &PassError) -> bool {
 /// would never arrive here otherwise. `false`: `remote` couldn't be listed, to be tried again at
 /// the next sync.
 pub(crate) async fn entering_storage<R: Remote>(vault: &Vault, remote: &R, storage: &str) -> bool {
-    if vault.files_state(|s| s.local.storage.as_deref() == Some(storage)) {
+    let (known, no_files) = vault.files_state(|s| {
+        (
+            s.local.storage.as_deref() == Some(storage),
+            s.holds_no_files(storage, now_ms()),
+        )
+    });
+    if known {
         return true;
+    }
+    if no_files {
+        return false;
     }
     mark_missing(vault, remote).await.is_ok()
 }
@@ -361,43 +511,49 @@ async fn mark_missing<R: Remote>(vault: &Vault, remote: &R) -> Result<()> {
     Ok(())
 }
 
-/// What [`upload_pending`] did.
-#[derive(Debug, Default)]
-pub(crate) struct Uploads {
-    pub uploaded: u32,
-    /// Why the storage wouldn't take a file ([`refused`]): it stays pending. The vault file still
-    /// goes up, so a file that doesn't fit never holds back the passwords; the sync fails with
-    /// this afterwards.
-    pub refused: Option<PassError>,
-}
-
-/// Uploads the vault's pending blobs to `remote`, before the vault file goes up. A pending blob
-/// no item references any more is dropped; one whose bytes aren't on this device stays pending
-/// (and is skipped), as do one the storage refuses ([`Uploads::refused`]) and the larger ones,
-/// which are sent again at the next sync. Any other failure stops the sync: the vault file then
-/// isn't uploaded either.
-pub(crate) async fn upload_pending<R: Remote>(vault: &Vault, remote: &R) -> Result<Uploads> {
-    let mut out = Uploads::default();
-    let (pending, cache) = vault.files_state(|s| {
+/// Uploads the vault's pending blobs to `remote`, before the vault file goes up. Returns how many
+/// went up. It never fails: whatever keeps a blob from its place (a server without files, no
+/// room, one bad blob, no connection) must not keep the passwords from syncing. Such a blob stays
+/// pending for the next sync, [`Vault::attachments_waiting`] says why, and an error that concerns
+/// the vault file too is told by the vault file's own sync right after. A pending blob no item
+/// references any more is dropped.
+pub(crate) async fn upload_pending<R: Remote>(vault: &Vault, remote: &R, storage: &str) -> u32 {
+    let now = now_ms();
+    let (pending, cache, no_files) = vault.files_state(|s| {
+        // Uploaded, but the vault file never followed: another device may have deleted them.
+        let late: Vec<String> = s
+            .local
+            .sent
+            .iter()
+            .filter(|(_, &at)| !(0..SENT_FOR_MS).contains(&now.saturating_sub(at)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in late {
+            s.local.sent.remove(&id);
+            s.local.pending.insert(id);
+        }
+        let no_files = s.holds_no_files(storage, now);
+        if !no_files {
+            s.no_files = None;
+            s.why_waiting = None;
+        }
         (
             s.local.pending.iter().cloned().collect::<Vec<_>>(),
             s.cache.clone(),
+            no_files,
         )
     });
     if pending.is_empty() {
-        return Ok(out);
+        return 0;
     }
     // Read after the pending ones: a blob is marked once its item is saved, so one attached right
     // now is never taken for one no item references.
-    let sizes: HashMap<String, u64> = vault
-        .attachment_refs()
-        .into_iter()
-        .map(|(_, a)| (a.id, a.size))
-        .collect();
+    let mut refs: HashMap<String, Vec<AttachmentRef>> = HashMap::new();
+    for (_, a) in vault.attachment_refs() {
+        refs.entry(a.id.clone()).or_default().push(a);
+    }
     let (mut pending, dropped): (Vec<_>, Vec<_>) =
-        pending.into_iter().partition(|id| sizes.contains_key(id));
-    // The smallest first: once one is refused, the larger ones aren't sent for nothing.
-    pending.sort_by_key(|id| sizes[id]);
+        pending.into_iter().partition(|id| refs.contains_key(id));
     if !dropped.is_empty() {
         vault.files_state(|s| {
             for id in &dropped {
@@ -406,33 +562,63 @@ pub(crate) async fn upload_pending<R: Remote>(vault: &Vault, remote: &R) -> Resu
             }
         });
     }
+    if no_files {
+        return 0;
+    }
+    // The smallest first: once one is refused, the larger ones aren't sent for nothing.
+    pending.sort_by_key(|id| refs[id][0].size);
+    let mut uploaded = 0;
+    let mut failures = 0;
+    let mut missing = false;
+    let mut why: Option<(FilesWaitReason, String)> = None;
     for id in pending {
-        let Some(bytes) = local_blob(vault, cache.as_deref(), &id) else {
+        // A damaged copy must not become the file every other device gets.
+        let sound = |bytes: &Vec<u8>| refs[&id].iter().any(|a| blob::open(a, bytes).is_ok());
+        let Some(bytes) = local_blob(vault, cache.as_deref(), &id).filter(sound) else {
+            missing = true;
             continue;
         };
-        match remote.put(&id, &bytes).await {
-            Ok(()) => {}
-            Err(e) if refused(&e) => {
-                out.refused = Some(e);
+        if let Err(e) = remote.put(&id, &bytes).await {
+            if why.is_none() || e.reason != FilesWaitReason::Failed {
+                why = Some((e.reason, e.message()));
+            }
+            failures += 1;
+            // Signed out or another certificate: the vault file's sync says so next.
+            let refused = matches!(
+                &e.error,
+                PassError::AuthRequired(_) | PassError::CertificateChanged(_)
+            ) || is_text(&e.error, &["webdav.auth_failed"]);
+            if refused || e.reason != FilesWaitReason::Failed || failures >= MAX_FAILURES {
                 break;
             }
-            Err(e) => return Err(e),
+            continue;
         }
         // Held in memory for lack of a cache: into the cache now if there is one.
         let staged = vault.files_state(|s| s.staged.contains_key(&id));
         let cached = staged
             && cache
-                .as_ref()
+                .as_deref()
                 .is_some_and(|c| c.put(id.clone(), bytes).is_ok());
         vault.files_state(|s| {
             s.local.pending.remove(&id);
+            s.local.sent.insert(id.clone(), now);
             if cached {
                 s.staged.remove(&id);
             }
         });
-        out.uploaded += 1;
+        uploaded += 1;
     }
-    Ok(out)
+    if why.is_none() && missing {
+        let reason = FilesWaitReason::NotOnThisDevice;
+        why = Some((reason, reason_words(reason)));
+    }
+    vault.files_state(|s| {
+        if matches!(why, Some((FilesWaitReason::ServerTooOld, _))) {
+            s.no_files = Some((storage.to_string(), now + NO_FILES_FOR_MS - 1));
+        }
+        s.why_waiting = why;
+    });
+    uploaded
 }
 
 /// After the vault file synced: notes the storage and the time, uploads again what a storage that
@@ -456,9 +642,14 @@ pub(crate) async fn after_sync<R: Remote>(
     // The same address, but the vault file was gone (another account, a folder that was emptied):
     // its files are too.
     if known && created && mark_missing(vault, remote).await.is_ok() {
-        let _ = upload_pending(vault, remote).await;
+        upload_pending(vault, remote, storage).await;
     }
-    gc::after_sync(vault, remote, now_ms()).await;
+    let now = now_ms();
+    if vault.files_state(|s| s.holds_no_files(storage, now)) {
+        vault.files_state(|s| s.synced(now));
+        return;
+    }
+    gc::after_sync(vault, remote, now).await;
 }
 
 /// [`Vault::attachments_upload`]'s key for "a folder" ([`LocalFiles::storage`]).
@@ -650,6 +841,73 @@ impl Vault {
         })
     }
 
+    /// The files that wait for upload and why ([`crate::SyncResult::files_waiting`] has the same
+    /// after a sync); `None` when every file is in the vault's storage. No network.
+    pub fn attachments_waiting(&self) -> Option<FilesWaiting> {
+        let mut sizes: HashMap<String, u64> = HashMap::new();
+        for (_, a) in self.attachment_refs() {
+            sizes.entry(a.id).or_insert(a.size);
+        }
+        self.files_state(|s| {
+            let waiting: Vec<u64> = s
+                .local
+                .pending
+                .iter()
+                .filter_map(|id| sizes.get(id).copied())
+                .collect();
+            if waiting.is_empty() {
+                return None;
+            }
+            let (reason, message) = match &s.why_waiting {
+                Some((reason, message)) => (Some(*reason), message.clone()),
+                None => (None, String::new()),
+            };
+            Some(FilesWaiting {
+                files: u32::try_from(waiting.len()).unwrap_or(u32::MAX),
+                bytes: waiting.iter().sum(),
+                reason,
+                message,
+            })
+        })
+    }
+
+    /// Marks the files of item `item_id` (`None`: of every item) for upload again, for a vault
+    /// that moved to another storage: they keep their ids, so nothing has to be removed and
+    /// attached again. The next sync skips those the storage has. Returns the files this device
+    /// doesn't have, which are not marked: fetch each from the old storage, hand it over with
+    /// [`Vault::attachment_stage`] and call this again. WebDAV, Passyble Server and Google Drive
+    /// syncs notice a new storage themselves, and items copied or moved to another vault bring
+    /// their files along; this is for what those can't see. Save the vault afterwards.
+    pub fn attachments_mark_pending(&self, item_id: Option<String>) -> Result<Vec<String>> {
+        self.check_writable()?;
+        let wanted = |id: &str| item_id.as_deref().is_none_or(|w| w == id);
+        let mut ids: Vec<String> = self
+            .attachment_refs()
+            .into_iter()
+            .filter(|(item, _)| wanted(item))
+            .map(|(_, a)| a.id)
+            .collect();
+        ids.sort();
+        ids.dedup();
+        let cached: HashSet<String> = cache_of(self)
+            .and_then(|c| c.list().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        Ok(self.files_state(|s| {
+            s.no_files = None;
+            ids.retain(|id| {
+                let here = s.staged.contains_key(id) || cached.contains(id);
+                if here {
+                    s.local.pending.insert(id.clone());
+                    s.local.seen = true;
+                }
+                !here
+            });
+            ids
+        }))
+    }
+
     /// Hands over blob `blob_id` (one of the vault's files) for the next sync to upload, or for
     /// [`Vault::attachment_read_local`]. `Corrupt` if it doesn't open as that file.
     pub fn attachment_stage(&self, blob_id: String, blob: Vec<u8>) -> Result<()> {
@@ -675,28 +933,26 @@ impl Vault {
 
     /// Uploads the pending blobs to `remote` (folder sync, iCloud Drive, the storage access
     /// framework): call it before writing the vault file there. WebDAV, Passyble Server and
-    /// Google Drive syncs do it themselves. Returns how many were uploaded. Save the vault
-    /// afterwards.
+    /// Google Drive syncs do it themselves. Returns how many were uploaded. A file that can't be
+    /// stored is no error, so it never keeps the vault file from being written: it stays pending
+    /// and [`Vault::attachments_waiting`] says why. Save the vault afterwards.
     pub fn attachments_upload(&self, remote: Arc<dyn BlobStore>) -> Result<u32> {
         let remote = Blocking(remote.as_ref());
         let entered = ready(entering_storage(self, &remote, FOLDER));
-        let done = ready(upload_pending(self, &remote))?;
+        let uploaded = ready(upload_pending(self, &remote, FOLDER));
         self.files_state(|s| {
             if entered && s.local.seen {
                 s.local.storage = Some(FOLDER.into());
             }
         });
-        match done.refused {
-            Some(e) => Err(e),
-            None => Ok(done.uploaded),
-        }
+        Ok(uploaded)
     }
 
     /// Notes that the vault just synced with its storage (folder sync); WebDAV, Passyble Server
     /// and Google Drive syncs do it themselves. The garbage collector only deletes blobs within
     /// 24 hours of a sync.
     pub fn attachments_synced(&self, now_ms: i64) {
-        self.files_state(|s| s.synced_at = Some(now_ms));
+        self.files_state(|s| s.synced(now_ms));
     }
 
     /// Deletes the blobs in `remote` that no item has referenced for 30 days, if the vault synced

@@ -1025,6 +1025,18 @@ stays in memory for the next save, and locking keeps it beside the file as `<nam
 stamp of the file as written is taken before the rename, and an unlock keeps the stamp from before it read
 the file, so a copy that lands right after either is merged, never taken for the agent's own.
 
+**Attached files** (`Core/core/src/attachments/`) are encrypted blobs beside the vault file (`<vault file>.files/<id>`;
+in Drive `pass-<vault id>.file-<id>`). A sync sends the waiting blobs first, then the vault file, so another device
+rarely sees a reference before its blob; when it does, the file shows as not available yet. A blob that can't go up
+never stops the vault file: it stays pending in the local vault file, is tried at the next sync, and
+`SyncResult.files_waiting` (`Vault::attachments_waiting`, `Agent::files_waiting`, `sync.now`) says how many wait and
+why: the server is too old for files (404, 405 or 501; asked again after an hour), the storage is full (507, Drive's
+quota), the file is too large (413), offline, not on this device, or the storage's own answer. An error the vault file
+runs into as well (signed out, offline) is the sync's error, as before. Blobs go up smallest first; the first answer
+about the storage itself stops the rest. A blob sent while the vault file doesn't follow for 7 days is sent again, since
+other devices delete blobs they see unreferenced for 30. A vault that syncs with another address than before sends the
+files that address lacks; `Vault::attachments_mark_pending` does the same by hand (a folder).
+
 ### Google Drive (`Core/core/src/gdrive.rs`, docs/GOOGLE_DRIVE.md)
 
 A third sync backend, besides WebDAV and Passyble Server, for people who want "it just works like

@@ -97,6 +97,11 @@ impl SyncFinish {
             "updated": result.stats.updated,
             "deleted": result.stats.deleted,
             "remote_bytes": result.remote_bytes,
+            // Attached files that didn't go up, and why; null when none wait.
+            "files_waiting": result.files_waiting.as_ref().map(|w| json!({
+                "files": w.files, "bytes": w.bytes,
+                "reason": w.reason.map(|r| r.as_str()), "message": w.message,
+            })),
             "current": current,
         } })
     }

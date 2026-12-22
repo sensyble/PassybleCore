@@ -12,7 +12,7 @@ use crate::http::{Exchange, Step, Transport};
 use crate::vault::{SyncResult, Vault};
 use crate::Result;
 
-use super::{blob, not_available, Remote};
+use super::{blob, not_available, NotStored, Remote};
 
 /// The `appProperties` key naming the vault a blob belongs to.
 pub(crate) const PROP_FILE_VAULT_ID: &str = "pass_file_vault_id";
@@ -46,7 +46,7 @@ pub(crate) struct DriveBlobs<'a, 'b, T> {
 }
 
 impl<T: Transport> Remote for DriveBlobs<'_, '_, T> {
-    async fn put(&self, id: &str, bytes: &[u8]) -> Result<()> {
+    async fn put(&self, id: &str, bytes: &[u8]) -> std::result::Result<(), NotStored> {
         let name = blob_file_name(&self.vault_id, id);
         // Blobs never change: one there already (an upload whose answer was lost) is it.
         if !self.api.find(&name).await?.is_empty() {
@@ -110,11 +110,11 @@ pub(crate) async fn sync_flow_with_files<T: Transport>(
         vault_id: vault.vault_id(),
     };
     let entered = super::entering_storage(vault, &blobs, STORAGE).await;
-    let uploads = super::upload_pending(vault, &blobs).await?;
-    let result = crate::gdrive::sync_flow(api, vault, config).await?;
+    super::upload_pending(vault, &blobs, STORAGE).await;
+    let mut result = crate::gdrive::sync_flow(api, vault, config).await?;
     super::after_sync(vault, &blobs, STORAGE, entered, result.created_remote).await;
-    // The passwords are synced; a file that didn't fit is still to be told.
-    uploads.refused.map_or(Ok(result), Err)
+    result.files_waiting = vault.attachments_waiting();
+    Ok(result)
 }
 
 async fn get_flow<T: Transport>(

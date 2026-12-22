@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use pass_core::attachments::FilesWaiting;
 use pass_core::{PassError, Vault};
 use zeroize::Zeroizing;
 
@@ -99,9 +100,31 @@ impl Agent {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Err(e) = vault.attachments_upload(folder_store(path)) {
-            eprintln!("pass-agent: files not stored beside the vault: {e}");
+        match vault.attachments_upload(folder_store(path)) {
+            Ok(_) => {
+                if let Some(w) = vault.attachments_waiting() {
+                    eprintln!("pass-agent: files not stored beside the vault: {}", w.message);
+                }
+            }
+            Err(e) => eprintln!("pass-agent: files not stored beside the vault: {e}"),
         }
+    }
+
+    /// The open vaults with attached files their storage wouldn't take at the last sync, and why.
+    /// Their passwords synced. For the app to say so; files that only wait for the next sync
+    /// aren't listed. No network.
+    pub fn files_waiting(&self) -> Vec<(VaultRef, FilesWaiting)> {
+        let Some(opened) = self.opened() else {
+            return Vec::new();
+        };
+        opened
+            .0
+            .into_iter()
+            .filter_map(|(vault_ref, vault)| {
+                let waiting = vault.attachments_waiting().filter(|w| w.reason.is_some())?;
+                Some((vault_ref, waiting))
+            })
+            .collect()
     }
 
     /// After a save of the home vault: with folder storage, the save counts as a sync, and once a

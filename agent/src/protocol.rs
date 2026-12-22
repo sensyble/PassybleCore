@@ -1266,8 +1266,23 @@ impl Agent {
     fn rpc_sync_now(&self) -> RpcResult {
         self.unlocked()?;
         let report = self.ui.sync_now().unwrap_or_else(|| self.sync_report());
-        serde_json::to_value(report)
-            .map_err(|e| RpcError::new(ErrorCode::Internal, format!("sync report: {e}")))
+        let mut answer = serde_json::to_value(report)
+            .map_err(|e| RpcError::new(ErrorCode::Internal, format!("sync report: {e}")))?;
+        // Only when there are some, so the usual answer stays as it was.
+        let waiting: Vec<Value> = self
+            .files_waiting()
+            .into_iter()
+            .map(|(vault, w)| {
+                json!({
+                    "vault": vault.name, "files": w.files, "bytes": w.bytes,
+                    "reason": w.reason.map(|r| r.as_str()), "message": w.message,
+                })
+            })
+            .collect();
+        if !waiting.is_empty() {
+            answer["files_waiting"] = json!(waiting);
+        }
+        Ok(answer)
     }
 
     /// `app.show_teams`: the desktop app's Teams and Family screen.

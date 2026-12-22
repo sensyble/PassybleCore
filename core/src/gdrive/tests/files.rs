@@ -189,3 +189,62 @@ fn removing_the_vault_from_drive_removes_its_files() {
     );
     assert_eq!(names.len(), 3);
 }
+
+/// Drive takes no file (full, busy, a refusal): the vault syncs all the same, through the apps'
+/// requests and through the browser's, and the file goes up later.
+#[test]
+fn a_file_drive_refuses_never_holds_back_the_vault() {
+    use crate::attachments::FilesWaitReason::*;
+    for (answer, reason) in [
+        ((403, "storageQuotaExceeded"), StorageFull),
+        ((400, "badRequest"), Failed),
+        ((500, "backendError"), Failed),
+    ] {
+        for browser in [false, true] {
+            let (drive, base) = setup();
+            let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+            let deed = laptop.upsert(item("Deed")).unwrap();
+            let added = laptop
+                .attachment_add(deed.id.clone(), "d".into(), String::new(), b"deed".to_vec())
+                .unwrap();
+            let sync = || {
+                if browser {
+                    let (exchange, first) =
+                        sync_exchange_with(base.clone(), laptop.clone(), config(""));
+                    drive_exchange(exchange, first)
+                } else {
+                    sync_with(&base, &laptop, &config(""))
+                }
+            };
+            drive.lock().unwrap().refuse_files = Some(answer);
+            let result = sync().unwrap();
+            assert!(result.uploaded, "{answer:?}");
+            let waiting = result.files_waiting.unwrap();
+            assert_eq!((waiting.files, waiting.reason), (1, Some(reason)), "{answer:?}");
+            assert!(!waiting.message.is_empty());
+            let phone = restore(&base, "phone");
+            let read =
+                || read_with(&base, &phone, &config(""), &deed.id, &added.attachment.id);
+            assert!(not_available(read()), "{answer:?}");
+
+            drive.lock().unwrap().refuse_files = None;
+            assert_eq!(sync().unwrap().files_waiting, None, "{answer:?}");
+            assert_eq!(read().unwrap(), b"deed");
+        }
+    }
+}
+
+/// A refused token still asks for a new one, whatever waits.
+#[test]
+fn an_expired_token_is_told_with_files_waiting() {
+    let (drive, base) = setup();
+    let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+    let x = laptop.upsert(item("X")).unwrap();
+    laptop
+        .attachment_add(x.id, "x".into(), String::new(), b"x".to_vec())
+        .unwrap();
+    drive.lock().unwrap().expired = true;
+    let err = sync_with(&base, &laptop, &config("")).unwrap_err();
+    assert!(matches!(err, PassError::AuthRequired(_)), "{err:?}");
+    assert_eq!(laptop.attachments_pending().len(), 1);
+}

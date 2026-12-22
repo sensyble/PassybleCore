@@ -121,7 +121,7 @@ pub struct MergeStats {
 
 /// What one sync (WebDAV, Passyble Server, Google Drive) did.
 #[cfg(feature = "sync-core")]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SyncResult {
     /// What the remote copy changed locally.
@@ -133,6 +133,10 @@ pub struct SyncResult {
     /// Size in bytes of the remote copy after this sync, when known without an extra request.
     #[cfg_attr(feature = "uniffi", uniffi(default = None))]
     pub remote_bytes: Option<u64>,
+    /// Attached files that didn't go up with this sync, and why. The vault itself synced; they
+    /// are tried again at the next sync. `None`: nothing waits.
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub files_waiting: Option<crate::attachments::FilesWaiting>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

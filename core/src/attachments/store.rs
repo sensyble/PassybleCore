@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::{PassError, Result};
 
-use super::blob;
+use super::{blob, NotStored};
 
 /// Why a [`BlobStore`] call failed. Its own type (not `PassError`) so the apps' implementations
 /// can throw it.
@@ -202,7 +202,7 @@ pub fn folder_blob_store(vault_file: String) -> Arc<dyn BlobStore> {
 /// [`crate::http::Transport`] (the browser extension's exchange).
 #[allow(async_fn_in_trait)]
 pub(crate) trait Remote {
-    async fn put(&self, id: &str, blob: &[u8]) -> Result<()>;
+    async fn put(&self, id: &str, blob: &[u8]) -> std::result::Result<(), NotStored>;
     async fn get(&self, id: &str) -> Result<Option<Vec<u8>>>;
     async fn delete(&self, id: &str) -> Result<()>;
     async fn list(&self) -> Result<Vec<String>>;
@@ -212,8 +212,11 @@ pub(crate) trait Remote {
 pub(crate) struct Blocking<'a>(pub &'a dyn BlobStore);
 
 impl Remote for Blocking<'_> {
-    async fn put(&self, id: &str, blob: &[u8]) -> Result<()> {
-        Ok(self.0.put(id.to_string(), blob.to_vec())?)
+    async fn put(&self, id: &str, blob: &[u8]) -> std::result::Result<(), NotStored> {
+        Ok(self
+            .0
+            .put(id.to_string(), blob.to_vec())
+            .map_err(PassError::from)?)
     }
 
     async fn get(&self, id: &str) -> Result<Option<Vec<u8>>> {
