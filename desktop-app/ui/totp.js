@@ -9,6 +9,7 @@ const AUTO_HIDE_MS = 3 * 60 * 1000;
 const root = document.getElementById("root");
 let live = null;
 let hideTimer = null;
+let showSeq = 0;
 
 function close() {
   if (live) live.stop();
@@ -18,8 +19,12 @@ function close() {
 
 async function show() {
   if (live) live.stop();
+  live = null;
   clearTimeout(hideTimer);
+  // Two popups in a row: only the last one's code runs and shows.
+  const seq = ++showSeq;
   const popup = await invoke("totp_popup_state").catch(() => null);
+  if (seq !== showSeq) return;
   if (!popup) {
     mount(root);
     return;
@@ -88,6 +93,7 @@ escapeHides(() => live && live.stop());
 listen("totp-popup", show);
 listen("lock-state", (s) => {
   if (s && s.locked) {
+    showSeq += 1;
     if (live) live.stop();
     live = null;
     mount(root);

@@ -12,7 +12,7 @@ use crate::http::{Exchange, Step, Transport};
 use crate::vault::{SyncResult, Vault};
 use crate::Result;
 
-use super::{blob, not_available, Remote};
+use super::{blob, not_available, NotStored, Remote};
 
 /// The `appProperties` key naming the vault a blob belongs to.
 pub(crate) const PROP_FILE_VAULT_ID: &str = "pass_file_vault_id";
@@ -46,7 +46,7 @@ pub(crate) struct DriveBlobs<'a, 'b, T> {
 }
 
 impl<T: Transport> Remote for DriveBlobs<'_, '_, T> {
-    async fn put(&self, id: &str, bytes: &[u8]) -> Result<()> {
+    async fn put(&self, id: &str, bytes: &[u8]) -> std::result::Result<(), NotStored> {
         let name = blob_file_name(&self.vault_id, id);
         // Blobs never change: one there already (an upload whose answer was lost) is it.
         if !self.api.find(&name).await?.is_empty() {
@@ -94,6 +94,10 @@ impl<T: Transport> Remote for DriveBlobs<'_, '_, T> {
     }
 }
 
+/// Google Drive as the vault's storage (`LocalFiles::storage`). Another Google account is told by
+/// its missing vault file.
+const STORAGE: &str = "gdrive";
+
 /// The Google Drive sync with the file attachments: pending blobs first, then the vault file
 /// (`crate::gdrive::sync_flow`), then the daily garbage collection.
 pub(crate) async fn sync_flow_with_files<T: Transport>(
@@ -105,9 +109,11 @@ pub(crate) async fn sync_flow_with_files<T: Transport>(
         api,
         vault_id: vault.vault_id(),
     };
-    super::upload_pending(vault, &blobs).await?;
-    let result = crate::gdrive::sync_flow(api, vault, config).await?;
-    super::gc::after_sync(vault, &blobs, crate::now_ms()).await;
+    let entered = super::entering_storage(vault, &blobs, STORAGE).await;
+    super::upload_pending(vault, &blobs, STORAGE).await;
+    let mut result = crate::gdrive::sync_flow(api, vault, config).await?;
+    super::after_sync(vault, &blobs, STORAGE, entered, result.created_remote).await;
+    result.files_waiting = vault.attachments_waiting();
     Ok(result)
 }
 

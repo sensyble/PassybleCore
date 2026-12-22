@@ -44,13 +44,15 @@ export class AiToolsPage {
         .then((u) => { this.unlisten = u; })
         .catch(() => {});
     }
+    const seq = this.loadSeq = (this.loadSeq || 0) + 1;
     let s;
     try {
       s = await invoke("ai_tools_state");
     } catch (e) {
-      mount(this.el, h("div", { class: "banner error", text: errorText(e) }));
+      if (seq === this.loadSeq) mount(this.el, h("div", { class: "banner error", text: errorText(e) }));
       return;
     }
+    if (seq !== this.loadSeq) return;
     mount(this.el, this.setupGroup(s), this.sharedGroup(s), this.grantsGroup(s), this.logGroup(s));
   }
 

@@ -1070,6 +1070,7 @@ pub(crate) async fn sync_flow<T: Transport>(
                         uploaded: true,
                         created_remote,
                         remote_bytes: file.bytes().or(Some(bytes.len() as u64)),
+                        files_waiting: None,
                     });
                 }
             }
@@ -1170,6 +1171,7 @@ pub(crate) async fn sync_flow<T: Transport>(
                         uploaded: false,
                         created_remote,
                         remote_bytes: file.bytes(),
+                        files_waiting: None,
                     });
                 }
             }
@@ -1219,6 +1221,7 @@ pub(crate) async fn sync_flow<T: Transport>(
                         uploaded: false,
                         created_remote,
                         remote_bytes: file.bytes().or(Some(bytes.len() as u64)),
+                        files_waiting: None,
                     });
                 }
                 // Drive has no If-Match: recheck the version right before overwriting.
@@ -1296,6 +1299,7 @@ pub(crate) async fn sync_flow<T: Transport>(
             uploaded: true,
             created_remote,
             remote_bytes: uploaded.bytes().or(Some(bytes.len() as u64)),
+            files_waiting: None,
         });
     }
     Err(PassError::Conflict(tr!("gdrive.kept_changing")))

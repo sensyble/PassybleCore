@@ -3,7 +3,7 @@
 // form uses for a linked vault. Rust answers a few codes instead of errors (account-keys-model.js);
 // the dialogs ask for what is missing and try again.
 
-import { confirmDialog, errorText, formatDate, formatDateTime, h, icon, invoke, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, modal, mount, once, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
 import {
   codeText,
   confirmsCode,
@@ -27,7 +27,7 @@ export function field(label, input, hint) {
 }
 
 export function button(label, onClick, cls = "") {
-  return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: onClick } }, label);
+  return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: once(onClick) } }, label);
 }
 
 export function cancelButton(m) {
@@ -36,7 +36,7 @@ export function cancelButton(m) {
 
 /** One way to go on in a dialog: an icon, a title and a line under it. */
 export function choice(iconName, title, text, onClick) {
-  return h("button", { class: "btn choice", type: "button", on: { click: onClick } },
+  return h("button", { class: "btn choice", type: "button", on: { click: once(onClick) } },
     icon(iconName), h("div", { class: "grow" }, h("div", { class: "t", text: title }), h("div", { class: "muted small", text })));
 }
 
@@ -77,17 +77,29 @@ export function formOf(onSubmit, submitLabel, children, buttons = []) {
   return form;
 }
 
-/** Runs `step()`; if the service wants a sign-in within the last 10 minutes, the browser sign-in comes first. */
+/**
+ * Runs `step()`; if the service wants a sign-in within the last 10 minutes, the browser sign-in comes first. A dialog
+ * held open by `step` can be cancelled during that wait, and then `step` doesn't run again.
+ */
 export async function withFreshSignIn(step) {
   try {
     return await step();
   } catch (e) {
-    if (errorCode(e) !== REAUTH) throw e;
+    if (!wantsSignIn(e)) throw e;
+    const box = [...document.querySelectorAll(".modal[data-busy]")].pop();
+    if (box) holdDialog(box, false);
     toast(t("account_keys.sign_in_again"), "", 7000);
     await invoke("account_sign_in");
+    if (box) {
+      if (!box.isConnected) throw e;
+      holdDialog(box, true);
+    }
     return step();
   }
 }
+
+/** The Passyble password commands answer a code, the Team and Family ones their sentence. */
+const wantsSignIn = (e) => errorCode(e) === REAUTH || errorText(e) === t("errors.teams_reauth_required");
 
 /** Runs `step(password)` with no password first; if the account key isn't open here, asks for the password and retries. */
 export async function withAccountKey(step) {
@@ -240,7 +252,7 @@ function openSecretKeyDialog({ onDone = null } = {}) {
 }
 
 async function newRecoveryCode({ onDone = null } = {}) {
-  const ok = await confirmDialog({ title: t("account_keys.new_recovery_title"), text: t("account_keys.new_recovery_text"), confirm: t("account_keys.new_recovery_button"), iconName: "key" });
+  const ok = await confirmDialog({ title: t("account_keys.new_recovery_title"), text: t("account_keys.new_recovery_text"), confirm: t("account_keys.new_recovery_button"), iconName: "key", safe: true });
   if (!ok) return;
   try {
     const r = await withAccountKey((password) => invoke("account_recovery_replace", { password }));
@@ -520,14 +532,23 @@ function openAddDeviceDialog() {
         notice ? h("span", { class: "set-sub warn", text: t(notice, { device: name }), title: t(notice, { device: name }) }) : null),
       h("span", { class: "set-control row wrap" }, view.actions.map((a) => actions[a]())));
   };
+  let shown = null;
+  let asked = 0;
   const refresh = async () => {
     clearTimeout(timer);
     if (!m.isOpen()) return;
+    const seq = ++asked;
     try {
       const r = await invoke("account_device_requests");
+      if (seq !== asked) return;
       const requests = (r && r.requests) || [];
-      mount(list, requests.length ? requests.map(row) : h("p", { class: "muted", text: t("account_keys.no_requests") }));
+      // Drawn again only when something changed: a button keeps its focus and a click its target.
+      const next = JSON.stringify(requests);
+      if (next !== shown) mount(list, requests.length ? requests.map(row) : h("p", { class: "muted", text: t("account_keys.no_requests") }));
+      shown = next;
     } catch (e) {
+      if (seq !== asked) return;
+      shown = null;
       mount(list, h("div", { class: "error-text", text: errorText(e) }));
     }
     if (m.isOpen()) timer = setTimeout(refresh, POLL_MS);
@@ -553,15 +574,17 @@ export function openNewDeviceDialog({ email = "", onDone = null } = {}) {
     body);
   const waiting = (start) => {
     const status = h("p", { class: "muted", role: "status", text: t("account_keys.new_device_waiting") });
+    const again = h("button", { class: "btn primary", type: "button", hidden: true, text: t("common.try_again"), on: { click: () => { finished = false; ask(); } } });
     mount(body,
       h("p", { text: t("account_keys.new_device_how") }),
       h("div", { class: "kit-qr" }, qrCode(start.qr, t("account_keys.new_device_qr")), h("div", { class: "hint", text: t("account_keys.new_device_qr_hint") })),
       status,
-      h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancelButton(m)));
+      h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancelButton(m), again));
     const poll = async () => {
       if (!m.isOpen()) return;
       try {
         const r = await invoke("account_device_request_poll");
+        status.classList.remove("error-text");
         if (r.state === "code") {
           mount(status, h("span", { text: t("account_keys.new_device_read") }), h("span", { class: "kit-code mono", text: ` ${codeText(r.code)}` }));
         } else if (r.state === "check") {
@@ -582,37 +605,53 @@ export function openNewDeviceDialog({ email = "", onDone = null } = {}) {
           finished = true;
           status.textContent = r.state === "denied" ? t("account_keys.new_device_denied") : t("account_keys.new_device_expired");
           status.classList.add("error-text");
+          again.hidden = false;
           return;
         }
       } catch (e) {
+        // Offline for a moment: the request still waits, so ask again.
+        if (finished) {
+          m.close();
+          toast(errorText(e), "error");
+          return;
+        }
         status.textContent = errorText(e);
         status.classList.add("error-text");
-        return;
       }
       timer = setTimeout(poll, POLL_MS);
     };
     poll();
   };
   const address = h("input", { class: "input", type: "email", autocomplete: "email", value: email, spellcheck: "false" });
-  mount(body,
-    h("p", { text: t("account_keys.new_device_intro") }),
-    formOf(async () => {
-      const start = await invoke("account_device_request_start", { email: address.value.trim() });
-      waiting(start);
-    }, t("account_keys.new_device_button"), [field(t("account_keys.email"), address)], [cancelButton(m)]));
-  address.focus();
+  const ask = () => {
+    mount(body,
+      h("p", { text: t("account_keys.new_device_intro") }),
+      formOf(async () => {
+        const start = await invoke("account_device_request_start", { email: address.value.trim() });
+        // Closed while it was sent: nobody waits for the answer.
+        if (m.isOpen()) waiting(start);
+        else invoke("account_device_request_cancel").catch(() => {});
+      }, t("account_keys.new_device_button"), [field(t("account_keys.email"), address)], [cancelButton(m)]));
+    address.focus();
+  };
+  ask();
 }
 
 /** The Passyble password rows for Settings. `el.reload({ offer: true })` after a sign-in offers the setup. */
 export function passwordSection({ onChanged = () => {} } = {}) {
   const el = h("div", { class: "account-keys" });
+  const unknown = (text) => settingsRow("lock", t("account_keys.title"), { value: text, valueClass: "warn", control: button(t("common.try_again"), () => load()) });
   const load = async ({ offer = false } = {}) => {
     let s;
     try {
       s = await invoke("account_keys_status");
     } catch (e) {
-      console.warn("account_keys_status failed:", e);
-      mount(el);
+      mount(el, unknown(errorText(e)));
+      return;
+    }
+    // Offline before this PC ever heard about the account's password.
+    if (s.signed_in && s.offline && s.set !== true && s.set !== false) {
+      mount(el, unknown(t("account_keys.offline")));
       return;
     }
     const again = () => {
@@ -682,7 +721,8 @@ export function passwordSection({ onChanged = () => {} } = {}) {
           }
           load();
         });
-        const note = s.device_key === "hello" && !s.hello_available ? t("account_keys.hello_unavailable") : s.kept ? null : t("account_keys.not_kept_yet");
+        const note = s.device_key === "hello" && !s.hello_available ? t("account_keys.hello_unavailable")
+          : [s.device_key === "remember" ? t("account_keys.remember_note") : null, s.kept ? null : t("account_keys.not_kept_yet")].filter(Boolean).join(" ") || null;
         return settingsRow("hello", t("account_keys.on_this_pc"), { id: "ak-device-key", value: note, info: t("account_keys.on_this_pc_info"), control: select });
       },
       fingerprint: () => settingsRow("shield", t("account_keys.fingerprint"), { value: s.fingerprint || "", valueClass: "mono selectable", info: t("account_keys.fingerprint_info") }),

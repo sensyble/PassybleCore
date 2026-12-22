@@ -49,12 +49,9 @@ pub(crate) fn vault_allowed(vault: &VaultRef) -> bool {
 pub(crate) fn offered(opened: &Opened) -> Vec<OfferedKey> {
     let mut out: Vec<OfferedKey> = Vec::new();
     for (vref, vault) in opened.0.iter().filter(|(r, _)| vault_allowed(r)) {
-        for item in vault.usable_items() {
+        for item in vault.usable_items_where(|i| i.kind == ItemKind::SshKey) {
             if out.len() >= MAX_KEYS {
                 return out;
-            }
-            if item.kind != ItemKind::SshKey {
-                continue;
             }
             let Some(key) = item.ssh_key.as_ref() else {
                 continue;

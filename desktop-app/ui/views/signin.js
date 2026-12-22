@@ -9,7 +9,7 @@
 // Invite and reset links skip the form: "Choose your password" sets it with the one-time code. With two-factor on,
 // requests answer `{step: "two_factor"}` and are sent again with the code (each code works once).
 
-import { errorText, h, icon, iconButton, invoke, mount, passwordField, t, toast, trustDialog } from "../lib.js";
+import { errorText, h, icon, iconButton, invoke, modal, mount, passwordField, t, toast, trustDialog } from "../lib.js";
 import { masterFeedback, masterIssueText, masterNames } from "./master-password-model.js";
 import { afterPasswordChange } from "./password-change.js";
 import { minStrength, strengthCheck } from "./teams-model.js";
@@ -362,6 +362,8 @@ export class SignInFlow {
     this.pinsFor = null;
     this.linkInfo = null;
     this.password = "";
+    // What the form held when it was sent: Cancel in a later step brings it back.
+    this.entered = null;
     this.start();
   }
 
@@ -548,6 +550,9 @@ export class SignInFlow {
   codeFlow(link, info) {
     const reset = info.code_kind === "reset";
     this.codeLink = link;
+    this.entered = { server: info.https === false ? info.server_url : info.host, user: info.username || "" };
+    this.pins = info.pins || [];
+    this.pinsFor = info.server_url;
     const fields = newPasswordFields(reset ? t("signin.new_password") : t("signin.your_password"), { names: () => [info.username] });
     const trust = h("div", { class: "col" });
     this.trust = trust;
@@ -658,6 +663,7 @@ export class SignInFlow {
       throw new Error(t("signin.enter_password"));
     }
     this.password = this.pw.input.value;
+    this.entered = { ...this.snapshot(), info: this.linkInfo };
     const serverUrl = this.serverUrl();
     const username = this.user.value.trim();
     const r = await this.withTrust(serverUrl, (pins) =>
@@ -693,7 +699,8 @@ export class SignInFlow {
         click: () => {
           invoke("server_signin_cancel").catch(() => {});
           this.password = "";
-          this.start();
+          // Not the link again: it would open the step just cancelled.
+          this.start(this.entered);
         },
       },
     });
@@ -773,32 +780,17 @@ export class SignInFlow {
  */
 export function openLinkDialog(link, onDone) {
   const body = h("div", { class: "col" });
-  const keys = (e) => {
-    if (e.key === "Escape" && !document.querySelector(".modal.trust")) {
-      e.preventDefault();
-      cancel();
-    }
-  };
-  const close = () => {
-    document.removeEventListener("keydown", keys);
-    backdrop.remove();
-  };
   const cancel = () => {
     invoke("server_signin_cancel").catch(() => {});
-    close();
+    m.close();
   };
-  const backdrop = h(
-    "div",
-    { class: "modal-backdrop" },
-    h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": t("signin.dialog_label") }, body),
-  );
-  document.addEventListener("keydown", keys);
-  document.body.append(backdrop);
+  const m = modal({ label: t("signin.dialog_label"), onEscape: cancel });
+  mount(m.box, body);
   new SignInFlow(body, {
     link,
     back: () => h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: cancel } }),
     onDone: (r) => {
-      close();
+      m.close();
       toast(r && r.rewrapped ? t("signin.reset_done") : t("signin.signed_in"));
       if (r && r.warning) toast(r.warning, "", 9000);
       if (onDone) onDone(r);

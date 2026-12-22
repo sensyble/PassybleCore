@@ -2,7 +2,7 @@
 // was last used, badges, and "Sign out" (devices.rs). Signing out this device forgets its token
 // here, as does the server refusing it (a password change on another device signs out the others).
 
-import { errorText, formatDate, h, icon, invoke, mount, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, errorText, formatDate, h, icon, invoke, mount, settingsRow, t, tn, toast } from "../lib.js";
 import { openSignInAgainDialog } from "./signin.js";
 
 const MINUTE = 60 * 1000;
@@ -30,42 +30,12 @@ export function lastUsedText(ms, now = Date.now()) {
 }
 
 function confirmSignOut(device) {
-  return new Promise((resolve) => {
-    const done = (value) => {
-      document.removeEventListener("keydown", keys, true);
-      backdrop.remove();
-      resolve(value);
-    };
-    const keys = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        done(false);
-      }
-    };
-    const title = device.current ? t("devices.sign_out_this_title") : t("devices.sign_out_title", { device: device.name });
-    const go = h("button", { class: "btn primary", type: "button", on: { click: () => done(true) } }, t("devices.sign_out"));
-    const backdrop = h(
-      "div",
-      { class: "modal-backdrop" },
-      h(
-        "div",
-        { class: "modal narrow", role: "dialog", "aria-modal": "true", "aria-label": title },
-        h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("monitor")), h("h2", { class: "grow", text: title })),
-        h("p", {
-          text: device.current
-            ? t("devices.sign_out_this_text")
-            : t("devices.sign_out_text"),
-        }),
-        h("div", { class: "row modal-actions" },
-          h("span", { class: "spacer" }),
-          h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => done(false) } }),
-          go),
-      ),
-    );
-    document.addEventListener("keydown", keys, true);
-    document.body.append(backdrop);
-    go.focus();
+  return confirmDialog({
+    title: device.current ? t("devices.sign_out_this_title") : t("devices.sign_out_title", { device: device.name || t("devices.unnamed") }),
+    text: device.current ? t("devices.sign_out_this_text") : t("devices.sign_out_text"),
+    confirm: t("devices.sign_out"),
+    iconName: "monitor",
+    safe: true,
   });
 }
 
@@ -79,12 +49,16 @@ export class DevicesList {
   }
 
   async load() {
+    // A sign-out meanwhile starts a newer load: only the newest answer counts.
+    const seq = this.seq = (this.seq || 0) + 1;
     mount(this.el, settingsRow("clock", t("common.loading"), {}));
     try {
       const r = await invoke("server_devices");
+      if (seq !== this.seq) return;
       if (r.signed_out) this.showSignedOut();
       else this.render(r.devices || []);
     } catch (e) {
+      if (seq !== this.seq) return;
       this.signedOut = false;
       mount(this.el,
         settingsRow("alert", t("devices.load_failed"), {
@@ -103,6 +77,7 @@ export class DevicesList {
   }
 
   showSignedOut() {
+    this.seq = (this.seq || 0) + 1;
     this.signedOut = true;
     mount(this.el,
       settingsRow("cloudOff", t("devices.signed_out_title"), {
@@ -135,7 +110,7 @@ export class DevicesList {
     // Sign out is only here (also for this PC), so every row keeps the same outlined pill.
     const button = h("button", {
       class: "btn small", type: "button",
-      title: d.current ? t("devices.sign_out_this_pc") : t("devices.sign_out_device", { device: d.name }),
+      title: d.current ? t("devices.sign_out_this_pc") : t("devices.sign_out_device", { device: d.name || t("devices.unnamed") }),
       on: { click: () => this.signOut(d, button) },
     }, t("devices.sign_out"));
     const sub = d.current
@@ -156,12 +131,12 @@ export class DevicesList {
     try {
       const r = await invoke("server_sign_out_device", { deviceId: device.id });
       if (r.current) {
+        // Signed out on purpose: the row offers signing in again, no dialog asks for the password.
         toast(t("devices.this_pc_signed_out"));
         this.showSignedOut();
-        this.signIn();
         return;
       }
-      toast(t("devices.signed_out_device", { device: device.name }));
+      toast(t("devices.signed_out_device", { device: device.name || t("devices.unnamed") }));
     } catch (e) {
       toast(errorText(e), "error");
     }

@@ -3,11 +3,13 @@
 // or a CSV with a preview), departments (Teams), shared vaults and the access matrix, policies, admin recovery
 // approvals (Teams) and the activity log. Logic in admin-model.js.
 
-import { agoText, confirmDialog, errorText, formatDateTime, h, icon, invoke, modal, mount, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, invoke, modal, mount, once, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
 import {
   accessSummary,
+  activityActor,
   activityText,
   changedAccess,
+  csvForService,
   csvInviteRows,
   csvPreview,
   grantRole,
@@ -17,7 +19,11 @@ import {
   memberActions,
   memberPasswordChoices,
   offboardSummary,
+  orgActivity,
+  orgDepartments,
+  orgPeople,
   orgRoleChoices,
+  orgVaults,
   PASSWORD_MODES,
   policyChange,
   policyFields,
@@ -34,7 +40,11 @@ import { compareFirst, formDialog, labelled, leaveOrg, openConfirmKeysDialog, op
 import { durationText, fingerprintText, orgKindLabel, orgRoleLabel, passwordModeLabel, recoveryQuantum, roleLabel, ROLES, strengthName } from "./teams-model.js";
 
 function rowButton(label, onClick, cls = "") {
-  return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: onClick } }, label);
+  return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: once(onClick) } }, label);
+}
+
+function retryRow(text, retry) {
+  return settingsRow("alert", text, { valueClass: "warn", control: rowButton(t("common.try_again"), retry) });
 }
 
 const toggle = (checked) => h("input", { type: "checkbox", checked: !!checked });
@@ -44,7 +54,7 @@ const vaultName = (v) => v.label || v.name || vaultId(v);
 
 export class OrgAdminView {
   /**
-   * `org`: `account_status().orgs[]`. `hooks`: `me` (the user's account id), `onChanged()`, `onOpenItem(id)`,
+   * `org`: `account_status().orgs[]`. `hooks`: `me` (the user's account id), `onChanged()`, `onLeft()`, `onOpenItem(id)`,
    * `onError(e, retry)`. `options.confirm`: an account to open the confirmation for once loaded.
    */
   constructor(el, org, hooks, options = {}) {
@@ -55,8 +65,19 @@ export class OrgAdminView {
     this.destroyed = false;
     this.events = [];
     this.next = null;
+    this.running = new Set();
     mount(el, settingsRow("clock", t("common.loading"), {}));
     this.reload();
+  }
+
+  /** Whether the policies were changed and not saved. */
+  unsaved() {
+    return !!this.policyEdit && Object.keys(this.policyEdit()).length > 0;
+  }
+
+  /** A change on the service; it may ask for a fresh sign-in in the browser first. */
+  send(cmd, args = {}) {
+    return withFreshSignIn(() => invoke(cmd, { org: this.org.id, ...args }));
   }
 
   destroy() {
@@ -74,19 +95,23 @@ export class OrgAdminView {
 
   async reload({ quiet = false } = {}) {
     const org = this.org.id;
+    const seq = this.reloadSeq = (this.reloadSeq || 0) + 1;
+    const old = () => this.destroyed || seq !== this.reloadSeq;
     try {
-      const [overview, members, policies] = await Promise.all([
+      const [overview, members, policies, departments] = await Promise.all([
         invoke("org_overview", { org }),
         invoke("org_members", { org }),
-        invoke("org_policies", { org }).catch(() => null),
+        invoke("org_policies", { org }).catch((e) => ({ failed: errorText(e) })),
+        this.family ? [] : invoke("org_departments", { org }).catch(() => null),
       ]);
-      let departments = [];
-      if (!this.family) departments = await invoke("org_departments", { org }).catch(() => overview.departments || []);
-      if (this.destroyed) return;
-      this.data = { overview, members: members.members || [], invites: members.invites || [], departments: departments || [], policies };
+      if (old()) return;
+      const { members: people, invites } = orgPeople(members);
+      this.data = { overview, members: people, invites, departments: orgDepartments(departments || overview), vaults: orgVaults(overview), policies };
+      // The role may have changed meanwhile (the ownership was handed over).
+      if (overview && overview.role) this.org = { ...this.org, role: overview.role };
     } catch (e) {
-      if (this.destroyed) return;
-      if (!quiet) mount(this.el, h("div", { class: "banner error", text: errorText(e) }));
+      if (old()) return;
+      if (!quiet || !this.data) mount(this.el, retryRow(errorText(e), () => this.reload()));
       return;
     }
     this.render();
@@ -101,12 +126,17 @@ export class OrgAdminView {
 
   changed() {
     this.reload({ quiet: true });
+    this.loadActivity();
     if (this.hooks.onChanged) this.hooks.onChanged();
   }
 
   async run(cmd, args, done) {
+    // A second click while the first one runs changes nothing.
+    const key = JSON.stringify([cmd, args]);
+    if (this.running.has(key)) return null;
+    this.running.add(key);
     try {
-      const r = await invoke(cmd, { org: this.org.id, ...args });
+      const r = await this.send(cmd, args);
       if (done) done(r);
       this.changed();
       this.needsCompare(r && r.needs_compare);
@@ -114,7 +144,29 @@ export class OrgAdminView {
     } catch (e) {
       this.failed(e);
       return null;
+    } finally {
+      this.running.delete(key);
     }
+  }
+
+  /**
+   * Several changes one after the other, `[{ cmd, args, done }]`. When one fails, the ones before it stay done
+   * (`done()` ran, the page reloads) and the error goes to the dialog. Resolves the people left out of access.
+   */
+  async sendAll(steps) {
+    const left = [];
+    let sent = 0;
+    try {
+      for (const s of steps) {
+        const r = await this.send(s.cmd, s.args);
+        s.done();
+        sent += 1;
+        left.push(...((r && r.needs_compare) || []));
+      }
+    } finally {
+      if (sent) this.changed();
+    }
+    return left;
   }
 
   render() {
@@ -147,13 +199,13 @@ export class OrgAdminView {
           })
         : settingsRow("logOut", this.family ? t("teams.leave_family") : t("teams.leave_team"), {
             value: t("teams.leave_org_sub"),
-            control: rowButton(t("teams.leave_org"), () => leaveOrg(this.org, () => { if (this.hooks.onChanged) this.hooks.onChanged(); }).catch((e) => this.failed(e))),
+            control: rowButton(t("teams.leave_org"), () => leaveOrg(this.org, () => { if (this.hooks.onLeft) this.hooks.onLeft(); }).catch((e) => this.failed(e))),
           }),
     ], { sub: this.family ? t("admin.family_sub") : t("admin.team_sub") });
   }
 
   membersGroup(d) {
-    const deptName = (id) => (d.departments.find((x) => x.id === id) || {}).name || id;
+    const deptName = (id) => (d.departments.find((x) => x.id === id) || {}).name || "";
     const rows = d.members.map((m) => {
       const actions = memberActions(m, { me: this.hooks.me, myRole: this.org.role, kind: this.org.kind });
       const ks = keyState(m);
@@ -167,7 +219,7 @@ export class OrgAdminView {
       }
       const value = [
         orgRoleLabel(m.role, this.org.kind),
-        (m.departments || []).map(deptName).join(", "),
+        (m.departments || []).map(deptName).filter(Boolean).join(", "),
         ks === "to_confirm" ? t("admin.key_to_confirm")
           : ks === "to_compare" ? t("contacts.compare_row")
           : ks === "changed" ? t("contacts.changed_row")
@@ -188,7 +240,8 @@ export class OrgAdminView {
     });
     const seats = d.overview && d.overview.seats;
     const buttons = h("div", { class: "row wrap" }, h("span", { class: "spacer" }),
-      rowButton(t("admin.invite_csv"), () => this.inviteCsv()),
+      // The service takes a file for a Team only.
+      this.family ? null : rowButton(t("admin.invite_csv"), () => this.inviteCsv()),
       rowButton(t("admin.invite"), () => this.invite(), "tonal"));
     return h("div", { class: "col" },
       settingsGroup(this.family ? t("admin.family_members") : t("admin.members"), rows.length ? rows : [settingsRow("users", t("admin.no_members"), {})], {
@@ -214,6 +267,7 @@ export class OrgAdminView {
       text: this.family ? t("admin.make_owner_text_family", { person }) : t("admin.make_owner_text", { person }),
       confirm: t("admin.make_owner"),
       iconName: "swap",
+      safe: true,
     });
     if (!ok) return;
     await this.run("org_transfer_owner", { accountId: m.account_id }, () => toast(t("admin.owner_transferred", { person })));
@@ -250,7 +304,7 @@ export class OrgAdminView {
       iconName: "shield",
       body: [labelled(t("admin.role"), role, this.family ? t("admin.role_hint_family") : t("admin.role_hint_team"))],
       onSubmit: async () => {
-        await invoke("org_set_role", { org: this.org.id, member: m.member_id, role: role.value });
+        await this.send("org_set_role", { member: m.member_id, role: role.value });
         toast(t("admin.role_changed", { person: m.name || m.email, role: orgRoleLabel(role.value, this.org.kind) }));
         this.changed();
       },
@@ -263,22 +317,20 @@ export class OrgAdminView {
       toast(t("admin.no_departments_yet"));
       return;
     }
-    const boxes = depts.map((d) => ({ d, box: h("input", { type: "checkbox", checked: (m.departments || []).includes(d.id) }) }));
+    const boxes = depts.map((d) => {
+      const was = (m.departments || []).includes(d.id);
+      return { d, was, box: h("input", { type: "checkbox", checked: was }) };
+    });
     formDialog({
       title: t("admin.member_departments_title", { person: m.name || m.email }),
       iconName: "users",
       body: [h("div", { class: "col" }, boxes.map(({ d, box }) => h("label", { class: "check" }, box, d.name)))],
       onSubmit: async () => {
-        const left = [];
-        for (const { d, box } of boxes) {
-          const was = (m.departments || []).includes(d.id);
-          if (box.checked !== was) {
-            const r = await invoke("org_department_member", { org: this.org.id, id: d.id, accountId: m.account_id, add: box.checked });
-            left.push(...((r && r.needs_compare) || []));
-          }
-        }
-        toast(t("common.saved"));
-        this.changed();
+        const steps = boxes.filter((b) => b.box.checked !== b.was).map((b) => ({
+          cmd: "org_department_member", args: { id: b.d.id, accountId: m.account_id, add: b.box.checked }, done: () => { b.was = b.box.checked; },
+        }));
+        const left = await this.sendAll(steps);
+        toast(steps.length ? t("common.saved") : t("settings.no_changes"));
         this.needsCompare(left);
       },
     });
@@ -293,7 +345,7 @@ export class OrgAdminView {
       iconName: "lock",
       body: [labelled(t("admin.policy_password_mode"), mode, t("admin.member_passwords_hint"))],
       onSubmit: async () => {
-        await invoke("org_member_password_mode", { org: this.org.id, member: m.member_id, mode: mode.value || null });
+        await this.send("org_member_password_mode", { member: m.member_id, mode: mode.value || null });
         toast(t("admin.member_passwords_saved", { person }));
         this.changed();
       },
@@ -313,7 +365,7 @@ export class OrgAdminView {
         h("p", { text: t("admin.remove_text") }),
         labelled(t("admin.successor"), successor, t("admin.successor_hint")),
       ],
-      onSubmit: () => invoke("org_offboard", { org: this.org.id, member: m.member_id, accountId: m.account_id, transferTo: successor.value || null }),
+      onSubmit: () => this.send("org_offboard", { member: m.member_id, accountId: m.account_id, transferTo: successor.value || null }),
     });
     if (!result) return;
     this.changed();
@@ -362,7 +414,8 @@ export class OrgAdminView {
         h("p", { class: "muted", text: this.family ? t("admin.invite_family_text") : t("admin.invite_text") }),
         seats && seatsFull(seats) ? h("div", { class: "banner warn" }, icon("alert"), h("span", { class: "grow", text: t("admin.seats_full") })) : null,
         labelled(t("admin.email"), email),
-        labelled(t("admin.role"), role),
+        // A Family's invitation carries no role: everyone joins as a member.
+        this.family ? null : labelled(t("admin.role"), role),
         boxes.length ? h("div", { class: "field" }, h("span", { class: "label", text: t("admin.departments") }), h("div", { class: "col" }, boxes.map(({ d, box }) => h("label", { class: "check" }, box, d.name)))) : null,
       ],
       onSubmit: async () => {
@@ -371,7 +424,7 @@ export class OrgAdminView {
           email.focus();
           throw new Error(t("admin.email_invalid"));
         }
-        await invoke("org_invite", { org: this.org.id, email: to, role: role.value, departments: boxes.filter((b) => b.box.checked).map((b) => b.d.id) });
+        await this.send("org_invite", { email: to, role: this.family ? "member" : role.value, departments: boxes.filter((b) => b.box.checked).map((b) => b.d.id) });
         toast(t("admin.invited", { email: to }));
         this.changed();
       },
@@ -386,26 +439,44 @@ export class OrgAdminView {
     const pick = rowButton(t("send.choose_file"), () => file.click());
     const table = h("div", { class: "col" });
     const summary = h("p", { class: "muted", role: "status", "aria-live": "polite" });
+    let seq = 0;
     file.addEventListener("change", async () => {
       const f = file.files && file.files[0];
       if (!f) return;
+      // Another file picked while this one is checked wins; picking the same one again reads it again.
+      const mine = ++seq;
+      preview = null;
       name.textContent = f.name;
+      mount(table);
+      summary.textContent = t("common.loading");
+      let text;
       try {
-        csv = await f.text();
+        text = await f.text();
       } catch (e) {
-        summary.textContent = errorText(e);
+        if (mine === seq) summary.textContent = errorText(e);
         return;
+      } finally {
+        file.value = "";
       }
-      const rows = csvInviteRows(csv);
+      const rows = csvInviteRows(text);
+      const clean = csvForService(rows);
       let service = null;
       let failure = "";
-      try {
-        service = await invoke("org_invite_csv", { org: this.org.id, csv, dryRun: true });
-      } catch (e) {
-        failure = errorText(e);
+      if (clean) {
+        try {
+          service = await this.send("org_invite_csv", { csv: clean, dryRun: true });
+        } catch (e) {
+          failure = errorText(e);
+        }
       }
-      preview = csvPreview(rows, service);
-      summary.textContent = failure || (rows.length ? tn("admin.csv_will_invite", preview.invite, { total: String(rows.length) }) : t("admin.csv_empty"));
+      if (mine !== seq) return;
+      csv = clean;
+      const checked = csvPreview(rows, service);
+      preview = failure ? null : checked;
+      summary.className = failure || checked.short ? "error-text" : "muted";
+      summary.textContent = failure
+        || (checked.short ? tn("admin.csv_seats_short", checked.short) : rows.length ? tn("admin.csv_will_invite", checked.invite, { total: String(rows.length) }) : t("admin.csv_empty"));
+      if (failure) return;
       mount(table, rows.length
         ? h("div", { class: "teams-table-wrap" }, h("table", { class: "teams-table" },
             h("thead", {}, h("tr", {},
@@ -417,7 +488,7 @@ export class OrgAdminView {
             h("tbody", {}, preview.rows.map((r) => h("tr", { class: r.state === "invite" ? "" : "muted" },
               h("td", { text: String(r.line) }),
               h("td", { class: "selectable", text: r.email }),
-              h("td", { text: orgRoleLabel(r.role, this.org.kind) }),
+              h("td", { text: r.roleText || orgRoleLabel(r.role, this.org.kind) }),
               this.family ? null : h("td", { text: r.departments.join(", ") }),
               h("td", { class: r.state === "invite" ? "" : "warn", text: r.text }))))))
         : null);
@@ -435,7 +506,8 @@ export class OrgAdminView {
       ],
       onSubmit: async () => {
         if (!preview || !preview.invite) throw new Error(t("admin.csv_nothing"));
-        const r = await invoke("org_invite_csv", { org: this.org.id, csv, dryRun: false });
+        if (preview.short) throw new Error(tn("admin.csv_seats_short", preview.short));
+        const r = await this.send("org_invite_csv", { csv, dryRun: false });
         const n = r && Number.isFinite(r.invited) ? r.invited : preview.invite;
         toast(tn("admin.csv_invited", n));
         this.changed();
@@ -446,7 +518,9 @@ export class OrgAdminView {
   invitesGroup(invites) {
     if (!invites.length) return null;
     return settingsGroup(t("admin.invites_sent"), invites.map((inv) => settingsRow("mail", inv.email, {
-      value: [orgRoleLabel(inv.role, this.org.kind), inv.sent_at ? t("admin.sent_ago", { ago: agoText(inv.sent_at) }) : ""].filter(Boolean).join(" · "),
+      value: [orgRoleLabel(inv.role, this.org.kind), inv.sent_at ? t("admin.sent_ago", { ago: agoText(inv.sent_at) }) : "",
+        !inv.expires_at ? "" : inv.expires_at > Date.now() ? t("admin.invite_until", { date: formatDate(inv.expires_at) }) : t("admin.invite_expired")].filter(Boolean).join(" · "),
+      valueClass: inv.expires_at && inv.expires_at <= Date.now() ? "warn" : "",
       control: [
         rowButton(t("admin.cancel_invite"), () => this.run("org_invite_cancel", { inviteId: inv.invite_id }, () => toast(t("admin.invite_cancelled", { email: inv.email })))),
         rowButton(t("admin.resend"), () => this.run("org_invite_resend", { inviteId: inv.invite_id }, () => toast(t("admin.invite_resent", { email: inv.email })))),
@@ -483,7 +557,7 @@ export class OrgAdminView {
       body: [labelled(t("admin.dept_name"), name)],
       onSubmit: async () => {
         if (!name.value.trim()) throw new Error(t("admin.name_needed"));
-        await invoke("org_department_create", { org: this.org.id, name: name.value.trim() });
+        await this.send("org_department_create", { name: name.value.trim() });
         this.changed();
       },
     });
@@ -497,40 +571,40 @@ export class OrgAdminView {
       body: [labelled(t("admin.dept_name"), name)],
       onSubmit: async () => {
         if (!name.value.trim()) throw new Error(t("admin.name_needed"));
-        await invoke("org_department_rename", { org: this.org.id, id: dep.id, name: name.value.trim() });
+        await this.send("org_department_rename", { id: dep.id, name: name.value.trim() });
         this.changed();
       },
     });
   }
 
   departmentMembers(dep) {
-    const boxes = this.data.members.map((m) => ({ m, box: h("input", { type: "checkbox", checked: (m.departments || []).includes(dep.id) }) }));
+    const boxes = this.data.members.map((m) => {
+      const was = (m.departments || []).includes(dep.id);
+      return { m, was, box: h("input", { type: "checkbox", checked: was }) };
+    });
     formDialog({
       title: t("admin.dept_members_title", { name: dep.name }),
       iconName: "users",
       body: [h("div", { class: "col teams-checks" }, boxes.map(({ m, box }) => h("label", { class: "check" }, box, m.name || m.email)))],
       onSubmit: async () => {
-        const left = [];
-        for (const { m, box } of boxes) {
-          const was = (m.departments || []).includes(dep.id);
-          if (box.checked !== was) {
-            const r = await invoke("org_department_member", { org: this.org.id, id: dep.id, accountId: m.account_id, add: box.checked });
-            left.push(...((r && r.needs_compare) || []));
-          }
-        }
-        toast(t("common.saved"));
-        this.changed();
+        const steps = boxes.filter((b) => b.box.checked !== b.was).map((b) => ({
+          cmd: "org_department_member", args: { id: dep.id, accountId: b.m.account_id, add: b.box.checked }, done: () => { b.was = b.box.checked; },
+        }));
+        const left = await this.sendAll(steps);
+        toast(steps.length ? t("common.saved") : t("settings.no_changes"));
         this.needsCompare(left);
       },
     });
   }
 
   vaultsGroup(d) {
-    const vaults = (d.overview && d.overview.vaults) || [];
-    const rows = vaults.map((v) => settingsRow("folder", vaultName(v), {
-      value: accessSummary(v.access, this.org.kind),
+    const vaults = d.vaults;
+    // Without the list of who has access there is nothing safe to edit: saving would replace it.
+    const known = vaults.filter((v) => v.access);
+    const rows = vaults.map((v) => settingsRow(v.kind === "direct" ? "user" : "folder", vaultName(v), {
+      value: v.access ? accessSummary(v.access, this.org.kind) : null,
       control: [
-        rowButton(t("admin.access"), () => this.accessMatrix([v])),
+        v.access ? rowButton(t("admin.access"), () => this.accessMatrix([v])) : null,
         rowButton(t("common.remove"), async () => {
           const ok = await confirmDialog({ title: t("admin.vault_delete_title", { vault: vaultName(v) }), text: t("admin.vault_delete_text"), confirm: t("common.remove"), danger: true });
           if (ok) this.run("org_vault_delete", { vaultId: vaultId(v) }, () => toast(t("admin.vault_deleted", { vault: vaultName(v) })));
@@ -542,13 +616,13 @@ export class OrgAdminView {
       const label = s.label || s.name || String(s);
       rows.push(settingsRow("plus", t("admin.suggested_vault", { vault: label }), {
         value: this.family ? t("admin.suggested_family_sub") : t("admin.suggested_sub"),
-        control: rowButton(t("admin.create"), () => this.run("org_vault_create", { label, access: s.access || [{ everyone: true, role: "edit" }] }, () => toast(t("admin.vault_created", { vault: label }))), "tonal"),
+        control: rowButton(t("admin.create"), () => this.run("org_vault_create", { label, access: s.access || s.grants || [{ everyone: true, role: "edit" }] }, () => toast(t("admin.vault_created", { vault: label }))), "tonal"),
       }));
     }
     return h("div", { class: "col" },
       settingsGroup(t("admin.shared_vaults"), rows.length ? rows : [settingsRow("folder", t("admin.no_vaults"), {})], { sub: this.family ? t("admin.shared_vaults_family_sub") : t("admin.shared_vaults_sub") }),
       h("div", { class: "row wrap" }, h("span", { class: "spacer" }),
-        vaults.length > 1 ? rowButton(t("admin.access_matrix"), () => this.accessMatrix(vaults)) : null,
+        known.length > 1 ? rowButton(t("admin.access_matrix"), () => this.accessMatrix(known)) : null,
         rowButton(t("admin.vault_new"), () => this.newVault(), "tonal")));
   }
 
@@ -566,6 +640,8 @@ export class OrgAdminView {
             h("option", { value: "", text: t("admin.no_access") }),
             ROLES.map((r) => h("option", { value: r, text: roleLabel(r) })));
           sel.value = grantRole(grants[c.id], s.key) || "";
+          // A share between people has no departments and no "everyone".
+          sel.disabled = c.direct && !s.key.startsWith("account:");
           selects.push({ sel, key: s.key, column: c.id });
           return h("td", {}, sel);
         })))));
@@ -579,7 +655,7 @@ export class OrgAdminView {
   }
 
   accessMatrix(vaults) {
-    const columns = vaults.map((v) => ({ id: vaultId(v), name: vaultName(v) }));
+    const columns = vaults.map((v) => ({ id: vaultId(v), name: vaultName(v), direct: v.kind === "direct" }));
     const before = {};
     for (const v of vaults) before[vaultId(v)] = v.access || [];
     const matrix = this.matrixTable(columns, before);
@@ -590,13 +666,10 @@ export class OrgAdminView {
       body: [h("p", { class: "muted", text: t("admin.access_text") }), matrix.el, h("p", { class: "faint", text: t("admin.access_rotation_note") })],
       onSubmit: async () => {
         const changes = changedAccess(before, matrix.read());
-        const left = [];
-        for (const c of changes) {
-          const r = await invoke("org_vault_access", { org: this.org.id, vaultId: c.vaultId, access: c.access });
-          left.push(...((r && r.needs_compare) || []));
-        }
-        if (changes.length) toast(tn("admin.access_saved", changes.length));
-        this.changed();
+        const left = await this.sendAll(changes.map((c) => ({
+          cmd: "org_vault_access", args: { vaultId: c.vaultId, access: c.access }, done: () => { before[c.vaultId] = c.access; },
+        })));
+        toast(changes.length ? tn("admin.access_saved", changes.length) : t("settings.no_changes"));
         this.needsCompare(left);
       },
     });
@@ -617,7 +690,7 @@ export class OrgAdminView {
           label.focus();
           throw new Error(t("admin.name_needed"));
         }
-        const r = await invoke("org_vault_create", { org: this.org.id, label: name, access: matrix.read().new });
+        const r = await this.send("org_vault_create", { label: name, access: matrix.read().new });
         toast(t("admin.vault_created", { vault: name }));
         this.changed();
         this.needsCompare(r && r.needs_compare);
@@ -626,10 +699,18 @@ export class OrgAdminView {
   }
 
   policiesGroup(p) {
+    const edited = this.policyEdit ? this.policyEdit() : {};
+    this.policyEdit = null;
+    // Not loaded: no form. Its defaults would look like the Team's rules, and saving would set them.
+    if (!p || p.failed) {
+      return settingsGroup(t("admin.policies"), [retryRow((p && p.failed) || t("common.try_again"), () => this.reload({ quiet: true }))]);
+    }
     // Edited under the service's stored names (`policy_settings`); `policy` is the core's view.
     const settings = (p && (p.policy_settings || p.settings)) || {};
     const kind = this.org.kind;
-    const values = policyForm(settings, kind);
+    const values = { ...policyForm(settings, kind) };
+    // What was picked and not saved stays when the page is drawn again after another change.
+    for (const [key, value] of Object.entries(edited)) values[key] = key === "max_auto_lock_minutes" && !value ? null : value;
     const controls = {};
     const rows = [];
     const editable = this.org.role === "owner" || this.org.role === "admin";
@@ -677,16 +758,23 @@ export class OrgAdminView {
         rows.push(settingsRow(iconName, title, { control: sw, info }));
       }
     }
-    const save = rowButton(t("admin.policy_save"), async () => {
+    const changes = () => {
       const form = {};
       for (const [key, read] of Object.entries(controls)) form[key] = read();
-      const change = policyChange(settings, form, kind);
+      return policyChange(settings, form, kind);
+    };
+    this.policyEdit = changes;
+    const save = rowButton(t("admin.policy_save"), async () => {
+      const change = changes();
       if (!Object.keys(change).length) {
         toast(t("settings.no_changes"));
         return;
       }
       save.disabled = true;
-      await this.run("org_policies_set", { change }, () => toast(t("admin.policy_saved")));
+      await this.run("org_policies_set", { change }, () => {
+        this.policyEdit = null;
+        toast(t("admin.policy_saved"));
+      });
       save.disabled = false;
     }, "tonal");
     return h("div", { class: "col" },
@@ -695,22 +783,27 @@ export class OrgAdminView {
   }
 
   recoveryGroup() {
-    const card = h("div", { class: "set-rows" }, settingsRow("clock", t("common.loading"), {}));
-    invoke("org_admin_recovery_requests", { org: this.org.id })
-      .then((list) => {
+    const card = h("div", { class: "set-rows" });
+    const load = () => {
+      mount(card, settingsRow("clock", t("common.loading"), {}));
+      invoke("org_admin_recovery_requests", { org: this.org.id }).then((list) => {
         if (this.destroyed) return;
         const reqs = Array.isArray(list) ? list : (list && list.requests) || [];
         mount(card, reqs.length
           ? reqs.map((r) => settingsRow("lifeBuoy", r.name || r.email || r.account, {
               value: [r.at || r.created_at ? t("admin.recovery_asked", { ago: agoText(r.at || r.created_at) }) : "", r.fingerprint ? fingerprintText(r.fingerprint) : "",
                 String((r.request && r.request.vault_id) || r.vault_id || "").startsWith("ak:") ? t("account_admin.request_account_key") : ""].filter(Boolean).join(" · "),
-              control: rowButton(t("emergency.approve"), async () => {
-                if (await this.approveRecovery(r)) this.changed();
-              }, "tonal"),
+              control: [
+                rowButton(t("emergency.refuse"), () => this.refuseRecovery(r)),
+                rowButton(t("emergency.approve"), async () => {
+                  if (await this.approveRecovery(r)) this.changed();
+                }, "tonal"),
+              ],
             }))
           : settingsRow("lifeBuoy", t("admin.recovery_none"), {}));
-      })
-      .catch(() => mount(card, settingsRow("lifeBuoy", t("admin.recovery_none"), {})));
+      }).catch((e) => mount(card, retryRow(errorText(e), load)));
+    };
+    load();
     const quantum = h("div", { class: "set-rows" });
     this.paintRecoveryQuantum(quantum, {});
     return settingsGroup(t("admin.recovery"), h("div", { class: "col" }, quantum, card), { info: t("admin.recovery_info") });
@@ -751,6 +844,17 @@ export class OrgAdminView {
       .catch(() => mount(box));
   }
 
+  async refuseRecovery(r) {
+    const person = r.name || r.email || r.account;
+    const ok = await confirmDialog({
+      title: t("admin.recovery_refuse_title", { person }),
+      text: t("admin.recovery_refuse_text"),
+      confirm: t("emergency.refuse"),
+      danger: true,
+    });
+    if (ok) await this.run("org_admin_recovery_approve", { requestId: r.request_id || r.id, approve: false }, () => toast(t("admin.recovery_refused")));
+  }
+
   /**
    * Approve a member's recovery request with the code they read out: the admin calls them and types it here. The code
    * is never worked out or filled in on this side: a service that swapped the request's key shows an admin a request
@@ -773,7 +877,7 @@ export class OrgAdminView {
           code.focus();
           throw new Error(t("errors.admin_recovery_code_needed"));
         }
-        await invoke("org_admin_recovery_approve", { org: this.org.id, requestId: r.request_id || r.id, code: code.value });
+        await this.send("org_admin_recovery_approve", { requestId: r.request_id || r.id, code: code.value });
         toast(t("admin.recovery_approved"));
         return true;
       },
@@ -783,8 +887,8 @@ export class OrgAdminView {
   transfersGroup(o) {
     const list = (o && o.transfers) || [];
     if (!list.length) return null;
-    return settingsGroup(t("admin.transfers"), list.map((x) => settingsRow("swap", x.title || x.vault || x.name || "", {
-      value: [x.from ? t("admin.transfer_from", { person: x.from }) : "", x.to ? t("admin.transfer_to", { person: x.to }) : "", x.state || ""].filter(Boolean).join(" · "),
+    return settingsGroup(t("admin.transfers"), list.map((x) => settingsRow("swap", x.title || x.label || x.name || x.vault || "", {
+      value: [x.from || x.from_email ? t("admin.transfer_from", { person: x.from || x.from_email }) : "", x.to ? t("admin.transfer_to", { person: x.to }) : "", x.state || ""].filter(Boolean).join(" · "),
     })));
   }
 
@@ -800,20 +904,30 @@ export class OrgAdminView {
   paintActivity() {
     if (!this.activityCard) return;
     mount(this.activityCard, this.events.length
-      ? this.events.map((e) => settingsRow("history", activityText(e), { value: e.at ? formatDateTime(e.at) : null }))
-      : settingsRow("history", this.activityLoaded ? t("admin.activity_none") : t("common.loading"), {}));
+      ? this.events.map((e) => settingsRow("history", activityText(e), { value: [activityActor(e), e.at ? formatDateTime(e.at) : ""].filter(Boolean).join(" · ") || null }))
+      : this.activityError
+        ? retryRow(this.activityError, () => this.loadActivity())
+        : settingsRow("history", this.activityLoaded ? t("admin.activity_none") : t("common.loading"), {}));
     this.moreBtn.hidden = !this.next;
   }
 
   async loadActivity(before = null) {
+    // Only the newest request counts: "Show more" twice would list the same page twice.
+    const seq = this.activitySeq = (this.activitySeq || 0) + 1;
+    const old = () => this.destroyed || seq !== this.activitySeq;
+    if (this.moreBtn) this.moreBtn.disabled = true;
     try {
-      const r = await invoke("org_activity", { org: this.org.id, before });
-      if (this.destroyed) return;
-      this.events = before ? [...this.events, ...(r.events || [])] : r.events || [];
-      this.next = r.next || null;
+      const r = orgActivity(await invoke("org_activity", { org: this.org.id, before }), this.data || {});
+      if (old()) return;
+      this.events = before ? [...this.events, ...r.events] : r.events;
+      this.next = r.next;
+      this.activityError = "";
     } catch (e) {
+      if (old()) return;
       if (before) this.failed(e);
+      else this.activityError = errorText(e);
     }
+    this.moreBtn.disabled = false;
     this.activityLoaded = true;
     this.paintActivity();
   }

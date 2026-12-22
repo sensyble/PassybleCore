@@ -243,12 +243,14 @@ export class ImportView {
   previewDropped() {
     return this.run(async () => {
       const staged = await invoke("import_dropped");
-      if (staged) this.staged(staged);
+      if (staged && !this.destroyed) this.staged(staged);
     });
   }
 
-  destroy() {
-    invoke("import_cancel").catch(() => {});
+  /** `cancel` false: another import takes this one's place, and its file must not be dropped by a late cancel. */
+  destroy({ cancel = true } = {}) {
+    this.destroyed = true;
+    if (cancel) invoke("import_cancel").catch(() => {});
   }
 
   close() {
@@ -302,7 +304,8 @@ export class ImportView {
     try {
       await fn();
     } catch (e) {
-      mount(this.message, h("div", { class: "banner error", text: errorText(e) }));
+      if (this.destroyed) toast(errorText(e), "error");
+      else mount(this.message, h("div", { class: "banner error", text: errorText(e) }));
     } finally {
       this.busy = false;
     }
@@ -311,13 +314,15 @@ export class ImportView {
   pickFile() {
     return this.run(async () => {
       const staged = await invoke("import_file");
-      if (staged) this.staged(staged);
+      if (staged && !this.destroyed) this.staged(staged);
     });
   }
 
   previewText() {
     return this.run(async () => {
-      this.staged(await invoke("import_text", { text: this.paste.value }));
+      const staged = await invoke("import_text", { text: this.paste.value });
+      if (this.destroyed) return;
+      this.staged(staged);
       this.paste.value = "";
     });
   }
@@ -373,7 +378,7 @@ export class ImportView {
                 try {
                   const r = await invoke("import_with_password", { password: pw.input.value });
                   pw.reset();
-                  this.renderPreview(r);
+                  if (!this.destroyed) this.renderPreview(r);
                 } catch (err) {
                   error.textContent = errorText(err);
                   pw.input.select();
@@ -509,7 +514,8 @@ export class ImportView {
         const done = { added: formatNumber(r.added), merged: formatNumber(r.merged), skipped: formatNumber(r.skipped) };
         toast(r.skipped ? t("import.done_skipped", done) : t("import.done", done), "", 5000);
         this.hooks.onImported && this.hooks.onImported();
-        this.hooks.onClose();
+        // Left while it was importing: the page open now stays.
+        if (!this.destroyed) this.hooks.onClose();
       } finally {
         button.disabled = false;
       }
@@ -556,6 +562,7 @@ export class ImportView {
   }
 
   renderDuplicates(groups, suggestions = []) {
+    if (this.destroyed) return;
     const summary = h("span", { class: "import-summary" });
     const mergeBtn = h("button", { class: "btn primary", type: "button", on: { click: () => this.mergeDuplicates(review, mergeBtn) } });
     const review = groups.length ? new ClashReview(groups, { mode: "vault", onChange: () => update() }) : null;

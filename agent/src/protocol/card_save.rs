@@ -111,7 +111,8 @@ fn saved_with_number(opened: &Opened, digits: &str) -> Vec<Saved> {
         .0
         .iter()
         .flat_map(|(vault_ref, vault)| {
-            vault.usable_items().into_iter().filter_map(move |item| {
+            let cards = vault.usable_items_where(|i| i.kind == ItemKind::Card);
+            cards.into_iter().filter_map(move |item| {
                 let card = match (&item.kind, &item.card) {
                     (ItemKind::Card, Some(card)) => card.clone(),
                     _ => return None,

@@ -59,7 +59,7 @@ export class HealthView {
         h("h2", { class: "grow", text: t("health.title") })),
       this.body);
     inner.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".modal-backdrop")) {
         e.preventDefault();
         this.hooks.onClose();
       }
@@ -97,6 +97,17 @@ export class HealthView {
 
   render() {
     const r = this.report;
+    // No passwords yet: nothing is "all good", there is nothing to check.
+    if (!r.checked) {
+      mount(this.body,
+        this.masterTip(),
+        h("div", { class: "empty-state health-empty" },
+          h("span", { class: "empty-icon" }, icon("health")),
+          h("p", { class: "t", text: t("health.no_logins") }),
+          h("p", { text: t("health.no_logins_text") })),
+        this.report.breach_check === false ? null : this.watchSwitch());
+      return;
+    }
     // The tiles count what "Check passwords" and the automatic checks found.
     const known = allBreaches(this.breaches, this.watch);
     const healthy = healthyCount(r, known);
@@ -116,8 +127,6 @@ export class HealthView {
         breached === null
           ? tile(t("health.tips"), found.filter((c) => !c.problem).reduce((n, c) => n + c.count, 0))
           : tile(t("health.breached"), breached, breached ? "bad" : "")),
-      // The figures above already say how many look fine.
-      r.checked ? null : h("p", { class: "muted", text: t("health.no_logins") }),
       this.masterTip(),
       this.breachCard(),
       this.watchFound(watchList),
@@ -359,7 +368,7 @@ export class HealthView {
           ? h("button", { class: "btn small", type: "button", title: t("breach_watch.open_title", { title }), on: { click: () => this.hooks.onOpen(f.id) } }, icon("external"), t("common.open"))
           : null;
         return h("div", { class: "frow health-row" },
-          icon("shieldAlert"),
+          itemAvatar({ ...(this.allItems().find((i) => i.id === f.id) || { kind: "login" }), title }),
           h("div", { class: "value" },
             h("div", { class: "ellipsis health-title", text: title }),
             when ? h("div", { class: "faint ellipsis", text: when }) : null,

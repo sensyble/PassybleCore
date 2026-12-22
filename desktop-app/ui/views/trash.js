@@ -33,14 +33,16 @@ export class TrashView {
   }
 
   async load() {
+    const seq = this.loadSeq = (this.loadSeq || 0) + 1;
     let r;
     try {
       r = await invoke("trash_list");
     } catch (e) {
+      if (seq !== this.loadSeq) return;
       mount(this.list, h("div", { class: "banner error", text: errorText(e) }));
       return;
     }
-    if (!this.pane.contains(this.list)) return;
+    if (seq !== this.loadSeq || !this.pane.contains(this.list)) return;
     this.items = r.items || [];
     this.retention = r.retention_ms || this.retention;
     this.render();

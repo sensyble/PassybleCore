@@ -456,7 +456,7 @@ details.history .frow .label { width: 120px; line-height: 32px; font-size: 13px;
 .vault-head { display: flex; align-items: center; gap: 4px; }
 .vault-head .vault-switch { flex: 1; min-width: 0; margin: 0; }
 
-.menu { position: fixed; z-index: 50; min-width: 200px; padding: 6px; display: flex; flex-direction: column; gap: 1px; background: var(--surface-raised); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+.menu { position: fixed; z-index: 50; min-width: 200px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; display: flex; flex-direction: column; gap: 1px; background: var(--surface-raised); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
 .menu-item { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 7px 12px; border: 0; border-radius: 9px; background: transparent; text-align: left; font-weight: 500; cursor: default; }
 .menu-item:hover { background: var(--fill-hover); }
 .menu-item:focus-visible { background: var(--fill-hover); outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
@@ -554,6 +554,7 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .status-dot.ok { background: var(--lime-mark); }
 .status-dot.bad { background: var(--danger); }
+.status-dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
 
 .hotkey-input { font-family: var(--mono); text-align: center; caret-color: transparent; }
 
@@ -561,8 +562,11 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--scrim); }
 .modal { width: 580px; max-width: 100%; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 24px 28px; background: var(--surface-raised); border-radius: var(--r-dialog); box-shadow: var(--shadow); }
 .modal.narrow { width: 460px; }
+.modal:focus { outline: none; }
 .modal h2 { font-size: 20px; line-height: 1.2; letter-spacing: -0.02em; }
 .modal .modal-actions, .modal form > .row:last-child { position: sticky; bottom: -24px; margin-bottom: -24px; padding: var(--sp-3) 0 24px; background: var(--surface-raised); z-index: 1; }
+/* A bar with more under it (a link, a second form) doesn't stick: it would cover that. */
+.modal .modal-actions:not(:last-child), .modal form:not(:last-child) > .row:last-child { position: static; margin-bottom: 0; padding-bottom: 0; }
 .server-info { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; padding: 12px 14px; font-size: 13px; background: var(--fill-hover); border-radius: var(--radius-lg); }
 .server-info .k { color: var(--text-2); }
 .server-info .v { min-width: 0; word-break: break-all; user-select: text; }
@@ -781,7 +785,7 @@ label.set-row, .set-row.set-toggle { cursor: default; }
 .set-card > details.more > .col { margin-top: var(--sp-2); }
 .set-wait:empty { display: none; }
 .set-wait { padding: 0 16px var(--sp-3); }
-.set-label .chip { flex: none; padding: 0 8px; font-size: 11px; line-height: 18px; font-weight: 500; }
+.set-label .chip { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; font-size: 11px; line-height: 18px; font-weight: 500; }
 .chip.warn { color: var(--text); border-color: transparent; }
 .sticky-actions { position: sticky; bottom: 0; z-index: 5; margin: auto -32px -48px; padding: 16px 32px; background: var(--bg); box-shadow: 0 -1px 0 var(--border); }
 .btn.primary.is-clean { opacity: 0.4; }
@@ -1070,6 +1074,7 @@ svg.qr { display: block; width: 184px; height: 184px; }
 :root:not(:lang(en)) .frow .label { width: 136px; }
 :root:not(:lang(en)) details.history .frow .label { width: 150px; }
 .set-label > label, .set-title { white-space: normal; overflow-wrap: anywhere; }
+.set-title:has(> .chip) { flex-wrap: wrap; }
 .set-control { flex-wrap: wrap; }
 .modal .modal-actions, .modal form > .row:last-child, .sticky-actions, .prompt .actions { flex-wrap: wrap; }
 .btn { max-width: 100%; }
@@ -1340,8 +1345,10 @@ body.has-version-bar #root { height: calc(100% - 44px); }
 /* Selected rows are darker: their 11 to 12px captions move up to --text-2 so they keep 4.5:1. */
 .list-item:is(.selected, .multi) :is(.meta, .badges, .tag-count), .tag-row.active .tag-count { color: var(--text-2); }
 .quickpick .foot { white-space: normal; }
-.quickpick .foot > :not(.ellipsis) { white-space: nowrap; }
-.quickpick .foot > .ellipsis { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.4; }
+.quickpick .foot { flex-wrap: wrap; row-gap: 4px; }
+.quickpick .foot > :not(.foot-tip) { white-space: nowrap; }
+/* The tip takes a line of its own, whole. */
+.quickpick .foot > .foot-tip { flex-basis: 100%; line-height: 1.4; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   .ring .bar { transition: none; }
@@ -1363,6 +1370,13 @@ body.has-version-bar #root { height: calc(100% - 44px); }
 .locked-cap.fill-cap { cursor: default; }
 .set-row.set-subhead { min-height: 36px; padding-top: 12px; padding-bottom: 2px; font-weight: 600; color: var(--text-2); }
 .set-row.set-actions-row { min-height: 44px; }
+/* Several buttons in a narrow window go under the text instead of squeezing it to a few letters a line. */
+:is(.teams-view, .account-keys) .set-row:not(.set-link) { flex-wrap: wrap; }
+:is(.teams-view, .account-keys) .set-row:not(.set-link) > .set-text { flex: 1 1 150px; }
+.account-keys .set-row:has(select) > .set-text { flex-basis: 220px; }
+:is(.teams-view, .account-keys) .set-row:not(.set-link) > .set-control { max-width: calc(100% - 34px); margin-inline-start: auto; }
+.teams-view #tv-label { width: 160px; }
+.row.wrap:has(> .spacer:first-child) { justify-content: flex-end; }
 .teams-notice .set-text { white-space: normal; }
 .teams-notice .set-sub { white-space: normal; }
 .set-row.fp-row .set-sub { font-family: var(--mono); letter-spacing: 0.04em; }
@@ -1403,15 +1417,16 @@ body.has-version-bar #root { height: calc(100% - 44px); }
 .support-msg.staff { background: var(--fill-selected); }
 .support-msg-head { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; }
 .support-author { font-weight: 600; }
-.ai-tools .ai-setup { gap: 14px; padding: 4px 0; }
+.ai-tools .ai-setup { gap: 14px; padding: 10px 16px 14px; }
 .ai-tools .ai-snippet { gap: 6px; }
-.ai-tools .ai-code { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--fill-selected); font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
+.ai-tools .ai-code { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--fill-selected); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ai-tools .ai-log-command { font-size: 12px; white-space: pre-wrap; word-break: break-all; }
-.developer .ai-setup { gap: 14px; padding: 4px 0; }
+.developer .ai-setup { gap: 14px; padding: 10px 16px 14px; }
+.set-card > .ai-snippet { padding: 10px 16px 14px; }
 .developer .ai-snippet { gap: 6px; }
-.developer .ai-code { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--fill-selected); font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
+.developer .ai-code { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--fill-selected); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .developer .banner.col { gap: 6px; }
-.developer .banner code { font-size: 12px; word-break: break-all; }
+.developer .banner code { font-size: 12px; overflow-wrap: anywhere; }
 .prompt .ssh-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
 .prompt .ssh-facts dt { color: var(--text-2); }
 .prompt .ssh-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -1697,6 +1712,39 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 .settings-nav-item:hover { background: var(--fill-hover); color: var(--text); }
 .settings-nav-item.current { background: var(--surface-3); color: var(--text); font-weight: 600; }
 .settings-nav-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* A failed Save's message takes the footer's first line, over the buttons. */
+.sticky-actions > .error-text { flex: 1 1 100%; padding-top: 10px; }
+.sticky-actions > .error-text:empty { display: none; }
+.sticky-actions:has(> .error-text:not(:empty)) { padding-bottom: 10px; }
+.editor[aria-busy="true"] { opacity: 0.7; }
+@media (max-width: 860px) { .sticky-actions > .key-hints { display: none; } }
+
+.missing-file { width: 100%; margin-top: 12px; gap: 10px; }
+.missing-file > .banner { text-align: start; }
+.missing-file > .btn { width: 100%; min-height: 46px; font-size: 15px; }
+.center-links .link { display: inline-flex; align-items: center; gap: 6px; }
+.center-links .link > svg { width: 14px; height: 14px; flex: none; }
+.health-empty { margin: 32px auto; }
+/* The filter's 17 kinds fit the default window's height. */
+.filter-menu .menu-item { min-height: 32px; padding-top: 5px; padding-bottom: 5px; }
+.frow .value.masked, .frow .totp .code.masked { white-space: nowrap; overflow: hidden; }
+@media (max-width: 860px) {
+  /* The title keeps the width; the star and Edit go under it when both don't fit. */
+  .pane-header:has(> .avatar) { flex-wrap: wrap; row-gap: var(--sp-2); }
+  .pane-header:has(> .avatar) > .grow { flex: 1 1 200px; }
+  .pane-header > .avatar { width: 44px; height: 44px; font-size: 18px; border-radius: 12px; }
+  :root:not(:lang(en)) .frow .label { width: 108px; }
+  .frow .value.masked, .frow .totp .code.masked { letter-spacing: 0.08em; }
+}
+@media (max-height: 760px) {
+  .center-screen:has(> .center-stack > .onboard):not(.unlock-modal *) { padding-top: 20px; padding-bottom: 16px; }
+  .center-stack:has(> .onboard) { gap: 12px; }
+  .onboard { padding: 20px 32px; gap: 10px; }
+  .onboard form.col { gap: 9px; }
+}
+.list > .empty > .btn { margin-top: 10px; }
+.settings > .col:empty { display: none; }
 
 .add-choices .btn.choice { padding: 12px 14px; }
 .add-choices .choice-go { width: 16px; height: 16px; flex: none; color: var(--text-3); }

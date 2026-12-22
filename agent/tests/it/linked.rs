@@ -638,6 +638,54 @@ fn items_move_and_copy_between_vaults() {
     assert_eq!(copy.password, "shared-secret-1");
 }
 
+/// The original goes only once the copy is on disk: a move that can't be written to the shared
+/// vault's file leaves the item where it was, on disk too.
+#[test]
+fn a_move_that_cant_be_saved_keeps_the_original() {
+    let t = setup();
+    let path = configs(t.dir.path())[0].path.clone();
+    // A folder where the temporary file goes makes the write fail.
+    let blocker = path.with_extension("vault.tmp");
+    std::fs::create_dir(&blocker).unwrap();
+    assert!(t.agent.transfer_item(&t.home_login.id, &t.eng.1, true).is_err());
+    std::fs::remove_dir(&blocker).unwrap();
+
+    t.agent.save().unwrap();
+    let home = t.agent.vault().unwrap();
+    assert!(home.get(t.home_login.id.clone()).is_some());
+    let file = std::fs::read(t.dir.path().join("pass.vault")).unwrap();
+    let on_disk = Vault::unlock(file, "demo master".into(), "x".into()).unwrap();
+    assert!(on_disk.get(t.home_login.id.clone()).is_some());
+    let eng = t.agent.shared_vault(&t.eng.1).unwrap();
+    assert_eq!(eng.items().len(), 1, "and no second copy stays in the target");
+}
+
+/// The user confirmed a change to a shared vault's login while the vault locked: it is written to
+/// that vault's copy, and shows after the next unlock.
+#[test]
+fn a_late_change_to_a_shared_vault_is_saved() {
+    let t = setup();
+    let eng = t.agent.shared_vault(&t.eng.1).unwrap();
+    t.agent.save_and_lock().unwrap();
+    eng.upsert(login("Late", "bob", "pw", SITE)).unwrap();
+    t.agent.save().unwrap();
+    assert!(t.agent.is_locked());
+
+    t.agent.unlock("demo master").unwrap();
+    let titles = |v: &Vault| {
+        let mut all: Vec<String> = v.items().into_iter().map(|i| i.title).collect();
+        all.sort();
+        all
+    };
+    let open = t.agent.shared_vault(&t.eng.1).unwrap();
+    assert_eq!(titles(&open), ["Deploy (eng)", "Late"]);
+
+    // Unlocked again before the change lands: it goes into the open vault.
+    eng.upsert(login("Later", "bob", "pw", SITE)).unwrap();
+    t.agent.save().unwrap();
+    assert_eq!(titles(&open), ["Deploy (eng)", "Late", "Later"]);
+}
+
 #[test]
 fn passkeys_and_auto_type_span_the_vaults() {
     let t = setup();
@@ -1348,4 +1396,92 @@ fn a_fill_only_members_files_are_never_listed_or_read() {
     );
     assert_eq!(code(&read), "fill_only", "{read}");
     assert!(read["result"].is_null());
+}
+
+/// A server from before attached files: it stores vault files, everything else is 404 (405 for
+/// `MKCOL`), as a Passyble Server 0.1 answers.
+#[cfg(feature = "webdav")]
+fn old_server(file: Vec<u8>) -> (String, Arc<Mutex<Vec<u8>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/dav/acme/eng", listener.local_addr().unwrap());
+    let stored = Arc::new(Mutex::new(file));
+    let kept = stored.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                let (name, value) = header.split_once(':').unwrap();
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let (status, answer) = match line.split(' ').collect::<Vec<_>>()[..] {
+                ["MKCOL", ..] => (405, Vec::new()),
+                ["GET", "/dav/acme/eng", ..] => (200, kept.lock().unwrap().clone()),
+                ["PUT", "/dav/acme/eng", ..] => {
+                    *kept.lock().unwrap() = body;
+                    (201, Vec::new())
+                }
+                _ => (404, Vec::new()),
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                answer.len()
+            )
+            .unwrap();
+            stream.write_all(&answer).unwrap();
+        }
+    });
+    (url, stored)
+}
+
+/// A shared vault on an older server: the change syncs, the file waits, and the app is told which
+/// vault and why.
+#[cfg(feature = "webdav")]
+#[test]
+fn a_shared_vaults_file_waits_for_a_newer_server() {
+    let t = setup();
+    let mut cfg = configs(t.dir.path())[0].clone();
+    let (url, stored) = old_server(std::fs::read(&cfg.path).unwrap());
+    cfg.webdav = Some(pass_core::WebDavConfig {
+        url,
+        username: "bob".into(),
+        password: "demo".into(),
+        pins: Vec::new(),
+    });
+    cfg.writable = true;
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    let eng = t.agent.shared_vault(&t.eng.1).unwrap();
+    let item = eng.upsert(login("New", "bob", "pw", SITE)).unwrap();
+    eng.attachment_add(item.id.clone(), "a.txt".into(), String::new(), b"demo".to_vec())
+        .unwrap();
+    assert!(t.agent.files_waiting().is_empty(), "nothing went wrong yet");
+
+    let before = stored.lock().unwrap().clone();
+    let result = t.agent.sync_shared(&cfg.key).unwrap().unwrap();
+    assert!(result.uploaded);
+    assert_ne!(*stored.lock().unwrap(), before, "the change is on the server");
+    let reason = pass_core::attachments::FilesWaitReason::ServerTooOld;
+    assert_eq!(result.files_waiting.unwrap().reason, Some(reason));
+    let waiting = t.agent.files_waiting();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!((waiting[0].0.id.as_str(), waiting[0].1.files), (t.eng.1.as_str(), 1));
+    let answer = call(&t.agent, "sync.now", json!({}));
+    assert_eq!(answer["result"]["failed"], json!([]), "{answer}");
+    let told = &answer["result"]["files_waiting"][0];
+    assert_eq!((&told["vault"], &told["reason"]), (&json!("eng vault"), &json!("server_too_old")));
+    assert!(!told["message"].as_str().unwrap().is_empty());
 }

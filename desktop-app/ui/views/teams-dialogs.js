@@ -7,7 +7,7 @@
 // `openNeedsCompareDialog` show the comparison (a loud warning when their keys changed) and run the command again
 // with the compared fingerprint, which pins them.
 
-import { confirmDialog, errorText, h, icon, invoke, modal, mount, settingsRow, t, toast, tx } from "../lib.js";
+import { confirmDialog, errorText, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, toast, tx } from "../lib.js";
 import { withAccountKey } from "./account-keys.js";
 import {
   compareFingerprints,
@@ -48,26 +48,34 @@ export function roleSelect(value = "edit", { roles = ["manage", "edit", "view", 
   return el;
 }
 
-/** A form dialog. `onSubmit()` may throw (the message shows in the dialog). Resolves what it returned, or null when cancelled. */
-export function formDialog({ title, iconName = "users", body = [], submit = t("common.save"), onSubmit, danger = false, cls = "narrow", cancel = t("common.cancel") }) {
+/**
+ * A form dialog. `onSubmit()` may throw (the message shows in the dialog). Resolves what it returned, or null when cancelled.
+ * The dialog stays open while it runs. `danger` or `safe`: the focus is on Cancel, so Enter changes nothing. `submit` null:
+ * nothing to do here, only the Cancel button.
+ */
+export function formDialog({ title, iconName = "users", body = [], submit = t("common.save"), onSubmit, danger = false, safe = danger, cls = "narrow", cancel = t("common.cancel") }) {
   return new Promise((resolve) => {
     let result = null;
     const m = modal({ label: title, cls, onClose: () => resolve(result) });
     const error = h("div", { class: "error-text", role: "alert" });
-    const go = h("button", { class: `btn primary${danger ? " danger-fill" : ""}`, type: "submit" }, submit);
+    const go = submit === null ? null : h("button", { class: `btn primary${danger ? " danger-fill" : ""}`, type: "submit" }, submit);
+    const back = h("button", { class: "btn", type: "button", text: cancel, on: { click: () => m.close() } });
     const form = h("form", {
       class: "col",
       on: {
         submit: async (e) => {
           e.preventDefault();
+          if (!go || go.disabled) return;
           error.textContent = "";
           go.disabled = true;
+          holdDialog(form, true);
           try {
-            result = await onSubmit();
-            if (result === undefined) result = true;
+            const answer = await onSubmit();
+            result = answer === undefined ? true : answer;
             m.close();
           } catch (err) {
             error.textContent = errorText(err);
+            holdDialog(form, false);
             go.disabled = false;
           }
         },
@@ -77,13 +85,13 @@ export function formDialog({ title, iconName = "users", body = [], submit = t("c
     error,
     h("div", { class: "row modal-actions" },
       h("span", { class: "spacer" }),
-      h("button", { class: "btn", type: "button", text: cancel, on: { click: () => m.close() } }),
+      back,
       go));
     mount(m.box,
       h("div", { class: "row" }, h("span", { class: `modal-icon${danger ? " danger" : ""}` }, icon(iconName)), h("h2", { class: "grow", text: title })),
       form);
     const first = form.querySelector("input:not([type=checkbox]):not([type=radio]), select, textarea");
-    (first || go).focus();
+    (safe ? back : first || go || back).focus();
   });
 }
 
@@ -106,22 +114,33 @@ export function fingerprintBox(label, fp) {
 }
 
 /** An unanchored members list: the manager who signed it and their fingerprint; "I compared it" trusts it (`shared_trust_confirm`). */
-export async function openTrustDialog(vault, info = null) {
+export async function openTrustDialog(vault, info = null, nameOf = (account) => account) {
   let details = info;
-  if (!details) details = await invoke("shared_vault_info", { vaultId: vault.id }).catch(() => null);
+  let failed = "";
+  if (!details) {
+    try {
+      details = await invoke("shared_vault_info", { vaultId: vault.id });
+    } catch (e) {
+      failed = errorText(e);
+    }
+  }
   const i = (details && details.info) || {};
-  const signer = i.signed_by || t("teams.trust_manager");
+  const signer = i.signed_by ? nameOf(i.signed_by) : t("teams.trust_manager");
   const fp = i.signer_fingerprint || "";
   const pin = details && details.signer_status;
   const ok = await formDialog({
     title: t("teams.trust_title", { vault: vault.name }),
     iconName: "shieldAlert",
-    submit: t("teams.trust_confirm"),
-    body: [
+    // Nothing to compare: nothing to confirm either.
+    submit: fp ? t("teams.trust_confirm") : null,
+    // Trusting comes after comparing: Enter doesn't do it by itself.
+    safe: true,
+    cancel: fp ? t("common.cancel") : t("common.close"),
+    body: failed ? [h("div", { class: "banner error", text: failed })] : [
       pin === "changed" ? changedBanner(signer) : null,
       h("p", {}, tx("teams.trust_text", { manager: h("strong", { class: "selectable", text: signer }) })),
       fp ? fingerprintBox(t("teams.trust_fingerprint", { manager: signer }), fp) : h("div", { class: "banner warn", text: t("teams.trust_no_fingerprint") }),
-      h("p", { class: "muted", text: t("teams.trust_how") }),
+      fp ? h("p", { class: "muted", text: t("teams.trust_how") }) : null,
     ],
     onSubmit: async () => {
       // Compared: the manager's keys are pinned too (best effort: their keys may not be listed).
@@ -436,7 +455,8 @@ export function openSendCreateDialog(options = {}) {
   paintKind();
   const expires = selectOf(SEND_EXPIRY_DAYS.map((d) => [d, waitText(d * 24)]), 7);
   const views = selectOf(SEND_VIEWS.map((n) => [n, String(n)]), 1);
-  const password = h("input", { class: "input", type: "password", autocomplete: "new-password", spellcheck: "false" });
+  const password = passwordField({ autocomplete: "new-password" });
+  password.input.id = nextId("tf");
   return formDialog({
     title: t("send.new_title"),
     iconName: "send",
@@ -448,7 +468,7 @@ export function openSendCreateDialog(options = {}) {
       textField,
       fileField,
       h("div", { class: "two" }, labelled(t("send.expires"), expires), labelled(t("send.max_views"), views)),
-      labelled(t("send.password"), password, t("send.password_hint")),
+      h("div", { class: "field" }, h("label", { for: password.input.id, text: t("send.password") }), password.el, h("span", { class: "hint", text: t("send.password_hint") })),
     ],
     onSubmit: async () => {
       if (kind === "text" && !text.value.trim()) {
@@ -463,10 +483,10 @@ export function openSendCreateDialog(options = {}) {
         attachmentId: attachment ? attachment.id : null,
         expiresDays: Number(expires.value),
         maxViews: Number(views.value),
-        password: password.value || null,
+        password: password.input.value || null,
       });
       text.value = "";
-      password.value = "";
+      password.reset();
       return r;
     },
   });
@@ -575,12 +595,17 @@ export async function setupEmergencyContact(grant) {
   const open = status && status.active_vault;
   let includeOpen = true;
   if (open && !open.linked && status.set) {
-    includeOpen = await confirmDialog({
+    // Its own question with its own answer: Cancel stops the setup instead of meaning "without this vault".
+    const box = h("input", { type: "checkbox" });
+    const go = await formDialog({
       title: t("emergency.include_open_title", { vault: open.name || "" }),
-      text: t("emergency.include_open_text"),
-      confirm: t("emergency.include_open"),
       iconName: "lifeBuoy",
+      submit: t("common.continue"),
+      body: [h("p", { text: t("emergency.include_open_text") }), h("label", { class: "check" }, box, t("emergency.include_open"))],
+      onSubmit: () => true,
     });
+    if (!go) return false;
+    includeOpen = box.checked;
   }
   const r = await openConfirmKeysDialog({ account: keys.account, name: grant.contact, fingerprint: keys.fingerprint }, (fingerprint) =>
     withAccountKey((password) => invoke("emergency_grant", { id: grant.grant_id, fingerprint, access: grant.access || "view", waitHours: Number(grant.wait_hours) || 168, includeOpen, password })));

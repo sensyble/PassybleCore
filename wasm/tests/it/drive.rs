@@ -19,6 +19,9 @@ struct FakeDrive {
     urls: Vec<String>,
     sent: Vec<u8>,
     expired: bool,
+    full: bool,
+    /// No room for attached files only.
+    full_for_files: bool,
 }
 
 impl FakeDrive {
@@ -63,6 +66,13 @@ impl FakeDrive {
         let q: BTreeMap<String, String> = url::form_urlencoded::parse(query.as_bytes())
             .into_owned()
             .collect();
+        let a_file = self.full_for_files && body.windows(6).any(|w| w == b".file-");
+        if (self.full || a_file) && method != "GET" {
+            return (
+                403,
+                br#"{"error":{"code":403,"errors":[{"reason":"storageQuotaExceeded"}]}}"#.to_vec(),
+            );
+        }
         let ok = |v: Value| (200, v.to_string().into_bytes());
         let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
         match (method, segments.as_slice()) {
@@ -272,6 +282,53 @@ fn two_browsers_share_a_vault_through_drive() {
         "{:?}",
         drive.urls
     );
+}
+
+/// Drive took no upload (full) after another browser's login was merged in: the login is saved and
+/// shown here all the same.
+#[test]
+fn what_a_failed_sync_merged_is_saved() {
+    let mut drive = FakeDrive::default();
+    let chrome = browser("chrome");
+    chrome.create(PASSWORD).unwrap();
+    run(&mut drive, DriveCall::sync(&chrome, TOKEN, "").unwrap());
+    let edge = browser("edge");
+    edge.load(drive.files["f1"].1.clone()).unwrap();
+    edge.unlock(PASSWORD).unwrap();
+    save_login(&edge, "https://gitlab.com/users/sign_in");
+    run(&mut drive, DriveCall::sync(&edge, TOKEN, "").unwrap());
+
+    save_login(&chrome, "https://github.com/login");
+    chrome.take_save();
+    chrome.take_effects();
+    drive.full = true;
+    let (done, _) = run(&mut drive, DriveCall::sync(&chrome, TOKEN, "").unwrap());
+    assert_eq!(done["error"]["code"], "network", "{done}");
+    assert_eq!(titles(&chrome).len(), 2);
+    assert!(chrome.take_save().is_some(), "the merged login is stored");
+    assert!(chrome.take_effects().contains("vault_changed"));
+}
+
+/// An attached file Drive has no room for waits; the vault syncs and the page hears why.
+#[test]
+fn a_file_without_room_waits_and_the_vault_syncs() {
+    let mut drive = FakeDrive { full_for_files: true, ..Default::default() };
+    let chrome = browser("chrome");
+    chrome.create(PASSWORD).unwrap();
+    save_login(&chrome, "https://github.com/login");
+    let vault = chrome.agent().peek_vault().unwrap();
+    let id = vault.items()[0].id.clone();
+    vault.attachment_add(id, "a.txt".into(), String::new(), b"demo".to_vec()).unwrap();
+    let (done, _) = run(&mut drive, DriveCall::sync(&chrome, TOKEN, "").unwrap());
+    assert_eq!(done["result"]["uploaded"], true, "{done}");
+    let waiting = &done["result"]["files_waiting"];
+    assert_eq!(waiting["files"], 1, "{done}");
+    assert_eq!(waiting["reason"], "storage_full");
+    assert!(!waiting["message"].as_str().unwrap().is_empty());
+    drive.full_for_files = false;
+    let (done, _) = run(&mut drive, DriveCall::sync(&chrome, TOKEN, "").unwrap());
+    assert!(done["result"]["files_waiting"].is_null(), "{done}");
+    assert!(vault.attachments_pending().is_empty());
 }
 
 #[test]

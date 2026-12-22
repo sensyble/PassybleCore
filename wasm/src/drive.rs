@@ -64,12 +64,23 @@ fn pass_error(e: &PassError) -> Value {
 }
 
 impl SyncFinish {
+    /// Whether the synced vault is still the open one (not locked or replaced meanwhile).
+    fn current(&self) -> bool {
+        self.agent
+            .peek_vault()
+            .is_some_and(|v| Arc::ptr_eq(&v, &self.vault))
+    }
+
+    /// Saves what a sync merged before it failed (Drive had no room for the upload, say).
+    fn failed(&self) {
+        if self.current() && self.vault.is_dirty() && self.agent.save().is_ok() {
+            self.ui.push_effect(Effect::VaultChanged);
+        }
+    }
+
     /// Saves what the sync merged, unless the vault was locked or replaced meanwhile.
     fn done(&self, result: &SyncResult) -> Value {
-        let current = self
-            .agent
-            .peek_vault()
-            .is_some_and(|v| Arc::ptr_eq(&v, &self.vault));
+        let current = self.current();
         if current {
             if let Err(e) = self.agent.save() {
                 return pass_error(&e);
@@ -86,6 +97,11 @@ impl SyncFinish {
             "updated": result.stats.updated,
             "deleted": result.stats.deleted,
             "remote_bytes": result.remote_bytes,
+            // Attached files that didn't go up, and why; null when none wait.
+            "files_waiting": result.files_waiting.as_ref().map(|w| json!({
+                "files": w.files, "bytes": w.bytes,
+                "reason": w.reason.map(|r| r.as_str()), "message": w.message,
+            })),
             "current": current,
         } })
     }
@@ -234,7 +250,12 @@ impl DriveCall {
                 };
                 Self::done(finish.done(&result))
             }
-            Step::Done(Err(e)) => Self::done(pass_error(&e)),
+            Step::Done(Err(e)) => {
+                if let Op::Sync(_, finish) = &self.op {
+                    finish.failed();
+                }
+                Self::done(pass_error(&e))
+            }
         }
     }
 

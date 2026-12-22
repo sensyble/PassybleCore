@@ -68,7 +68,8 @@ When a program asks to sign, Passyble asks you first:
 
 **Deny** is the default. **Allow once** signs this time. **Allow until locked** lets this program sign with this key
 without asking until Passyble locks; Settings → Developer lists these grants with **Revoke**. A program Passyble
-can't identify gets no "until locked" choice.
+can't identify gets no "until locked" choice. Neither does a request through agent forwarding: it asks every time,
+even when the program has a grant, because another computer is asking (OpenSSH 8.9 and later say so).
 
 The first approval after each unlock also asks for Windows Hello (Touch ID on a Mac), or the master password where
 that isn't set up. Closing the prompt or not answering within 2 minutes counts as Deny. After three denials of one

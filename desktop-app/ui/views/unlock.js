@@ -2,8 +2,8 @@
 // instead", or the master password. While Hello is up the password field shows too: typing into it (or
 // Unlock) calls Hello off (`cancel_hello_unlock`).
 //
-// Hello starts by itself only for something the user just did: opening the window (the app's one-time
-// grant, `take_auto_hello`) or asking the vault view for a secret (`options.autoHello`). Never in the
+// Hello starts by itself, and a vault remembered on this PC opens by itself, only for something the user
+// just did: opening the window or bringing it to the front (the app's one-time grant, `take_auto_hello`) or asking the vault view for a secret (`options.autoHello`). Never in the
 // hidden window of a start with Windows, after a lock, or only because Hello became available
 // (`hello-available`): that just offers it.
 //
@@ -17,9 +17,10 @@ import { openRecoveryUnlockDialog } from "./recovery.js";
 import { openForgotDialog, openNewDeviceDialog } from "./account-keys.js";
 import { EMAIL_NEEDED, errorCode, linkedForm, LOCKED, opensWithAccount, PASSWORD_NEEDED, SECRET_KEY_NEEDED } from "./account-keys-model.js";
 import { openLockedUnlockDialog } from "./account-reset.js";
-import { autoHelloMode } from "./unlock-model.js";
+import { autoHelloMode, quickUnlock } from "./unlock-model.js";
 import { whereText } from "./vault-where-model.js";
 import { openSupport } from "./support.js";
+import { removeVault } from "./vault-actions.js";
 
 // The unlock forms on screen; the active one may start Windows Hello when the window is opened (`main-opened`).
 const panels = new Set();
@@ -32,7 +33,8 @@ export class UnlockPanel {
    * `vault` is an entry of `status.vaults`; unlocking it makes it the active vault and calls `onDone`.
    * Options: `onAdd()` (an "Add vault" link), `onCancel()` (a Cancel button), `autoHello` (`true` starts
    * Hello at once, `false` never; left out, only after the window was just opened), `reason` (a line
-   * under the vault name), `onBusy(busy)`.
+   * under the vault name), `onBusy(busy)`, `onHelloCancelled()` (instead of the password form),
+   * `onRemoved(undone)` (a vault whose file is missing was taken off the list, or put back).
    */
   constructor(container, vault, status, onDone, options = {}) {
     this.container = container;
@@ -94,7 +96,13 @@ export class UnlockPanel {
         on: { click: () => invoke("cancel_unlock").then(() => this.update({ ...this.status, unlock_requested: false })) },
       }),
     );
-    this.missing = h("div", { class: "banner warn" });
+    this.missingText = h("span");
+    this.missing = h("div", { class: "col missing-file" },
+      h("div", { class: "banner warn", role: "status" }, this.missingText),
+      h("button", { class: "btn primary big", type: "button", on: { click: () => this.checkFile() } }, icon("retry"), t("health.check_again")),
+      h("button", { class: "btn big", type: "button", on: { click: () => removeVault(this.vault, (undone) => options.onRemoved && options.onRemoved(undone)) } },
+        icon("close"), t("vaults.remove_here")),
+      h("div", { class: "center-links" }, h("button", { class: "link", type: "button", on: { click: () => openSupport() } }, t("support.title"))));
     this.title = h("h1", { class: "ellipsis selectable" });
     this.location = h("div", { class: "faint selectable ellipsis" });
     this.reason = options.reason ? h("div", { class: "hint", text: options.reason }) : null;
@@ -104,6 +112,8 @@ export class UnlockPanel {
       { on: { submit: (e) => { e.preventDefault(); this.unlock(); } } },
       this.helloStatus,
       this.accountNote,
+      // Why Windows Hello isn't offered ("Enter your master password once..."): before the field it is about.
+      this.note,
       this.pw.el,
       this.secretKeyField,
       this.emailField,
@@ -112,8 +122,8 @@ export class UnlockPanel {
       this.helloBtn,
       this.passwordLink,
       this.forgotLink,
-      this.note,
     );
+    this.form = form;
 
     mount(
       container,
@@ -149,6 +159,20 @@ export class UnlockPanel {
     panels.add(this);
     this.maybeAutoHello();
     this.loadAccess();
+  }
+
+  /** "Check again" on a missing file: it may have synced meanwhile. */
+  async checkFile() {
+    const status = await invoke("status").catch(() => null);
+    const vault = status && (status.vaults || []).find((v) => v.id === this.vault.id);
+    if (!vault || this.destroyed) return;
+    this.update(status, vault);
+    if (vault.exists) {
+      this.loadAccess();
+      this.focus();
+    } else {
+      toast(t("unlock.still_missing"), "error");
+    }
   }
 
   /** Reads how the vault's file opens (`vault_access`): a linked vault gets its own form. */
@@ -202,13 +226,13 @@ export class UnlockPanel {
     });
   }
 
+  /** The vault opens without asking anybody: no Windows Hello text, no password field while it opens. */
+  remembered() {
+    return quickUnlock(this.vault, this.linked, this.status) === "remembered";
+  }
+
   helloReady() {
-    const v = this.vault;
-    if (this.linked) {
-      const form = linkedForm(this.linked, this.status.hello_available);
-      return !!((form.hello || form.remembered) && v.exists);
-    }
-    return !!(v.hello_enabled && v.hello_enrolled && v.hello_ready && this.status.hello_available && v.exists);
+    return !!quickUnlock(this.vault, this.linked, this.status);
   }
 
   update(status, vault = this.vault) {
@@ -223,7 +247,9 @@ export class UnlockPanel {
     this.location.title = vault.path || "";
     this.banner.hidden = !status.unlock_requested;
     this.missing.hidden = vault.exists;
-    this.missing.textContent = vault.exists ? "" : t("unlock.missing_file");
+    this.missingText.textContent = vault.exists ? "" : t("unlock.missing_file");
+    // No file, nothing to unlock: the ways on instead of a password field that can't work.
+    this.form.hidden = !vault.exists;
     this.render();
     // Windows Hello became ready after the form was built (start-up checks it in the background):
     // it starts if the user opened the window moments ago (else it is just offered).
@@ -234,8 +260,9 @@ export class UnlockPanel {
 
   render() {
     const ready = this.helloReady();
-    const helloFirst = ready && !this.usePassword && !this.helloUp;
-    this.helloStatus.hidden = !this.helloUp;
+    const remembered = this.remembered();
+    const helloFirst = ready && !this.usePassword && (!this.helloUp || remembered);
+    this.helloStatus.hidden = !this.helloUp || remembered;
     this.pw.el.hidden = helloFirst;
     this.submit.hidden = helloFirst;
     this.passwordLink.hidden = !helloFirst;
@@ -265,7 +292,7 @@ export class UnlockPanel {
     this.emailField.hidden = !linked || helloFirst || !(form.email || this.needEmail);
     this.approveLink.hidden = !linked || !form.secretKey;
     this.forgotText.textContent = linked ? (linked.locked ? t("account_reset.unlock_link") : t("account_keys.forgot_password")) : t("unlock.forgot");
-    mount(this.helloBtn, form && form.remembered ? icon("lockOpen") : icon("hello"), form && form.remembered ? t("unlock.unlock") : t("unlock.with_hello"));
+    mount(this.helloBtn, form && form.remembered ? icon("lockOpen") : icon("hello"), form && form.remembered ? t(this.helloUp ? "unlock.unlocking" : "unlock.unlock") : t("unlock.with_hello"));
   }
 
   autoMode() {
@@ -429,6 +456,10 @@ export class UnlockPanel {
       if (run !== this.helloRun) return; // called off for the password: that form stays as it is
       this.helloUp = false;
       this.helloBtn.disabled = false;
+      if (isHelloCancelled(e) && this.options.onHelloCancelled) {
+        this.options.onHelloCancelled();
+        return;
+      }
       this.showError(errorText(e), isHelloCancelled(e));
       this.usePassword = true;
       this.render();

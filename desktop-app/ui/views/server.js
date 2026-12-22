@@ -1,7 +1,7 @@
 // "Connect to Passyble Server": the pairing link input (paste, or read a QR code), the connection
 // check that shows what the link points at, and the dialog that connects the open vault.
 
-import { errorText, h, icon, invoke, mount, t, toast } from "../lib.js";
+import { errorText, h, icon, invoke, modal, mount, t, toast } from "../lib.js";
 
 export function linkField(initial, onChange) {
   const id = `link-${Math.random().toString(36).slice(2)}`;
@@ -106,52 +106,56 @@ export class ServerDialog {
       title: t("server.add_separate_title"),
       on: { click: () => this.addSeparate() },
     }, t("server.add_separate"));
-    this.dialog = h(
-      "div",
-      { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": t("server.title") },
+    this.m = modal({ label: t("server.title"), onClose: () => { if (current === this) current = null; } });
+    mount(
+      this.m.box,
       h("h2", { text: t("server.title") }),
       h("p", { class: "muted", text: t("server.intro", { vault: options.vaultName || t("server.this_vault") }) }),
       this.link.el,
+      h("div", { class: "row" }, this.checkBtn),
       this.details,
       this.error,
       h(
         "div",
-        { class: "row" },
+        { class: "row modal-actions" },
         this.separateBtn,
         h("span", { class: "spacer" }),
         h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => this.close() } }),
-        this.checkBtn,
         this.connectBtn,
       ),
     );
-    this.backdrop = h("div", { class: "modal-backdrop" }, this.dialog);
-    this.keys = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        this.close();
-      }
-    };
-    document.addEventListener("keydown", this.keys);
-    document.body.append(this.backdrop);
     if (options.link) this.check();
     else this.link.focus();
   }
 
   reset() {
     this.info = null;
+    this.checkSeq = (this.checkSeq || 0) + 1;
     this.connectBtn.disabled = true;
+    this.offerSeparate(false);
     mount(this.details);
     this.error.textContent = "";
   }
 
+  /** The server holds another vault: adding it to the list is the way on, so that button leads. */
+  offerSeparate(on) {
+    this.separateBtn.classList.toggle("primary", on);
+    this.connectBtn.hidden = on;
+    if (on) this.separateBtn.focus();
+  }
+
   async check() {
     this.reset();
-    const label = this.checkBtn.lastChild.textContent;
+    // The link may be edited meanwhile: only the answer about the one in the field counts, and only that one connects.
+    const seq = this.checkSeq;
+    const link = this.link.value();
     this.checkBtn.disabled = true;
     this.checkBtn.lastChild.textContent = t("server.checking");
     try {
-      const info = await invoke("server_link_check", { link: this.link.value() });
+      const info = await invoke("server_link_check", { link });
+      if (seq !== this.checkSeq) return;
       this.info = info;
+      this.checked = link;
       mount(
         this.details,
         serverInfo(info),
@@ -167,10 +171,10 @@ export class ServerDialog {
       this.connectBtn.disabled = Boolean(info.error);
       if (!info.error) this.connectBtn.focus();
     } catch (e) {
-      this.error.textContent = errorText(e);
+      if (seq === this.checkSeq) this.error.textContent = errorText(e);
     } finally {
       this.checkBtn.disabled = false;
-      this.checkBtn.lastChild.textContent = label;
+      this.checkBtn.lastChild.textContent = t("server.check");
     }
   }
 
@@ -179,14 +183,14 @@ export class ServerDialog {
     this.connectBtn.disabled = true;
     this.connectBtn.textContent = t("server.connecting");
     try {
-      const r = await invoke("server_use_for_vault", { link: this.link.value() });
+      const r = await invoke("server_use_for_vault", { link: this.checked });
       if (r.different_vault) {
         mount(
           this.details,
           serverInfo(this.info),
           h("div", { class: "banner warn", text: t("server.different_vault") }),
         );
-        this.separateBtn.classList.add("primary");
+        this.offerSeparate(true);
         return;
       }
       toast(r.created_remote ? t("server.connected_uploaded") : t("server.connected_synced"));
@@ -207,9 +211,7 @@ export class ServerDialog {
   }
 
   close() {
-    document.removeEventListener("keydown", this.keys);
-    this.backdrop.remove();
-    if (current === this) current = null;
+    this.m.close();
   }
 }
 

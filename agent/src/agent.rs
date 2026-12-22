@@ -12,6 +12,8 @@ use pass_core::{registrable_domain, Item, ItemKind, ItemSummary, PassError, Vaul
 mod files;
 #[path = "linked.rs"]
 mod linked;
+#[path = "retired.rs"]
+mod retired;
 pub use files::FileRemote;
 pub(crate) use files::{OpenFile as OpenFileGrant, READ_GRANT as FILE_READ_GRANT};
 pub(crate) use linked::{payload, ListStamp, Listed, Opened};
@@ -121,9 +123,6 @@ struct State {
     busy: usize,
     /// The vault file's [`Stamp`] when we last read or wrote it.
     file_mtime: Option<Stamp>,
-    /// A save is writing the vault file outside this lock: the file changing meanwhile is that
-    /// write, not a sync client, so it isn't read back.
-    writing: bool,
     pending_otp: HashMap<String, (String, Instant)>,
     /// The last write failed after `Vault::serialize` had already cleared the dirty flag, so the
     /// next save must write even though the vault looks clean.
@@ -150,6 +149,25 @@ struct State {
     generated: VecDeque<(Instant, Vec<u8>)>,
     /// The shared vaults beside the home vault (`linked.rs`).
     linked: linked::LinkedState,
+    /// Vaults closed by a lock that a request may still be changing (`retired.rs`).
+    retired: Vec<retired::Retired>,
+}
+
+impl State {
+    /// Whether `vault` is the unlocked home vault.
+    fn is_home(&self, vault: &Arc<Vault>) -> bool {
+        self.vault.as_ref().is_some_and(|v| Arc::ptr_eq(v, vault))
+    }
+}
+
+/// What a save of the home vault knows of its file, copied out of [`State`] so the disk is never
+/// read or written under the state lock. Only used with `file_lock` held.
+struct HomeFile {
+    path: PathBuf,
+    /// [`State::file_mtime`].
+    seen: Option<Stamp>,
+    /// [`State::unsaved`].
+    unsaved: bool,
 }
 
 /// How long [`Agent::record_use`] waits before saving the use, so the fill is answered first and a
@@ -252,15 +270,29 @@ impl AgentHost {
     }
 }
 
+/// # Locks
+///
+/// Taken in this order, any of them left out: `sync_lock` (one sync, held over the network),
+/// `file_lock` (one user of the home vault file, held over the disk), `shared_lock` (the same for
+/// the shared vaults' local copies), `kept_lock` (the kept lists on disk), `state`, `config`.
+///
+/// `state` is what every request, `is_locked` and the app's window thread take, so it is held for
+/// a few memory reads or writes only: never over the disk, the network, sealing, key derivation, a
+/// [`Ui`] call or a method of an open [`Vault`] that takes the vault's own lock (a merge of
+/// thousands of items holds that one for as long as it takes). Copy the `Arc<Vault>` out, let go of
+/// `state`, work, take `state` again and check that the vault is still the one
+/// ([`State::is_home`]).
+///
+/// `announced`, `ai`, `ssh`, `cli`, `files`, `saver`, `save_due`, `unlock_for`, `otp_history` and
+/// `kept_sealer` are leaves: nothing else is taken while one of them is held, and no [`Ui`] method
+/// is called under any lock but the prompt slots (`ai_prompts`, `ssh_prompts`, `cli_prompts`).
+/// The window thread must not call a method that syncs, saves, unlocks or locks.
 pub struct Agent {
-    /// Changed at runtime by [`Agent::reconfigure`]. Lock order: `state` before `config`, and
-    /// a `config` guard is never held while taking `state`.
+    /// Changed at runtime by [`Agent::reconfigure`]. Never held while taking `state`.
     config: RwLock<AgentConfig>,
     pub(crate) ui: Arc<dyn Ui>,
     state: Mutex<State>,
-    /// One write of the vault file at a time. [`Agent::save`] writes while holding only this, not
-    /// `state`, so requests (a fill, the list) never wait for the disk. Lock order: `sync_lock`,
-    /// then `file_lock`, then `state`.
+    /// One user of the vault file at a time: a save, an unlock, a lock, a reload.
     file_lock: Mutex<()>,
     /// Wakes the thread that saves [`Agent::save_soon`]'s changes (started on first use).
     saver: Mutex<Option<mpsc::Sender<()>>>,
@@ -291,6 +323,9 @@ pub struct Agent {
     pub(crate) update_required: AtomicBool,
     /// One write of a shared vault's local copy at a time (`linked.rs`).
     shared_lock: Mutex<()>,
+    /// One write or removal of the kept lists at a time. A list is only written after checking,
+    /// with this held, that it is still wanted, so a list told to go never comes back.
+    kept_lock: Mutex<()>,
     /// The open vaults and their [`Vault::revision`] when [`Ui::lists_changed`] was last
     /// considered ([`Agent::announce_changes`]). Empty while locked. Lock order: taken last, never
     /// while holding `state`.
@@ -377,15 +412,16 @@ fn same_gdrive(_a: &AgentConfig, _b: &AgentConfig) -> bool {
     true
 }
 
-/// A vault file write prepared under the state lock and done outside it ([`Agent::save`]).
-struct PendingWrite {
-    vault: Arc<Vault>,
-    path: PathBuf,
-    bytes: Vec<u8>,
-    /// The file's stamp the bytes were merged against ([`Agent::reload_locked`]): the write only
-    /// replaces a file that still has it ([`VaultStore::replace`]).
-    seen: Option<Stamp>,
+/// A vault just closed: what is left to do once no lock is held ([`Agent::after_lock`]).
+struct Locked {
+    /// Something shown before is gone: the app is told.
+    changed: bool,
+    /// The lists to keep on disk: the home vault's file, id and list, then the shared vaults'.
+    lists: Option<(PathBuf, String, Arc<Vec<ItemSummary>>, Vec<SharedList>)>,
 }
+
+/// An open shared vault's key, ref and list.
+type SharedList = (String, VaultRef, Arc<Vec<ItemSummary>>);
 
 /// How often a save reads, merges and tries again when the vault file keeps changing under it
 /// (a sync client putting in other devices' copies) before it gives up for now. The edits stay
@@ -548,7 +584,6 @@ impl Agent {
                 idle_before: Duration::ZERO,
                 busy: 0,
                 file_mtime: None,
-                writing: false,
                 pending_otp: HashMap::new(),
                 unsaved: false,
                 deleted: Vec::new(),
@@ -559,8 +594,10 @@ impl Agent {
                 cross_fills: Vec::new(),
                 generated: VecDeque::new(),
                 linked: Default::default(),
+                retired: Vec::new(),
             }),
             shared_lock: Mutex::new(()),
+            kept_lock: Mutex::new(()),
             announced: Mutex::new(Vec::new()),
             sync_lock: Mutex::new(()),
             keep_list: AtomicBool::new(true),
@@ -615,46 +652,86 @@ impl Agent {
         self.state().kept_written_at = None;
     }
 
-    /// Writes the list of `vault` (or `items`, already built from it) to [`AgentConfig::kept_list`].
-    /// Without `force`, only if the vault changed and [`KEPT_LIST_THROTTLE`] has passed. A failed
-    /// write is logged and retried by a later tick.
-    fn write_kept_list_locked(
-        &self,
-        state: &mut State,
-        vault: &Vault,
-        items: Option<&[ItemSummary]>,
-        force: bool,
-    ) {
-        if !self.keeps_list() || state.kept_paused {
+    pub(crate) fn kept_lock(&self) -> MutexGuard<'_, ()> {
+        self.kept_lock.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Writes the list of the unlocked `vault` to [`AgentConfig::kept_list`]. Without `force`,
+    /// only if the vault changed and [`KEPT_LIST_THROTTLE`] has passed. A failed write is logged
+    /// and retried by a later tick. Call without holding `state`.
+    fn write_kept_list(&self, vault: &Arc<Vault>, force: bool) {
+        if !self.keeps_list() || self.cfg().kept_list.is_none() {
             return;
         }
-        let Some(path) = self.cfg().kept_list.clone() else {
-            return;
-        };
         let Some(sealer) = self.kept_sealer() else {
             return;
         };
         let revision = vault.revision();
-        let throttled = state
-            .kept_written_at
-            .is_some_and(|at| self.since(at) < KEPT_LIST_THROTTLE);
-        if !force && (state.kept_written == Some(revision) || throttled) {
-            return;
-        }
-        state.kept_written_at = Some(self.now());
-        let built;
-        let items = match items {
-            Some(items) => items,
-            None => {
-                built = vault.summaries();
-                &built
+        let _one = self.kept_lock();
+        let path = {
+            let mut state = self.state();
+            if !self.keeps_list() || state.kept_paused || !state.is_home(vault) {
+                return;
             }
+            let Some(path) = self.cfg().kept_list.clone() else {
+                return;
+            };
+            let throttled = state
+                .kept_written_at
+                .is_some_and(|at| self.since(at) < KEPT_LIST_THROTTLE);
+            if !force && (state.kept_written == Some(revision) || throttled) {
+                return;
+            }
+            state.kept_written_at = Some(self.now());
+            path
         };
-        let saved_at = self.unix_ms();
-        match crate::kept_list::save(&path, sealer.as_ref(), &vault.vault_id(), items, saved_at) {
-            Ok(()) => state.kept_written = Some(revision),
+        let (items, saved_at) = (vault.summaries(), self.unix_ms());
+        match crate::kept_list::save(&path, sealer.as_ref(), &vault.vault_id(), &items, saved_at) {
+            Ok(()) => {
+                let mut state = self.state();
+                if state.is_home(vault) {
+                    state.kept_written = Some(revision);
+                }
+            }
             Err(e) => eprintln!("pass-agent: could not keep the list for the next start: {e}"),
         }
+    }
+
+    /// Writes the lists a lock kept (the home vault's to `path`, the shared vaults' beside it),
+    /// unless they are no longer wanted or the vault was unlocked again meanwhile.
+    fn write_locked_lists(
+        &self,
+        path: &Path,
+        vault_id: &str,
+        items: &[ItemSummary],
+        shared: &[SharedList],
+    ) {
+        let Some(sealer) = self.kept_sealer() else {
+            return;
+        };
+        let _one = self.kept_lock();
+        {
+            let state = self.state();
+            if !self.keeps_list() || state.kept_paused || state.vault.is_some() {
+                return;
+            }
+        }
+        let saved_at = self.unix_ms();
+        if let Err(e) = crate::kept_list::save(path, sealer.as_ref(), vault_id, items, saved_at) {
+            eprintln!("pass-agent: could not keep the list for the next start: {e}");
+        }
+        self.write_shared_kept_lists(sealer.as_ref(), shared, saved_at);
+    }
+
+    /// Deletes the kept lists on disk. Call after the state says they are not wanted, without
+    /// holding it.
+    fn remove_kept_lists(&self) {
+        let _one = self.kept_lock();
+        let path = self.cfg().kept_list.clone();
+        if let Some(path) = path {
+            crate::kept_list::remove(&path);
+        }
+        self.remove_shared_kept_lists();
     }
 
     /// At start-up: loads the list kept on disk for this vault, so the agent begins soft-locked.
@@ -712,10 +789,6 @@ impl Agent {
             let mut state = self.state();
             state.kept_paused = true;
             state.kept_written = None;
-            if let Some(path) = self.cfg().kept_list.clone() {
-                crate::kept_list::remove(&path);
-            }
-            self.remove_shared_kept_lists();
             if state.vault.is_none() {
                 state.linked.kept.clear();
             }
@@ -726,6 +799,7 @@ impl Agent {
             }
             dropped
         };
+        self.remove_kept_lists();
         if dropped {
             self.ui.notify_lock_state(true);
         }
@@ -822,13 +896,15 @@ impl Agent {
         self.cli_forget_grants();
         let (was_unlocked, had_list) = {
             let _file = self.file_lock();
-            let mut state = self.state();
-            state.linked = Default::default();
-            let _ = self.save_or_stash_locked(&mut state);
-            // The vault left keeps its list on disk for the next time it is opened.
-            if let Some(vault) = state.vault.clone() {
-                self.write_kept_list_locked(&mut state, &vault, None, true);
+            let leaving = self.peek_vault();
+            if let Some(vault) = &leaving {
+                let _ = self.save_or_stash(vault);
+                // The vault left keeps its list on disk for the next time it is opened.
+                self.write_kept_list(vault, true);
             }
+            let mut state = self.state();
+            self.retire_open(&mut state);
+            state.linked = Default::default();
             state.kept_written = None;
             state.kept_written_at = None;
             *self.cfg_mut() = config;
@@ -844,6 +920,10 @@ impl Agent {
             let had_list = state.index.take().is_some();
             (state.vault.take().is_some(), had_list)
         };
+        // An edit that landed while the vault was being saved and closed.
+        if let Err(e) = self.save_retired() {
+            eprintln!("pass-agent: could not save a late change: {e}");
+        }
         if was_unlocked || had_list {
             self.ui.notify_lock_state(true);
         }
@@ -933,15 +1013,12 @@ impl Agent {
         let dropped = {
             let mut state = self.state();
             state.kept_written = None;
-            if let Some(path) = self.cfg().kept_list.clone() {
-                crate::kept_list::remove(&path);
-            }
-            self.remove_shared_kept_lists();
             if state.vault.is_none() {
                 state.linked.kept.clear();
             }
             state.vault.is_none() && state.index.take().is_some()
         };
+        self.remove_kept_lists();
         if dropped {
             self.ui.notify_lock_state(true);
         }
@@ -1204,54 +1281,34 @@ impl Agent {
     ) -> Result<(), PassError> {
         {
             let _file = self.file_lock();
-            let mut state = self.state();
+            let moved = || {
+                PassError::Conflict("the vault location changed while unlocking".into())
+            };
             if self.cfg().vault_path.as_path() != path {
-                return Err(PassError::Conflict(
-                    "the vault location changed while unlocking".into(),
-                ));
+                return Err(moved());
             }
             // Unlocking while already unlocked: the vault in memory may hold edits its file
-            // doesn't have yet. Merge them into the vault just read, or if that fails (another
-            // key), stash them beside the file for the next unlock. On a key the vault just read
-            // replaced, the merge keeps its edits only as quarantined copies and takes none of its
-            // deletions or settings: a copy of it is kept beside the file too.
-            if let Some(previous) = state.vault.take() {
-                if previous.is_dirty() || state.unsaved {
-                    let kept = previous
-                        .serialize()
-                        .and_then(|bytes| vault.merge_remote(bytes.clone()).map(|_| bytes));
-                    let outcome = match kept {
-                        Ok(bytes) if vault.is_on_current_key(bytes.clone()) => None,
-                        Ok(_) => Some((
-                            self.old_key_copy_path(path),
-                            "it is on a replaced key".to_string(),
-                        )),
-                        Err(e) => Some((stash_path(path, self.unix_ms()), e.to_string())),
-                    };
-                    if let Some((stash, e)) = outcome {
-                        let written = previous
-                            .serialize()
-                            .map_err(|e| io::Error::other(e.to_string()))
-                            .and_then(|bytes| self.store.write(&stash, &bytes));
-                        if written.is_ok() {
-                            self.prune_old_key_copies(&stash);
-                        }
-                        match written {
-                            Ok(()) => eprintln!(
-                                "pass-agent: unsaved edits could not be merged in full ({e}); kept a copy at {}",
-                                stash.display()
-                            ),
-                            Err(w) => {
-                                // Nothing could keep them: stay as we were rather than drop them.
-                                state.vault = Some(previous);
-                                return Err(io_err(w));
-                            }
-                        }
-                    }
+            // doesn't have yet. If they can't be kept, stay as we were rather than drop them.
+            let (previous, unsaved) = {
+                let state = self.state();
+                (state.vault.clone(), state.unsaved)
+            };
+            if let Some(previous) = &previous {
+                if previous.is_dirty() || unsaved {
+                    self.keep_edits_of(previous, &vault, path)?;
                 }
             }
-            state.linked.home_id = Some(vault.vault_id());
             self.attach_file_cache(&vault, path);
+            let id = vault.vault_id();
+            let mut state = self.state();
+            if self.cfg().vault_path.as_path() != path {
+                return Err(moved());
+            }
+            if state.vault.is_some() {
+                // A request may still be changing the vault this one replaces.
+                self.retire_home(&mut state);
+            }
+            state.linked.home_id = Some(id);
             state.vault = Some(vault);
             state.index = None;
             state.last_activity = self.now();
@@ -1278,13 +1335,49 @@ impl Agent {
         // user picked while locked.
         self.ui.notify_lock_state(false);
         crate::timing::mark("unlock done");
-        {
-            let mut state = self.state();
-            if let Some(vault) = state.vault.clone() {
-                self.write_kept_list_locked(&mut state, &vault, None, true);
-            }
+        if let Some(vault) = self.peek_vault() {
+            self.write_kept_list(&vault, true);
         }
         crate::timing::mark("unlock: kept list written");
+        Ok(())
+    }
+
+    /// Merges the edits of `previous` that its file doesn't have into `vault`, just read from the
+    /// same `path`, or if that fails (another key), stashes them for the next unlock. On a key
+    /// `vault` replaced, the merge keeps its edits only as quarantined copies and takes none of
+    /// its deletions or settings: a copy of it is kept too. `Err` if nothing could keep them.
+    /// Call with `file_lock` held.
+    fn keep_edits_of(
+        &self,
+        previous: &Vault,
+        vault: &Vault,
+        path: &Path,
+    ) -> Result<(), PassError> {
+        let kept = previous
+            .serialize()
+            .and_then(|bytes| vault.merge_remote(bytes.clone()).map(|_| bytes));
+        let (stash, why) = match kept {
+            Ok(bytes) if vault.is_on_current_key(bytes.clone()) => return Ok(()),
+            Ok(_) => (
+                self.old_key_copy_path(path),
+                "it is on a replaced key".to_string(),
+            ),
+            Err(e) => (stash_path(path, self.unix_ms()), e.to_string()),
+        };
+        let written = previous
+            .serialize()
+            .map_err(|e| io::Error::other(e.to_string()))
+            .and_then(|bytes| self.store.write(&stash, &bytes));
+        if let Err(e) = written {
+            // `serialize` cleared the dirty flag: the edits are still only in memory.
+            self.state().unsaved = true;
+            return Err(io_err(e));
+        }
+        self.prune_old_key_copies(&stash);
+        eprintln!(
+            "pass-agent: unsaved edits could not be merged in full ({why}); kept a copy at {}",
+            stash.display()
+        );
         Ok(())
     }
 
@@ -1297,6 +1390,13 @@ impl Agent {
     /// Drops the unlocked vault without saving it. [`LockKind::Soft`] keeps the list of items only
     /// while "Keep list visible when locked" is on.
     pub fn lock_as(&self, kind: LockKind) {
+        let locked = self.close_vault(kind, false);
+        self.after_lock(locked);
+    }
+
+    /// Drops the unlocked vault. `saved`: its edits were just saved, so one that still lands is
+    /// saved as well ([`Agent::save_retired`]). Finish with [`Agent::after_lock`].
+    fn close_vault(&self, kind: LockKind, saved: bool) -> Locked {
         // "Allow until the vault locks" ends here, whatever kind of lock.
         self.ai_forget_grants();
         self.ssh_forget_grants();
@@ -1313,53 +1413,86 @@ impl Agent {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .take();
-        let changed = {
+        loop {
+            // The lists are built before `state` is taken for the lock itself.
+            let held = self.peek_vault();
+            let kept_path = self.cfg().kept_list.clone();
+            // A full lock writes the kept list too: quitting and updating are full locks.
+            let wanted = kind == LockKind::Soft || (self.keeps_list() && kept_path.is_some());
+            let list = held
+                .as_ref()
+                .filter(|_| wanted)
+                .map(|v| Arc::new(v.summaries()));
+            let shared = if list.is_some() {
+                self.shared_lists()
+            } else {
+                Vec::new()
+            };
+            let vault_id = held.as_ref().map(|v| v.vault_id());
             let mut state = self.state();
+            let same = match (&held, &state.vault) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same {
+                continue; // Unlocked, locked or replaced meanwhile.
+            }
+            if saved {
+                self.retire_open(&mut state);
+            }
             state.pending_otp.clear();
             state.deleted.clear();
             state.edit_grants.clear();
             state.cross_fills.clear();
             state.unsaved = false;
-            let vault = state.vault.take();
-            // A full lock writes the kept list too: quitting and updating are full locks.
-            let wanted =
-                kind == LockKind::Soft || (self.keeps_list() && self.cfg().kept_list.is_some());
-            let list = vault
-                .as_ref()
-                .filter(|_| wanted)
-                .map(|v| Arc::new(v.summaries()));
-            if let (Some(vault), Some(list)) = (&vault, &list) {
-                self.write_kept_list_locked(&mut state, vault, Some(list.as_slice()), true);
-                if self.cfg().kept_list.is_some() {
-                    self.write_shared_kept_lists_locked(&state);
-                }
-            }
+            state.vault = None;
             state.kept_written = None;
             state.kept_written_at = None;
+            let had_vault = held.is_some();
             // The shared vaults lock with it; a soft lock keeps their lists (in memory only).
-            if vault.is_some() {
-                state.linked.lock(kind == LockKind::Soft && list.is_some());
-            } else if kind == LockKind::Full {
-                state.linked.lock(false);
+            if had_vault || kind == LockKind::Full {
+                let keep = had_vault && kind == LockKind::Soft && list.is_some();
+                state.linked.lock(if keep {
+                    shared
+                        .iter()
+                        .map(|(_, r, l)| (r.clone(), l.clone()))
+                        .collect()
+                } else {
+                    Vec::new()
+                });
             }
-            match kind {
+            let changed = match kind {
                 LockKind::Soft => {
                     // Search hits are only ids, so they are kept: a copy started from a search
                     // still works after unlocking for it.
-                    if let Some(list) = list {
-                        state.index = Some(list);
+                    if let Some(list) = &list {
+                        state.index = Some(list.clone());
                     }
-                    vault.is_some()
+                    had_vault
                 }
                 LockKind::Full => {
                     state.search_hits.clear();
                     state.search_lists = None;
                     let had_list = state.index.take().is_some();
-                    vault.is_some() || had_list
+                    had_vault || had_list
                 }
-            }
-        };
-        if changed {
+            };
+            drop(state);
+            let lists = match (kept_path, vault_id, list) {
+                (Some(path), Some(id), Some(items)) => Some((path, id, items, shared)),
+                _ => None,
+            };
+            return Locked { changed, lists };
+        }
+    }
+
+    /// Writes the lists a lock keeps on disk and tells the app. Call without any lock.
+    fn after_lock(&self, locked: Locked) {
+        if let Some((path, id, items, shared)) = &locked.lists {
+            self.write_locked_lists(path, id, items, shared);
+        }
+        if locked.changed {
             self.ui.notify_lock_state(true);
         }
     }
@@ -1369,13 +1502,18 @@ impl Agent {
         // The shared vaults first (their records go into the home vault's write below).
         self.remember_dirty_linked();
         self.write_dirty_linked();
-        let result = {
+        let (saved, locked) = {
             let _file = self.file_lock();
-            let mut state = self.state();
-            self.save_or_stash_locked(&mut state)
+            let saved = match self.peek_vault() {
+                Some(vault) => self.save_or_stash(&vault),
+                None => Ok(()),
+            };
+            (saved, self.close_vault(kind, true))
         };
-        self.lock_as(kind);
-        result
+        // An edit that landed between the save and the lock.
+        let late = self.save_retired();
+        self.after_lock(locked);
+        saved.and(late)
     }
 
     /// Saves and locks. If the vault file can't be written, the vault is written beside it as
@@ -1402,9 +1540,8 @@ impl Agent {
             }
             return;
         }
-        let mut state = self.state();
-        if let Some(vault) = state.vault.clone() {
-            self.write_kept_list_locked(&mut state, &vault, None, false);
+        if let Some(vault) = self.peek_vault() {
+            self.write_kept_list(&vault, false);
         }
     }
 
@@ -1451,116 +1588,85 @@ impl Agent {
         self.file_lock.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Persists the vault if it changed, merging in changes a sync client wrote first. Holds the
-    /// state lock only to encrypt, not for the write, so other requests don't wait for the disk.
-    /// Every edit is saved, from the app's windows and from the extension alike, so this is where
-    /// the extension hears of it ([`Agent::announce_changes`]).
+    /// Persists the vault if it changed, merging in changes a sync client wrote first. Requests
+    /// that only read never wait for it. Every edit is saved, from the app's windows and from the
+    /// extension alike, so this is where the extension hears of it ([`Agent::announce_changes`]).
+    ///
+    /// An edit made on a vault that was locked meanwhile (the lock came while the user was asked
+    /// to confirm it) is saved too (`retired.rs`).
     pub fn save(&self) -> Result<(), PassError> {
+        let late = self.save_retired();
         // The home vault's records of changed shared vaults go into this write; the shared
         // vaults' own copies are written after it (`linked.rs`).
         self.remember_dirty_linked();
         let result = {
             let _file = self.file_lock();
-            self.save_with_file_lock(|_| true)
+            match self.peek_vault() {
+                Some(vault) => self.save_home(&vault),
+                None => Ok(()),
+            }
         };
         self.write_dirty_linked();
         self.announce_changes();
         if result.is_ok() {
             self.files_after_save();
         }
+        result.and(late)
+    }
+
+    /// What the agent knows of the home vault's file; `None` when `vault` is no longer the
+    /// unlocked vault. Call with `file_lock` held.
+    fn home_file(&self, vault: &Arc<Vault>) -> Option<HomeFile> {
+        let state = self.state();
+        state.is_home(vault).then(|| HomeFile {
+            path: self.cfg().vault_path.clone(),
+            seen: state.file_mtime,
+            unsaved: state.unsaved,
+        })
+    }
+
+    /// Records what a save or reload of the home vault left behind, unless the vault was locked
+    /// or replaced meanwhile. Call with `file_lock` held.
+    fn record_home_file(&self, vault: &Arc<Vault>, file: &HomeFile) {
+        let mut state = self.state();
+        if state.is_home(vault) && self.cfg().vault_path == file.path {
+            state.file_mtime = file.seen;
+            state.unsaved = file.unsaved;
+        }
+    }
+
+    /// Saves the unlocked `vault` to its file; nothing if it was locked or replaced meanwhile.
+    /// Call with `file_lock` held and without `state`.
+    fn save_home(&self, vault: &Arc<Vault>) -> Result<(), PassError> {
+        let Some(mut file) = self.home_file(vault) else {
+            return Ok(());
+        };
+        let result = self.write_home(vault, &mut file);
+        self.record_home_file(vault, &file);
         result
     }
 
-    /// The body of [`Agent::save`] (call with `file_lock` held): read and merge what a sync client
-    /// put in the file, encrypt, write only if the file is still the one merged, and start over
-    /// when it is not. `wanted` sees the state before each attempt; `false` skips the save (the
-    /// vault was locked or replaced meanwhile).
-    fn save_with_file_lock(&self, wanted: impl Fn(&State) -> bool) -> Result<(), PassError> {
+    /// Reads and merges what a sync client put in the file, encrypts, writes only if the file is
+    /// still the one merged, and starts over when it is not. Call with `file_lock` held.
+    fn write_home(&self, vault: &Vault, file: &mut HomeFile) -> Result<(), PassError> {
         for _ in 0..SAVE_ATTEMPTS {
-            let write = {
-                let mut state = self.state();
-                if !wanted(&state) {
-                    return Ok(());
-                }
-                self.prepare_write_locked(&mut state)?
-            };
-            let Some(write) = write else {
-                return Ok(());
-            };
-            if self.finish_write(write)? {
+            let seen = self.merge_file(vault, file)?;
+            if !vault.is_dirty() && !file.unsaved && self.store.exists(&file.path) {
                 return Ok(());
             }
-        }
-        Err(file_kept_changing())
-    }
-
-    /// The bytes [`Agent::save`] writes (`None`: nothing to write), with `state.writing` set.
-    /// Call with `file_lock` held.
-    fn prepare_write_locked(&self, state: &mut State) -> Result<Option<PendingWrite>, PassError> {
-        let seen = self.reload_locked(state)?;
-        let Some(vault) = state.vault.clone() else {
-            return Ok(None);
-        };
-        let path = self.cfg().vault_path.clone();
-        if !vault.is_dirty() && !state.unsaved && self.store.exists(&path) {
-            return Ok(None);
-        }
-        // Files go before the vault file that names them (folder storage).
-        self.files_before_write(&vault, &path);
-        // `serialize` clears the dirty flag, so a failed write is remembered in `unsaved`.
-        let bytes = vault.serialize()?;
-        state.unsaved = true;
-        state.writing = true;
-        Ok(Some(PendingWrite {
-            vault,
-            path,
-            bytes,
-            seen,
-        }))
-    }
-
-    /// Writes what [`Agent::prepare_write_locked`] prepared, without the state lock, then records
-    /// it (unless the vault was locked or replaced meanwhile). Call with `file_lock` held.
-    /// `Ok(false)`: the file changed since it was merged, nothing was written (the edits stay
-    /// `unsaved`); read it again and retry.
-    fn finish_write(&self, write: PendingWrite) -> Result<bool, PassError> {
-        let written = self.store.replace(&write.path, &write.bytes, write.seen);
-        let mut state = self.state();
-        state.writing = false;
-        let current = state
-            .vault
-            .as_ref()
-            .is_some_and(|v| Arc::ptr_eq(v, &write.vault))
-            && self.cfg().vault_path == write.path;
-        match written {
-            Ok(Replaced::Written(stamp)) => {
-                if current {
-                    state.unsaved = false;
-                    state.file_mtime = stamp;
-                }
-                Ok(true)
-            }
-            Ok(Replaced::Changed) => Ok(false),
-            Err(e) => Err(io_err(e)),
-        }
-    }
-
-    /// [`Agent::save`] while the caller holds the state lock (locking): the write happens under
-    /// it. Call with `file_lock` held.
-    fn save_locked(&self, state: &mut State) -> Result<(), PassError> {
-        for _ in 0..SAVE_ATTEMPTS {
-            let Some(write) = self.prepare_write_locked(state)? else {
-                return Ok(());
-            };
-            state.writing = false;
+            // Files go before the vault file that names them (folder storage).
+            self.files_before_write(vault, &file.path);
+            // `serialize` clears the dirty flag, so a failed write is remembered in `unsaved`.
+            let bytes = vault.serialize()?;
+            file.unsaved = true;
             match self
                 .store
-                .replace(&write.path, &write.bytes, write.seen)
+                .replace(&file.path, &bytes, seen)
                 .map_err(io_err)?
             {
                 Replaced::Written(stamp) => {
-                    state.unsaved = false;
-                    state.file_mtime = stamp;
+                    file.unsaved = false;
+                    file.seen = stamp;
                     return Ok(());
                 }
                 // Someone else's copy landed after the merge: merge it too and write again.
@@ -1570,39 +1676,78 @@ impl Agent {
         Err(file_kept_changing())
     }
 
-    /// [`Agent::save_locked`], or if that fails, the vault written to a sibling file that the next
-    /// unlock merges in (see [`Agent::save_and_lock`]).
-    fn save_or_stash_locked(&self, state: &mut State) -> Result<(), PassError> {
-        let error = match self.save_locked(state) {
+    /// Merges the vault file into `vault` if it changed since it was last read or written.
+    /// Returns the stamp the file had before it was read (`None`: no file): everything in the file
+    /// with that stamp is in the vault now, so a save may replace a file that still has it. Reading
+    /// may take a while (a cloud folder fetches the file first). Call with `file_lock` held.
+    fn merge_file(&self, vault: &Vault, file: &mut HomeFile) -> Result<Option<Stamp>, PassError> {
+        let current = self.store.stamp(&file.path);
+        if current.is_none() || current == file.seen {
+            return Ok(current);
+        }
+        let bytes = self.store.read(&file.path).map_err(io_err)?;
+        vault.merge_remote(bytes)?;
+        file.seen = current;
+        Ok(current)
+    }
+
+    /// [`Agent::save_home`], or if that fails, the vault written to a copy that the next unlock
+    /// merges in (see [`Agent::save_and_lock`]): beside the vault file, or in the app's own folder
+    /// when that one can't be written either (a drive that was unplugged). Call with `file_lock`
+    /// held.
+    fn save_or_stash(&self, vault: &Arc<Vault>) -> Result<(), PassError> {
+        let error = match self.save_home(vault) {
             Ok(()) => return Ok(()),
             Err(e) => e,
         };
-        let Some(vault) = state.vault.clone() else {
-            return Err(error);
-        };
-        let stash = stash_path(&self.cfg().vault_path, self.unix_ms());
+        let beside = stash_path(&self.cfg().vault_path, self.unix_ms());
         let bytes = vault.serialize()?;
-        self.store.write(&stash, &bytes).map_err(|e| {
+        let kept = self.store.write(&beside, &bytes).map(|()| beside.clone());
+        let kept = kept.or_else(|e| {
+            let copy = self
+                .private_dir()
+                .zip(beside.file_name())
+                .map(|(dir, name)| dir.join(name))
+                .ok_or(e)?;
+            self.store.write(&copy, &bytes).map(|()| copy)
+        });
+        let kept = kept.map_err(|e| {
             eprintln!("pass-agent: could not save the vault ({error}) nor keep a copy: {e}");
             io_err(e)
         })?;
         eprintln!(
             "pass-agent: could not save the vault ({error}); kept a copy at {}",
-            stash.display()
+            kept.display()
         );
-        state.unsaved = false;
+        let mut state = self.state();
+        if state.is_home(vault) {
+            state.unsaved = false;
+        }
         Ok(())
     }
 
-    /// If OneDrive/Dropbox/Syncthing replaced the vault file, merge the new copy in.
+    /// If OneDrive/Dropbox/Syncthing replaced the vault file, merge the new copy in. Never waits
+    /// for another user of the file: a save, an unlock or another reload in progress merges the
+    /// file itself, and tells the lists when they changed.
     pub fn reload_if_changed(&self) -> Result<(), PassError> {
-        let merged = {
-            let mut state = self.state();
-            let before = state.file_mtime;
-            self.reload_locked(&mut state)
-                .map(|_| state.file_mtime != before)
+        let changed = {
+            let _file = match self.file_lock.try_lock() {
+                Ok(guard) => guard,
+                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return Ok(()),
+            };
+            let Some(vault) = self.peek_vault() else {
+                return Ok(());
+            };
+            let Some(mut file) = self.home_file(&vault) else {
+                return Ok(());
+            };
+            let before = file.seen;
+            self.merge_file(&vault, &mut file)?;
+            self.record_home_file(&vault, &file);
+            file.seen != before
         };
-        if merged? {
+        if changed {
             self.announce_changes();
         }
         Ok(())
@@ -1647,35 +1792,17 @@ impl Agent {
         }
     }
 
-    /// Merges the vault file in if it changed since it was last read or written. Returns the
-    /// stamp the file had before it was read (`None`: no file): everything in the file with that
-    /// stamp is in the vault now, so a save may replace a file that still has it.
-    fn reload_locked(&self, state: &mut State) -> Result<Option<Stamp>, PassError> {
-        let path = self.cfg().vault_path.clone();
-        let current = self.store.stamp(&path);
-        let Some(vault) = state.vault.clone() else {
-            return Ok(current);
-        };
-        if state.writing {
-            // Our own save is replacing the file right now.
-            return Ok(current);
-        }
-        if current.is_none() || current == state.file_mtime {
-            return Ok(current);
-        }
-        let bytes = self.store.read(&path).map_err(io_err)?;
-        vault.merge_remote(bytes)?;
-        state.file_mtime = current;
-        Ok(current)
+    /// The app's own folder for vault copies ([`AgentConfig::old_key_dir`]), made when missing.
+    fn private_dir(&self) -> Option<PathBuf> {
+        let dir = self.cfg().old_key_dir.clone()?;
+        let _ = std::fs::create_dir_all(&dir);
+        Some(dir)
     }
 
     /// Where the next copy on a replaced key of the vault at `path` goes ([`old_key_path`]); the
     /// app-private folder is made when missing.
     fn old_key_copy_path(&self, path: &Path) -> PathBuf {
-        let dir = self.cfg().old_key_dir.clone();
-        if let Some(dir) = &dir {
-            let _ = std::fs::create_dir_all(dir);
-        }
+        let dir = self.private_dir();
         old_key_path(path, dir.as_deref(), self.unix_ms())
     }
 
@@ -1720,16 +1847,27 @@ impl Agent {
         };
         let stem = stem.to_string_lossy().to_string();
         let icloud = path.parent().is_some_and(in_icloud_drive);
-        for sibling in self.store.siblings(&path) {
-            let Some(file_name) = sibling.file_name() else {
-                continue;
-            };
-            let file_name = file_name.to_string_lossy();
-            let copy = is_conflict_copy(&stem, &file_name)
-                || (icloud && is_icloud_copy(&stem, &file_name));
-            if file_name == name.to_string_lossy() || !copy {
-                continue;
-            }
+        let named = |p: &Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let mut copies = self.store.siblings(&path);
+        copies.retain(|p| {
+            let n = named(p);
+            n != name.to_string_lossy()
+                && (is_conflict_copy(&stem, &n) || (icloud && is_icloud_copy(&stem, &n)))
+        });
+        // The agent's own copies kept in the app's folder while this one couldn't be written.
+        let private = self.cfg().old_key_dir.clone();
+        if let Some(dir) = private {
+            let own = format!("{stem}-unsaved-");
+            copies.extend(self.store.siblings(&dir.join(name)).into_iter().filter(|p| {
+                let n = named(p);
+                n.starts_with(&own) && is_conflict_copy(&stem, &n)
+            }));
+        }
+        for sibling in copies {
             let Ok(bytes) = self.store.read(&sibling) else {
                 continue;
             };
@@ -1812,9 +1950,10 @@ impl Agent {
             };
             (config, vault)
         };
-        let result = pass_core::webdav_sync(vault.clone(), config)?;
+        let result = pass_core::webdav_sync(vault.clone(), config);
+        // A sync that failed at the end may still have merged other devices' changes.
         self.save_if_current(&vault)?;
-        Ok(Some(result))
+        result.map(Some)
     }
 
     /// Saves, unless `vault` was locked or replaced while it synced.
@@ -1822,9 +1961,7 @@ impl Agent {
     fn save_if_current(&self, vault: &Arc<Vault>) -> Result<(), PassError> {
         let result = {
             let _file = self.file_lock();
-            self.save_with_file_lock(|state| {
-                state.vault.as_ref().is_some_and(|v| Arc::ptr_eq(v, vault))
-            })
+            self.save_home(vault)
         };
         // What the sync merged in from other devices.
         self.announce_changes();
@@ -1864,9 +2001,9 @@ impl Agent {
                 vault_name: target.vault_name,
                 start_again: false,
             },
-        )?;
+        );
         self.save_if_current(&vault)?;
-        Ok(Some(result))
+        result.map(Some)
     }
 
     // ---- pending OTP ------------------------------------------------------------------------
@@ -2105,8 +2242,7 @@ impl Agent {
         let scored: Vec<(WindowMatch, Item)> = opened
             .0
             .iter()
-            .flat_map(|(_, v)| v.usable_items())
-            .filter(|i| i.kind == ItemKind::Login)
+            .flat_map(|(_, v)| v.usable_items_where(|i| i.kind == ItemKind::Login))
             .filter_map(|item| {
                 // `windows:<exe>` or `macos:<bundle id>`: the whole name, in any case (bundle
                 // IDs are case-insensitive), never a prefix of it.

@@ -11,8 +11,9 @@
 // (`item_secret`) and Copy copies it in Rust (`copy_field`), so the value never needs to pass through
 // the page. What is revealed resets when another item is opened.
 
-import { agoText, avatar, cardExpired, cardLabel, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withShortcut } from "../lib.js";
+import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
+import { listMayAskHello } from "./unlock-model.js";
 import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS } from "./editor.js";
 import { generatorPanel } from "./generator.js";
 import { openExportDialog } from "./export.js";
@@ -74,13 +75,13 @@ import {
 const FILTERS = [
   ["all", t("vault.filter_all")],
   ["favorites", t("vault.filter_favorites")],
+  ["used", t("vault.filter_used")],
   ["logins", t("quickpick.logins")],
   ["totp", t("vault.filter_totp")],
   ["passkeys", t("field.passkeys")],
   ["cards", t("vault.filter_cards")],
   ["notes", t("field.notes")],
   ["identities", t("vault.filter_identities")],
-  ["used", t("vault.filter_used")],
 ];
 
 const TAGS_OPEN_KEY = "passyble.tags.open";
@@ -169,6 +170,8 @@ export class VaultView {
     this.filter = "all";
     this.tagFilter = null;
     this.allItems = [];
+    // Items whose star is being changed.
+    this.starring = new Set();
     this.selectedId = null;
     this.mode = "empty"; // empty | detail | edit | settings | import | trash | health | teams | generator
     this.editor = null;
@@ -466,11 +469,14 @@ export class VaultView {
       this.withUnlock(() => this.showTeams(section));
       return;
     }
-    if (!this.confirmLeave()) return;
+    this.leave(() => this.openTeams(section));
+  }
+
+  openTeams(section) {
     this.leavePane();
     this.mode = "teams";
     this.teamsView = new TeamsView(this.pane, {
-      onClose: () => { this.teamsView = null; this.showEmpty(); },
+      onClose: () => this.leave(() => { this.teamsView = null; this.showEmpty(); }),
       onChanged: () => { this.reload(); this.loadTeams(); },
       onOpenItem: (id) => this.showItem(id),
       pins: () => this.pins,
@@ -670,7 +676,12 @@ export class VaultView {
 
   /** Another vault from the menu: its unlock form over this vault. Cancel, Esc or a wrong master password keeps this vault open. */
   switchTo(vault, options = {}) {
-    if (this.unlockDialog || this.switchDialog || !this.confirmLeave()) return;
+    if (this.unlockDialog || this.switchDialog) return;
+    this.leave(() => this.openSwitchDialog(vault, options));
+  }
+
+  openSwitchDialog(vault, options) {
+    if (this.unlockDialog || this.switchDialog) return;
     const box = h("div", { class: "modal narrow unlock-modal", role: "dialog", "aria-modal": "true", "aria-label": t("prompt.unlock_title", { vault: vault.name }) });
     const backdrop = h("div", { class: "modal-backdrop" }, box);
     let panel = null;
@@ -709,8 +720,7 @@ export class VaultView {
   }
 
   addVault() {
-    if (!this.confirmLeave()) return;
-    window.dispatchEvent(new CustomEvent("pass-add-vault"));
+    this.leave(() => window.dispatchEvent(new CustomEvent("pass-add-vault")));
   }
 
   activeVault() {
@@ -740,7 +750,8 @@ export class VaultView {
 
   /** "Lock completely" (Ctrl+Shift+L): also forgets the copy kept for the next start; no Windows Hello right away (the user locked on purpose). */
   lockCompletely() {
-    if (!this.confirmLeave()) return;
+    // A lock never waits for an answer: unsaved changes go, and the toast says so.
+    if (this.unsaved()) toast(t("vault.edit_discarded"), "", 6000);
     Promise.resolve(invoke("lock", { full: true, forget: true })).catch(() => {});
   }
 
@@ -765,7 +776,7 @@ export class VaultView {
     this.renderMergeHint();
     this.stopLive();
     this.reveal = hidden();
-    const lostEdit = this.mode === "edit" && this.editor && this.editor.dirty;
+    const lostEdit = !!this.unsaved();
     const id = (this.mode === "detail" || this.mode === "edit") && this.selectedId ? this.selectedId : null;
     if (this.importView && this.mode === "import") this.importView.destroy();
     this.editor = null;
@@ -798,6 +809,31 @@ export class VaultView {
     }
   }
 
+  /**
+   * The user opened the window, or brought it to the front, over the locked list: Windows Hello starts, or a
+   * vault remembered on this PC opens, by itself if the app grants it (`take_auto_hello`, once per opening; never for a lock, a resume or a sign-in).
+   * Calling it off closes the dialog again and leaves the list as it was.
+   */
+  async windowOpened() {
+    if (!this.locked || this.askingHello) return;
+    this.askingHello = true;
+    const covered = () => !!(this.unlockDialog || this.switchDialog || document.querySelector(".modal-backdrop, .menu"));
+    try {
+      const status = await invoke("status");
+      const vault = (status.vaults || []).find((v) => v.active);
+      if (!vault) return;
+      const access = await invoke("vault_access", { vaultId: vault.id }).catch(() => null);
+      const linked = access && access.kind === "account" ? access : null;
+      if (this.destroyed || !this.locked || !listMayAskHello({ status, linked, covered: covered() })) return;
+      const granted = await invoke("take_auto_hello");
+      if (granted && !this.destroyed && this.locked && !covered()) this.unlock({ hello: true, opened: true });
+    } catch {
+      // Nothing starts by itself; any item still asks to unlock.
+    } finally {
+      this.askingHello = false;
+    }
+  }
+
   /** Runs `action` with the vault unlocked, after the unlock dialog if needed; cancelled means nothing happens. */
   async withUnlock(action) {
     if (this.locked && !(await this.unlock({ hello: true }))) return undefined;
@@ -816,8 +852,8 @@ export class VaultView {
     toast(errorText(e), "error");
   }
 
-  /** The unlock dialog over the list. Resolves `true` once unlocked (here or elsewhere), `false` if cancelled or locked completely. `hello`: start Windows Hello at once (not for unlocks the browser or auto-type asked for). */
-  unlock({ hello = false } = {}) {
+  /** The unlock dialog over the list. Resolves `true` once unlocked (here or elsewhere), `false` if cancelled or locked completely. `hello`: start Windows Hello at once (not for unlocks the browser or auto-type asked for). `opened`: Hello started by itself (`windowOpened`), so calling it off closes the dialog. */
+  unlock({ hello = false, opened = false } = {}) {
     if (this.unlockDialog) return this.unlockDialog.promise;
     let resolve;
     const dialog = { promise: new Promise((r) => { resolve = r; }), panel: null, backdrop: null, keys: null };
@@ -830,11 +866,11 @@ export class VaultView {
       resolve(!!ok);
     };
     this.unlockDialog = dialog;
-    this.openUnlockDialog(dialog, hello);
+    this.openUnlockDialog(dialog, hello, opened);
     return dialog.promise;
   }
 
-  async openUnlockDialog(dialog, hello) {
+  async openUnlockDialog(dialog, hello, opened) {
     const status = await invoke("status").catch(() => null);
     if (this.unlockDialog !== dialog) return;
     if (status && !status.locked) {
@@ -868,7 +904,9 @@ export class VaultView {
     }, {
       onCancel: cancel,
       autoHello: hello && !status.unlock_requested,
-      reason: t("vault.unlock_reason"),
+      reason: opened ? null : t("vault.unlock_reason"),
+      onHelloCancelled: opened ? cancel : null,
+      onRemoved: cancel,
     });
     dialog.panel.focus();
   }
@@ -1008,7 +1046,7 @@ export class VaultView {
       { heading: t("vault.filter_show") },
       ...FILTERS.map(([key, label]) => [mark(this.filter === key), label, pickKind(key), "", "", null, this.filter === key]),
       // The typed kinds the vault has (SSH keys, Wi-Fi networks...), each a filter of its own.
-      ...typeFilters(this.items, this.filter).map(([key, label]) => [mark(this.filter === key), label, pickKind(key), "", "", null, this.filter === key]),
+      ...typeFilters(this.allItems.length ? this.allItems : this.items, this.filter).map(([key, label]) => [mark(this.filter === key), label, pickKind(key), "", "", null, this.filter === key]),
       ...(this.filterParts().length ? ["sep", ["close", t("vault.filter_clear"), () => this.clearFilters()]] : []),
     ];
     const r = anchor.getBoundingClientRect();
@@ -1128,8 +1166,13 @@ export class VaultView {
     return [...items.filter((i) => i.favorite), ...items.filter((i) => !i.favorite)];
   }
 
+  /** Whether the vault has items at all: a search that finds none doesn't make it empty. */
+  hasItems() {
+    return this.items.length > 0 || (!!this.itemsQuery && this.allItems.length > 0);
+  }
+
   renderList() {
-    if (this.mode === "empty" && this.emptyFor !== this.items.length > 0) this.showEmpty();
+    if (this.mode === "empty" && this.emptyFor !== this.hasItems()) this.showEmpty();
     this.renderSelectBar();
     this.renderVaultTitle();
     const items = this.visibleItems();
@@ -1137,7 +1180,12 @@ export class VaultView {
     this.listHead.textContent = this.countText;
     if (this.tagCount) this.tagCount.textContent = this.countText;
     if (!items.length) {
-      mount(this.list, h("li", { class: "empty", text: this.items.length ? t("merge.nothing_matches") : t("vault.empty_list") }));
+      const filtered = this.hasItems();
+      mount(this.list, h("li", { class: "empty" },
+        h("div", { text: filtered ? t("merge.nothing_matches") : t("vault.empty_list") }),
+        filtered && this.filterParts().length
+          ? h("button", { class: "btn small", type: "button", on: { click: () => this.clearFilters() } }, t("vault.filter_clear"))
+          : null));
       return;
     }
     mount(
@@ -1293,15 +1341,36 @@ export class VaultView {
     }
     if (this.mode !== "empty" && this.mode !== "detail") {
       const inside = this.pane.contains(document.activeElement) ? document.activeElement : this.pane.firstElementChild;
-      if (!pressEscape(inside)) this.showEmpty();
+      if (!pressEscape(inside)) this.leave(() => this.showEmpty());
       return true;
     }
     invoke("hide_window");
     return true;
   }
 
-  confirmLeave() {
-    return !(this.mode === "edit" && this.editor && this.editor.dirty) || confirm(t("editor.discard"));
+  /** Whether the editor, Settings or a Team's policies have changes that aren't saved. */
+  unsaved() {
+    return (this.mode === "edit" && !!this.editor && this.editor.dirty)
+      || (this.mode === "settings" && !!this.settingsView && this.settingsView.unsaved())
+      || (this.mode === "teams" && !!this.teamsView && this.teamsView.unsaved());
+  }
+
+  /** Runs `go` at once, or, with unsaved changes, only after the user chose to discard them. */
+  leave(go) {
+    if (this.leaving || !this.unsaved()) return go();
+    if (this.askingLeave) return undefined;
+    this.askingLeave = true;
+    return confirmDiscard().then((discard) => {
+      this.askingLeave = false;
+      if (!discard || this.destroyed) return undefined;
+      // `go` may pass through other guarded steps: the user has answered for all of them.
+      this.leaving = true;
+      try {
+        return go();
+      } finally {
+        this.leaving = false;
+      }
+    });
   }
 
   stopLive() {
@@ -1309,6 +1378,7 @@ export class VaultView {
     this.live = null;
     if (this.healthView) this.healthView.destroy();
     this.healthView = null;
+    this.importView = null;
     this.trashView = null;
     if (this.getStarted) this.getStarted.destroy();
     this.getStarted = null;
@@ -1317,7 +1387,8 @@ export class VaultView {
   showEmpty() {
     this.stopLive();
     this.mode = "empty";
-    this.emptyFor = this.items.length > 0;
+    const any = this.hasItems();
+    this.emptyFor = any;
     this.current = null;
     this.settingsView = null;
     if (this.status.get_started && !this.locked) {
@@ -1338,8 +1409,8 @@ export class VaultView {
         h("div", { class: "empty-wrap" },
         this.getStarted ? this.getStarted.el : null,
         h("div", { class: "empty-state" },
-          h("span", { class: "empty-icon" }, icon(this.items.length ? "key" : "plus")),
-          h("p", { class: "t", text: this.items.length ? t("vault.choose_item") : t("vault.add_first") }),
+          h("span", { class: "empty-icon" }, icon(any ? "key" : "plus")),
+          h("p", { class: "t", text: any ? t("vault.choose_item") : t("vault.add_first") }),
           h("dl", { class: "keys" },
             h("dt", {}, h("kbd", { text: keyLabel("Mod+F") })), h("dd", { text: t("common.search") }),
             h("dt", {}, h("kbd", { text: keyLabel("Mod+N") })), h("dd", { text: t("editor.new_item") }),
@@ -1363,13 +1434,20 @@ export class VaultView {
     };
   }
 
-  async select(id) {
-    if (id !== this.selectedId && !this.confirmLeave()) return;
+  select(id) {
+    // The row of the item being edited: the edit stays.
+    if (this.mode === "edit" && this.editor && id === this.selectedId) return undefined;
+    return this.leave(() => this.openItem(id));
+  }
+
+  async openItem(id) {
     this.selectedId = id;
     this.renderList();
+    const { editor } = this;
     try {
       const item = await invoke("get_item", { id });
-      if (this.selectedId === id) this.showDetail(item);
+      // Not over an editor opened (or an item chosen) meanwhile.
+      if (this.selectedId === id && this.editor === editor) this.showDetail(item);
     } catch (e) {
       toast(errorText(e), "error");
     }
@@ -1540,7 +1618,12 @@ export class VaultView {
     document.body.append(menu);
     const r = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - r.width - 8))}px`;
-    menu.style.top = `${Math.max(8, y + r.height > window.innerHeight - 8 ? y - r.height : y)}px`;
+    // Below `y`, else above it; a menu taller than both sits under the title bar and scrolls.
+    const bar = document.querySelector(".titlebar");
+    const top = bar ? bar.getBoundingClientRect().bottom + 4 : 8;
+    const height = Math.min(r.height, window.innerHeight - top - 8);
+    menu.style.maxHeight = `${window.innerHeight - top - 8}px`;
+    menu.style.top = `${y + height <= window.innerHeight - 8 ? Math.max(top, y) : y - height >= top ? y - height : window.innerHeight - 8 - height}px`;
     menu.addEventListener("keydown", (e) => {
       const items = [...menu.querySelectorAll(".menu-item")];
       const row = document.activeElement.closest(".menu-row");
@@ -1681,7 +1764,11 @@ export class VaultView {
     const ids = [...this.multi];
     if (!ids.length) return;
     const open = (this.mode === "detail" || this.mode === "edit") && ids.includes(this.selectedId);
-    if (open && !this.confirmLeave()) return;
+    if (open) return this.leave(() => this.deleteItems(ids, true));
+    return this.deleteItems(ids, false);
+  }
+
+  async deleteItems(ids, open) {
     try {
       const { deleted } = await invoke("delete_items", { ids });
       this.multi = new Set();
@@ -1737,7 +1824,10 @@ export class VaultView {
   /** The merge sheet for items `a` and `b`; `opts` carries the step/heading of a series and the onNext/onCancel/onError hooks. */
   openMerge(a, b, opts = {}) {
     if (this.locked) return this.withUnlock(() => this.openMerge(a, b, opts));
-    if (!this.confirmLeave()) return undefined;
+    return this.leave(() => this.openMergeSheet(a, b, opts));
+  }
+
+  openMergeSheet(a, b, opts) {
     this.closeMergeUi();
     const sheet = new MergeSheet(a, b, {
       step: opts.step,
@@ -1794,9 +1884,7 @@ export class VaultView {
     try {
       const restored = await invoke("undo_merge", { id });
       await this.reload();
-      this.selectedId = restored.id;
-      this.renderList();
-      this.showDetail(restored);
+      this.showRestored(restored);
       toast(t("vault.merge_undone"));
     } catch (e) {
       toast(errorText(e), "error");
@@ -1888,6 +1976,9 @@ export class VaultView {
 
   async toggleFavorite(id, { inPlace = false } = {}) {
     if (this.locked) return this.withUnlock(() => this.toggleFavorite(id, { inPlace }));
+    // A second click while the first is on its way would read the old star and do nothing.
+    if (this.starring.has(id)) return;
+    this.starring.add(id);
     try {
       // Rust reads the current version and flips only the star, so the toggle can't write back
       // fields another device changed (nor a copy without secrets).
@@ -1904,26 +1995,36 @@ export class VaultView {
       toast(saved.favorite ? t("favorites.added_one") : t("favorites.removed_one"));
     } catch (e) {
       this.failed(e, () => this.toggleFavorite(id, { inPlace }));
+    } finally {
+      this.starring.delete(id);
     }
   }
 
-  async duplicateItem(id) {
+  duplicateItem(id) {
     if (this.locked) return this.withUnlock(() => this.duplicateItem(id));
-    if (!this.confirmLeave()) return;
+    return this.leave(() => this.makeDuplicate(id));
+  }
+
+  async makeDuplicate(id) {
+    if (this.duplicating) return;
+    this.duplicating = true;
     try {
       const fresh = await invoke("get_item_for_edit", { id });
       const saved = await invoke("save_item", { item: { ...fresh, id: "", title: t("vault.copy_title", { title: fresh.title }), passkeys: [] } });
       await this.reload();
-      this.select(saved.id);
+      this.openItem(saved.id);
       toast(t("vault.duplicated", { title: saved.title }));
     } catch (e) {
       this.failed(e, () => this.duplicateItem(id));
+    } finally {
+      this.duplicating = false;
     }
   }
 
   deleteFromList(item) {
-    if (!this.confirmLeave()) return;
-    return this.deleteItem(item);
+    // Only the item being edited takes its editor with it; any other can go while the edit stays.
+    if (item.id !== this.selectedId) return this.deleteItem(item);
+    return this.leave(() => this.deleteItem(item));
   }
 
   async showItem(id) {
@@ -2062,6 +2163,8 @@ export class VaultView {
           h("span", { class: "value selectable" }, text, expired ? h("span", { class: "chip warn inline-chip", text: t("vault.expired") }) : null),
           h("div", { class: "actions" }, iconButton("copy", t("vault.copy_field", { field: inSentence(r.label) }), () => this.copyFor(item.id, field, r.label))));
       }
+      // "Yes" is nothing to copy.
+      if (r.type === "check") return h("div", { class: "frow" }, h("span", { class: "label", text: r.key === "wifi.hidden" ? t("typed.hidden_network_short") : r.label }), h("span", { class: "value", text: r.value }));
       return this.copyRow(item, r.label, field, r.value, { mono: !!r.mono, multiline: r.type === "area" });
     });
   }
@@ -2329,7 +2432,6 @@ export class VaultView {
     if (item.kind === "card") rows.push(...this.cardRows(item));
     if (isTypedKind(item.kind)) rows.push(...this.typedRows(item));
     const identity = item.kind === "identity" ? this.identitySections(item) : null;
-    const typedLocked = locked && isTypedKind(item.kind) ? h("div", { class: "faint", text: t("vault.typed_locked") }) : null;
     const wifiQr = !locked && item.kind === "wifi" && caps.reveal && item.wifi && item.wifi.ssid
       ? h("div", { class: "row" }, h("button", { class: "btn", type: "button", on: { click: () => this.showWifiQr(item) } }, icon("qr"), t("typed.show_qr")))
       : null;
@@ -2348,7 +2450,7 @@ export class VaultView {
           icon("lock"),
           h("span", { class: "grow", text: item.kind === "card"
             ? t("vault.locked_card")
-            : t("vault.locked_item") }),
+            : isTypedKind(item.kind) ? t("vault.typed_locked") : t("vault.locked_item") }),
           h("button", { class: "btn primary", type: "button", on: { click: () => this.unlock({ hello: true }) } }, t("unlock.unlock")))
       : null;
 
@@ -2381,7 +2483,6 @@ export class VaultView {
         roleNote ? h("div", { class: "locked-note role-note", role: "note" }, icon(caps.fillOnly ? "fill" : "eye"), h("span", { class: "grow", text: roleNote })) : null,
         this.tagChips(item),
         rows.length ? h("div", { class: "fields" }, rows) : null,
-        typedLocked,
         wifiQr,
         identity,
         this.customFields(item),
@@ -2466,12 +2567,22 @@ export class VaultView {
     }
   }
 
+  /** An item brought back by Undo opens, unless the user is in the middle of something else. */
+  showRestored(item) {
+    if (this.locked || this.destroyed || (this.mode !== "empty" && this.mode !== "detail")) return;
+    this.selectedId = item.id;
+    this.renderList();
+    this.showDetail(item);
+  }
+
   async deleteItem(item) {
     if (this.locked) return this.withUnlock(() => this.deleteItem(item));
     try {
       await invoke("delete_item", { id: item.id });
-      this.selectedId = null;
-      this.showEmpty();
+      if (this.selectedId === item.id) {
+        this.selectedId = null;
+        this.showEmpty();
+      }
       this.reload();
       toast(t("vault.moved_to_trash", { title: item.title }), "", 0, {
         action: {
@@ -2481,9 +2592,7 @@ export class VaultView {
             try {
               const restored = await invoke("restore_item", { id: item.id });
               await this.reload();
-              this.selectedId = restored.id;
-              this.renderList();
-              this.showDetail(restored);
+              this.showRestored(restored);
             } catch (e) {
               toast(errorText(e), "error");
             }
@@ -2499,6 +2608,7 @@ export class VaultView {
     if (this.locked) return this.withUnlock(() => this.edit(item, kind));
     let shown = null;
     if (item && item.id) {
+      const { mode, selectedId } = this;
       // Edit the current version, whole (card number and codes, hidden fields), not the copy
       // shown when the item was opened. Locked meanwhile: this fails, unlocks and retries.
       const original = item;
@@ -2508,12 +2618,19 @@ export class VaultView {
         this.failed(e, () => this.edit(original));
         return;
       }
+      // Meanwhile the user opened something else, or a second Edit got here first.
+      if (this.destroyed || this.locked || this.mode !== mode || this.selectedId !== selectedId) return;
     }
     this.stopLive();
     this.mode = "edit";
     this.settingsView = null;
-    this.editor = new Editor(this.pane, item, {
+    const editor = this.editor = new Editor(this.pane, item, {
       onSaved: (saved) => {
+        // Saved after the user left the editor (or the vault locked): whatever is open now stays.
+        if (this.editor !== editor || this.mode !== "edit") {
+          this.reload();
+          return;
+        }
         this.selectedId = saved.id;
         this.editor = null;
         this.showDetail(saved);
@@ -2540,10 +2657,11 @@ export class VaultView {
       this.withUnlock(() => this.newItem(kind));
       return;
     }
-    if (!this.confirmLeave()) return;
-    this.selectedId = null;
-    this.renderList();
-    this.edit(null, kind);
+    this.leave(() => {
+      this.selectedId = null;
+      this.renderList();
+      this.edit(null, kind);
+    });
   }
 
   openNewMenu() {
@@ -2576,9 +2694,16 @@ export class VaultView {
 
   goHome(filter = "all") {
     if (!["empty", "detail", "edit"].includes(this.mode)) {
-      if (!this.confirmLeave()) return;
-      this.showEmpty();
+      this.leave(() => {
+        this.showEmpty();
+        this.showHome(filter);
+      });
+      return;
     }
+    this.showHome(filter);
+  }
+
+  showHome(filter) {
     const searched = !!this.search.value;
     this.filter = filter;
     this.tagFilter = null;
@@ -2591,7 +2716,10 @@ export class VaultView {
   }
 
   showGenerator() {
-    if (!this.confirmLeave()) return;
+    this.leave(() => this.openGenerator());
+  }
+
+  openGenerator() {
     this.leavePane();
     this.mode = "generator";
     const close = () => this.showEmpty();
@@ -2624,8 +2752,28 @@ export class VaultView {
     if (this.rail) this.rail.setActive(this.railKey());
   }
 
+  get importView() {
+    return this.currentImport || null;
+  }
+
+  /** Leaving Import ends it: a preview still being read must not draw over the next page. */
+  set importView(view) {
+    if (this.currentImport && this.currentImport !== view) this.currentImport.destroy();
+    this.currentImport = view;
+  }
+
   get mode() {
     return this.currentMode;
+  }
+
+  get settingsView() {
+    return this.currentSettings || null;
+  }
+
+  /** The Settings page on show; the one it replaces must not draw over the pane any more. */
+  set settingsView(view) {
+    if (this.currentSettings && this.currentSettings !== view) this.currentSettings.destroyed = true;
+    this.currentSettings = view;
   }
 
   set mode(mode) {
@@ -2671,7 +2819,10 @@ export class VaultView {
       this.withUnlock(() => this.showTrash());
       return;
     }
-    if (!this.confirmLeave()) return;
+    this.leave(() => this.openTrash());
+  }
+
+  openTrash() {
     this.leavePane();
     this.mode = "trash";
     this.trashView = new TrashView(this.pane, {
@@ -2686,7 +2837,10 @@ export class VaultView {
       this.withUnlock(() => this.showHealth());
       return;
     }
-    if (!this.confirmLeave()) return;
+    this.leave(() => this.openHealth());
+  }
+
+  openHealth() {
     this.leavePane();
     this.mode = "health";
     this.healthView = new HealthView(this.pane, {
@@ -2707,12 +2861,13 @@ export class VaultView {
   }
 
   async editById(id) {
-    this.stopLive();
+    const { mode } = this;
     this.filter = "all";
     this.tagFilter = null;
     this.search.value = "";
     this.renderFilters();
     await this.reload();
+    if (this.destroyed || this.mode !== mode) return;
     this.selectedId = id;
     this.renderList();
     this.edit({ id });
@@ -2732,14 +2887,23 @@ export class VaultView {
       this.withUnlock(() => this.showSettings(options));
       return;
     }
-    if (!this.confirmLeave()) return;
+    // Already in Settings: go to the page or section asked for, keeping what was changed there.
+    if (this.mode === "settings" && this.settingsView) {
+      this.settingsView.go(options);
+      return;
+    }
+    this.leave(() => this.openSettings(options));
+  }
+
+  openSettings(options) {
     this.stopLive();
     this.mode = "settings";
     this.editor = null;
     this.selectedId = null;
     this.renderList();
     this.settingsView = new SettingsView(this.pane, {
-      onClose: () => this.showEmpty(),
+      leave: (go) => this.leave(go),
+      onClose: () => this.leave(() => this.showEmpty()),
       onPage: () => this.paintRail(),
       onSynced: () => {
         this.reload();
@@ -2765,14 +2929,15 @@ export class VaultView {
 
   async importDropped() {
     if (this.locked) return this.withUnlock(() => this.importDropped());
-    if (!this.confirmLeave()) return;
     this.showImport({ dropped: true });
   }
 
   viaSettings(open) {
-    open();
-    const inner = this.pane.querySelector(":scope > .pane-inner");
-    if (inner && this.mode !== "settings") inner.classList.add("via-settings");
+    this.leave(() => {
+      open();
+      const inner = this.pane.querySelector(":scope > .pane-inner");
+      if (inner && this.mode !== "settings") inner.classList.add("via-settings");
+    });
   }
 
   showImport(options = {}) {
@@ -2780,7 +2945,12 @@ export class VaultView {
       this.withUnlock(() => this.showImport(options));
       return;
     }
-    if (this.mode === "edit" && !options.dropped && !this.confirmLeave()) return;
+    this.leave(() => this.openImport(options));
+  }
+
+  openImport(options) {
+    if (this.currentImport) this.currentImport.destroy({ cancel: false });
+    this.currentImport = null;
     this.stopLive();
     this.mode = "import";
     this.editor = null;
