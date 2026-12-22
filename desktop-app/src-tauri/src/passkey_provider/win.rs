@@ -681,7 +681,7 @@ impl Transactions {
     fn begin(
         &self,
         id: GUID,
-        cancel_prompts: &dyn Fn(),
+        cancel_prompts: &dyn Fn(GUID),
         wait: Duration,
     ) -> Result<Transaction<'_>, Refused> {
         let deadline = Instant::now() + wait;
@@ -690,20 +690,23 @@ impl Transactions {
             if slot.cancelled.contains(&id) {
                 return Err(Refused::Cancelled);
             }
-            match &mut slot.current {
+            let previous = match &mut slot.current {
                 None => {
                     slot.current = Some((id, false));
                     return Ok(Transaction { owner: self, id });
                 }
                 Some((current, _)) if *current == id => return Err(Refused::Busy),
-                Some((_, cancelled)) => *cancelled = true,
-            }
+                Some((current, cancelled)) => {
+                    *cancelled = true;
+                    *current
+                }
+            };
             let now = Instant::now();
             if now >= deadline {
                 return Err(Refused::Busy);
             }
             drop(slot);
-            cancel_prompts();
+            cancel_prompts(previous);
             slot = self.slot();
             if slot.current.is_some() {
                 let pause = CANCEL_REPEAT.min(deadline - now);
@@ -779,6 +782,14 @@ pub fn serving() -> Option<Option<isize>> {
         .map(|(_, window)| (window != 0).then_some(window))
 }
 
+pub fn serving_id() -> Option<u128> {
+    SERVING.get().map(|(id, _)| id.to_u128())
+}
+
+fn cancel_prompts_of(id: GUID) {
+    super::cancel_prompts(id.to_u128());
+}
+
 pub fn serving_cancelled() -> bool {
     SERVING
         .get()
@@ -797,7 +808,7 @@ fn follow_cancel(id: GUID) {
                 if !TRANSACTIONS.is_cancelled(id) {
                     return;
                 }
-                super::cancel_prompts();
+                cancel_prompts_of(id);
             }
         });
     if let Err(e) = spawned {
@@ -946,7 +957,7 @@ unsafe fn serve(
         note.detail = Some(format!("refusing request: {e}"));
         return NTE_BAD_SIGNATURE;
     }
-    let _transaction = match TRANSACTIONS.begin(id, &super::cancel_prompts, TAKEOVER_WAIT) {
+    let _transaction = match TRANSACTIONS.begin(id, &cancel_prompts_of, TAKEOVER_WAIT) {
         Ok(transaction) => transaction,
         Err(Refused::Cancelled) => {
             note.detail = Some("cancelled by Windows before it started".into());
@@ -1065,7 +1076,7 @@ impl IPluginAuthenticator_Impl for PluginAuthenticator_Impl {
                 return NTE_NOT_FOUND;
             }
             crate::applog::plog!("passkey provider: CancelOperation {}", short_id(&id));
-            super::cancel_prompts();
+            cancel_prompts_of(id);
             follow_cancel(id);
             S_OK
         })
@@ -1241,17 +1252,17 @@ mod tests {
     fn transactions_are_exclusive() {
         let t = Transactions::new();
         let a = GUID::from_u128(1);
-        let first = t.begin(a, &|| {}, NO_WAIT).unwrap();
-        assert_eq!(t.begin(a, &|| {}, NO_WAIT).err(), Some(Refused::Busy));
+        let first = t.begin(a, &|_| {}, NO_WAIT).unwrap();
+        assert_eq!(t.begin(a, &|_| {}, NO_WAIT).err(), Some(Refused::Busy));
         assert!(!t.is_cancelled(a));
         assert_eq!(
-            t.begin(GUID::from_u128(2), &|| {}, NO_WAIT).err(),
+            t.begin(GUID::from_u128(2), &|_| {}, NO_WAIT).err(),
             Some(Refused::Busy)
         );
         assert!(t.is_cancelled(a));
         drop(first);
         assert!(!t.is_cancelled(a));
-        assert!(t.begin(a, &|| {}, NO_WAIT).is_ok());
+        assert!(t.begin(a, &|_| {}, NO_WAIT).is_ok());
     }
 
     #[test]
@@ -1263,7 +1274,7 @@ mod tests {
         let runner = {
             let t = t.clone();
             thread::spawn(move || {
-                let running = t.begin(old, &|| {}, NO_WAIT).unwrap();
+                let running = t.begin(old, &|_| {}, NO_WAIT).unwrap();
                 started_tx.send(()).unwrap();
                 cancel_rx.recv_timeout(Duration::from_secs(10)).unwrap();
                 let cancelled = t.is_cancelled(old);
@@ -1273,7 +1284,8 @@ mod tests {
         };
         started_rx.recv().unwrap();
         let closed = Mutex::new(0);
-        let cancel_prompts = || {
+        let cancel_prompts = |id: GUID| {
+            assert_eq!(id, old, "only the request it takes over from");
             *closed.lock().unwrap() += 1;
             let _ = cancel_tx.send(());
         };
@@ -1296,18 +1308,18 @@ mod tests {
         let early = GUID::from_u128(20);
         assert!(!t.cancel(early));
         assert_eq!(
-            t.begin(early, &|| {}, NO_WAIT).err(),
+            t.begin(early, &|_| {}, NO_WAIT).err(),
             Some(Refused::Cancelled)
         );
         let other = GUID::from_u128(21);
-        let running = t.begin(other, &|| {}, NO_WAIT).unwrap();
+        let running = t.begin(other, &|_| {}, NO_WAIT).unwrap();
         assert!(t.cancel(other));
         assert!(t.is_cancelled(other));
         drop(running);
         for n in 0..REMEMBERED_CANCELS as u128 + 1 {
             t.cancel(GUID::from_u128(100 + n));
         }
-        assert!(t.begin(GUID::from_u128(100), &|| {}, NO_WAIT).is_ok());
+        assert!(t.begin(GUID::from_u128(100), &|_| {}, NO_WAIT).is_ok());
     }
 
     #[test]

@@ -153,12 +153,19 @@ fn forget_hello_cancel() {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn cancel_prompts() {
+fn cancel_prompts(owner: u128) {
     if let Some(app) = APP.get() {
-        let state = app.state::<Arc<AppState>>();
-        state.prompts.cancel_all(app);
-        state.resolve_unlock_waiters(false);
+        app.state::<Arc<AppState>>()
+            .cancel_passkey_request(app, owner);
     }
+}
+
+/// The Windows passkey request this thread serves, so that a cancel closes its prompts only.
+pub fn request_owner() -> Option<u128> {
+    #[cfg(windows)]
+    return win::serving_id();
+    #[cfg(not(windows))]
+    None
 }
 
 /// Another vault became active: Windows' cache still lists the previous vault's passkeys, so it is emptied (even while the new vault is locked) and refilled once unlocked.

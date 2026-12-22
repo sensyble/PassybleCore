@@ -2,6 +2,7 @@
 //! connections may send them, what a UI without AI prompts answers, grants and locks, limits.
 #![cfg(feature = "native")]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,8 +15,9 @@ struct TestUi {
     /// `confirm_ai_run`'s answer; `None`: a UI without AI prompts (the trait's default).
     run: Option<AiDecision>,
     run_prompts: Mutex<Vec<AiRunRequest>>,
-    /// How long `confirm_ai_run` takes to answer, and how many are up at once (most seen).
-    answer_after: Duration,
+    /// With a gate, `confirm_ai_run` answers only once it is open.
+    gate: Option<Arc<AtomicBool>>,
+    /// How many of its prompts are up at once now, and the most seen.
     showing: Mutex<(usize, usize)>,
 }
 
@@ -38,7 +40,13 @@ impl Ui for TestUi {
             showing.0 += 1;
             showing.1 = showing.1.max(showing.0);
         }
-        std::thread::sleep(self.answer_after);
+        if let Some(gate) = &self.gate {
+            while !gate.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // Long enough that a second prompt beside this one would be seen.
+            std::thread::sleep(Duration::from_millis(50));
+        }
         self.showing.lock().unwrap().0 -= 1;
         self.run
     }
@@ -326,30 +334,33 @@ fn ipc_roles_follow_the_executable() {
     drop(runtime);
 }
 
-/// One approval prompt at a time; a few requests wait behind it, the rest are refused at once.
+/// One approval prompt at a time; three requests wait behind it, the rest are refused at once. The first prompt stays
+/// unanswered until every refusal is in, so the count doesn't depend on how fast the eight requests arrive.
 #[test]
 fn prompts_come_one_at_a_time_and_a_flood_is_refused() {
+    let gate = Arc::new(AtomicBool::new(false));
     let ui = Arc::new(TestUi {
         run: Some(AiDecision::Once),
-        answer_after: Duration::from_millis(300),
+        gate: Some(gate.clone()),
         ..Default::default()
     });
     let (_dir, agent) = setup(ui.clone());
     shared(&agent, "Ask", Some(AiAccess::Ask));
-    let threads: Vec<_> = (0..8)
-        .map(|_| {
-            let agent = agent.clone();
-            std::thread::spawn(move || ai(&agent, "ai.run", run_params("Ask")))
-        })
-        .collect();
-    let answers: Vec<Value> = threads.into_iter().map(|t| t.join().unwrap()).collect();
-    let allowed = answers.iter().filter(|a| a["result"].is_object()).count();
-    let refused = answers
-        .iter()
-        .filter(|a| a["error"]["code"] == "rate_limited")
-        .count();
-    assert_eq!(allowed + refused, 8, "{answers:?}");
-    assert!((1..=4).contains(&allowed), "{allowed}");
-    assert!(refused >= 4, "{refused}");
+    let (tx, answers) = std::sync::mpsc::channel::<Value>();
+    for _ in 0..8 {
+        let (agent, tx) = (agent.clone(), tx.clone());
+        std::thread::spawn(move || tx.send(ai(&agent, "ai.run", run_params("Ask"))));
+    }
+    let next = || answers.recv_timeout(Duration::from_secs(60)).expect("an answer");
+    for _ in 0..4 {
+        let refused = next();
+        assert_eq!(refused["error"]["code"], "rate_limited", "{refused}");
+    }
+    gate.store(true, Ordering::SeqCst);
+    for _ in 0..4 {
+        let allowed = next();
+        assert!(allowed["result"].is_object(), "{allowed}");
+    }
+    assert_eq!(ui.run_prompts.lock().unwrap().len(), 4);
     assert_eq!(ui.showing.lock().unwrap().1, 1, "never two prompts at once");
 }

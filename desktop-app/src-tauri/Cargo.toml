@@ -56,7 +56,9 @@ pass-core = { path = "../../core", default-features = false, features = ["import
 qrcode = { version = "0.14", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = ["tray-icon"] }
+# 2.13+: older versions hold two locks while an event's script runs in a webview, so a webview that hangs then stops
+# every other thread that sends an event too.
+tauri = { version = "2.13", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 # Google OAuth token endpoint (feature `gdrive`) and the version requirements check (feature
 # `webdav`); the same ureq 2 + rustls instance pass-core uses, without ureq's own TLS (ring): every
@@ -121,6 +123,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(not(windows))'.dependencies]
+# A system message while there is no window (start_problems.rs); the version and backend tauri-plugin-dialog uses.
+rfd = { version = "0.18", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Touch ID, Keychain, Secure Enclave, auto-type and the other macOS system code (macOS/README.md).

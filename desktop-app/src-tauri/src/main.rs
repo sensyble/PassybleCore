@@ -61,11 +61,13 @@ mod site_icons;
 mod sizes;
 mod ssh_agent;
 mod startup;
+mod start_problems;
 mod state;
 mod teams;
 mod support;
 mod sync_schedule;
 mod teams_admin;
+mod teams_new_key;
 mod teams_pq;
 mod teams_api;
 mod teams_send;
@@ -90,7 +92,6 @@ use std::time::Duration;
 
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
-use crate::settings::Settings;
 use crate::state::{lock, AppState};
 
 /// Written before a settings-triggered restart so the relaunched app opens its window even after `--background`.
@@ -154,18 +155,32 @@ fn main() {
         }
     }
 
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    #[cfg(windows)]
+    if !background {
+        start_problems::warn_if_first_copy_hangs(&context.config().identifier);
+    }
+
     let app = tauri::Builder::default()
         // Must be the first plugin: a second launch hands its arguments over and exits.
         // Started again from the Start menu or a shortcut: the user opens the window. A `--background` start stays in the tray.
+        // The second launch waits for this answer, so the work goes to a thread.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if argv.iter().any(|a| a == passkey_provider::LAUNCH_ARG) {
-                passkey_provider::handed_over(app);
-            }
-            if let Some(link) = otpauth::link_argument(&argv) {
-                otpauth::open(app, &link);
-            } else if !startup::tray_only(&argv) {
-                popups::open_main(app);
-            }
+            let app = app.clone();
+            thread::spawn(move || {
+                // Still starting (or asking about its settings): it opens its window itself.
+                if app.try_state::<Arc<AppState>>().is_none() {
+                    return;
+                }
+                if argv.iter().any(|a| a == passkey_provider::LAUNCH_ARG) {
+                    passkey_provider::handed_over(&app);
+                }
+                if let Some(link) = otpauth::link_argument(&argv) {
+                    otpauth::open(&app, &link);
+                } else if !startup::tray_only(&argv) {
+                    popups::open_main(&app);
+                }
+            });
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -186,14 +201,7 @@ fn main() {
                 otpauth::scrub_command_line();
             }
             let handle = app.handle().clone();
-            // A settings.json that exists but can't be read is never replaced by defaults: quit
-            // and leave it as it is.
-            let (settings, _existed) = Settings::load().unwrap_or_else(|e| {
-                applog::plog!(
-                    "start: settings could not be read, quitting without changing them: {e}"
-                );
-                std::process::exit(1)
-            });
+            let settings = start_problems::settings_or_quit();
             let locale = i18n::apply_preference(settings.language.as_deref());
             pass_core::set_language(Some(locale.to_string()));
             twofactor::server_language(&handle, locale, false);
@@ -303,7 +311,7 @@ fn main() {
                         // would leave no window and no icon, so the main window opens minimized.
                         #[cfg(target_os = "linux")]
                         if !platform::tray_host_present() {
-                            popups::open_main(&handle);
+                            popups::show_main(&handle);
                             if let Some(main) = handle.get_webview_window("main") {
                                 let _ = main.minimize();
                             }
@@ -690,7 +698,7 @@ fn main() {
             commands::sync_all,
             titlebar::window_snap_layouts,
         ]))
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Passyble");
 
     app.run(|app, event| {

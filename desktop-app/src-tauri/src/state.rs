@@ -111,7 +111,7 @@ pub struct AppState {
     pub ipc_error: Mutex<Option<String>>,
     pub ui: Arc<AppUi>,
     pub prompts: Prompts,
-    pub unlock_waiters: Mutex<Vec<mpsc::Sender<bool>>>,
+    pub unlock_waiters: Mutex<Vec<UnlockWaiter>>,
     pub totp_popup: Mutex<Option<TotpPopup>>,
     pub quickpick: Mutex<Option<QuickPick>>,
     pub sync: Mutex<SyncStatus>,
@@ -248,8 +248,16 @@ impl AppState {
 
     pub fn resolve_unlock_waiters(&self, unlocked: bool) {
         for waiter in lock(&self.unlock_waiters).drain(..) {
-            let _ = waiter.send(unlocked);
+            let _ = waiter.answer.send(unlocked);
         }
+    }
+
+    /// Windows gave up on its passkey request `owner`: what that request asks goes, and nothing else.
+    pub fn cancel_passkey_request(&self, app: &AppHandle, owner: u128) {
+        if self.prompts.cancel_of(owner) {
+            self.prompts.after_change(app);
+        }
+        end_waiters_of(&mut lock(&self.unlock_waiters), owner);
     }
 
     pub fn unlock_requested(&self) -> bool {
@@ -373,8 +381,27 @@ fn outlived(kind: &str, locked: bool) -> bool {
     (kind == "unlock") != locked
 }
 
+/// Someone waiting for the main window's unlock form ([`AppState::resolve_unlock_waiters`]).
+pub struct UnlockWaiter {
+    pub answer: mpsc::Sender<bool>,
+    /// The Windows passkey request it is for (`passkey_provider::request_owner`).
+    pub owner: Option<u128>,
+}
+
+fn end_waiters_of(waiters: &mut Vec<UnlockWaiter>, owner: u128) {
+    waiters.retain(|w| {
+        let keep = w.owner != Some(owner);
+        if !keep {
+            let _ = w.answer.send(false);
+        }
+        keep
+    });
+}
+
 struct Pending {
     payload: Value,
+    /// The Windows passkey request that asks (`passkey_provider::request_owner`).
+    owner: Option<u128>,
     answer: mpsc::Sender<Value>,
     /// Opened with [`Prompts::open`]: stays listed after an answer until [`Prompts::close`].
     keep: bool,
@@ -407,20 +434,40 @@ impl Prompts {
         data: Value,
         keep: bool,
     ) -> (u64, mpsc::Receiver<Value>) {
+        let added = self.add(kind, data, keep, crate::passkey_provider::request_owner());
+        crate::webview_memory::wake(app, "prompt");
+        let _ = app.emit_to("prompt", "prompts-changed", ());
+        popups::show_prompt(app);
+        added
+    }
+
+    fn add(
+        &self,
+        kind: &str,
+        data: Value,
+        keep: bool,
+        owner: Option<u128>,
+    ) -> (u64, mpsc::Receiver<Value>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::channel();
         lock(&self.pending).insert(
             id,
             Pending {
                 payload: json!({ "request_id": id, "kind": kind, "data": data }),
+                owner,
                 answer: tx,
                 keep,
             },
         );
-        crate::webview_memory::wake(app, "prompt");
-        let _ = app.emit_to("prompt", "prompts-changed", ());
-        popups::show_prompt(app);
         (id, rx)
+    }
+
+    /// Closes the prompts of one Windows passkey request; `false` when it had none.
+    fn cancel_of(&self, owner: u128) -> bool {
+        let mut pending = lock(&self.pending);
+        let before = pending.len();
+        pending.retain(|_, p| p.owner != Some(owner));
+        before != pending.len()
     }
 
     /// Shows a prompt that stays up until [`Prompts::close`]; answers arrive on the receiver.
@@ -536,6 +583,32 @@ mod tests {
         }
         assert!(outlived("unlock", false));
         assert!(!outlived("unlock", true));
+    }
+
+    #[test]
+    fn a_cancelled_passkey_request_closes_only_what_it_asked() {
+        let prompts = Prompts::default();
+        let (_, own) = prompts.add("passkey-choose", json!({}), false, Some(1));
+        let (_, newer) = prompts.add("passkey-create", json!({}), false, Some(2));
+        let (_, browser) = prompts.add("fill-cross", json!({}), true, None);
+        assert!(prompts.cancel_of(1));
+        assert!(!prompts.cancel_of(1), "nothing left of it");
+        let ended = Err(mpsc::TryRecvError::Disconnected);
+        let waiting = Err(mpsc::TryRecvError::Empty);
+        assert_eq!(own.try_recv(), ended);
+        assert_eq!(newer.try_recv(), waiting);
+        assert_eq!(browser.try_recv(), waiting);
+
+        let waiter = |owner| {
+            let (answer, rx) = mpsc::channel();
+            (UnlockWaiter { answer, owner }, rx)
+        };
+        let ((own, own_rx), (other, other_rx)) = (waiter(Some(1)), waiter(None));
+        let mut waiters = vec![own, other];
+        end_waiters_of(&mut waiters, 1);
+        assert_eq!(own_rx.try_recv(), Ok(false));
+        assert_eq!(other_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert_eq!(waiters.len(), 1);
     }
 
     #[test]

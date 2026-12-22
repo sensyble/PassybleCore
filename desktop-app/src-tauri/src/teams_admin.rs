@@ -21,6 +21,7 @@ use crate::commands::{app_state, blocking, pass_err};
 use crate::contact_pins::{self, ToCompare};
 use crate::i18n::tr;
 use crate::teams;
+use crate::teams_new_key::NewKey;
 use crate::teams_vaults::{key_of_path, parse_role, save_and_upload, shared_path};
 
 type Res<T> = Result<T, String>;
@@ -222,14 +223,79 @@ fn wanted_changes(
         .collect())
 }
 
-/// Tells the service that a vault got its new key, so it stops asking for one. Only a manager of the
-/// vault may; an admin who isn't one leaves that to them.
-fn tell_rotated(app: &AppHandle, org: &str, entry: &Value) -> Res<()> {
-    if entry.get("role").and_then(Value::as_str) != Some("manage") {
+/// The service asks for a new key for this vault: someone lost access since the last one it was told about.
+fn needs_new_key(entry: &Value) -> bool {
+    entry.get("needs_rotation").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether this account may tell the service about the vault's new key: only a manager of the vault. An admin who isn't
+/// one leaves that to them.
+fn may_report(entry: &Value) -> bool {
+    entry.get("role").and_then(Value::as_str) == Some("manage")
+}
+
+fn new_key_made(app: &AppHandle, vault_id: &str) -> Option<u64> {
+    let teams = app_state(app).settings().teams?;
+    teams.new_keys.get(vault_id).copied()
+}
+
+fn remember_new_key(app: &AppHandle, vault_id: &str, made: Option<u64>) -> Res<()> {
+    if new_key_made(app, vault_id) == made {
         return Ok(());
     }
+    app_state(app).update_settings(|s| {
+        let keys = &mut s.teams.get_or_insert_with(Default::default).new_keys;
+        match made {
+            Some(key) => keys.insert(vault_id.to_string(), key),
+            None => keys.remove(vault_id),
+        };
+        Ok(())
+    })
+}
+
+/// Brings a vault whose people lost access to its new key: whatever of making, uploading and reporting it is missing
+/// ([`NewKey::finish`]). `gone`: people out of the vault whom `entry`, read before that, may still list.
+fn finish_new_key(
+    app: &AppHandle,
+    agent: &Agent,
+    org: &str,
+    entry: &Value,
+    (vault_id, key): (&str, &str),
+    gone: &[String],
+    just_made: bool,
+) -> Res<()> {
     let id = service_id(entry)?;
-    with_api(app, |api, _| api.rotated(org, &id)).map(|_| ())
+    let roles = roles_of(entry)?;
+    NewKey {
+        agent,
+        vault_id,
+        key,
+        allowed: &|account| roles.contains_key(account) && !gone.iter().any(|g| g == account),
+        made: &|| new_key_made(app, vault_id),
+        remember: &|made| remember_new_key(app, vault_id, made),
+        report: &|| with_api(app, |api, _| api.rotated(org, &id)).map(|_| ()),
+    }
+    .finish(just_made)
+}
+
+/// What is left to do for a vault besides its member changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Left {
+    Nothing,
+    /// Changes made here before never reached the server.
+    Upload,
+    /// The service still waits for its new key ([`finish_new_key`]).
+    NewKey,
+}
+
+fn left_for(entry: &Value, unsent: bool) -> Left {
+    if needs_new_key(entry) && may_report(entry) {
+        Left::NewKey
+    } else if unsent {
+        Left::Upload
+    } else {
+        Left::Nothing
+    }
 }
 
 struct Planned {
@@ -238,9 +304,11 @@ struct Planned {
     entry: Value,
     key: String,
     changes: Vec<MemberChange>,
+    left: Left,
 }
 
-/// What [`apply_access`] will do, read and checked for every vault before the first one changes.
+/// What [`apply_access`] will do, read and checked for every vault before the first one changes. With `only_vault`
+/// also what an earlier try left unfinished there.
 /// With no `accounts` it only checks that the service's answer can be used.
 fn plan_access(
     app: &AppHandle,
@@ -271,7 +339,14 @@ fn plan_access(
         let changes = wanted_changes(&info, &entry, accounts)?;
         let (changes, left_out) = contact_pins::split_pinned(home, &info, changes);
         contact_pins::merge(&mut to_compare, left_out);
-        if changes.is_empty() {
+        if !needs_new_key(&entry) {
+            remember_new_key(app, vault_id, None)?;
+        }
+        let left = match only_vault {
+            Some(_) => left_for(&entry, vault.sync_pending()),
+            None => Left::Nothing,
+        };
+        if changes.is_empty() && left == Left::Nothing {
             continue;
         }
         plan.push(Planned {
@@ -279,6 +354,7 @@ fn plan_access(
             key: linked_key(agent, vault_id)?,
             vault,
             changes,
+            left,
             entry: entry.clone(),
         });
     }
@@ -298,8 +374,8 @@ fn linked_key(agent: &Agent, vault_id: &str) -> Res<String> {
 /// changes and removals, and the adds and key replacements whose keys are pinned in the home vault
 /// ([`contact_pins::split_pinned`]). Saves and uploads each changed vault. Returns the number of vaults
 /// changed and the people left out until this user compared their keys. Nothing changes when the
-/// service's answer can't be read; a vault that fails doesn't stop the others, and running it again
-/// does what is left.
+/// service's answer can't be read; a vault that fails doesn't stop the others, and running it again for
+/// that vault (`only_vault`) does what is left: a new key not made, not uploaded or not reported, or an upload.
 fn apply_access(
     app: &AppHandle,
     agent: &Agent,
@@ -314,20 +390,7 @@ fn apply_access(
     let mut changed = 0;
     let mut failed = None;
     for p in plan {
-        let removes = p
-            .changes
-            .iter()
-            .any(|c| matches!(c, MemberChange::Remove { .. }));
-        let done = p
-            .vault
-            .change_members_pinned(p.changes, &home)
-            .map_err(pass_err)
-            .and_then(|_| save_and_upload(agent, &p.vault_id, &p.key))
-            .and_then(|()| match removes {
-                true => tell_rotated(app, org, &p.entry),
-                false => Ok(()),
-            });
-        match done {
+        match apply_planned(app, agent, org, &home, p) {
             Ok(()) => changed += 1,
             Err(e) => failed = failed.or(Some(e)),
         }
@@ -335,6 +398,30 @@ fn apply_access(
     match failed {
         Some(e) => Err(e),
         None => Ok((changed, to_compare)),
+    }
+}
+
+fn apply_planned(app: &AppHandle, agent: &Agent, org: &str, home: &Vault, p: Planned) -> Res<()> {
+    let removes = p
+        .changes
+        .iter()
+        .any(|c| matches!(c, MemberChange::Remove { .. }));
+    let new_key = removes
+        || p.changes
+            .iter()
+            .any(|c| matches!(c, MemberChange::ReplaceKeys { .. }));
+    if !p.changes.is_empty() {
+        p.vault
+            .change_members_pinned(p.changes, home)
+            .map_err(pass_err)?;
+        // Kept whatever happens to the upload.
+        agent.save_shared(&p.vault_id).map_err(pass_err)?;
+    }
+    if p.left == Left::NewKey || (removes && may_report(&p.entry)) {
+        let vault = (p.vault_id.as_str(), p.key.as_str());
+        finish_new_key(app, agent, org, &p.entry, vault, &[], new_key)
+    } else {
+        save_and_upload(agent, &p.vault_id, &p.key)
     }
 }
 
@@ -476,6 +563,7 @@ fn not_invited(answer: &Value) -> Option<String> {
         Some("exists") => tr!("admin.csv_state_exists"),
         Some("invited") => tr!("admin.csv_state_invited"),
         Some("invalid_email") => tr!("errors.teams_bad_email"),
+        Some("unknown_department") => tr!("admin.csv_state_no_department"),
         other => tr!("errors.teams_service_refused", code = other.unwrap_or("not_invited")),
     })
 }
@@ -613,13 +701,22 @@ pub async fn org_offboard(
             }
             let result = linked_key(&agent, &vault_ref.id).and_then(|key| {
                 if listed {
-                    vault.remove_member(&account_id)
-                } else {
-                    vault.rotate_shared_key()
+                    vault.remove_member(&account_id).map_err(pass_err)?;
+                    agent.save_shared(&vault_ref.id).map_err(pass_err)?;
                 }
-                .map_err(pass_err)?;
-                save_and_upload(&agent, &vault_ref.id, &key)?;
-                entry.map_or(Ok(()), |e| tell_rotated(&app, &org, e))
+                match entry.filter(|e| may_report(e)) {
+                    Some(e) => {
+                        let gone = [account_id.clone()];
+                        let vault = (vault_ref.id.as_str(), key.as_str());
+                        finish_new_key(&app, &agent, &org, e, vault, &gone, listed)
+                    }
+                    None => {
+                        if !listed {
+                            vault.rotate_shared_key().map_err(pass_err)?;
+                        }
+                        save_and_upload(&agent, &vault_ref.id, &key)
+                    }
+                }
             });
             match result {
                 Ok(()) => rotated.push(vault_ref.name.clone()),
@@ -927,8 +1024,9 @@ pub async fn org_vault_create(
             key: key.clone(),
         };
         agent.add_shared(config, vault.clone()).map_err(pass_err)?;
-        save_and_upload(&agent, &vault.vault_id(), &key)?;
-        // The vault exists by now, so people who couldn't be added are told apart, not an error.
+        // The vault exists by now, here and at the service. An upload that fails doesn't keep its people out of it
+        // here: they go along with the next one ([`apply_access`] tries again, then every sync).
+        let _ = save_and_upload(&agent, &vault.vault_id(), &key);
         let mut failed = Vec::new();
         let needs_compare =
             match apply_access(&app, &agent, &org, &people, Some(&vault.vault_id())) {
@@ -1275,6 +1373,19 @@ mod tests {
     }
 
     #[test]
+    fn a_vault_left_unfinished_is_finished_by_its_manager() {
+        let mut entry = entries()[0].clone();
+        assert_eq!(left_for(&entry, false), Left::NewKey);
+        entry["needs_rotation"] = json!(false);
+        assert_eq!(left_for(&entry, true), Left::Upload);
+        assert_eq!(left_for(&entry, false), Left::Nothing);
+        // An admin who doesn't manage it can't tell the service, so makes no key either.
+        entry["needs_rotation"] = json!(true);
+        entry["role"] = Value::Null;
+        assert_eq!(left_for(&entry, false), Left::Nothing);
+    }
+
+    #[test]
     fn a_manager_leaves_only_what_was_given_to_them() {
         let grants = |list: Value| {
             let answer = json!({ "departments": [ { "id": "dep_eng", "name": "Eng", "members": [] } ],
@@ -1334,7 +1445,10 @@ mod tests {
             not_invited(&answer(json!("already_member"), 0)),
             Some(tr!("admin.csv_state_exists"))
         );
-        assert!(not_invited(&answer(json!("unknown_department"), 0)).is_some());
+        assert_eq!(
+            not_invited(&answer(json!("unknown_department"), 0)),
+            Some(tr!("admin.csv_state_no_department"))
+        );
         assert!(not_invited(&answer(Value::Null, 1)).is_none());
         assert!(not_invited(&json!({ "member_id": "gm_1", "email": "x@example.com" })).is_none());
     }

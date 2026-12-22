@@ -740,21 +740,21 @@ pub async fn shared_vault_rename(app: AppHandle, vault_id: String, label: String
         }
         let agent = agent_of(&app)?;
         let (vault, config, _) = open_shared(&agent, &vault_id)?;
+        // The name on this device changes even when the service can't be told; the person hears that the others
+        // don't see it.
+        let mut told = Ok(());
         if let (Some(org), Some(MemberRole::Manage)) = (config.org.clone(), vault.shared_role()) {
-            if crate::password_mode::rule(&app)
+            let may_tell = crate::password_mode::rule(&app)
                 .read_only_refusal(Some(&org))
-                .is_none()
-            {
-                // The name on this device changes even when the service can't be told.
-                if !label.is_empty() {
-                    let _ = crate::teams_admin::service_vault_id(&app, &org, &vault_id).and_then(
-                        |id| {
-                            crate::account::with_api(&app, |api, _| {
-                                api.rename_vault(&org, &id, &label)
-                            })
-                        },
-                    );
-                }
+                .is_none();
+            if may_tell && !label.is_empty() {
+                told = crate::teams_admin::service_vault_id(&app, &org, &vault_id)
+                    .and_then(|id| {
+                        crate::account::with_api(&app, |api, _| {
+                            api.rename_vault(&org, &id, &label)
+                        })
+                    })
+                    .map(|_| ());
             }
         }
         let state = app_state(&app);
@@ -775,7 +775,8 @@ pub async fn shared_vault_rename(app: AppHandle, vault_id: String, label: String
         }
         agent.set_linked_vaults(configs);
         teams::emit_changed(&app);
-        Ok(json!({}))
+        told.map(|()| json!({}))
+            .map_err(|reason| tr!("errors.teams_renamed_here_only", reason = reason))
     })
     .await
 }
