@@ -8,6 +8,7 @@
 //! vault they could open. While the Team requires a second password this PC doesn't have yet, nothing
 //! that changes members or access runs here (`password_mode.rs`).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pass_agent::Agent;
@@ -142,42 +143,116 @@ pub fn changes_for(
     }
 }
 
+/// The registered shared vaults of `org` this user can see.
 fn registry(app: &AppHandle, org: &str) -> Res<Vec<Value>> {
-    let answer = with_api(app, |api, _| api.vaults(org))?;
-    Ok(answer
-        .get("vaults")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default())
+    with_api(app, |api, _| api.vaults(org))
 }
 
-fn access_of(vault: &Value) -> Vec<Value> {
-    vault
+fn entry_of<'a>(vaults: &'a [Value], vault_id: &str) -> Res<&'a Value> {
+    vaults
+        .iter()
+        .find(|v| v.get("vault_id").and_then(Value::as_str) == Some(vault_id))
+        .ok_or_else(|| tr!("errors.teams_service_refused", code = "not_found"))
+}
+
+/// The service's own id (`shv_...`) of an entry: its routes find a vault by it, not by `vault_id`.
+fn service_id(entry: &Value) -> Res<String> {
+    entry
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| tr!("errors.teams_unexpected_answer"))
+}
+
+/// The service's id of the open vault `vault_id` of `org`.
+pub(crate) fn service_vault_id(app: &AppHandle, org: &str, vault_id: &str) -> Res<String> {
+    service_id(entry_of(&registry(app, org)?, vault_id)?)
+}
+
+/// Everyone who may open the vault, with their role, as the service works it out from the grants,
+/// the departments and who is a member. An error when the access list or the people are missing or
+/// unreadable: that must never count as "nobody has access".
+fn roles_of(entry: &Value) -> Res<BTreeMap<String, MemberRole>> {
+    let unreadable = || tr!("errors.teams_unexpected_answer");
+    entry
         .get("access")
         .and_then(Value::as_array)
-        .cloned()
+        .ok_or_else(unreadable)?;
+    entry
+        .get("people")
+        .and_then(Value::as_array)
+        .ok_or_else(unreadable)?
+        .iter()
+        .map(|p| {
+            let account = p.get("account_id").and_then(Value::as_str)?;
+            Some((account.to_string(), role_of(p)?))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(unreadable)
+}
+
+fn access_of(entry: &Value) -> &[Value] {
+    entry
+        .get("access")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
         .unwrap_or_default()
 }
 
-/// Applies the registry's access of every open vault of `org` this user manages to `accounts`: role
-/// changes and removals, and the adds and key replacements whose keys are pinned in the home vault
-/// ([`contact_pins::split_pinned`]). Saves and uploads each changed vault. Returns the number of vaults
-/// changed and the people left out until this user compared their keys.
-fn apply_access(
+/// The service says outright that this user doesn't manage the vault (it then sends no access list).
+fn managed_by_others(entry: &Value) -> bool {
+    let role = entry.get("role").and_then(Value::as_str);
+    role.is_some_and(|r| r != "manage")
+        && entry.get("access").is_none_or(Value::is_null)
+        && entry.get("grants").is_none_or(Value::is_null)
+}
+
+/// The changes that bring `accounts` in a vault's members list in line with its registry entry.
+fn wanted_changes(
+    info: &pass_core::SharedInfo,
+    entry: &Value,
+    accounts: &[(String, Option<PublicKeys>)],
+) -> Res<Vec<MemberChange>> {
+    let roles = roles_of(entry)?;
+    Ok(accounts
+        .iter()
+        .flat_map(|(account, keys)| {
+            changes_for(info, keys.as_ref(), account, roles.get(account).copied())
+        })
+        .collect())
+}
+
+/// Tells the service that a vault got its new key, so it stops asking for one. Only a manager of the
+/// vault may; an admin who isn't one leaves that to them.
+fn tell_rotated(app: &AppHandle, org: &str, entry: &Value) -> Res<()> {
+    if entry.get("role").and_then(Value::as_str) != Some("manage") {
+        return Ok(());
+    }
+    let id = service_id(entry)?;
+    with_api(app, |api, _| api.rotated(org, &id)).map(|_| ())
+}
+
+struct Planned {
+    vault: Arc<Vault>,
+    vault_id: String,
+    entry: Value,
+    key: String,
+    changes: Vec<MemberChange>,
+}
+
+/// What [`apply_access`] will do, read and checked for every vault before the first one changes.
+/// With no `accounts` it only checks that the service's answer can be used.
+fn plan_access(
     app: &AppHandle,
     agent: &Agent,
+    home: &Vault,
     org: &str,
     accounts: &[(String, Option<PublicKeys>)],
     only_vault: Option<&str>,
-) -> Res<(usize, Vec<ToCompare>)> {
-    let home = agent
-        .peek_vault()
-        .ok_or_else(|| tr!("errors.teams_unlock_first"))?;
-    let vaults = registry(app, org)?;
-    let members = with_api(app, |api, _| api.members(org))?;
-    let mut changed = 0;
+) -> Res<(Vec<Planned>, Vec<ToCompare>)> {
+    let mut plan = Vec::new();
     let mut to_compare = Vec::new();
-    for entry in vaults {
+    for entry in registry(app, org)? {
         let Some(vault_id) = entry.get("vault_id").and_then(Value::as_str) else {
             continue;
         };
@@ -190,33 +265,85 @@ fn apply_access(
         let Some(info) = vault.shared_info() else {
             continue;
         };
-        if info.role != MemberRole::Manage {
+        if info.role != MemberRole::Manage || managed_by_others(&entry) {
             continue;
         }
-        let access = access_of(&entry);
-        let mut changes = Vec::new();
-        for (account, keys) in accounts {
-            let role = effective_role(account, &departments_of(&members, account), &access);
-            changes.extend(changes_for(&info, keys.as_ref(), account, role));
-        }
-        let (changes, left_out) = contact_pins::split_pinned(&home, &info, changes);
+        let changes = wanted_changes(&info, &entry, accounts)?;
+        let (changes, left_out) = contact_pins::split_pinned(home, &info, changes);
         contact_pins::merge(&mut to_compare, left_out);
         if changes.is_empty() {
             continue;
         }
-        vault
-            .change_members_pinned(changes, &home)
-            .map_err(pass_err)?;
-        let key = agent
-            .linked_status()
-            .into_iter()
-            .find(|s| s.vault.as_ref().is_some_and(|r| r.id == vault_id))
-            .map(|s| s.key)
-            .ok_or_else(|| tr!("errors.teams_vault_not_open"))?;
-        save_and_upload(agent, vault_id, &key)?;
-        changed += 1;
+        plan.push(Planned {
+            vault_id: vault_id.to_string(),
+            key: linked_key(agent, vault_id)?,
+            vault,
+            changes,
+            entry: entry.clone(),
+        });
     }
-    Ok((changed, to_compare))
+    Ok((plan, to_compare))
+}
+
+fn linked_key(agent: &Agent, vault_id: &str) -> Res<String> {
+    agent
+        .linked_status()
+        .into_iter()
+        .find(|s| s.vault.as_ref().is_some_and(|r| r.id == vault_id))
+        .map(|s| s.key)
+        .ok_or_else(|| tr!("errors.teams_vault_not_open"))
+}
+
+/// Applies the registry's access of every open vault of `org` this user manages to `accounts`: role
+/// changes and removals, and the adds and key replacements whose keys are pinned in the home vault
+/// ([`contact_pins::split_pinned`]). Saves and uploads each changed vault. Returns the number of vaults
+/// changed and the people left out until this user compared their keys. Nothing changes when the
+/// service's answer can't be read; a vault that fails doesn't stop the others, and running it again
+/// does what is left.
+fn apply_access(
+    app: &AppHandle,
+    agent: &Agent,
+    org: &str,
+    accounts: &[(String, Option<PublicKeys>)],
+    only_vault: Option<&str>,
+) -> Res<(usize, Vec<ToCompare>)> {
+    let home = agent
+        .peek_vault()
+        .ok_or_else(|| tr!("errors.teams_unlock_first"))?;
+    let (plan, to_compare) = plan_access(app, agent, &home, org, accounts, only_vault)?;
+    let mut changed = 0;
+    let mut failed = None;
+    for p in plan {
+        let removes = p
+            .changes
+            .iter()
+            .any(|c| matches!(c, MemberChange::Remove { .. }));
+        let done = p
+            .vault
+            .change_members_pinned(p.changes, &home)
+            .map_err(pass_err)
+            .and_then(|_| save_and_upload(agent, &p.vault_id, &p.key))
+            .and_then(|()| match removes {
+                true => tell_rotated(app, org, &p.entry),
+                false => Ok(()),
+            });
+        match done {
+            Ok(()) => changed += 1,
+            Err(e) => failed = failed.or(Some(e)),
+        }
+    }
+    match failed {
+        Some(e) => Err(e),
+        None => Ok((changed, to_compare)),
+    }
+}
+
+/// Stops before anything changes when the service's vault list can't be read.
+fn check_registry(app: &AppHandle, agent: &Agent, org: &str) -> Res<()> {
+    let home = agent
+        .peek_vault()
+        .ok_or_else(|| tr!("errors.teams_unlock_first"))?;
+    plan_access(app, agent, &home, org, &[], None).map(|_| ())
 }
 
 fn verified_keys(app: &AppHandle, org: &str, account: &str, fingerprint: &str) -> Res<PublicKeys> {
@@ -306,11 +433,51 @@ pub async fn org_invite(
             return Err(tr!("errors.teams_bad_role"));
         }
         let team = cached.kind == "team";
-        with_api(&app, |api, _| {
-            api.invite(&org, &email, &role, &departments, team)
-        })
+        // The service reads departments by name.
+        let names = if departments.is_empty() {
+            Vec::new()
+        } else {
+            department_names(&with_api(&app, |api, _| api.departments(&org))?, &departments)?
+        };
+        let answer = with_api(&app, |api, _| {
+            api.invite(&org, &email, &role, &names, team)
+        })?;
+        match not_invited(&answer) {
+            Some(reason) => Err(reason),
+            None => Ok(answer),
+        }
     })
     .await
+}
+
+fn department_names(departments: &Value, ids: &[String]) -> Res<Vec<String>> {
+    let text = |d: &Value, name: &str| d.get(name).and_then(Value::as_str).map(str::to_string);
+    ids.iter()
+        .map(|id| {
+            departments
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|d| text(d, "id").as_ref() == Some(id))
+                .and_then(|d| text(d, "name"))
+                .ok_or_else(|| tr!("errors.teams_unexpected_answer"))
+        })
+        .collect()
+}
+
+/// Why an invitation sent as a one-line file wasn't: the service answers `invited: 0` and says why in the
+/// row, not with an error.
+fn not_invited(answer: &Value) -> Option<String> {
+    if answer.get("invited").and_then(Value::as_u64) != Some(0) {
+        return None;
+    }
+    let state = answer.pointer("/preview/rows/0/state").and_then(Value::as_str);
+    Some(match state {
+        Some("exists") => tr!("admin.csv_state_exists"),
+        Some("invited") => tr!("admin.csv_state_invited"),
+        Some("invalid_email") => tr!("errors.teams_bad_email"),
+        other => tr!("errors.teams_service_refused", code = other.unwrap_or("not_invited")),
+    })
 }
 
 #[tauri::command]
@@ -354,6 +521,7 @@ pub async fn org_confirm(
     blocking(move || {
         vaults_changeable(&app, &org)?;
         let agent = agent_of(&app)?;
+        check_registry(&app, &agent, &org)?;
         let keys = verified_keys(&app, &org, &account_id, &fingerprint)?;
         let home = agent
             .peek_vault()
@@ -406,24 +574,33 @@ pub async fn org_offboard(
     transfer_to: Option<String>,
 ) -> Res<Value> {
     blocking(move || {
-        is_admin(&app, &org)?;
+        let cached = is_admin(&app, &org)?;
         vaults_changeable(&app, &org)?;
         let agent = agent_of(&app)?;
+        let vaults = registry(&app, &org)?;
         let answer = with_api(&app, |api, _| {
             api.offboard(&org, &member, transfer_to.as_deref())
         })?;
+        // From here the person is out at the service and this can't be run again: one vault that
+        // fails must neither stop the others nor go unseen.
+        let mut done = Vec::new();
+        let mut failed = Vec::new();
         let mut rotated = Vec::new();
         let mut change_passwords = Vec::new();
         for (vault_ref, vault) in agent.open_vaults() {
             let Some(info) = vault.shared_info() else {
                 continue;
             };
-            if info.org.as_deref() != Some(org.as_str())
-                || !info.members.iter().any(|m| m.account == account_id)
-            {
+            if info.org.as_deref() != Some(org.as_str()) {
                 continue;
             }
-            for item in vault.summaries() {
+            let entry = entry_of(&vaults, &vault_ref.id).ok();
+            let listed = info.members.iter().any(|m| m.account == account_id);
+            if !listed && !entry.is_some_and(|e| wants_rotation(&answer, e)) {
+                continue;
+            }
+            // Someone who never got the vault's key saw nothing in it.
+            for item in vault.summaries().into_iter().filter(|_| listed) {
                 if item.trashed_at.is_none() && item.kind == pass_core::ItemKind::Login {
                     change_passwords.push(json!({
                         "vault": vault_ref.name, "vault_id": vault_ref.id, "item_id": item.id,
@@ -434,26 +611,100 @@ pub async fn org_offboard(
             if info.role != MemberRole::Manage {
                 continue;
             }
-            vault.remove_member(&account_id).map_err(pass_err)?;
-            if let Some(status) = agent
-                .linked_status()
-                .into_iter()
-                .find(|s| s.vault.as_ref().is_some_and(|r| r.id == vault_ref.id))
-            {
-                save_and_upload(&agent, &vault_ref.id, &status.key)?;
+            let result = linked_key(&agent, &vault_ref.id).and_then(|key| {
+                if listed {
+                    vault.remove_member(&account_id)
+                } else {
+                    vault.rotate_shared_key()
+                }
+                .map_err(pass_err)?;
+                save_and_upload(&agent, &vault_ref.id, &key)?;
+                entry.map_or(Ok(()), |e| tell_rotated(&app, &org, e))
+            });
+            match result {
+                Ok(()) => rotated.push(vault_ref.name.clone()),
+                Err(e) => failed.push(not_applied(&vault_ref.id, &vault_ref.name, &e)),
             }
-            let _ = with_api(&app, |api, _| api.rotated(&org, &vault_ref.id));
-            rotated.push(vault_ref.name.clone());
+            done.push(vault_ref.id.clone());
         }
+        let mut needs_compare = Vec::new();
+        if let Some(to) = transfer_to.filter(|t| !t.trim().is_empty()) {
+            let keys = service_keys(&app, &org, &to);
+            match apply_access(&app, &agent, &org, &[(to, keys)], None) {
+                Ok((_, left_out)) => needs_compare = left_out,
+                Err(e) => failed.push(not_applied("", &cached.name, &e)),
+            }
+        }
+        let waiting = still_to_rotate(&answer, &vaults, &done);
         teams::emit_changed(&app);
         Ok(json!({
             "rotated": rotated,
+            "failed": failed,
+            "waiting": waiting,
+            "needs_compare": needs_compare,
             "change_passwords": change_passwords,
             "transfers": answer.get("transfers").cloned().unwrap_or(json!([])),
             "service": answer,
         }))
     })
     .await
+}
+
+/// A change to a shared vault that didn't go through: `{ vault, vault_id, error }` for the window, and a
+/// notice on the Teams page so it is seen after the dialog closed too.
+fn not_applied(vault_id: &str, name: &str, error: &str) -> Value {
+    teams::cache().notices.push(json!({
+        "vault_id": vault_id, "name": name, "reapplied": [], "dropped": [error],
+        "rotated_after_leave": false, "summary": format!("{name}: {error}"),
+    }));
+    json!({ "vault": name, "vault_id": vault_id, "error": error })
+}
+
+/// Whether the answer to an offboarding lists the vault among those that need a new key (`rotate`).
+fn wants_rotation(answer: &Value, entry: &Value) -> bool {
+    let id = entry.get("id").and_then(Value::as_str);
+    answer
+        .get("rotate")
+        .and_then(Value::as_array)
+        .is_some_and(|r| r.iter().any(|x| x.is_string() && x.as_str() == id))
+}
+
+/// The names of the vaults that need a new key after an offboarding and didn't get one from this
+/// device: not open here, or managed by someone else, who still has to.
+fn still_to_rotate(answer: &Value, vaults: &[Value], done: &[String]) -> Vec<String> {
+    let text = |v: &Value, name: &str| v.get(name).and_then(Value::as_str).map(str::to_string);
+    vaults
+        .iter()
+        .filter(|v| wants_rotation(answer, v))
+        .filter(|v| !text(v, "vault_id").is_some_and(|id| done.contains(&id)))
+        .filter_map(|v| text(v, "label"))
+        .collect()
+}
+
+/// Whether this account can leave the vault alone, checked before it signs itself off the members
+/// list: only with access given to it directly, and while another manager remains. `overview` is
+/// `org_overview`'s answer, whose `departments` are the caller's own.
+pub(crate) fn may_leave(overview: &Value, vault_id: &str, me: &str) -> Res<()> {
+    let vaults = overview.get("vaults").and_then(Value::as_array);
+    let entry = entry_of(vaults.map(Vec::as_slice).unwrap_or_default(), vault_id)?;
+    let roles = roles_of(entry)?;
+    let own = |d: &str| {
+        overview
+            .get("departments")
+            .and_then(Value::as_array)
+            .is_some_and(|all| all.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(d)))
+    };
+    let through_others = access_of(entry).iter().any(|g| {
+        g.get("everyone").and_then(Value::as_bool) == Some(true)
+            || g.get("department").and_then(Value::as_str).is_some_and(own)
+    });
+    if through_others || !roles.contains_key(me) {
+        return Err(tr!("errors.teams_leave_ask_manager"));
+    }
+    if !roles.iter().any(|(a, r)| a != me && *r == MemberRole::Manage) {
+        return Err(tr!("errors.teams_last_manager"));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -490,10 +741,36 @@ pub async fn org_department_rename(
     .await
 }
 
+/// Deletes a department: its people lose what only the department gave them, and those vaults get a
+/// new key.
 #[tauri::command]
 pub async fn org_department_delete(app: AppHandle, org: String, id: String) -> Res<Value> {
-    blocking(move || with_api(&app, |api, _| api.delete_department(&org, &id)).map(|_| json!({})))
-        .await
+    blocking(move || {
+        vaults_changeable(&app, &org)?;
+        let agent = agent_of(&app)?;
+        check_registry(&app, &agent, &org)?;
+        let people: Vec<(String, Option<PublicKeys>)> =
+            people_in(&with_api(&app, |api, _| api.departments(&org))?, &id)
+                .into_iter()
+                .map(|account| (account, None))
+                .collect();
+        with_api(&app, |api, _| api.delete_department(&org, &id))?;
+        apply_access(&app, &agent, &org, &people, None)?;
+        Ok(json!({}))
+    })
+    .await
+}
+
+fn people_in(departments: &Value, id: &str) -> Vec<String> {
+    departments
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d.get("id").and_then(Value::as_str) == Some(id))
+        .filter_map(|d| d.get("members").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|a| a.as_str().map(str::to_string))
+        .collect()
 }
 
 /// Adds someone to a department (or takes them out): the vaults the department reaches follow
@@ -508,18 +785,14 @@ pub async fn org_department_member(
 ) -> Res<Value> {
     blocking(move || {
         vaults_changeable(&app, &org)?;
+        let agent = agent_of(&app)?;
+        check_registry(&app, &agent, &org)?;
         with_api(&app, |api, _| {
             api.department_member(&org, &id, &account_id, add)
         })?;
-        let mut needs_compare = Vec::new();
-        if let Ok(agent) = agent_of(&app) {
-            let keys = service_keys(&app, &org, &account_id);
-            if let Ok((_, left_out)) =
-                apply_access(&app, &agent, &org, &[(account_id.clone(), keys)], None)
-            {
-                needs_compare = left_out;
-            }
-        }
+        let keys = service_keys(&app, &org, &account_id);
+        let (_, needs_compare) =
+            apply_access(&app, &agent, &org, &[(account_id.clone(), keys)], None)?;
         Ok(json!({ "needs_compare": needs_compare }))
     })
     .await
@@ -551,14 +824,19 @@ fn candidates(members: &Value, pinned: impl Fn(&str) -> bool) -> Vec<String> {
         .collect()
 }
 
-fn org_people(app: &AppHandle, agent: &Agent, org: &str) -> Vec<(String, Option<PublicKeys>)> {
-    let members = with_api(app, |api, _| api.members(org)).unwrap_or_default();
+/// The people of `members` (from `org_members`) an access change looks at, with their keys.
+fn org_people(
+    app: &AppHandle,
+    agent: &Agent,
+    org: &str,
+    members: &Value,
+) -> Vec<(String, Option<PublicKeys>)> {
     let home = agent.peek_vault();
     let pinned = |account: &str| {
         home.as_ref()
             .is_some_and(|h| h.contact_pin(account, pass_core::PERSONAL_SCOPE).is_some())
     };
-    candidates(&members, pinned)
+    candidates(members, pinned)
         .into_iter()
         .map(|account| {
             let keys = service_keys(app, org, &account);
@@ -611,8 +889,8 @@ pub async fn org_vault_create(
             .ensure_user_keyset(backend.account_id())
             .map_err(pass_err)?;
         let device = app_state(&app).settings().device_id;
-        let people = org_people(&app, &agent, &org);
-        let listed = with_api(&app, |api, _| api.members(&org)).unwrap_or_default();
+        let listed = with_api(&app, |api, _| api.members(&org))?;
+        let people = org_people(&app, &agent, &org, &listed);
         let first = first_members(backend.account_id(), &listed, &people, &access);
         let vault =
             Vault::create_shared_for(&keyset, SharedKind::Org, Some(org.clone()), &device, first)
@@ -636,7 +914,7 @@ pub async fn org_vault_create(
         let (user, token) = backend.credentials();
         let config = pass_agent::LinkedVaultConfig {
             path: shared_path(backend.base(), &key),
-            name: label,
+            name: label.clone(),
             account: backend.account_id().to_string(),
             webdav: Some(pass_core::WebDavConfig {
                 url: format!("{}{path}", backend.base()),
@@ -650,16 +928,23 @@ pub async fn org_vault_create(
         };
         agent.add_shared(config, vault.clone()).map_err(pass_err)?;
         save_and_upload(&agent, &vault.vault_id(), &key)?;
-        let needs_compare = apply_access(&app, &agent, &org, &people, Some(&vault.vault_id()))
-            .map(|(_, left_out)| left_out)
-            .unwrap_or_default();
+        // The vault exists by now, so people who couldn't be added are told apart, not an error.
+        let mut failed = Vec::new();
+        let needs_compare =
+            match apply_access(&app, &agent, &org, &people, Some(&vault.vault_id())) {
+                Ok((_, left_out)) => left_out,
+                Err(e) => {
+                    failed.push(not_applied(&vault.vault_id(), &label, &e));
+                    Vec::new()
+                }
+            };
         let vault_ref = agent
             .open_vaults()
             .into_iter()
             .find(|(r, _)| r.id == vault.vault_id())
             .map(|(r, _)| r);
         teams::emit_changed(&app);
-        Ok(json!({ "vault": vault_ref, "needs_compare": needs_compare }))
+        Ok(json!({ "vault": vault_ref, "needs_compare": needs_compare, "failed": failed }))
     })
     .await
 }
@@ -673,9 +958,15 @@ pub async fn org_vault_access(
 ) -> Res<Value> {
     blocking(move || {
         vaults_changeable(&app, &org)?;
-        with_api(&app, |api, _| api.set_access(&org, &vault_id, &access))?;
         let agent = agent_of(&app)?;
-        let mut people = org_people(&app, &agent, &org);
+        let vaults = registry(&app, &org)?;
+        let entry = entry_of(&vaults, &vault_id)?;
+        // `access` replaces the whole list, so it must come from a list that could be read.
+        roles_of(entry)?;
+        let service_id = service_id(entry)?;
+        let members = with_api(&app, |api, _| api.members(&org))?;
+        with_api(&app, |api, _| api.set_access(&org, &service_id, &access))?;
+        let mut people = org_people(&app, &agent, &org, &members);
         if let Some(info) = agent.shared_vault(&vault_id).and_then(|v| v.shared_info()) {
             for m in info.members {
                 if !people.iter().any(|(a, _)| *a == m.account) {
@@ -695,7 +986,8 @@ pub async fn org_vault_access(
 pub async fn org_vault_delete(app: AppHandle, org: String, vault_id: String) -> Res<Value> {
     blocking(move || {
         vaults_changeable(&app, &org)?;
-        with_api(&app, |api, _| api.delete_vault(&org, &vault_id))?;
+        let service_id = service_vault_id(&app, &org, &vault_id)?;
+        with_api(&app, |api, _| api.delete_vault(&org, &service_id))?;
         if let Ok(agent) = agent_of(&app) {
             if let Some(status) = agent
                 .linked_status()
@@ -787,7 +1079,21 @@ pub async fn org_member_password_mode(
 
 #[tauri::command]
 pub async fn org_activity(app: AppHandle, org: String, before: Option<i64>) -> Res<Value> {
-    blocking(move || with_api(&app, |api, _| api.activity(&org, 100, before))).await
+    blocking(move || {
+        let mut answer = with_api(&app, |api, _| api.activity(&org, 100, before))?;
+        // Names only: without them the events still show.
+        let labels: Vec<(String, String)> = registry(&app, &org)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|v| {
+                let text = |name: &str| v.get(name).and_then(Value::as_str).map(str::to_string);
+                Some((text("id")?, text("label")?))
+            })
+            .collect();
+        crate::teams_api::answers::name_vaults(&mut answer, &labels);
+        Ok(answer)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -874,6 +1180,170 @@ mod tests {
         let vault =
             Vault::create_shared_for(&alice, SharedKind::Org, None, "alice", first).unwrap();
         assert!(vault.shared_info().unwrap().quantum_resistant);
+    }
+
+    use crate::teams_api::{answers, tests::VAULTS};
+
+    /// The service's vault list as the app gets it, for the vault Alice manages with Bob in it.
+    fn entries() -> Vec<Value> {
+        answers::vaults(serde_json::from_str(VAULTS).unwrap()).unwrap()
+    }
+
+    fn vault_with_bob() -> (pass_core::SharedInfo, PublicKeys) {
+        let (alice, _) = keys("acc_alice");
+        let (_, bob) = keys("acc_bob");
+        let vault = Vault::create_shared(&alice, SharedKind::Org, None, "alice").unwrap();
+        let home = crate::contact_pins::tests::home();
+        crate::contact_pins::tests::pin(&home, &bob);
+        let add = changes_for(
+            &vault.shared_info().unwrap(),
+            Some(&bob),
+            "acc_bob",
+            Some(MemberRole::Edit),
+        );
+        (vault.change_members_pinned(add, &home).unwrap(), bob)
+    }
+
+    /// 0.1.4 read `access`, the service sends `grants`: everyone counted as having no access, so
+    /// confirming someone or adding them to a department took them out of the vault.
+    #[test]
+    fn a_member_with_access_stays_in_the_vault() {
+        let (info, bob) = vault_with_bob();
+        let entries = entries();
+        let someone = |a: &str, k: Option<&PublicKeys>| vec![(a.to_string(), k.cloned())];
+        let bobs = someone("acc_bob", Some(&bob));
+        assert!(wanted_changes(&info, &entries[0], &bobs).unwrap().is_empty());
+        let without_keys = someone("acc_bob", None);
+        assert!(wanted_changes(&info, &entries[0], &without_keys).unwrap().is_empty());
+        // Taken out only when the service's readable list no longer has them.
+        let mut gone = entries[0].clone();
+        gone["people"].as_array_mut().unwrap().remove(1);
+        assert!(matches!(
+            &wanted_changes(&info, &gone, &bobs).unwrap()[..],
+            [MemberChange::Remove { account }] if account == "acc_bob"
+        ));
+        // Someone new gets the role the service worked out for them.
+        let (_, carol) = keys("acc_carol");
+        let mut more = entries[0].clone();
+        more["people"].as_array_mut().unwrap().push(json!({ "account_id": "acc_carol", "role": "view" }));
+        assert!(matches!(
+            &wanted_changes(&info, &more, &someone("acc_carol", Some(&carol))).unwrap()[..],
+            [MemberChange::Add { role: MemberRole::View, .. }]
+        ));
+    }
+
+    #[test]
+    fn an_unreadable_access_list_changes_nothing() {
+        let (info, bob) = vault_with_bob();
+        let bobs = vec![("acc_bob".to_string(), Some(bob))];
+        let raw: Value = serde_json::from_str(VAULTS).unwrap();
+        let spoil: [fn(&mut Value); 5] = [
+            |v| v["grants"] = Value::Null,
+            |v| drop(v.as_object_mut().unwrap().remove("grants")),
+            |v| v["grants"][0]["role"] = json!("owner"),
+            |v| drop(v.as_object_mut().unwrap().remove("people")),
+            |v| v["people"][1]["role"] = Value::Null,
+        ];
+        for (i, f) in spoil.iter().enumerate() {
+            let mut answer = raw.clone();
+            f(&mut answer["vaults"][0]);
+            let entry = &answers::vaults(answer).unwrap()[0];
+            assert!(!managed_by_others(entry), "case {i}");
+            assert!(wanted_changes(&info, entry, &bobs).is_err(), "case {i}");
+        }
+        // A vault the service says this user only views is left alone, without an error.
+        assert!(managed_by_others(&entries()[1]));
+    }
+
+    #[test]
+    fn vaults_are_found_by_file_id_and_named_by_the_services_id() {
+        let entries = entries();
+        assert_eq!(service_id(entry_of(&entries, "3f1c").unwrap()).unwrap(), "shv_eng");
+        assert!(entry_of(&entries, "shv_eng").is_err());
+        assert!(entry_of(&entries, "none").is_err());
+    }
+
+    #[test]
+    fn offboarding_names_the_vaults_that_still_need_a_new_key() {
+        let entries = entries();
+        let answer = json!({ "offboarding": "off_1", "email": "eve@example.com",
+            "rotate": ["shv_eng", "shv_ops"], "transfers": [["shv_eng", "manage"]] });
+        assert_eq!(still_to_rotate(&answer, &entries, &["3f1c".into()]), ["Ops"]);
+        assert_eq!(still_to_rotate(&answer, &entries, &[]), ["Engineering", "Ops"]);
+        assert!(still_to_rotate(&json!({}), &entries, &[]).is_empty());
+        assert!(!wants_rotation(&json!({ "rotate": [null] }), &json!({})));
+    }
+
+    #[test]
+    fn a_manager_leaves_only_what_was_given_to_them() {
+        let grants = |list: Value| {
+            let answer = json!({ "departments": [ { "id": "dep_eng", "name": "Eng", "members": [] } ],
+                "vaults": [ { "id": "shv_1", "vault_id": "v1", "role": "manage", "grants": list,
+                    "people": [ { "account_id": "acc_me", "role": "manage" },
+                                { "account_id": "acc_bob", "role": "manage" } ] } ] });
+            answers::overview(answer).unwrap()
+        };
+        let direct = json!([ { "account": "acc_me", "role": "manage" }, { "account": "acc_bob", "role": "manage" } ]);
+        assert!(may_leave(&grants(direct), "v1", "acc_me").is_ok());
+        for through in [json!({ "everyone": true, "role": "view" }), json!({ "department": "dep_eng", "role": "view" })] {
+            let list = json!([ { "account": "acc_me", "role": "manage" }, through ]);
+            assert!(may_leave(&grants(list), "v1", "acc_me").is_err());
+        }
+        let other = json!([ { "account": "acc_me", "role": "manage" }, { "department": "dep_ops", "role": "view" } ]);
+        let mut alone = grants(other);
+        assert!(may_leave(&alone, "v1", "acc_me").is_ok());
+        alone["vaults"][0]["people"].as_array_mut().unwrap().pop();
+        assert!(may_leave(&alone, "v1", "acc_me").is_err(), "the last manager stays");
+        assert!(may_leave(&grants(Value::Null), "v1", "acc_me").is_err());
+    }
+
+    /// The members list as the service sends it: the admin is warned when someone's keys are not
+    /// the ones they compared, and confirmed people are candidates.
+    #[test]
+    fn changed_keys_are_seen_in_the_services_members_answer() {
+        let home = crate::contact_pins::tests::home();
+        let (_, bob) = keys("acc_bob");
+        crate::contact_pins::tests::pin(&home, &bob);
+        let (_, other) = keys("acc_bob");
+        let answer = |fingerprint: String| {
+            answers::members(json!({ "members": [
+                { "member_id": "gm_2", "account_id": "acc_bob", "email": "bob@example.com",
+                  "role": "member", "status": "active", "keys": "confirmed",
+                  "fingerprint": fingerprint, "departments": [] } ] }))
+            .unwrap()
+        };
+        let mut same = answer(pass_core::public_keys_fingerprint(bob));
+        mark_pins(&home, &mut same);
+        assert_eq!(same["members"][0]["pin"], "pinned");
+        assert_eq!(candidates(&same, |_| false), ["acc_bob"]);
+        let mut swapped = answer(pass_core::public_keys_fingerprint(other));
+        mark_pins(&home, &mut swapped);
+        assert_eq!(swapped["members"][0]["pin"], "changed");
+    }
+
+    #[test]
+    fn an_invitation_names_departments_and_says_when_nothing_was_sent() {
+        let list = json!([ { "id": "dep_a", "name": "Sales", "members": [] } ]);
+        assert_eq!(department_names(&list, &["dep_a".into()]).unwrap(), ["Sales"]);
+        assert!(department_names(&list, &["dep_gone".into()]).is_err());
+        let answer = |problem: Value, invited: u32| {
+            answers::bulk_invite(json!({ "invited": invited, "preview": { "rows": [
+                { "line": 1, "input": "bob@example.com", "invite": null, "problem": problem } ] } }))
+        };
+        assert_eq!(
+            not_invited(&answer(json!("already_member"), 0)),
+            Some(tr!("admin.csv_state_exists"))
+        );
+        assert!(not_invited(&answer(json!("unknown_department"), 0)).is_some());
+        assert!(not_invited(&answer(Value::Null, 1)).is_none());
+        assert!(not_invited(&json!({ "member_id": "gm_1", "email": "x@example.com" })).is_none());
+    }
+
+    #[test]
+    fn a_deleted_departments_people_are_found() {
+        let list = json!([ { "id": "dep_a", "members": ["acc_x"] }, { "id": "dep_b", "members": ["acc_y", "acc_z"] } ]);
+        assert_eq!(people_in(&list, "dep_b"), ["acc_y", "acc_z"]);
+        assert!(people_in(&list, "dep_c").is_empty());
     }
 
     #[test]

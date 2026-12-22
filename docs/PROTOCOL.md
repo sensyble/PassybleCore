@@ -2260,8 +2260,8 @@ access, admin recovery: `send_create`, `send_list`, `send_revoke`, `send_pick_fi
 `admin_recovery_status`, `admin_recovery_enroll`, `admin_recovery_withdraw`, `admin_recovery_request`,
 `admin_recovery_finish`. Admin: `org_overview`, `org_members`, `org_invite`, `org_invite_csv`, `org_invite_resend`,
 `org_invite_cancel`, `org_confirm` (checks the fingerprint, then adds the person to every shared vault they should
-be in that this user manages), `org_set_role`, `org_offboard` (rotations and the "change the passwords they could
-see" list), `org_departments`, `org_department_create`, `org_department_rename`, `org_department_delete`,
+be in that this user manages), `org_set_role`, `org_offboard` (`rotated`, `failed`, `waiting` and the "change the
+passwords they could see" list), `org_departments`, `org_department_create`, `org_department_rename`, `org_department_delete`,
 `org_department_member`, `org_vault_create`, `org_vault_access`, `org_vault_delete`, `org_policies`,
 `org_policies_set`, `org_member_password_mode` (a Team member's own password mode, or the team's),
 `org_activity`, `org_admin_recovery_requests`, `org_admin_recovery_approve`, `org_billing_open`.

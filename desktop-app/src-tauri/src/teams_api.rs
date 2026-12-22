@@ -759,12 +759,14 @@ impl<'a> AccountApi<'a> {
         )
     }
 
+    /// The overview in the app's names ([`answers::overview`]).
     pub fn overview(&self, g: &str) -> Result<Value, ApiError> {
-        self.call("GET", &Self::org(g), None)
+        answers::overview(self.call("GET", &Self::org(g), None)?)
     }
 
+    /// `{ members, invites }` ([`answers::members`]).
     pub fn members(&self, g: &str) -> Result<Value, ApiError> {
-        self.call("GET", &format!("{}/members", Self::org(g)), None)
+        answers::members(self.call("GET", &format!("{}/members", Self::org(g)), None)?)
     }
 
     pub fn keys_of(&self, g: &str, account: &str) -> Result<StoredKeys, ApiError> {
@@ -783,8 +785,9 @@ impl<'a> AccountApi<'a> {
         )
     }
 
+    /// The departments as a list ([`answers::departments`]).
     pub fn departments(&self, g: &str) -> Result<Value, ApiError> {
-        self.call("GET", &format!("{}/departments", Self::org(g)), None)
+        answers::departments(self.call("GET", &format!("{}/departments", Self::org(g)), None)?)
     }
 
     pub fn create_department(&self, g: &str, name: &str) -> Result<Value, ApiError> {
@@ -838,8 +841,10 @@ impl<'a> AccountApi<'a> {
         }
     }
 
-    pub fn vaults(&self, g: &str) -> Result<Value, ApiError> {
-        self.call("GET", &format!("{}/vaults", Self::org(g)), None)
+    /// The registered shared vaults ([`answers::vaults`]). In the routes below `v` is an entry's `id`
+    /// (`shv_...`), not the vault file's `vault_id`.
+    pub fn vaults(&self, g: &str) -> Result<Vec<Value>, ApiError> {
+        answers::vaults(self.call("GET", &format!("{}/vaults", Self::org(g)), None)?)
     }
 
     pub fn register_vault(
@@ -929,15 +934,17 @@ impl<'a> AccountApi<'a> {
         if let Some(before) = before {
             path.push_str(&format!("&before={before}"));
         }
-        self.call("GET", &path, None)
+        answers::activity(self.call("GET", &path, None)?, limit)
     }
 
+    /// The rows read by the service ([`answers::bulk_invite`]).
     pub fn bulk_invite(&self, g: &str, csv: &str, dry_run: bool) -> Result<Value, ApiError> {
-        self.call(
+        let answer = self.call(
             "POST",
             &format!("{}/invites/bulk", Self::org(g)),
             Some(json!({ "csv": csv, "dry_run": dry_run })),
-        )
+        )?;
+        Ok(answers::bulk_invite(answer))
     }
 
     /// One invitation (owners and admins): `POST /orgs/<g>/invites { email }`. A Team's role other
@@ -1364,8 +1371,238 @@ pub fn invite_csv_line(email: &str, role: &str, departments: &[String]) -> Strin
 }
 
 fn typed<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ApiError> {
-    serde_json::from_value(value)
-        .map_err(|_| ApiError::Unexpected(crate::i18n::tr!("errors.teams_unexpected_answer")))
+    serde_json::from_value(value).map_err(|_| unexpected())
+}
+
+fn unexpected() -> ApiError {
+    ApiError::Unexpected(crate::i18n::tr!("errors.teams_unexpected_answer"))
+}
+
+/// The account service's Team and Family answers in the names the app uses, in one place. The
+/// service's own fields stay beside them. An answer without its list is an error, never an empty
+/// list: "nobody has access" would take people out of their vaults.
+pub mod answers {
+    use super::{unexpected, ApiError};
+    use serde_json::{json, Value};
+
+    fn text<'a>(v: &'a Value, name: &str) -> Option<&'a str> {
+        v.get(name).and_then(Value::as_str).filter(|s| !s.is_empty())
+    }
+
+    fn list(v: &mut Value, name: &str) -> Result<Vec<Value>, ApiError> {
+        match v.get_mut(name).map(Value::take) {
+            Some(Value::Array(a)) => Ok(a),
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub fn known_role(role: Option<&str>) -> bool {
+        matches!(role, Some("manage" | "edit" | "view" | "fill"))
+    }
+
+    /// Whether `g` names one person, one department or everyone, with a role this app knows.
+    fn is_grant(g: &Value) -> bool {
+        let subjects = [
+            text(g, "account").is_some(),
+            text(g, "department").is_some(),
+            g.get("everyone").and_then(Value::as_bool) == Some(true),
+        ];
+        subjects.iter().filter(|s| **s).count() == 1 && known_role(text(g, "role"))
+    }
+
+    /// The whole list when every entry is readable, else `null`: half a list must not look complete.
+    fn whole(v: Option<&Value>, ok: impl Fn(&Value) -> bool) -> Value {
+        match v.and_then(Value::as_array) {
+            Some(a) if a.iter().all(ok) => json!(a),
+            _ => Value::Null,
+        }
+    }
+
+    /// One registered vault: `access` holds its `grants` and `people` everyone with their effective
+    /// role. Both are `null` when the service left them out (this account doesn't manage the vault) or
+    /// sent something unreadable.
+    fn vault(mut v: Value) -> Result<Value, ApiError> {
+        if text(&v, "id").is_none() || text(&v, "vault_id").is_none() {
+            return Err(unexpected());
+        }
+        v["access"] = whole(v.get("grants"), is_grant);
+        v["people"] = whole(v.get("people"), |p| {
+            text(p, "account_id").is_some() && known_role(text(p, "role"))
+        });
+        Ok(v)
+    }
+
+    pub fn vaults(mut answer: Value) -> Result<Vec<Value>, ApiError> {
+        list(&mut answer, "vaults")?.into_iter().map(vault).collect()
+    }
+
+    /// `vaults` as [`vaults`], suggested vaults with `access`, transfers with `title` and `from`.
+    pub fn overview(mut answer: Value) -> Result<Value, ApiError> {
+        let vaults: Vec<Value> = list(&mut answer, "vaults")?
+            .into_iter()
+            .map(vault)
+            .collect::<Result<_, _>>()?;
+        answer["vaults"] = json!(vaults);
+        for s in items(&mut answer, "suggested_vaults") {
+            let access = whole(s.get("grants"), is_grant);
+            if !access.is_null() {
+                s["access"] = access;
+            }
+        }
+        for t in items(&mut answer, "transfers") {
+            for (name, from) in [("title", "label"), ("from", "from_email")] {
+                if let Some(value) = text(t, from).map(str::to_string) {
+                    t[name] = json!(value);
+                }
+            }
+        }
+        Ok(answer)
+    }
+
+    fn items<'a>(v: &'a mut Value, name: &str) -> impl Iterator<Item = &'a mut Value> {
+        v.get_mut(name)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+            .filter(|x| x.is_object())
+    }
+
+    /// `members`: the active members, `keys` as `{ state, published, confirmed, fingerprint }`.
+    /// `invites`: the invited ones with their `invite_id`.
+    pub fn members(mut answer: Value) -> Result<Value, ApiError> {
+        let mut members = Vec::new();
+        let mut invites = Vec::new();
+        for mut m in list(&mut answer, "members")? {
+            match text(&m, "status").unwrap_or("active") {
+                "active" if text(&m, "account_id").is_some() => {
+                    if let Some(state) = text(&m, "keys").map(str::to_string) {
+                        m["keys"] = json!({
+                            "state": state,
+                            "published": state != "none",
+                            "confirmed": state == "confirmed",
+                            "fingerprint": text(&m, "fingerprint"),
+                        });
+                    }
+                    members.push(m);
+                }
+                "invited" => {
+                    m["invite_id"] = m.get("member_id").cloned().unwrap_or_default();
+                    invites.push(m);
+                }
+                // An active member without an account can't be shown or given access.
+                "active" => return Err(unexpected()),
+                _ => {}
+            }
+        }
+        answer["members"] = json!(members);
+        answer["invites"] = json!(invites);
+        Ok(answer)
+    }
+
+    pub fn departments(mut answer: Value) -> Result<Value, ApiError> {
+        let all = list(&mut answer, "departments")?;
+        let readable = |d: &Value| text(d, "id").is_some() && d.get("members").is_some_and(Value::is_array);
+        if all.iter().all(readable) {
+            Ok(json!(all))
+        } else {
+            Err(unexpected())
+        }
+    }
+
+    /// The app's name of an activity event; the others keep the service's name.
+    fn action(event: &str) -> &str {
+        match event {
+            "group_invite_sent" => "member.invited",
+            "group_joined" | "org_auto_joined" | "org_sso_joined" => "member.joined",
+            "org_key_confirmed" => "member.confirmed",
+            "group_member_removed" => "member.removed",
+            "group_left" => "member.left",
+            "group_role_changed" => "member.role_changed",
+            "org_vault_created" | "org_share_created" => "vault.created",
+            "org_vault_deleted" => "vault.deleted",
+            "org_access_changed" => "vault.access_changed",
+            "org_vault_rotated" => "vault.rotated",
+            "org_policy_changed" => "policy.changed",
+            "org_department_created" => "department.created",
+            "org_department_deleted" => "department.deleted",
+            "org_recovery_approved" => "recovery.approved",
+            other => other,
+        }
+    }
+
+    /// Events as `{ at, action, actor, target, vault, data }`: `data` is the service's `detail`
+    /// object, `target` the vault's or department's name for events about one. `next`: pass it as
+    /// `before` for older events.
+    pub fn activity(mut answer: Value, limit: u32) -> Result<Value, ApiError> {
+        let mut events = list(&mut answer, "events")?;
+        for e in &mut events {
+            let Some(event) = text(e, "event").map(str::to_string) else {
+                return Err(unexpected());
+            };
+            let detail = e
+                .as_object_mut()
+                .and_then(|o| o.remove("detail"))
+                .unwrap_or_default();
+            let action = action(&event);
+            if action.starts_with("vault.") || action.starts_with("department.") {
+                e["target"] = json!(text(&detail, "label").or(text(&detail, "name")));
+            }
+            e["at"] = e.get("ts").cloned().unwrap_or_default();
+            e["action"] = json!(action);
+            e["data"] = detail;
+        }
+        // The service leaves out events of kinds it doesn't show after reading a page, so a page that
+        // is a little short can still have older ones behind it.
+        let next = events
+            .last()
+            .filter(|_| events.len() * 2 >= limit.clamp(1, 1000) as usize)
+            .and_then(|e| e["at"].as_i64());
+        answer["events"] = json!(events);
+        answer["next"] = json!(next);
+        Ok(answer)
+    }
+
+    /// Fills the names of the vaults that events name by id only (`(id, label)` pairs).
+    pub fn name_vaults(activity: &mut Value, labels: &[(String, String)]) {
+        for e in items(activity, "events") {
+            let about = text(e, "action").is_some_and(|a| a.starts_with("vault."));
+            if !about || text(e, "target").is_some() {
+                continue;
+            }
+            let label = text(e, "vault")
+                .and_then(|v| labels.iter().find(|(id, _)| id == v))
+                .map(|(_, label)| label.clone());
+            e["target"] = json!(label);
+        }
+    }
+
+    /// The rows of a dry run (`rows`) or of a sent file (`preview.rows`) with `email` and `state`.
+    pub fn bulk_invite(mut answer: Value) -> Value {
+        let preview = if answer.get("preview").is_some() {
+            &mut answer["preview"]
+        } else {
+            &mut answer
+        };
+        for r in items(preview, "rows") {
+            let email = r
+                .pointer("/invite/email")
+                .or_else(|| r.get("input"))
+                .cloned()
+                .unwrap_or_default();
+            let state = match text(r, "problem") {
+                None => "invite",
+                Some("bad_email") => "invalid_email",
+                Some("bad_role") => "invalid",
+                Some("already_member") => "exists",
+                Some("already_invited") => "invited",
+                Some(other) => other,
+            }
+            .to_string();
+            r["email"] = email;
+            r["state"] = json!(state);
+        }
+        answer
+    }
 }
 
 /// `settings.json` `account_url` overrides it.
@@ -1615,6 +1852,175 @@ pub(crate) mod tests {
         let r = fake.requests();
         assert_eq!(r[0].url, "https://a/v1/orgs/g2/invites");
         assert_eq!(r[0].json(), json!({ "email": "x@example.com" }));
+    }
+
+    /// Answers as the account service serialises them (its `VaultView`, `MemberView`, `Department`,
+    /// `OrgEvent`, `BulkPreview` and `overview`), field for field.
+    pub(crate) const VAULTS: &str = r#"{ "vaults": [
+        { "id": "shv_eng", "vault_id": "3f1c", "label": "Engineering", "kind": "department",
+          "role": "manage", "owner": "o-acme", "server_name": "v-eng",
+          "vault_path": "/dav/o-acme/v-eng.vault", "needs_rotation": true,
+          "grants": [ { "account": "acc_alice", "role": "manage" },
+                      { "department": "dep_eng", "role": "edit" },
+                      { "everyone": true, "role": "fill" } ],
+          "people": [
+            { "account_id": "acc_alice", "email": "alice@example.com", "role": "manage", "keys": "confirmed" },
+            { "account_id": "acc_bob", "email": "bob@example.com", "role": "edit", "keys": "pending" } ] },
+        { "id": "shv_ops", "vault_id": "77aa", "label": "Ops", "kind": "department", "role": "view",
+          "owner": "o-acme", "server_name": "v-ops", "vault_path": "/dav/o-acme/v-ops.vault",
+          "needs_rotation": false, "grants": null, "people": null } ] }"#;
+
+    pub(crate) const MEMBERS: &str = r#"{ "members": [
+        { "member_id": "gm_1", "account_id": "acc_alice", "email": "alice@example.com", "role": "owner",
+          "status": "active", "invite_expires_at": null, "joined_at": 1, "keys": "confirmed",
+          "fingerprint": "AAAA", "departments": ["dep_eng"], "password_mode": null, "second_password": false },
+        { "member_id": "gm_2", "account_id": "acc_bob", "email": "bob@example.com", "role": "member",
+          "status": "active", "invite_expires_at": null, "joined_at": 2, "keys": "pending",
+          "fingerprint": "BBBB", "departments": [], "password_mode": "one_password", "second_password": false },
+        { "member_id": "gm_3", "account_id": "acc_carol", "email": "carol@example.com", "role": "member",
+          "status": "active", "invite_expires_at": null, "joined_at": 3, "keys": "none",
+          "fingerprint": null, "departments": [], "password_mode": null, "second_password": false },
+        { "member_id": "gm_4", "account_id": null, "email": "dan@example.com", "role": "admin",
+          "status": "invited", "invite_expires_at": 99, "joined_at": null, "keys": "none",
+          "fingerprint": null, "departments": [], "password_mode": null, "second_password": false } ] }"#;
+
+    fn parsed(text: &str) -> Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn the_services_vaults_are_read_with_their_access() {
+        let fake = Fake::with(vec![(200, VAULTS)]);
+        let vaults = AccountApi::new("https://a", "t", &fake).vaults("g1").unwrap();
+        assert_eq!(vaults[0]["access"], vaults[0]["grants"]);
+        assert_eq!(vaults[0]["access"].as_array().unwrap().len(), 3);
+        assert_eq!(vaults[0]["people"][1]["role"], "edit");
+        // A vault this account doesn't manage comes without lists: not known, never "nobody".
+        assert_eq!(vaults[1]["access"], Value::Null);
+        assert_eq!(vaults[1]["people"], Value::Null);
+    }
+
+    #[test]
+    fn half_an_access_list_is_no_access_list() {
+        for bad in [
+            json!({ "account": "acc_bob", "role": "owner" }),
+            json!({ "group": "x", "role": "edit" }),
+            json!({ "account": "acc_bob", "everyone": true, "role": "edit" }),
+            json!("acc_bob"),
+        ] {
+            let mut answer = parsed(VAULTS);
+            answer["vaults"][0]["grants"][1] = bad;
+            assert_eq!(answers::vaults(answer).unwrap()[0]["access"], Value::Null);
+        }
+        let mut answer = parsed(VAULTS);
+        answer["vaults"][0]["people"][1]["role"] = json!("later_role");
+        assert_eq!(answers::vaults(answer).unwrap()[0]["people"], Value::Null);
+        // Without the list itself, or an id, the whole answer is refused.
+        assert!(answers::vaults(json!({})).is_err());
+        assert!(answers::vaults(Value::Null).is_err());
+        assert!(answers::vaults(json!({ "vaults": [ { "vault_id": "3f1c" } ] })).is_err());
+    }
+
+    #[test]
+    fn the_services_members_and_invitations_are_told_apart() {
+        let fake = Fake::with(vec![(200, MEMBERS)]);
+        let m = AccountApi::new("https://a", "t", &fake).members("g1").unwrap();
+        let members = m["members"].as_array().unwrap();
+        assert_eq!(members.len(), 3);
+        assert_eq!(
+            members[0]["keys"],
+            json!({ "state": "confirmed", "published": true, "confirmed": true, "fingerprint": "AAAA" })
+        );
+        assert_eq!(members[1]["keys"]["confirmed"], false);
+        assert_eq!(members[1]["keys"]["published"], true);
+        assert_eq!(members[2]["keys"]["published"], false);
+        assert_eq!(m["invites"][0]["invite_id"], "gm_4");
+        assert_eq!(m["invites"][0]["email"], "dan@example.com");
+        assert!(answers::members(json!({ "people": [] })).is_err());
+        // The directory other members get has no status and no departments.
+        let directory = answers::members(json!({ "members": [
+            { "account_id": "acc_bob", "email": "b@example.com", "role": "member",
+              "fingerprint": "BBBB", "keys": "confirmed" } ] }))
+        .unwrap();
+        assert_eq!(directory["members"][0]["keys"]["confirmed"], true);
+    }
+
+    #[test]
+    fn the_services_departments_are_a_list() {
+        let fake = Fake::with(vec![(
+            200,
+            r#"{ "departments": [ { "id": "dep_eng", "name": "Eng", "members": ["acc_bob"] } ] }"#,
+        )]);
+        let d = AccountApi::new("https://a", "t", &fake).departments("g1").unwrap();
+        assert_eq!(d[0]["name"], "Eng");
+        assert!(answers::departments(json!([])).is_err());
+    }
+
+    #[test]
+    fn the_services_overview_carries_access_and_transfers() {
+        let mut answer = parsed(VAULTS);
+        answer["suggested_vaults"] = json!([ { "label": "Family", "kind": "department",
+            "grants": [ { "everyone": true, "role": "edit" } ] } ]);
+        answer["transfers"] = json!([ { "id": "trf_1", "vault": "shv_eng", "label": "Engineering",
+            "role": "manage", "from_email": "eve@example.com", "created_at": 1 } ]);
+        let o = answers::overview(answer).unwrap();
+        assert_eq!(o["vaults"][0]["access"].as_array().unwrap().len(), 3);
+        assert_eq!(o["suggested_vaults"][0]["access"][0]["everyone"], true);
+        assert_eq!(o["transfers"][0]["title"], "Engineering");
+        assert_eq!(o["transfers"][0]["from"], "eve@example.com");
+        assert!(answers::overview(json!({ "id": "g1" })).is_err());
+    }
+
+    #[test]
+    fn the_services_activity_gets_actions_times_and_older_pages() {
+        let events = r#"{ "events": [
+            { "ts": 30, "event": "org_vault_created", "category": "vaults", "actor": "alice@example.com",
+              "target": null, "vault": "shv_eng",
+              "detail": { "vault": "shv_eng", "label": "Engineering", "kind": "department" } },
+            { "ts": 20, "event": "org_access_changed", "category": "access", "actor": "alice@example.com",
+              "target": null, "vault": "shv_eng", "detail": { "vault": "shv_eng", "lost": ["acc_eve"] } },
+            { "ts": 10, "event": "group_member_removed", "category": "membership",
+              "actor": "alice@example.com", "target": "eve@example.com", "vault": null,
+              "detail": { "member": "gm_9" } } ] }"#;
+        let fake = Fake::with(vec![(200, events), (200, events)]);
+        let api = AccountApi::new("https://a", "t", &fake);
+        let mut a = api.activity("g1", 100, None).unwrap();
+        answers::name_vaults(&mut a, &[("shv_eng".into(), "Engineering".into())]);
+        let row = |i: usize, name: &str| a["events"][i][name].clone();
+        assert_eq!((row(0, "at"), row(0, "action")), (json!(30), json!("vault.created")));
+        assert_eq!(row(0, "target"), "Engineering");
+        assert_eq!(row(1, "action"), "vault.access_changed");
+        assert_eq!(row(1, "target"), "Engineering");
+        assert_eq!(row(2, "action"), "member.removed");
+        assert_eq!(row(2, "target"), "eve@example.com");
+        // No object where the window shows a sentence.
+        assert!(a["events"][0].get("detail").is_none());
+        assert_eq!(a["next"], Value::Null, "a short page is the last one");
+        assert_eq!(api.activity("g1", 4, None).unwrap()["next"], 10);
+        assert!(answers::activity(json!({}), 100).is_err());
+    }
+
+    #[test]
+    fn the_services_csv_check_says_what_happens_to_each_line() {
+        let rows = r#"{ "rows": [
+            { "line": 1, "input": "Kim@example.com",
+              "invite": { "line": 1, "email": "kim@example.com", "role": "member", "departments": [] },
+              "problem": null },
+            { "line": 2, "input": "nobody", "invite": null, "problem": "bad_email" },
+            { "line": 3, "input": "bob@example.com", "invite": null, "problem": "already_member" },
+            { "line": 4, "input": "dan@example.com", "invite": null, "problem": "already_invited" } ],
+            "valid": 1, "used": 3, "cap": 5, "seats_short": 0 }"#;
+        let sent = format!(r#"{{ "preview": {rows}, "invited": 1 }}"#);
+        let fake = Fake::with(vec![(200, rows), (200, &sent)]);
+        let api = AccountApi::new("https://a", "t", &fake);
+        let dry = api.bulk_invite("g1", "x", true).unwrap();
+        let states: Vec<&str> = (0..4).map(|i| dry["rows"][i]["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["invite", "invalid_email", "exists", "invited"]);
+        assert_eq!(dry["rows"][0]["email"], "kim@example.com");
+        assert_eq!(dry["rows"][2]["email"], "bob@example.com");
+        let done = api.bulk_invite("g1", "x", false).unwrap();
+        assert_eq!(done["invited"], 1);
+        assert_eq!(done["preview"]["rows"][2]["state"], "exists");
     }
 
     #[test]

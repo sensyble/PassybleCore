@@ -1849,7 +1849,11 @@ shared vault on the active vault's Passyble Server.
   device approval, secure send, emergency access and admin recovery, and the Team's "Passwords" rule), a
   member's own "Passwords" rule (`org_member_password_mode`: the team's rule or one of the three), activity,
   seats, recovery approvals, owner transfer (`org_transfer_owner`) and leaving (`org_leave`). Billing opens the
-  website.
+  website. The account service's names are turned into the app's in one place (`teams_api.rs`, `answers`), tested
+  with answers as the service writes them. Members lists follow the `people` the service lists for a vault; a
+  missing or unreadable access list is an error and changes no vault, never "nobody has access". The service's
+  vault routes take its own id (`shv_...`), looked up from the vault id. Vaults that couldn't get a new key when
+  someone was removed come back as `failed` (also a notice) and `waiting` (another manager has to).
 * **Password mode** (`src/password_mode.rs`, Core docs/ARCHITECTURE.md §17): a Team's `policy.password_mode`
   (the member's own), `choice`, `second_password` or `one_password`; `second_password` wins over
   `one_password` across organisations. This PC "has a second password" when a vault of its list opens with
