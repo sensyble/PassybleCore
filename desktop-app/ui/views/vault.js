@@ -2948,6 +2948,8 @@ export class VaultView {
   }
 
   openImport(options) {
+    if (this.currentImport) this.currentImport.destroy({ cancel: false });
+    this.currentImport = null;
     this.stopLive();
     this.mode = "import";
     this.editor = null;

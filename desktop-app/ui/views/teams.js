@@ -124,13 +124,14 @@ export class TeamsView {
   }
 
   async load({ quiet = false } = {}) {
+    const seq = this.loadSeq = (this.loadSeq || 0) + 1;
     try {
       const [overview, account] = await Promise.all([invoke("teams_overview"), invoke("account_status").catch(() => null)]);
-      if (this.destroyed) return;
+      if (this.destroyed || seq !== this.loadSeq) return;
       this.overview = overview;
       this.account = account;
     } catch (e) {
-      if (this.destroyed) return;
+      if (this.destroyed || seq !== this.loadSeq) return;
       if (!quiet) mount(this.body, h("div", { class: "banner error", text: errorText(e) }));
       return;
     }
@@ -160,8 +161,12 @@ export class TeamsView {
   async refresh() {
     this.refreshBtn.disabled = true;
     try {
-      this.overview = await invoke("teams_refresh");
-      this.renderMain();
+      const overview = await invoke("teams_refresh");
+      if (this.destroyed) return;
+      // Newer than any `load` on its way; a page opened meanwhile stays.
+      this.loadSeq = (this.loadSeq || 0) + 1;
+      this.overview = overview;
+      if (this.page === "main") this.renderMain();
       if (this.hooks.onChanged) this.hooks.onChanged();
       toast(t("teams.refreshed"));
     } catch (e) {
@@ -735,6 +740,7 @@ export class TeamsView {
       ? settingsRow(pq.icon, pq.label, {
           value: pq.value,
           valueClass: pq.cls,
+          info: info.pq.quantum_resistant ? t("teams.pq_info") : null,
           control: pq.upgrade && info.can_manage ? rowButton(t("teams.pq_upgrade"), () => this.pqUpgrade(ref, name, info.pq), "tonal") : null,
         })
       : null;

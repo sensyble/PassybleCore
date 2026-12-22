@@ -1714,9 +1714,26 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 .missing-file > .btn { width: 100%; min-height: 46px; font-size: 15px; }
 .center-links .link { display: inline-flex; align-items: center; gap: 6px; }
 .center-links .link > svg { width: 14px; height: 14px; flex: none; }
-.vault-menu .menu-row, .vault-menu > .menu-item { width: 100%; }
 .health-empty { margin: 32px auto; }
+/* The filter's 17 kinds fit the default window's height. */
+.filter-menu .menu-item { min-height: 32px; padding-top: 5px; padding-bottom: 5px; }
+.frow .value.masked, .frow .totp .code.masked { white-space: nowrap; overflow: hidden; }
+@media (max-width: 860px) {
+  /* The title keeps the width; the star and Edit go under it when both don't fit. */
+  .pane-header:has(> .avatar) { flex-wrap: wrap; row-gap: var(--sp-2); }
+  .pane-header:has(> .avatar) > .grow { flex: 1 1 200px; }
+  .pane-header > .avatar { width: 44px; height: 44px; font-size: 18px; border-radius: 12px; }
+  :root:not(:lang(en)) .frow .label { width: 108px; }
+  .frow .value.masked, .frow .totp .code.masked { letter-spacing: 0.08em; }
+}
+@media (max-height: 760px) {
+  .center-screen:has(> .center-stack > .onboard):not(.unlock-modal *) { padding-top: 20px; padding-bottom: 16px; }
+  .center-stack:has(> .onboard) { gap: 12px; }
+  .onboard { padding: 20px 32px; gap: 10px; }
+  .onboard form.col { gap: 9px; }
+}
 .list > .empty > .btn { margin-top: 10px; }
+.settings > .col:empty { display: none; }
 
 .add-choices .btn.choice { padding: 12px 14px; }
 .add-choices .choice-go { width: 16px; height: 16px; flex: none; color: var(--text-3); }

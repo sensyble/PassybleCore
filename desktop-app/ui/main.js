@@ -374,6 +374,8 @@ listen("hello-available", refresh);
 // The user opened the window or brought it to the front: the locked list may start Windows Hello once
 // (the unlock forms listen themselves, unlock.js).
 listen("main-opened", () => view && view.windowOpened && view.windowOpened()).catch(() => {});
+// Hello can report itself ready only after the window opened (right after Windows sign-in): the same grant still counts.
+listen("hello-available", () => view && view.windowOpened && view.windowOpened()).catch(() => {});
 // A sync or the browser extension changed the vault.
 listen("vault-changed", () => {
   if (view && view.reload) view.reload({ quiet: true });

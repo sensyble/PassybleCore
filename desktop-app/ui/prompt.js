@@ -35,6 +35,7 @@ async function refresh() {
   }
   // "unlock" prompts change in place (waiting → failed → waiting).
   if (!current || current.request_id !== next.request_id || JSON.stringify(current.data) !== JSON.stringify(next.data)) {
+    if (!current || current.request_id !== next.request_id) shownAt = performance.now();
     current = next;
     render(next);
   } else {
@@ -42,8 +43,16 @@ async function refresh() {
   }
 }
 
+// A second click of a double-click must not answer the next request, which takes the same place on screen.
+const SETTLE_MS = 500;
+let answeredAt = -Infinity;
+let shownAt = -Infinity;
+
 function answer(value) {
   if (!current) return;
+  const now = performance.now();
+  if (shownAt - answeredAt < SETTLE_MS && now - shownAt < SETTLE_MS) return;
+  answeredAt = now;
   const id = current.request_id;
   current = null;
   refreshSeq += 1;

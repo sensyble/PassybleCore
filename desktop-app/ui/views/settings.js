@@ -187,6 +187,8 @@ export class SettingsView {
     const saveBtn = this.saveBtn = h("button", { class: "btn primary is-clean", type: "button", title: t("settings.no_changes"), text: t("settings.save"), on: { click: () => this.save() } });
     const live = () => { saveBtn.classList.remove("is-clean"); saveBtn.removeAttribute("title"); };
     const touched = (e) => {
+      // Switches that apply at once (breach checks, SSH agent...) leave nothing to save.
+      if (e && !SAVED_FIELDS.some((name) => this[name] === e.target)) return;
       this.dirty = true;
       if (e) this.touchedFields.add(e.target);
       live();
