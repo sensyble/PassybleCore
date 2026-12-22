@@ -931,15 +931,23 @@ export class VaultView {
 
   /** Attached files that couldn't go up (`status.files_waiting`), where the sync state shows and at the files. */
   setWaiting(list) {
-    this.waitingList = list;
+    this.keepWaiting(list);
     this.paintSync();
   }
 
-  /** After a sync: which files still wait. */
-  async readWaiting() {
-    const seq = this.waitingSeq = (this.waitingSeq || 0) + 1;
-    const status = await invoke("status").catch(() => null);
-    if (status && !this.destroyed && seq === this.waitingSeq) this.setWaiting(status.files_waiting);
+  keepWaiting(list) {
+    const was = JSON.stringify(this.waitingList || []);
+    this.waitingList = list || [];
+    if (JSON.stringify(this.waitingList) !== was) this.refreshWaitingMarks();
+  }
+
+  /** The open item's files, on its page or in the editor: which ones wait changed, though the item itself didn't. */
+  async refreshWaitingMarks() {
+    const section = this.mode === "edit" ? this.editor && this.editor.files : this.mode === "detail" ? this.files : null;
+    if (!section || !section.el || !section.saved || !section.list.length || this.locked) return;
+    const seq = this.marksSeq = (this.marksSeq || 0) + 1;
+    const fresh = await invoke("get_item", { id: section.item.id, quiet: true }).catch(() => null);
+    if (fresh && !fresh.locked && seq === this.marksSeq && section.el.isConnected) section.markWaiting(fresh.attachments);
   }
 
   renderSyncBtn() {
@@ -984,9 +992,9 @@ export class VaultView {
 
   syncStatus(status) {
     if (this.settingsView) this.settingsView.syncStatus(status);
-    const ended = !!(this.syncState && this.syncState.running) && !status.running;
     this.syncState = status;
-    if (ended) this.readWaiting();
+    // The app's own events (`sync-status`, also after a quiet sync) carry the list, empty when nothing waits.
+    if (Array.isArray(status.files_waiting)) this.keepWaiting(status.files_waiting);
     this.signInNeeded = !!status.sign_in_needed;
     this.signedOut = !!status.signed_out;
     this.paintSync();
@@ -2490,12 +2498,13 @@ export class VaultView {
           h("button", { class: "btn primary", type: "button", on: { click: () => this.unlock({ hello: true }) } }, t("unlock.unlock")))
       : null;
 
-    const files = new AttachmentsSection(item, {
+    this.files = new AttachmentsSection(item, {
       caps,
       onChanged: () => this.refreshAfterFiles(item.id),
       onUnlock: () => this.withUnlock(() => this.showAgain(item.id)).catch((e) => this.failed(e)),
       onError: (e, retry) => this.failed(e, retry),
-    }).el;
+    });
+    const files = this.files.el;
 
     const del = caps.edit ? h("button", { class: "btn danger", type: "button", title: t("vault.delete_title"), on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.delete")) : null;
     const unverified = this.unverifiedBanner(item, caps);
@@ -3056,7 +3065,7 @@ export class VaultView {
     this.syncStatus({ running: true });
     try {
       const r = await invoke("sync_now");
-      this.syncStatus({});
+      this.syncStatus({ last_sync_ms: Date.now() });
       const changes = r ? r.added + r.updated + r.deleted : 0;
       toast(changes ? t("settings.synced_toast", { added: formatNumber(r.added), updated: formatNumber(r.updated), deleted: formatNumber(r.deleted) }) : t("settings.up_to_date"));
       this.reload();

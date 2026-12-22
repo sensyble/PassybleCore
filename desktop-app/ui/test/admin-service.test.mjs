@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  accessSummary, activityActor, activityText, csvForService, csvInviteRows, csvPreview, orgActivity, orgDepartments, orgPeople, orgVaults, peopleNames,
+  accessSummary, activityActor, activityText, csvForService, csvInviteRows, csvPreview, offboardSummary, orgActivity, orgDepartments, orgPeople, orgVaults, peopleNames,
 } from "../views/admin-model.js";
 import { savedRequest, saveRequest } from "../views/teams-model.js";
 
@@ -64,6 +64,38 @@ test("activity reads as sentences, anything else as a title, and never as a code
   assert.ok(texts[3] && !texts[3].includes("shv_"));
   for (const text of texts) assert.doesNotMatch(text, /org_|group_|undefined|null/);
   assert.equal(events[0].at, 5);
+});
+
+test("activity as the app passes it on: an event without a sentence says what it was, who and whom", () => {
+  const { events } = orgActivity({ events: [
+    { ts: 9, at: 9, event: "org_vault_renamed", action: "org_vault_renamed", actor: "ann@example.com", vault: "shv_1", target: null, data: { label: "Studio" } },
+    { ts: 8, at: 8, event: "group_invite_resent", action: "group_invite_resent", actor: "ann@example.com", target: "dee@example.com", data: null },
+    { ts: 7, at: 7, event: "org_keys_uploaded", action: "org_keys_uploaded", actor: "bob@example.com", data: {} },
+    { ts: 6, at: 6, event: "org_vault_created", action: "vault.created", actor: "ann@example.com", target: "Design", data: null },
+    { ts: 5, at: 5, event: "org_vault_deleted", action: "vault.deleted", actor: "ann@example.com", target: null, data: null },
+    { ts: 4, at: 4, event: "org_brand_new", action: "org_brand_new", actor: "ann@example.com" },
+  ] });
+  const texts = events.map(activityText);
+  assert.ok(texts[0].includes("Studio") && texts[1].includes("dee@example.com") && texts[3].includes("Design"));
+  assert.equal(activityActor(events[0]), "ann@example.com");
+  assert.equal(activityActor(events[2]), "bob@example.com");
+  const other = texts[5];
+  for (const text of texts.slice(0, 5)) assert.notEqual(text, other, "only an unknown event is \"other\"");
+  for (const text of texts) assert.doesNotMatch(text, /org_|group_|undefined|null|: $/);
+});
+
+test("an offboarding keeps what is left to do, and an older answer has nothing left", () => {
+  const left = offboardSummary({ rotated: ["Design"], failed: [{ vault: "Ops", vault_id: "v", error: "offline" }], waiting: ["Finance"], needs_compare: [{ account: "acc_bob" }], change_passwords: [] });
+  assert.deepEqual([left.failed.length, left.waiting, left.compare.length], [1, ["Finance"], 1]);
+  const old = offboardSummary({ rotated: [] });
+  assert.deepEqual([old.failed, old.waiting, old.compare], [[], [], []]);
+});
+
+test("the text about a copied vault names the folder of its attached files", () => {
+  for (const l of ["en", "de", "es", "fr", "hi", "id", "ja", "ko", "zh-CN"]) {
+    const text = JSON.parse(read(`i18n/${l}.json`))["settings.note_copied"];
+    assert.ok(text.includes("{path}") && text.includes("{old}.files"), l);
+  }
 });
 
 test("\"Show more\" only while a page came back full", () => {

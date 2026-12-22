@@ -392,6 +392,11 @@ export function offboardSummary(result) {
     rotated: r.rotated || [],
     change: [...groups.entries()].map(([vault, items]) => ({ vault, items })),
     transfers: r.transfers || [],
+    // What this device couldn't finish: vaults without their new key, vaults another manager has to do, and people
+    // whose keys are compared first.
+    failed: r.failed || [],
+    waiting: r.waiting || [],
+    compare: r.needs_compare || [],
     total: (r.change_passwords || []).length,
   };
 }
@@ -459,18 +464,22 @@ function eventTitle(event) {
 /**
  * `org_activity` for the screen: `events` as `{ at, action, title, actor, target }`, `next` the `before` of an older
  * page (null when this one looks like the last). Names of vaults and departments come from `vaults` and `departments`.
+ * An event is the service's, also as the app passes it on: `at`, `action` and `data` (its `detail`) added, `target` the
+ * vault's or department's name where `action` is about one.
  */
 export function orgActivity(answer, { vaults = [], departments = [] } = {}) {
   const raw = (answer && answer.events) || [];
   const events = raw.map((e) => {
-    if (e.action) return e;
-    const d = e.detail && typeof e.detail === "object" ? e.detail : {};
+    if (!e.event) return e;
+    const d = [e.data, e.detail].find((x) => x && typeof x === "object") || {};
+    const named = /^(vault|department)\./.test(e.action || "");
+    const person = named ? "" : e.target || "";
     const vault = vaults.find((v) => v.id === (e.vault || d.vault));
     const dep = departments.find((x) => x.id === d.department);
-    const thing = d.label || d.name || (vault && (vault.label || vault.name)) || (dep && dep.name) || "";
+    const thing = d.label || d.name || (named && e.target) || (vault && (vault.label || vault.name)) || (dep && dep.name) || "";
     const action = EVENTS[e.event] || "";
-    const target = /^(vault|department)\./.test(action) ? thing : e.target || thing;
-    return { at: e.ts, action: action && (target || !NEEDS_TARGET.test(action)) ? action : "", title: eventTitle(e.event), actor: e.actor || "", target, more: e.target && target !== e.target ? e.target : "" };
+    const target = /^(vault|department)\./.test(action) ? thing : person || thing;
+    return { at: e.at || e.ts, action: action && (target || !NEEDS_TARGET.test(action)) ? action : "", title: eventTitle(e.event), actor: e.actor || "", target, more: person && target !== person ? person : "" };
   });
   const last = raw[raw.length - 1];
   const next = answer && answer.next !== undefined ? answer.next : raw.length >= PAGE_FULL && last ? last.ts : null;
