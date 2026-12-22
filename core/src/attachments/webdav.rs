@@ -10,7 +10,7 @@
 //!   collection.
 //! - `GET` (404: not there), `DELETE` (404 is fine), `PROPFIND` with `Depth: 1` to list.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::io::Read;
 use std::sync::Arc;
 
@@ -35,6 +35,8 @@ pub(crate) struct WebDavBlobs {
     client: OnceCell<Client>,
     /// The collection is known to be there.
     found: Cell<bool>,
+    /// See [`Remote::unreachable`]; worded like the vault file's sync does.
+    unreachable: RefCell<Option<PassError>>,
 }
 
 /// `<vault file URL>.files/` (with `id`: `.files/<id>`), query kept.
@@ -96,6 +98,7 @@ impl WebDavBlobs {
             config: config.clone(),
             client: OnceCell::new(),
             found: Cell::new(false),
+            unreachable: RefCell::new(None),
         }
     }
 
@@ -107,7 +110,24 @@ impl WebDavBlobs {
         Ok(self.client.get_or_init(|| made))
     }
 
+    /// `error`, after noting whether there is a connection at all ([`Remote::unreachable`]).
+    fn error(&self, action: &str, error: ureq::Error) -> PassError {
+        let client = match self.client() {
+            Ok(client) => client,
+            Err(e) => return e,
+        };
+        let never = matches!(&error, ureq::Error::Transport(t) if crate::net::never_connected(t));
+        let error = client.error(action, error);
+        if never && super::is_text(&error, &["pinning.cant_connect"]) {
+            *self.unreachable.borrow_mut() = Some(error.clone());
+        }
+        error
+    }
+
     fn request(&self, method: &str, url: &str) -> Result<ureq::Request> {
+        if let Some(e) = self.unreachable() {
+            return Err(e);
+        }
         Ok(self
             .client()?
             .agent
@@ -118,10 +138,7 @@ impl WebDavBlobs {
     /// The error for an upload answered with `err`.
     fn not_stored(&self, err: ureq::Error) -> NotStored {
         let no_route = matches!(err, ureq::Error::Status(404 | 405 | 501, _));
-        let error = match self.client() {
-            Ok(client) => client.error(&tr!("action.upload"), err),
-            Err(e) => e,
-        };
+        let error = self.error(&tr!("action.upload"), err);
         // Not when the server said something of its own (no access to this vault any more).
         if no_route && super::is_text(&error, &["net.not_found", "net.refused", "net.server_error"])
         {
@@ -217,7 +234,7 @@ impl WebDavBlobs {
             }
             // 405 and 501: a server that holds no files yet.
             Err(ureq::Error::Status(404 | 405 | 410 | 501, _)) => Ok(None),
-            Err(err) => Err(self.client()?.error(&tr!("action.download"), err)),
+            Err(err) => Err(self.error(&tr!("action.download"), err)),
         }
     }
 
@@ -225,7 +242,7 @@ impl WebDavBlobs {
         let url = files_url(&self.config.url, Some(id))?;
         match self.request("DELETE", &url)?.call() {
             Ok(_) | Err(ureq::Error::Status(404 | 410, _)) => Ok(()),
-            Err(err) => Err(self.client()?.error(&tr!("action.delete"), err)),
+            Err(err) => Err(self.error(&tr!("action.delete"), err)),
         }
     }
 
@@ -252,7 +269,7 @@ impl WebDavBlobs {
                 Ok(listed_ids(&String::from_utf8_lossy(&bytes)))
             }
             Err(ureq::Error::Status(404, _)) => Ok(Vec::new()),
-            Err(err) => Err(self.client()?.error(&tr!("action.list"), err)),
+            Err(err) => Err(self.error(&tr!("action.list"), err)),
         }
     }
 }
@@ -272,6 +289,10 @@ impl Remote for WebDavBlobs {
 
     async fn list(&self) -> Result<Vec<String>> {
         self.list_now()
+    }
+
+    fn unreachable(&self) -> Option<PassError> {
+        self.unreachable.borrow().clone()
     }
 }
 

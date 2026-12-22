@@ -736,8 +736,8 @@ fn onepassword_1pux() {
     assert_eq!(r.skipped.len(), 1, "the archived item");
 }
 
-/// SSH keys of other apps become SSH keys here, and the 1Password kinds without a mapping notes
-/// with every field.
+/// SSH keys of other apps become SSH keys here, a damaged one a note, and a value a kind has no
+/// field for (2FA of a bank) a custom field. The other types: `typed_tests.rs`.
 #[test]
 fn ssh_keys_and_other_kinds_are_not_left_behind() {
     let key = crate::ssh::ssh_key_generate(crate::ssh::SshKeyAlgorithm::Ed25519, "ann@pc").unwrap();
@@ -753,7 +753,10 @@ fn ssh_keys_and_other_kinds_are_not_left_behind() {
     assert_eq!((&got.fingerprint, &got.public_key), (&key.fingerprint, &key.public_key));
     assert!(!got.agent, "never offered to SSH clients on its own");
     assert_eq!(server.notes, "prod");
-    assert_eq!(r.skipped.len(), 1, "the damaged key is reported");
+    let broken = find(&r, "Broken");
+    assert_eq!(broken.kind, ItemKind::Note);
+    assert_eq!((broken.fields[0].value.as_str(), broken.fields[0].kind), ("nonsense", FieldKind::Hidden));
+    assert!(r.warnings.iter().any(|w| w.contains("Broken")), "the damaged key is reported");
 
     let onepux = json!({"accounts": [{"attrs": {}, "vaults": [{"attrs": {"name": "Personal"}, "items": [
         {"uuid": "1", "state": "active", "categoryUuid": "114", "overview": {"title": "Git"},
@@ -771,18 +774,19 @@ fn ssh_keys_and_other_kinds_are_not_left_behind() {
     let git = find(&r, "Git").ssh_key.as_ref().unwrap();
     assert_eq!(git.fingerprint, key.fingerprint);
     let bank = find(&r, "Bank");
-    assert_eq!((bank.kind, bank.notes.as_str()), (ItemKind::Note, "joint"));
+    assert_eq!((bank.kind, bank.notes.as_str()), (ItemKind::BankAccount, "joint"));
+    let data = bank.bank.as_ref().unwrap();
+    assert_eq!((data.iban.as_str(), data.pin.as_str()), ("DE00 1234", "9911"));
     let fields: Vec<_> = bank.fields.iter().map(|f| (f.name.as_str(), f.value.as_str(), f.kind)).collect();
     assert_eq!(
         fields,
         [
-            ("IBAN", "DE00 1234", FieldKind::Text),
-            ("PIN", "9911", FieldKind::Hidden),
-            ("TOTP", SECRET, FieldKind::Hidden),
             ("Website", "https://bank.example", FieldKind::Url),
+            ("code", SECRET, FieldKind::Hidden),
         ]
     );
-    assert_eq!(r.skipped.len(), 1, "the document");
+    let scan = find(&r, "Scan");
+    assert_eq!(scan.kind, ItemKind::Note, "a document without its file");
 }
 
 #[test]
@@ -1796,16 +1800,59 @@ fn dashlane_payments_and_personal_info() {
     let c = card.card.as_ref().unwrap();
     assert_eq!((c.expiry_month, c.expiry_year), (5, 2030));
     let bank = find(&r, "Checking");
-    assert_eq!(bank.kind, ItemKind::Note);
-    assert!(bank
-        .fields
-        .iter()
-        .any(|f| f.name == "Account number" && f.kind == FieldKind::Hidden));
+    assert_eq!(bank.kind, ItemKind::BankAccount);
+    assert_eq!(bank.bank.as_ref().unwrap().account_number, "123456789");
     let me = find(&r, "Dashlane personal info");
     let id = me.identity.as_ref().unwrap();
     assert_eq!(id.full_name(), "Henry Dash");
     assert_eq!(id.email, "henry@example.com");
     assert!(me.fields.iter().any(|f| f.value == "other@example.com"));
+}
+
+/// Merging two items deletes one of them for good, so what only that one had goes along: attached
+/// files, and values of a card or a typed kind the kept item has another one for.
+#[test]
+fn merging_by_hand_keeps_the_files_and_values_of_both() {
+    let v = vault();
+    let bank = |title: &str, iban: &str, pin: &str| Item {
+        kind: ItemKind::BankAccount,
+        title: title.into(),
+        bank: Some(crate::BankAccountData {
+            iban: iban.into(),
+            pin: pin.into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    for by_pair in [true, false] {
+        let keep = v.upsert(bank("Bank", "DE89370400440532013000", "")).unwrap();
+        let other = v.upsert(bank("Bank 2", "GB82WEST12345698765432", "9911")).unwrap();
+        let file = v
+            .attachment_add(other.id.clone(), "terms.pdf".into(), String::new(), b"%PDF".to_vec())
+            .unwrap()
+            .attachment;
+        if by_pair {
+            merge_pair(v.clone(), keep.id.clone(), other.id.clone(), MergePicks::default()).unwrap();
+        } else {
+            let merge = ImportDecision::Merge {
+                password_from: None,
+                totp_from: None,
+                title_from: None,
+            };
+            merge_items(v.clone(), vec![keep.id.clone(), other.id.clone()], merge).unwrap();
+        }
+        let items: Vec<Item> = v.items();
+        assert_eq!(items.len(), 1, "{by_pair}");
+        let merged = &items[0];
+        assert_eq!(merged.attachments.iter().map(|a| &a.id).collect::<Vec<_>>(), [&file.id]);
+        let all = serde_json::to_string(merged).unwrap();
+        for value in ["DE89370400440532013000", "GB82WEST12345698765432", "9911"] {
+            assert!(all.contains(value), "{by_pair}: {value} is gone: {all}");
+        }
+        let iban = merged.fields.iter().find(|f| f.name == "IBAN").unwrap();
+        assert_eq!(iban.kind, FieldKind::Hidden, "as hidden as in its own field");
+        v.delete(merged.id.clone()).unwrap();
+    }
 }
 
 #[test]

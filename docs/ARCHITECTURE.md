@@ -79,7 +79,9 @@ account uses version 3, whose key is wrapped by the account key and opens with t
     is quarantined, and the accept is then refused (`Conflict`) until the user looks again. A
     version of an item the vault deleted is not brought back, the copy's tombstones, settings (keysets, trust
     records, pins) and usage (which orders fills) are ignored, at most 1000 quarantined copies are kept, and a
-    copy's date can't move the vault's clock more than a day ahead.
+    copy's date can't move the vault's clock more than a day ahead. The same holds for every merged version, on the
+    vault's own key too (`Inner::note_ts`): one device whose clock runs years ahead dates its own edits only, not
+    those of every device that merges them.
   * **Shared vaults**: a copy on an earlier key adds nothing at all. Whoever wrote it either is still a
     member, whose device follows the new list and re-encrypts its own edits with the new key (§15.5), or is
     no longer one.
@@ -481,8 +483,8 @@ preview:
    KDBX magic; JSON keys; CSV header row; `otpauth` links); the file name is only a hint. Parsers:
    `otp_formats.rs` (otpauth lists, Google Authenticator's `otpauth-migration` protobuf, Aegis, 2FAS),
    `csv_formats.rs` (one header-driven reader for Chrome/Firefox/Safari/Proton/1Password/Bitwarden/
-   KeePassXC/LastPass/Dashlane CSVs), `json_formats.rs` (Bitwarden JSON incl. passkeys, Proton Pass
-   `data.json`, 1Password `export.data`, Passyble JSON via `export.rs`), `archive.rs` (ZIP: `.1pux`, Proton, Dashlane), `qr.rs` (QR codes in
+   KeePassXC/LastPass/Dashlane/NordPass CSVs), `json_formats.rs` (Bitwarden JSON incl. passkeys, Proton Pass
+   `data.json`, 1Password `export.data`, Enpass, Passyble JSON via `export.rs`), `archive.rs` (ZIP: `.1pux`, Proton, Dashlane), `qr.rs` (QR codes in
    images; cargo feature `import-qr`, enabled by the desktop app only, since Android scans with the camera).
    **Password-protected exports** are opened with their password: `import_encryption(data, file_name)` tells the apps
    that a file needs one (and whether it can take a KeePass key file), then `import_parse_with_password` /
@@ -532,43 +534,62 @@ could exhaust memory; the input itself is capped at 50 MB.
    or same host + password without a username).
    `pair.rs` merges two items the user picked (the list's multi-select, "Merge with…", and the suggestions
    that pair an authenticator entry with its login): every single-value field from A or B, the rest
-   united, the other item deleted with an in-memory `MergeUndo` for the Undo button.
+   united (attached files too; a value of a card, an identity or a typed kind that differs is kept as a custom field),
+   the other item deleted with an in-memory `MergeUndo` for the Undo button.
 
 **What an import keeps** (`Draft` → `Item`): logins, secure notes, **cards and identities**, **custom fields** (kept as fields
 with a kind, no longer appended to the notes: `hidden` where the source marks a secret), **folders, collections, groups and
 categories as tags**, 2FA secrets, passkeys. Per source:
 
+* **Item types** (`typed.rs`, all importers): bank accounts, passports, driver's licences, Wi-Fi, API credentials,
+  software licences, crypto wallets and SSH keys become Passyble's own kinds. A value goes to the field its name (the
+  export's key or its label) stands for; every other one becomes a custom field, and so does a value the export hides
+  whose field Passyble would show. A type Passyble has no kind for is a note with all its values. Dates become
+  `YYYY-MM-DD` where the source is unambiguous. An SSH key that can't be read (damaged, or a passphrase that isn't in the
+  file) is a note with the key in a hidden field, with a warning. Values over the caps are split over several fields.
 * *Bitwarden JSON*: logins, notes, cards (brand, number, expiry, code), identities (name, contact, address, company; the
-  user name, social security, passport and licence numbers become custom fields, the last three hidden), custom fields
-  (type hidden → hidden), passkeys; folders and collections become tags; SSH keys. Trash is skipped.
-* *Bitwarden CSV*: folder (or collections) becomes a tag, the `fields` column custom fields (all plain text: the CSV
-  doesn't mark hidden ones); only login and note rows: card, identity and other rows are skipped as "<type> items
-  aren't supported".
-* *Proton Pass JSON/ZIP*: logins, notes, cards (incl. PIN), identities (the main fields; work, social and ID details
-  and extra sections as custom fields), custom fields (hidden and 2FA-type extra fields hidden); with more than one
-  vault each item is tagged with its vault's name. Aliases and trashed items are skipped.
-* *1Password 1PUX*: logins, passwords, notes, cards, identities, concealed fields as hidden custom fields, the item's
-  tags (plus the vault name when the export has several vaults); SSH keys;
-  every other category (bank accounts, passports, servers, ...) as a note with all its fields. Archived and trashed
-  items and documents are skipped.
+  user name, social security, passport and licence numbers become custom fields, the last three hidden), SSH keys, bank
+  accounts, driver's licences, passports, custom fields (type hidden → hidden), passkeys; folders and collections become
+  tags. Trash is skipped.
+* *Bitwarden CSV*: folder (or collections) becomes a tag, the `fields` column custom fields (the CSV doesn't mark hidden
+  ones, so names such as "PIN" are hidden). Its card, identity and other rows hold only a name, notes and custom
+  fields: a note, or skipped when there is nothing but the name.
+* *Proton Pass JSON/ZIP and CSV*: logins, notes, cards (incl. PIN), identities (the main fields; work, social and ID
+  details and extra sections as custom fields), SSH keys, Wi-Fi, custom items (the kind their fields name, else a note),
+  custom fields (hidden and 2FA-type extra fields hidden); with more than one vault each item is tagged with its vault's
+  name. Aliases and trashed items are skipped.
+* *1Password 1PUX*: logins, passwords, notes, cards, identities, the types above, concealed fields as hidden custom
+  fields, the item's tags (plus the vault name when the export has several vaults), attached files, and documents as
+  notes with their file. Every other category (servers, memberships, ...) is a note with all its fields. Archived and
+  trashed items are skipped. In its CSV a `Type` column names the kind.
+* *Enpass JSON*: every category; `template_type` and the field types (which don't depend on the app's language) say
+  what is what. Folders become tags, attachments attached files. Trash is skipped.
+* *NordPass CSV*: logins (with their further addresses), cards, identities, notes, the `custom_fields` column; folders
+  become tags.
 * *KeePassXC CSV*: the group path becomes a nested tag (the `Root/` prefix dropped); the recycle bin is skipped.
 * *KeePass `.kdbx`*: title, user name, password, URL (plus KeePassXC's `KP2A_URL*` extra URLs), notes, TOTP (KeePassXC's
   `otp` URI, KeePass 2.47+'s `TimeOtp-*` fields, the older `TOTP Seed` / `TOTP Settings`; Steam codes are reported as
   unsupported), KeePassXC passkeys (`KPEX_PASSKEY_*`), every other string field as a custom field (hidden when KeePass
   protects it), the group path below the root and the entry's tags as tags, creation and modification times. The
-  recycle bin is skipped; attachments are not imported and listed in a warning; entry history and icons are dropped.
-  *LastPass CSV*: the folder becomes a tag (`\` → `/`); secure notes of type Credit Card and Address become a card and an
-  identity.
-* *Dashlane*: `payments.csv` gives cards (bank accounts become notes with custom fields, account number hidden),
-  `personalInfo.csv` one identity "Dashlane personal info" (further values of a kind as custom fields). In the login
+  recycle bin is skipped; attached files are imported; entry history and icons are dropped. KeePass has no item types: an
+  entry without a website, 2FA or passkey whose own fields name one ("IBAN", "SSID", "Passport number") becomes that
+  kind, and an entry with KeeAgent settings and a readable key file an SSH key.
+* *LastPass CSV*: the folder becomes a tag (`\` → `/`); secure notes with a `NoteType` become a card, an identity or one of
+  the types above, other types stay a note with their lines as custom fields.
+* *Dashlane*: `payments.csv` gives cards and bank accounts, `ids.csv` passports and driver's licences (ID cards, social
+  security and tax numbers become notes, the number hidden), `personalInfo.csv` one identity "Dashlane personal info" (further values of a kind as custom fields). In the login
   CSVs a `tags` or `category` column also becomes tags.
+* **Attached files** (KeePass, Enpass, 1PUX, CXF): sealed like any new attachment and uploaded at the next sync once the
+  import is committed. A file over 10 MB, past the 50 of an item or missing from the export is left out, and one warning
+  names every such file. A ZIP export's files are read up to 200 MB in all.
 * *Chrome, Edge, Brave, Firefox, Apple Passwords, Aegis, 2FAS, Google Authenticator*: no folders or card data in those
   exports, so as before.
 * *Passyble JSON* (`PassybleJson`, below): everything it holds, nothing skipped except items that were in the trash.
 
-Still skipped (and listed): Bitwarden CSV cards and identities, aliases, HOTP and Steam codes, damaged or passphrase-protected SSH keys and items in the
-source's trash or archive. Matching against the vault: a **card** matches a vault card with the same number (cards without
-a number match by title); an **identity** matches by title, full name and e-mail; both merge by filling fields the vault's
+Still skipped (and listed): aliases, HOTP and Steam codes (the secret is kept in a hidden field) and items in the source's
+trash or archive. Matching against the vault: a **card** matches a vault card with the same number (cards without
+a number match by title); a **typed item** by its account, document or key (IBAN, passport number, network name, ...),
+never by the title alone when those differ; an **identity** matches by title, full name and e-mail; both merge by filling fields the vault's
 item leaves empty (`merge::absorb_details`; tags and custom fields with a different name or value are added), and a
 clash where only these differ is `Differs`, so a re-import of the same file is still a no-op. An imported item keeps the
 source's creation date, and its password date (`password_changed_at`) is the source's modified date when it has one.
@@ -1032,7 +1053,8 @@ never stops the vault file: it stays pending in the local vault file, is tried a
 `SyncResult.files_waiting` (`Vault::attachments_waiting`, `Agent::files_waiting`, `sync.now`) says how many wait and
 why: the server is too old for files (404, 405 or 501; asked again after an hour), the storage is full (507, Drive's
 quota), the file is too large (413), offline, not on this device, or the storage's own answer. An error the vault file
-runs into as well (signed out, offline) is the sync's error, as before. Blobs go up smallest first; the first answer
+runs into as well (signed out, offline) is the sync's error, as before. Without a connection a sync waits for one once:
+the first request that finds no way to the server ends the files' part and the vault file's. Blobs go up smallest first; the first answer
 about the storage itself stops the rest. A blob sent while the vault file doesn't follow for 7 days is sent again, since
 other devices delete blobs they see unreferenced for 30. A vault that syncs with another address than before sends the
 files that address lacks; `Vault::attachments_mark_pending` does the same by hand (a folder).

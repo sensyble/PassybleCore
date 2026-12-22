@@ -54,6 +54,7 @@ pub fn tls_client_config() -> Arc<rustls::ClientConfig> {
 /// its own TLS (whose rustls setup is fixed to ring, without the post-quantum key exchange), so an
 /// agent without this connector can't make HTTPS requests at all.
 pub(crate) fn agent_builder() -> ureq::AgentBuilder {
+    crate::host_lock::slow_work();
     ureq::AgentBuilder::new().tls_connector(ureq_tls(tls_client_config()))
 }
 
@@ -84,10 +85,25 @@ impl ureq::TlsConnector for UreqTls {
         let mut conn = rustls::ClientConnection::new(self.0.clone(), server_name)
             .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
         // Handshake errors stay `io::Error`s around the `rustls::Error` (see `tls_error`).
-        conn.complete_io(&mut io)?;
+        conn.complete_io(&mut io).map_err(|e| match tls_error(&e) {
+            Some(_) => e,
+            None => Error::new(e.kind(), HandshakeCutOff(e)),
+        })?;
         Ok(Box::new(TlsStream(rustls::StreamOwned::new(conn, io))))
     }
 }
+
+/// The connection ended (or timed out) before it was secure: nothing was sent over it yet.
+#[derive(Debug)]
+struct HandshakeCutOff(std::io::Error);
+
+impl std::fmt::Display for HandshakeCutOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl StdError for HandshakeCutOff {}
 
 struct TlsStream(rustls::StreamOwned<rustls::ClientConnection, Box<dyn ureq::ReadWrite>>);
 
@@ -195,6 +211,30 @@ pub(crate) fn classify(t: &ureq::Transport) -> Failure {
             Failure::Unreachable
         }
     }
+}
+
+/// Whether `t` means that there is no way to the server at all: the name doesn't resolve, nothing
+/// answers, or the connection ends before it is secure. The next request would only wait for the
+/// same. A connection lost later (an upload the server cut off) is not that.
+pub(crate) fn never_connected(t: &ureq::Transport) -> bool {
+    use ureq::ErrorKind as K;
+    if classify(t) != Failure::Unreachable {
+        return false;
+    }
+    if matches!(t.kind(), K::Dns | K::ConnectionFailed | K::ProxyConnect) {
+        return true;
+    }
+    let mut current = t.source();
+    while let Some(e) = current {
+        let inner = e
+            .downcast_ref::<std::io::Error>()
+            .and_then(|io| io.get_ref());
+        if inner.is_some_and(|i| i.is::<HandshakeCutOff>()) {
+            return true;
+        }
+        current = e.source();
+    }
+    false
 }
 
 /// `host` or `host:port` (a port other than the scheme's default) of a URL.

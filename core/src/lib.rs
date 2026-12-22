@@ -23,6 +23,8 @@ mod fields;
 mod gdrive;
 mod generator;
 mod health;
+#[doc(hidden)]
+pub mod host_lock;
 #[cfg(feature = "gdrive-core")]
 mod http;
 mod i18n;

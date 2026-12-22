@@ -144,7 +144,10 @@ pub fn merge_items(
     if items.iter().any(|i| i.kind != items[0].kind) {
         return Err(PassError::InvalidInput(tr!("merge.different_kinds")));
     }
-    let merged = merge::merge(&members(&items), &decision, crate::now_ms());
+    let mut merged = merge::merge(&members(&items), &decision, crate::now_ms());
+    for item in &items[1..] {
+        merge::keep_the_rest(&mut merged, item);
+    }
     let saved = vault.upsert(merged)?;
     for item in &items[1..] {
         // Everything it had is in the merged item: no copy in the trash.

@@ -1302,16 +1302,19 @@ impl Inner {
         let ts = now_ms()
             .max(self.last_ts.saturating_add(1))
             .max(at_least.saturating_add(1));
-        self.last_ts = ts;
+        self.note_ts(ts);
         ts
     }
 
-    /// Moves [`Inner::last_ts`] up to `ts`, a version read from another copy, but never more than
-    /// [`MAX_CLOCK_LEAD_MS`] ahead of this device's clock. A tag-less tombstone (unauthenticated,
-    /// so anyone storing the file can add one) dated near `i64::MAX` must not push every later
-    /// edit there: once the versions saturate, an edit no longer gets a newer one and stops
-    /// syncing. Each write still goes past the version it replaces (`next_ts(at_least)`).
-    fn note_merged_ts(&mut self, ts: i64) {
+    /// Moves [`Inner::last_ts`] up to `ts`, a version just written or read from another copy, but
+    /// never more than [`MAX_CLOCK_LEAD_MS`] ahead of this device's clock. One device whose clock
+    /// runs years ahead would otherwise date every later edit of every device after it (whoever
+    /// merges its version passes it on), so that a device with the right clock, which hasn't seen
+    /// it yet, always loses. A tag-less tombstone (unauthenticated, so anyone storing the file can
+    /// add one) dated near `i64::MAX` would even stop the edits from syncing: once the versions
+    /// saturate, an edit no longer gets a newer one. Each write still goes past the version it
+    /// replaces (`next_ts(at_least)`).
+    fn note_ts(&mut self, ts: i64) {
         self.last_ts = self
             .last_ts
             .max(ts.min(now_ms().saturating_add(MAX_CLOCK_LEAD_MS)));
@@ -1409,7 +1412,7 @@ impl Inner {
             _ => return false,
         };
         let ts = prev_ts.saturating_add(1);
-        self.last_ts = self.last_ts.max(ts);
+        self.note_ts(ts);
         let device_id = self.device_id.clone();
         let record = self.records.get_mut(id).expect("checked above");
         record.item = None;
@@ -1591,7 +1594,7 @@ impl Inner {
         };
         if let Some(record) = record {
             stats.updated += 1;
-            self.last_ts = self.last_ts.max(record.updated_at);
+            self.note_ts(record.updated_at);
             self.records.insert(record.id.clone(), record);
             self.changed();
         }
@@ -1602,7 +1605,7 @@ impl Inner {
             }
             crate::prf::keep_prf_secrets(&ours, &mut copy.item.passkeys);
             stats.added += 1;
-            self.last_ts = self.last_ts.max(copy.version.0);
+            self.note_ts(copy.version.0);
             self.records.insert(
                 copy.id.clone(),
                 Record {
@@ -1693,7 +1696,7 @@ impl Inner {
                 return;
             }
         }
-        self.last_ts = self.last_ts.max(copy.updated_at);
+        self.note_ts(copy.updated_at);
         self.records.insert(copy.id.clone(), copy);
         self.changed();
     }
@@ -1761,8 +1764,8 @@ impl Inner {
             if !same_key {
                 theirs.sealed = None;
             }
-            self.last_ts = self.last_ts.max(theirs.updated_at);
             let ours = local.map(|l| (l.updated_at, self.live_usage(&l.usage)));
+            self.note_ts(theirs.updated_at);
             let adopted = match ours {
                 None => Some(theirs),
                 Some((ours_at, ours)) => {
@@ -1827,10 +1830,7 @@ impl Inner {
         if !same_key {
             theirs.sealed = None;
         }
-        self.last_ts = self
-            .last_ts
-            .max(theirs.updated_at)
-            .max(theirs.data.latest());
+        self.note_ts(theirs.updated_at.max(theirs.data.latest()));
         let adopted = match &self.settings {
             None => Some(theirs),
             Some(ours) => {
@@ -2252,7 +2252,9 @@ impl Inner {
 }
 
 impl Vault {
+    #[track_caller]
     fn lock(&self) -> MutexGuard<'_, Inner> {
+        crate::host_lock::slow_work();
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2384,7 +2386,7 @@ impl Vault {
             .max()
             .unwrap_or(0)
             .max(file.header_updated_at)
-            // As in `Inner::note_merged_ts`: a far-future version in the file (a forged tombstone
+            // As in `Inner::note_ts`: a far-future version in the file (a forged tombstone
             // saved before) must not date every edit from now on.
             .min(now_ms().saturating_add(MAX_CLOCK_LEAD_MS));
         let mut inner = Inner {
@@ -3817,7 +3819,7 @@ impl Vault {
                     entry.losers.extend(rescue.losers);
                 }
             }
-            inner.note_merged_ts(record.updated_at);
+            inner.note_ts(record.updated_at);
             inner.records.insert(record.id.clone(), record);
             inner.changed();
         }
@@ -3895,7 +3897,7 @@ impl Vault {
                 }
             }
             inner.header_updated_at = remote.header_updated_at;
-            inner.last_ts = inner.last_ts.max(remote.header_updated_at);
+            inner.note_ts(remote.header_updated_at);
             inner.changed();
         } else if same_key
             && inner.shared.is_none()
@@ -4625,6 +4627,57 @@ mod tests {
         a.notes = "three".into();
         let third = reopened.upsert(a).unwrap();
         assert!(third.updated_at > second.updated_at && third.updated_at < limit);
+    }
+
+    /// A device whose clock runs ten years ahead edits an item, its settings and its usage counts.
+    /// All of that arrives, but the devices that merge it go on dating their own edits by their own
+    /// clock. Otherwise the wrong date spreads from device to device, and an edit made on one that
+    /// hasn't synced yet loses to an older one, for ten years.
+    #[test]
+    fn a_device_with_a_clock_ahead_does_not_date_the_edits_of_others() {
+        const TEN_YEARS: i64 = 10 * 365 * 24 * 60 * 60 * 1000;
+        let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+        let shared = laptop.upsert(item("Shared")).unwrap();
+        let other = laptop.upsert(item("Other")).unwrap();
+        let open = |device: &str| {
+            Vault::unlock(laptop.serialize().unwrap(), "pw".into(), device.into()).unwrap()
+        };
+        let (phone, tablet) = (open("phone"), open("tablet"));
+
+        phone.lock().last_ts = crate::now_ms() + TEN_YEARS;
+        let far = phone.upsert(Item { notes: "far".into(), ..shared.clone() }).unwrap();
+        assert!(far.updated_at > crate::now_ms() + TEN_YEARS - 1000);
+        assert!(phone.lock().set_setting("demo", Some("on".into())));
+        phone.record_use(shared.id.clone(), crate::now_ms()).unwrap();
+        phone.lock().bump_header().unwrap();
+        // The tablet edits before it hears of any of this.
+        let late = tablet.upsert(Item { notes: "tablet".into(), ..other.clone() }).unwrap();
+
+        laptop.merge_remote(phone.serialize().unwrap()).unwrap();
+        assert_eq!(laptop.get(shared.id.clone()).unwrap().unwrap().notes, "far");
+        assert_eq!(laptop.lock().settings.as_ref().unwrap().data.get("demo"), Some("on"));
+        let limit = crate::now_ms() + MAX_CLOCK_LEAD_MS + 60_000;
+        for (what, at) in [
+            ("item", laptop.upsert(item("New")).unwrap().updated_at),
+            ("again", laptop.upsert(item("Newer")).unwrap().updated_at),
+        ] {
+            assert!(at < limit, "{what}: {at}");
+        }
+        // The item with the far date can still be edited, and that edit wins everywhere.
+        let edited = laptop
+            .upsert(Item { notes: "mine".into(), ..laptop.get(shared.id.clone()).unwrap().unwrap() })
+            .unwrap();
+        assert!(edited.updated_at > far.updated_at);
+        assert!(laptop.upsert(item("After it")).unwrap().updated_at < limit);
+        phone.merge_remote(laptop.serialize().unwrap()).unwrap();
+        assert_eq!(phone.get(shared.id.clone()).unwrap().unwrap().notes, "mine");
+        // And the tablet's edit is neither lost nor older than what the laptop has.
+        laptop.merge_remote(tablet.serialize().unwrap()).unwrap();
+        assert_eq!(laptop.get(other.id).unwrap().unwrap().notes, "tablet");
+        assert!(late.updated_at < limit);
+        // Nor after a restart.
+        let again = Vault::unlock(laptop.serialize().unwrap(), "pw".into(), "laptop".into()).unwrap();
+        assert!(again.upsert(item("Last")).unwrap().updated_at < limit);
     }
 
     /// The merge metadata is sealed inside the item's JSON, under a key older clients don't know:

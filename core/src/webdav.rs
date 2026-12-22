@@ -248,11 +248,15 @@ fn is_weak(etag: &str) -> bool {
 /// used for 30 days are deleted there.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn webdav_sync(vault: Arc<Vault>, config: WebDavConfig) -> Result<SyncResult> {
+    use crate::attachments::Remote as _;
     let files = crate::attachments::webdav::WebDavBlobs::new(&config);
     let storage = url_key(&config.url);
     crate::attachments::ready(async {
         let entered = crate::attachments::entering_storage(&vault, &files, &storage).await;
         crate::attachments::upload_pending(&vault, &files, &storage).await;
+        if let Some(offline) = files.unreachable() {
+            return Err(offline);
+        }
         let mut result = sync_vault(&vault, &config)?;
         crate::attachments::after_sync(&vault, &files, &storage, entered, result.created_remote)
             .await;

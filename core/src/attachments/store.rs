@@ -206,6 +206,13 @@ pub(crate) trait Remote {
     async fn get(&self, id: &str) -> Result<Option<Vec<u8>>>;
     async fn delete(&self, id: &str) -> Result<()>;
     async fn list(&self) -> Result<Vec<String>>;
+
+    /// The error, once a request found no way to the storage at all. Later requests of this sync
+    /// end with it at once, and so must the vault file's own sync: each would wait for the same
+    /// connection again (10 seconds a time while a server is down).
+    fn unreachable(&self) -> Option<PassError> {
+        None
+    }
 }
 
 /// A [`BlobStore`] as a [`Remote`]: every call answers at once.

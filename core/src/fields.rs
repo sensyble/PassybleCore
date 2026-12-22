@@ -116,6 +116,108 @@ pub fn item_named_fields(item: &Item) -> Vec<NamedField> {
     out
 }
 
+/// The text field `name` of [`item_named_fields`], to fill in; its nested object is made when
+/// missing. `None` for a name that isn't one, and for the switches (`wifi.hidden`,
+/// `ssh_key.agent`).
+pub(crate) fn named_slot<'a>(item: &'a mut Item, name: &str) -> Option<&'a mut String> {
+    let (nested, field) = name.split_once('.')?;
+    let document = |d: &'a mut crate::model::IdDocument| {
+        Some(match field {
+            "number" => &mut d.number,
+            "full_name" => &mut d.full_name,
+            "nationality" => &mut d.nationality,
+            "issuing_country" => &mut d.issuing_country,
+            "issuing_authority" => &mut d.issuing_authority,
+            "birth_date" => &mut d.birth_date,
+            "birth_place" => &mut d.birth_place,
+            "sex" => &mut d.sex,
+            "issued_on" => &mut d.issued_on,
+            "expires_on" => &mut d.expires_on,
+            _ => return None,
+        })
+    };
+    Some(match nested {
+        "ssh_key" => {
+            let k = item.ssh_key.get_or_insert_with(Default::default);
+            match field {
+                "private_key" => &mut k.private_key,
+                "public_key" => &mut k.public_key,
+                "fingerprint" => &mut k.fingerprint,
+                "key_type" => &mut k.key_type,
+                "comment" => &mut k.comment,
+                _ => return None,
+            }
+        }
+        "api" => {
+            let a = item.api.get_or_insert_with(Default::default);
+            match field {
+                "credential_type" => &mut a.credential_type,
+                "valid_from" => &mut a.valid_from,
+                "expires" => &mut a.expires,
+                _ => return None,
+            }
+        }
+        "bank" => {
+            let b = item.bank.get_or_insert_with(Default::default);
+            match field {
+                "bank_name" => &mut b.bank_name,
+                "holder" => &mut b.holder,
+                "account_type" => &mut b.account_type,
+                "account_number" => &mut b.account_number,
+                "routing_number" => &mut b.routing_number,
+                "iban" => &mut b.iban,
+                "bic" => &mut b.bic,
+                "branch" => &mut b.branch,
+                "pin" => &mut b.pin,
+                _ => return None,
+            }
+        }
+        "passport" => return document(item.passport.get_or_insert_with(Default::default)),
+        "driver_licence" => {
+            let l = item.driver_licence.get_or_insert_with(Default::default);
+            match field {
+                "licence_class" => &mut l.licence_class,
+                "region" => &mut l.region,
+                _ => return document(&mut l.document),
+            }
+        }
+        "wifi" => {
+            let w = item.wifi.get_or_insert_with(Default::default);
+            match field {
+                "ssid" => &mut w.ssid,
+                "security" => &mut w.security,
+                _ => return None,
+            }
+        }
+        "licence" => {
+            let l = item.licence.get_or_insert_with(Default::default);
+            match field {
+                "product" => &mut l.product,
+                "version" => &mut l.version,
+                "license_key" => &mut l.license_key,
+                "licensed_to" => &mut l.licensed_to,
+                "company" => &mut l.company,
+                "order_number" => &mut l.order_number,
+                "purchase_date" => &mut l.purchase_date,
+                "expires" => &mut l.expires,
+                _ => return None,
+            }
+        }
+        "wallet" => {
+            let w = item.wallet.get_or_insert_with(Default::default);
+            match field {
+                "wallet_type" => &mut w.wallet_type,
+                "recovery_phrase" => &mut w.recovery_phrase,
+                "address" => &mut w.address,
+                "network" => &mut w.network,
+                "derivation_path" => &mut w.derivation_path,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
+}
+
 /// [`item_named_fields`] for the apps (UniFFI passes the item by value).
 #[cfg_attr(feature = "uniffi", uniffi::export(name = "item_named_fields"))]
 pub fn item_named_fields_of(item: Item) -> Vec<NamedField> {

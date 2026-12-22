@@ -3,14 +3,16 @@
 //! Over the same [`Transport`] as the vault's sync, so the browser extension drives it request by
 //! request too.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::future::Future;
 #[cfg(feature = "gdrive")]
 use std::sync::Arc;
 
 use crate::gdrive::{escape_query, Api, DriveFile, GDriveConfig};
 use crate::http::{Exchange, Step, Transport};
 use crate::vault::{SyncResult, Vault};
-use crate::Result;
+use crate::{PassError, Result};
 
 use super::{blob, not_available, NotStored, Remote};
 
@@ -43,13 +45,45 @@ pub(crate) fn is_blob_of(file: &DriveFile, vault_id: &str) -> bool {
 pub(crate) struct DriveBlobs<'a, 'b, T> {
     pub api: &'a Api<'b, T>,
     pub vault_id: String,
+    /// See [`Remote::unreachable`].
+    unreachable: RefCell<Option<PassError>>,
+}
+
+impl<'a, 'b, T: Transport> DriveBlobs<'a, 'b, T> {
+    pub(crate) fn new(api: &'a Api<'b, T>, vault_id: String) -> Self {
+        DriveBlobs {
+            api,
+            vault_id,
+            unreachable: RefCell::new(None),
+        }
+    }
+
+    /// The files named like blob `id`. Everything but the daily listing starts here, with a
+    /// request without a body: no answer means no connection, not an upload Drive cut off.
+    async fn find(&self, id: &str) -> Result<Vec<DriveFile>> {
+        self.reach(self.api.find(&blob_file_name(&self.vault_id, id)))
+            .await
+    }
+
+    async fn reach<R>(&self, request: impl Future<Output = Result<R>>) -> Result<R> {
+        if let Some(e) = self.unreachable() {
+            return Err(e);
+        }
+        let answer = request.await;
+        if let Err(e) = &answer {
+            if super::is_text(e, &["pinning.cant_connect"]) {
+                *self.unreachable.borrow_mut() = Some(e.clone());
+            }
+        }
+        answer
+    }
 }
 
 impl<T: Transport> Remote for DriveBlobs<'_, '_, T> {
     async fn put(&self, id: &str, bytes: &[u8]) -> std::result::Result<(), NotStored> {
         let name = blob_file_name(&self.vault_id, id);
         // Blobs never change: one there already (an upload whose answer was lost) is it.
-        if !self.api.find(&name).await?.is_empty() {
+        if !self.find(id).await?.is_empty() {
             return Ok(());
         }
         let props = HashMap::from([(PROP_FILE_VAULT_ID.to_string(), self.vault_id.clone())]);
@@ -58,7 +92,7 @@ impl<T: Transport> Remote for DriveBlobs<'_, '_, T> {
     }
 
     async fn get(&self, id: &str) -> Result<Option<Vec<u8>>> {
-        let files = self.api.find(&blob_file_name(&self.vault_id, id)).await?;
+        let files = self.find(id).await?;
         for file in files {
             if let Some(bytes) = self.api.download(&file.id).await? {
                 return Ok(Some(bytes));
@@ -68,7 +102,7 @@ impl<T: Transport> Remote for DriveBlobs<'_, '_, T> {
     }
 
     async fn delete(&self, id: &str) -> Result<()> {
-        for file in self.api.find(&blob_file_name(&self.vault_id, id)).await? {
+        for file in self.find(id).await? {
             self.api.delete(&file.id).await?;
         }
         Ok(())
@@ -81,8 +115,7 @@ impl<T: Transport> Remote for DriveBlobs<'_, '_, T> {
         );
         let prefix = name_prefix(&self.vault_id);
         let mut ids: Vec<String> = self
-            .api
-            .list(&query)
+            .reach(self.api.list(&query))
             .await?
             .into_iter()
             .filter_map(|f| f.name.strip_prefix(&prefix).map(str::to_string))
@@ -91,6 +124,10 @@ impl<T: Transport> Remote for DriveBlobs<'_, '_, T> {
         ids.sort();
         ids.dedup();
         Ok(ids)
+    }
+
+    fn unreachable(&self) -> Option<PassError> {
+        self.unreachable.borrow().clone()
     }
 }
 
@@ -105,12 +142,12 @@ pub(crate) async fn sync_flow_with_files<T: Transport>(
     vault: &Vault,
     config: &GDriveConfig,
 ) -> Result<SyncResult> {
-    let blobs = DriveBlobs {
-        api,
-        vault_id: vault.vault_id(),
-    };
+    let blobs = DriveBlobs::new(api, vault.vault_id());
     let entered = super::entering_storage(vault, &blobs, STORAGE).await;
     super::upload_pending(vault, &blobs, STORAGE).await;
+    if let Some(offline) = blobs.unreachable() {
+        return Err(offline);
+    }
     let mut result = crate::gdrive::sync_flow(api, vault, config).await?;
     super::after_sync(vault, &blobs, STORAGE, entered, result.created_remote).await;
     result.files_waiting = vault.attachments_waiting();
@@ -125,10 +162,7 @@ async fn get_flow<T: Transport>(
     if !blob::is_id(blob_id) {
         return Err(not_available());
     }
-    let blobs = DriveBlobs {
-        api,
-        vault_id: vault_id.to_string(),
-    };
+    let blobs = DriveBlobs::new(api, vault_id.to_string());
     blobs.get(blob_id).await?.ok_or_else(not_available)
 }
 
@@ -141,10 +175,7 @@ pub(crate) fn read_with(
     attachment_id: &str,
 ) -> Result<Vec<u8>> {
     crate::gdrive::blocking::run(base, &config.access_token, async |api| {
-        let blobs = DriveBlobs {
-            api,
-            vault_id: vault.vault_id(),
-        };
+        let blobs = DriveBlobs::new(api, vault.vault_id());
         super::read_file(vault, &blobs, item_id, attachment_id).await
     })
 }

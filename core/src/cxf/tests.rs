@@ -416,8 +416,39 @@ fn items_with_several_credentials_of_a_kind() {
     assert_eq!(field(login, "https://example.com/x").kind, FieldKind::Url);
     assert_eq!(r.items[1].kind, ItemKind::Card);
     assert_eq!(r.items[1].title, "Example");
-    // The second 2FA secret, the unknown algorithm and the unknown type are warnings.
+    // The second 2FA secret, the unknown algorithm and the unknown type are warnings, and their
+    // values are kept, the secrets hidden.
     assert_eq!(r.warnings.len(), 3, "{:?}", r.warnings);
+    assert!(login
+        .fields
+        .iter()
+        .any(|f| f.kind == FieldKind::Hidden && f.value.contains("GEZDGNBVGY3TQOJQ")));
+    assert_eq!(field(login, "1").name, "Foo");
+}
+
+/// A 2FA secret no app could make codes from is still the person's: it is exported as a hidden
+/// field, and the report names the item.
+#[test]
+fn an_unreadable_2fa_secret_is_exported_and_reported() {
+    // Not something the editor saves; another client may have.
+    let site = Item {
+        id: "1".into(),
+        title: "Site".into(),
+        username: "ann".into(),
+        password: "pw".into(),
+        totp: Some("not a secret!".into()),
+        ..Default::default()
+    };
+    let out = export_items(&[site], 1_700_000_000_000, b"account");
+    let json: Value = serde_json::from_str(&out.json).unwrap();
+    assert_eq!(types_of(&json, "Site"), ["basic-auth", "custom-fields"]);
+    assert_eq!(out.skipped.len(), 1, "{:?}", out.skipped);
+    assert_eq!(out.skipped[0].entry, "Site");
+    let text = out.json.clone();
+    assert!(text.contains("not a secret!") && text.contains("concealed-string"));
+    let back = parse_cxf(&text);
+    let site = find(&back, "Site");
+    assert_eq!(field(site, "not a secret!").kind, FieldKind::Hidden);
 }
 
 #[test]

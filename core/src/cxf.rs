@@ -303,6 +303,7 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
                     if item.totp.is_none() {
                         item.totp = Some(uri);
                     } else {
+                        push_field(&mut fields, "TOTP".into(), uri, FieldKind::Hidden);
                         c.warn(tr!(
                             "import.totp_not_imported",
                             entry = label.clone(),
@@ -317,6 +318,12 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
                         entry = label.clone(),
                         reason = reason
                     ));
+                    push_field(
+                        &mut fields,
+                        "TOTP".into(),
+                        scalar(cred.get("secret")),
+                        FieldKind::Hidden,
+                    );
                 }
             },
             "note" => notes.push(ef(cred, "content")),
@@ -452,9 +459,19 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
                 let i = new_unit(&mut units, ItemKind::Wifi);
                 let item = &mut units[i].item;
                 item.password = ef(cred, "passphrase");
+                let security = ef(cred, "networkSecurityType");
+                let known = crate::import::typed::wifi_security(&security);
+                if known.is_none() {
+                    push_field(
+                        &mut item.fields,
+                        tr!("import.field.security"),
+                        security,
+                        FieldKind::Text,
+                    );
+                }
                 item.wifi = Some(WifiData {
                     ssid: ef(cred, "ssid"),
-                    security: wifi_security_in(&ef(cred, "networkSecurityType")),
+                    security: known.unwrap_or_default().to_string(),
                     hidden: ef(cred, "hidden").trim().eq_ignore_ascii_case("true"),
                 });
             }
@@ -557,6 +574,12 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
                     entry = label.clone(),
                     kind = other.chars().take(40).collect::<String>()
                 ));
+                for raw in crate::import::typed::flatten(cred) {
+                    if raw.key != "type" && raw.key != "id" {
+                        let kind = raw.field_kind();
+                        push_field(&mut fields, raw.label, raw.value, kind);
+                    }
+                }
             }
         }
     }
@@ -573,6 +596,7 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
         .map(|u| u.trim().to_string())
         .filter(|u| !fields.iter().any(|f| f.value.trim() == u))
         .collect();
+    let fields_only = units.is_empty() && apps.is_empty();
     if units.is_empty() {
         let bare = notes.is_empty() && fields.is_empty() && files.is_empty();
         let placed = !sites.is_empty() || !apps.is_empty();
@@ -613,7 +637,7 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
     first.fields.extend(fields);
     for (n, unit) in units.into_iter().enumerate() {
         let before = c.items.len();
-        finish(unit.item, c);
+        finish(unit.item, fields_only, c);
         // The files go with the first item.
         if n == 0 && c.items.len() > before {
             for (attachment, blob) in files.drain(..) {
@@ -626,76 +650,45 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
     }
 }
 
-/// Hands an item to the collector: logins, notes, cards and identities through its usual clean-up
-/// ([`Collector::add`]), the newer kinds as they are.
-fn finish(item: Item, c: &mut Collector) {
-    match item.kind {
-        ItemKind::Login | ItemKind::Note | ItemKind::Card | ItemKind::Identity => {
-            let before = c.items.len();
-            let apps = item.android_apps.clone();
-            c.add(Draft {
-                kind: item.kind,
-                title: item.title,
-                username: item.username,
-                email: String::new(),
-                password: item.password,
-                urls: item.urls,
-                totp: item.totp.unwrap_or_default(),
-                notes: item.notes,
-                fields: item.fields,
-                tags: item.tags,
-                card: item.card,
-                identity: item.identity,
-                favorite: item.favorite,
-                passkeys: item.passkeys,
-                created_at: item.created_at,
-                updated_at: item.updated_at,
-            });
-            if c.items.len() > before {
-                if let Some(added) = c.items.last_mut() {
-                    added.android_apps = apps;
-                }
-            }
-        }
-        _ => {
-            let mut item = item;
-            item.notes = item.notes.trim().to_string();
-            item.fields.retain(|f| !f.value.trim().is_empty());
-            item.tags = crate::model::normalize_tags(&item.tags);
-            if item.title.trim().is_empty() {
-                item.title = default_title(&item);
-            }
-            c.push_item(item);
-        }
-    }
-}
-
-/// A title for a typed item that has none: what names it best, else the kind's name.
-fn default_title(item: &Item) -> String {
-    let named = match item.kind {
-        ItemKind::Wifi => item.wifi.as_ref().map(|w| w.ssid.clone()),
-        ItemKind::Passport => item.passport.as_ref().map(|p| p.full_name.clone()),
-        ItemKind::DriverLicence => item
-            .driver_licence
-            .as_ref()
-            .map(|d| d.document.full_name.clone()),
-        ItemKind::SshKey => item.ssh_key.as_ref().map(|k| k.comment.clone()),
-        ItemKind::ApiCredential => item
-            .urls
-            .iter()
-            .find_map(|u| crate::registrable_domain(u.clone())),
-        _ => None,
-    };
-    match named.filter(|n| !n.trim().is_empty()) {
-        Some(n) => n.trim().to_string(),
-        None => match item.kind {
-            ItemKind::SshKey => tr!("kind.ssh_key"),
-            ItemKind::ApiCredential => tr!("kind.api_credential"),
-            ItemKind::Passport => tr!("kind.passport"),
-            ItemKind::DriverLicence => tr!("kind.driver_licence"),
-            ItemKind::Wifi => tr!("kind.wifi"),
-            _ => tr!("import.title.note"),
+/// Hands an item to the collector ([`Collector::add`]). `fields_only`: the entry had no
+/// credential but custom fields (and notes).
+fn finish(item: Item, fields_only: bool, c: &mut Collector) {
+    let before = c.items.len();
+    let apps = item.android_apps.clone();
+    let mut d = Draft {
+        kind: item.kind,
+        title: item.title.clone(),
+        username: item.username.clone(),
+        password: item.password.clone(),
+        urls: item.urls.clone(),
+        totp: item.totp.clone().unwrap_or_default(),
+        notes: item.notes.clone(),
+        fields: item.fields.clone(),
+        tags: item.tags.clone(),
+        card: item.card.clone(),
+        identity: item.identity.clone(),
+        favorite: item.favorite,
+        passkeys: item.passkeys.clone(),
+        created_at: item.created_at,
+        updated_at: item.updated_at,
+        typed: Item {
+            ssh_key: item.ssh_key,
+            api: item.api,
+            passport: item.passport,
+            driver_licence: item.driver_licence,
+            wifi: item.wifi,
+            ..Default::default()
         },
+        ..Default::default()
+    };
+    // Bank accounts, software licences and wallets have no credential type of their own: an entry
+    // of custom fields alone is told by their names (as Passyble writes them, too).
+    if fields_only {
+        crate::import::typed::recognise(&mut d);
+    }
+    c.add(d);
+    if let Some(added) = c.items.get_mut(before) {
+        added.android_apps = apps;
     }
 }
 
@@ -916,7 +909,7 @@ fn seal_document(
 }
 
 /// The media type for the usual file extensions, `""` for the rest.
-fn mime_of(name: &str) -> &'static str {
+pub(crate) fn mime_of(name: &str) -> &'static str {
     match name
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
@@ -930,17 +923,6 @@ fn mime_of(name: &str) -> &'static str {
         Some("json") => "application/json",
         Some("zip") => "application/zip",
         _ => "",
-    }
-}
-
-/// CXF's `networkSecurityType` as [`crate::model::WIFI_SECURITY`].
-fn wifi_security_in(v: &str) -> String {
-    let v = v.trim().to_ascii_lowercase();
-    let v = v.strip_suffix("-personal").unwrap_or(&v);
-    match v {
-        "unsecured" | "none" | "open" => "none".into(),
-        "wpa3" | "wpa2" | "wpa" | "wep" => v.to_string(),
-        _ => String::new(),
     }
 }
 
@@ -1130,11 +1112,17 @@ fn export_item(item: &Item, skipped: &mut Vec<ImportSkip>) -> Value {
                 put(&mut c, "password", "concealed-string", &item.password);
                 creds.push(c.into());
             }
-            if let Some(cfg) = item
-                .totp
-                .as_deref()
-                .and_then(|t| crate::totp_parse(t.to_string()).ok())
-            {
+            let secret = item.totp.as_deref().filter(|t| !t.trim().is_empty());
+            let config = secret.map(|t| crate::totp_parse(t.to_string()));
+            if let (Some(secret), Some(Err(_))) = (secret, &config) {
+                // Not lost: the other app shows it as a hidden field.
+                extra.push(("TOTP".into(), secret.to_string(), true));
+                skipped.push(ImportSkip {
+                    entry: entry.clone(),
+                    reason: tr!("export.cxf.skip.totp"),
+                });
+            }
+            if let Some(Ok(cfg)) = config {
                 let mut c = credential("totp");
                 c.insert("secret".into(), base32_encode(&cfg.secret).into());
                 c.insert("period".into(), cfg.period.into());

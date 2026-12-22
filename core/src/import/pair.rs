@@ -465,6 +465,7 @@ fn build(a: &Item, b: &Item, plan: MergePlan, picks: &MergePicks, now: i64) -> M
         }
     }
     super::merge::absorb_details(&mut out, o);
+    super::merge::keep_the_rest(&mut out, o);
     out.favorite = a.favorite || b.favorite;
     out.created_at = [a.created_at, b.created_at]
         .into_iter()

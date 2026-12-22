@@ -7,7 +7,10 @@ use std::collections::HashSet;
 
 use super::{ClashField, ImportDecision, MergeChoice, MergeSource};
 use crate::i18n::{tr, trn};
-use crate::model::{CardData, IdentityData, Item, PasswordHistoryEntry, MAX_PASSWORD_HISTORY};
+use crate::model::{
+    CardData, CustomField, FieldKind, IdentityData, Item, PasswordHistoryEntry,
+    MAX_PASSWORD_HISTORY,
+};
 
 /// One version of the account.
 pub(crate) struct Member<'a> {
@@ -215,6 +218,7 @@ pub(crate) fn analyse(members: &[Member]) -> Analysis {
             || probe.fields != base.fields
             || probe.card != base.card
             || probe.identity != base.identity
+            || !same_typed(&probe, base)
     };
     Analysis {
         details,
@@ -370,7 +374,8 @@ pub(crate) fn absorb_files(out: &mut Item, other: &Item) {
 }
 
 /// Adds what `other` has and `out` lacks: tags and custom fields `out` doesn't have (same name
-/// and value), and card / identity fields `out` leaves empty (its own values stay).
+/// and value), and the fields of its card, identity or typed kind `out` leaves empty (its own
+/// values stay; see [`keep_differing`]).
 pub(crate) fn absorb_details(out: &mut Item, other: &Item) {
     for tag in &other.tags {
         if !out
@@ -400,7 +405,160 @@ pub(crate) fn absorb_details(out: &mut Item, other: &Item) {
                 theirs,
             );
         }
+        fill_typed(out, other);
     }
+}
+
+fn fill_typed(out: &mut Item, other: &Item) {
+    if let Some(theirs) = &other.ssh_key {
+        // One key as a whole: its parts belong together.
+        let ours = out.ssh_key.get_or_insert_with(Default::default);
+        if ours.private_key.trim().is_empty() && ours.public_key.trim().is_empty() {
+            let agent = ours.agent;
+            *ours = theirs.clone();
+            ours.agent = agent;
+        }
+        return;
+    }
+    if let Some(theirs) = other.wifi.as_ref().filter(|w| w.hidden) {
+        let ours = out.wifi.get_or_insert_with(Default::default);
+        if ours.ssid.trim().is_empty() || ours.ssid == theirs.ssid {
+            ours.hidden = true;
+        }
+    }
+    for field in crate::fields::item_named_fields(other) {
+        if let Some(ours) = crate::fields::named_slot(out, &field.name) {
+            fill(ours, &field.value);
+        }
+    }
+}
+
+/// The two items hold the same data of the newer kinds.
+fn same_typed(a: &Item, b: &Item) -> bool {
+    a.ssh_key == b.ssh_key
+        && a.api == b.api
+        && a.bank == b.bank
+        && a.passport == b.passport
+        && a.driver_licence == b.driver_licence
+        && a.wifi == b.wifi
+        && a.licence == b.licence
+        && a.wallet == b.wallet
+}
+
+/// After [`absorb_details`], for a merge that deletes `other`: every file it has (even one that
+/// looks like a file of `out`; more than an item can hold makes saving fail, before anything is
+/// deleted) and the values of its card, identity or typed kind that differ from the ones `out`
+/// keeps, as custom fields.
+pub(crate) fn keep_the_rest(out: &mut Item, other: &Item) {
+    for file in &other.attachments {
+        if !out.attachments.iter().any(|a| a.id == file.id) {
+            out.attachments.push(file.clone());
+        }
+    }
+    keep_differing(out, other);
+}
+
+fn keep_differing(out: &mut Item, other: &Item) {
+    if out.kind != other.kind {
+        return;
+    }
+    let mut theirs: Vec<(String, String, bool)> = Vec::new();
+    let mut ours: Vec<(String, String)> = Vec::new();
+    fn plain(item: &Item) -> Vec<(String, String, bool)> {
+        let mut all: Vec<(String, String, bool)> = Vec::new();
+        if let Some(card) = &item.card {
+            let mut card = card.clone();
+            for (slot, secret) in [
+                ("card.cardholder_name", false),
+                ("card.number", true),
+                ("card.security_code", true),
+                ("card.pin", true),
+            ] {
+                if let Some(v) = super::typed::card_slot(&mut card, slot) {
+                    all.push((slot.into(), v.clone(), secret));
+                }
+            }
+            if card.expiry_year > 0 {
+                let expiry = format!("{:04}-{:02}", card.expiry_year, card.expiry_month);
+                all.push(("card.expiry".into(), expiry, false));
+            }
+        }
+        if let Some(id) = &item.identity {
+            let mut id = id.clone();
+            for slot in [
+                "honorific",
+                "first_name",
+                "middle_name",
+                "last_name",
+                "email",
+                "phone",
+                "address1",
+                "address2",
+                "address3",
+                "city",
+                "region",
+                "postal_code",
+                "country",
+                "company",
+                "birth_date",
+            ] {
+                let slot = format!("identity.{slot}");
+                if let Some(v) = super::typed::identity_slot(&mut id, &slot) {
+                    all.push((slot, v.clone(), false));
+                }
+            }
+        }
+        for f in crate::fields::item_named_fields(item) {
+            // Told by the key itself; the switches have no text.
+            if !matches!(
+                f.name.as_str(),
+                "ssh_key.fingerprint"
+                    | "ssh_key.key_type"
+                    | "ssh_key.comment"
+                    | "ssh_key.agent"
+                    | "wifi.hidden"
+            ) {
+                all.push((f.name, f.value, f.secret));
+            }
+        }
+        all
+    }
+    let same_key = match (&out.ssh_key, &other.ssh_key) {
+        (Some(a), Some(b)) => !a.fingerprint.is_empty() && a.fingerprint == b.fingerprint,
+        _ => false,
+    };
+    if !same_key {
+        theirs = plain(other);
+        ours = plain(out).into_iter().map(|(n, v, _)| (n, v)).collect();
+    }
+    for (slot, value, secret) in theirs {
+        if value.trim().is_empty()
+            || ours
+                .iter()
+                .any(|(n, v)| *n == slot && v.trim().eq_ignore_ascii_case(value.trim()))
+        {
+            continue;
+        }
+        let name = super::typed::slot_label(&slot);
+        if !out
+            .fields
+            .iter()
+            .any(|f| f.name == name && f.value == value)
+        {
+            out.fields.push(CustomField {
+                name,
+                value,
+                kind: if secret {
+                    FieldKind::Hidden
+                } else {
+                    FieldKind::Text
+                },
+            });
+        }
+    }
+    let mut notes = std::mem::take(&mut out.notes);
+    super::typed::fit_fields(&mut out.fields, &mut notes);
+    out.notes = notes;
 }
 
 fn fill(ours: &mut String, theirs: &str) {
@@ -490,6 +648,9 @@ pub(crate) fn changes(before: &Item, after: &Item) -> Vec<String> {
     }
     if before.identity != after.identity {
         out.push(tr!("merge.identity_details"));
+    }
+    if !same_typed(before, after) {
+        out.push(tr!("merge.typed_details"));
     }
     out
 }

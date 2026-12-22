@@ -525,3 +525,60 @@ fn one_bad_file_stops_no_other() {
     assert!(files.contains_key(&format!("/dav/ann/home.files/{good}")));
     assert!(!files.contains_key(&format!("/dav/ann/home.files/{damaged}")));
 }
+
+/// Hangs up on every connection before it is secure, like a server that is down behind its
+/// address, and counts them.
+fn unreachable_server() -> (WebDavConfig, Arc<Mutex<u32>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            *count.lock().unwrap() += 1;
+            drop(stream);
+        }
+    });
+    let config = WebDavConfig {
+        url: format!("https://{addr}/dav/ann/home"),
+        username: "me".into(),
+        password: "secret".into(),
+        pins: Vec::new(),
+    };
+    (config, asked)
+}
+
+/// Offline, a sync waits for the connection once, not once for the file list, once per file and
+/// once for the vault: the files stay, and the person is told why.
+#[test]
+fn offline_a_sync_asks_once_and_says_why_the_files_wait() {
+    let (dav, config) = setup();
+    let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+    let (_, one) = with_file(&laptop, "One", b"one");
+    let (_, two) = with_file(&laptop, "Two", &[7; 100_000]);
+    let (offline, asked) = unreachable_server();
+
+    let error = webdav_sync(laptop.clone(), offline.clone()).unwrap_err();
+    assert_eq!(*asked.lock().unwrap(), 1, "one wait for all of it");
+    let PassError::Network(message) = error else {
+        panic!("{error:?}");
+    };
+    assert!(core_message_is(message, "pinning.cant_connect".into()));
+    let waiting = laptop.attachments_waiting().unwrap();
+    assert_eq!((waiting.files, waiting.bytes), (2, 100_003));
+    assert_eq!(waiting.reason, Some(FilesWaitReason::Offline));
+    assert_eq!(waiting.reason.unwrap().as_str(), "offline");
+    assert!(core_message_is(waiting.message, "attachments.waiting.offline".into()));
+    assert_eq!(laptop.attachments_pending().len(), 2);
+
+    // The next sync asks again; back online everything goes up.
+    assert!(webdav_sync(laptop.clone(), offline).is_err());
+    assert_eq!(*asked.lock().unwrap(), 2);
+    let result = webdav_sync(laptop.clone(), config).unwrap();
+    assert!(result.uploaded);
+    assert_eq!((result.files_waiting, laptop.attachments_waiting()), (None, None));
+    let files = &dav.lock().unwrap().files;
+    for id in [one, two] {
+        assert!(files.contains_key(&format!("/dav/ann/home.files/{id}")));
+    }
+}
