@@ -56,6 +56,7 @@ pub fn open(app: &AppHandle, link: &str) {
         return;
     };
     lock(&state.otpauth).accept(link, Instant::now());
+    crate::webview_memory::wake(app, "main");
     let _ = app.emit_to("main", "otpauth-requested", ());
     popups::show_main(app);
 }

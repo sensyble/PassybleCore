@@ -65,7 +65,8 @@ where the password would show as you type it; use `--generate` there. `add` prin
 
 - The first command from a terminal that reads the vault (`list`, `get`, `totp`) opens a prompt in Passyble: the
   program that started the tool (your shell), the terminal it runs in, and what it asks. Deny is the default.
-  "Allow this terminal until locked" lets later commands from the same terminal through without asking.
+  "Allow once" lets only this command through; the next one asks again. "Allow this terminal until locked" lets later
+  commands from the same terminal through without asking.
 - The terminal is the shell that started `passyble`, by its process id and start time; a new terminal tab, or a
   script started in a shell of its own, asks again. When Passyble can't tell the terminal, it asks every time.
 - The first approval after an unlock is confirmed with Windows Hello, Touch ID or the master password.

@@ -152,6 +152,7 @@ pub async fn send_pick_file(app: AppHandle) -> Res<Option<String>> {
     use tauri::Manager;
     use tauri_plugin_dialog::DialogExt;
     blocking(move || {
+        let _open = crate::front::own_dialog();
         let mut dialog = app.dialog().file().set_title(tr!("dialog.send_file_title"));
         if let Some(main) = app.get_webview_window("main") {
             dialog = dialog.set_parent(&main);
@@ -743,6 +744,7 @@ pub async fn emergency_open_file(app: AppHandle, grant_id: String) -> Res<Value>
         let home = state.vault()?;
         let me =
             crate::account::signed_in(&app).ok_or_else(|| tr!("errors.teams_sign_in_first"))?;
+        let _open = crate::front::own_dialog();
         let mut dialog = app.dialog().file().set_title(tr!("emergency.open_copy_title")).add_filter("Passyble", &["vault"]);
         if let Some(main) = app.get_webview_window("main") {
             dialog = dialog.set_parent(&main);
@@ -790,6 +792,7 @@ pub async fn emergency_keep(app: AppHandle, vault_id: String, password: Option<S
             return Err(tr!("emergency.keep_view_only"));
         }
         let ak = crate::account_keys::key_now(&app, &me.id, password.as_deref().map(|p| p.as_str()))?;
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()

@@ -5,7 +5,9 @@
 //! locked" is on (`LockKind::Soft`), and quitting, restarting and updating keep it on disk so the next start is
 //! soft-locked. Only "Lock completely" drops the list too, also the copy on disk (`Agent::forget_kept_list`).
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 
 use pass_agent::LockKind;
 use pass_core::{generate_password, PasswordOptions};
@@ -129,6 +131,7 @@ pub fn notice(app: &AppHandle, text: &str) {
 }
 
 pub fn show_teams(app: &AppHandle, section: &str) {
+    crate::webview_memory::wake(app, "main");
     let _ = app.emit_to(
         "main",
         "show-teams",
@@ -151,8 +154,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => popups::open_main(app),
             "teams" => show_teams(app, ""),
-            "lock" => lock_now(app),
-            "lock_full" => lock_and_forget_list(app),
+            "lock" => lock_soon(app),
+            "lock_full" => lock_and_forget_list_soon(app),
             "generate" => generate_and_copy(app),
             "sync" => sync_now(app),
             "breach_cancel" => crate::health::cancel(app),
@@ -211,6 +214,7 @@ pub fn sync_now(app: &AppHandle) {
             let message = crate::background::report_text(&report);
             let _ = app.emit("toast", &message);
             if report.no_sync {
+                crate::webview_memory::wake(&app, "main");
                 let _ = app.emit_to(
                     "main",
                     "show-settings",
@@ -226,6 +230,12 @@ pub fn sync_now(app: &AppHandle) {
 /// "Generate password" (tray or global shortcut): a new password, copied and cleared after 45 s. The windows say
 /// so, and the tray tooltip while the main window isn't on screen.
 pub fn generate_and_copy(app: &AppHandle) {
+    let app = app.clone();
+    // The clipboard can wait for the program that owns it.
+    crate::command_threads::ordered("generate password", move || generate_and_copy_now(&app));
+}
+
+fn generate_and_copy_now(app: &AppHandle) {
     let message = match generate_password(PasswordOptions::default())
         .map(zeroize::Zeroizing::new)
         .map_err(|e| e.to_string())
@@ -293,6 +303,18 @@ pub fn lock_and_forget_list(app: &AppHandle) {
     }
 }
 
+/// [`lock_now`] from the tray, a shortcut or the menu bar: behind the windows' commands sent so far (a save) and off
+/// the UI thread, which saving would hold up.
+pub fn lock_soon(app: &AppHandle) {
+    let app = app.clone();
+    crate::command_threads::ordered("lock", move || lock_now(&app));
+}
+
+pub fn lock_and_forget_list_soon(app: &AppHandle) {
+    let app = app.clone();
+    crate::command_threads::ordered("lock completely", move || lock_and_forget_list(&app));
+}
+
 fn lock_as(app: &AppHandle, kind: Option<LockKind>) {
     if let Some(agent) = app.state::<Arc<AppState>>().agent() {
         let saved = match kind {
@@ -306,15 +328,47 @@ fn lock_as(app: &AppHandle, kind: Option<LockKind>) {
     }
 }
 
+/// How long Quit waits for a command a window sent just before (a save) to end.
+const SETTLE: Duration = Duration::from_secs(3);
+/// How long the exit waits for the vault to be saved and locked. A drive that never answers must not leave a
+/// Passyble without windows behind, which every later start would hand over to.
+const EXIT_LOCK: Duration = Duration::from_secs(15);
+
+/// Quit from the tray or the menu bar. The work is done on a thread of its own: saving can wait for a slow drive.
 pub fn quit(app: &AppHandle) {
+    static QUITTING: AtomicBool = AtomicBool::new(false);
+    if QUITTING.swap(true, Ordering::SeqCst) {
+        // Chosen again while the vault is still being saved.
+        return;
+    }
     let state = app.state::<Arc<AppState>>();
     state.prompts.cancel_all(app);
     state.resolve_unlock_waiters(false);
-    lock_completely(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        crate::command_threads::settle(SETTLE);
+        lock_before_exit(&app);
+        app.exit(0);
+    });
+}
+
+/// Saves and locks for the exit, waiting at most [`EXIT_LOCK`]; then the copied secret and the opened files go.
+pub fn lock_before_exit(app: &AppHandle) {
+    let handle = app.clone();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        lock_completely(&handle);
+        let _ = tx.send(());
+    });
+    if rx.recv_timeout(EXIT_LOCK) == Err(mpsc::RecvTimeoutError::Timeout) {
+        crate::applog::plog!(
+            "exit: the vault was not saved and locked within {} s, exiting anyway",
+            EXIT_LOCK.as_secs()
+        );
+    }
     // The 45 s clear timer dies with the process: don't leave a copied secret behind.
     clipboard::clear_now();
     crate::attachments::on_lock();
-    app.exit(0);
 }
 
 #[cfg(test)]

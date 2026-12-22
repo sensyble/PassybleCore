@@ -529,8 +529,8 @@ cd ..\Android
     About, under the version: "Version N+1 available", **What's new** (GitHub endpoints only), **Update and restart**: a
     progress bar, then the installer's small progress window (no questions), and Passyble N+1 starts with its window
     open; the vault was saved and locked. Tamper with the `.sig` (or sign with another key): "The download didn't
-    have Passyble's signature, so it wasn't installed." Offline: "Can't reach the update server…" and the next
-    automatic try is an hour later. **Check for updates automatically** off: no dot after restart; **Check now**
+    have Passyble's signature, so it wasn't installed." Offline: **Check now** says "Can't reach the update server…";
+    an automatic check says nothing and tries again an hour later. **Check for updates automatically** off: no dot after restart; **Check now**
     still works. While the browser holds `pass-native-host.exe` (extension connected), the update closes it and the
     extension reconnects on its next request.
     (e) Uninstall from Settings → Apps: Passyble, shortcuts, the URL scheme, the `Run` value and the three
@@ -906,7 +906,8 @@ cd ..\Android
     locked** on (default): unlock, open an item, wait for the auto-lock (set 1 minute). The window keeps the
     list, search, filters and website icons, a **Locked** pill next to the vault name, and the item with its
     username and websites; password, 2FA code and notes are dots with "Unlock to view". Windows Hello does not
-    start by itself, also not when the window is minimised and restored or shown from the tray. Copy username
+    start by itself at the lock; it starts once when the window is brought to the front again later (Alt+Tab, taskbar,
+    restored, tray), but not after Cancel in Hello, a file dialog, Win+L or sleep. Copy username
     works without unlocking. Copy password: the unlock dialog over the list (Hello at once when set up), then
     the password is on the clipboard, one click. Same for show password, show / copy 2FA code, notes, Edit,
     favorite, duplicate, delete, New, Import, Settings and Sync; Cancel or Esc leaves it locked without an

@@ -93,6 +93,7 @@ pub async fn server_link_check(link: String) -> Res<Value> {
 #[tauri::command]
 pub async fn server_qr_from_file(app: AppHandle) -> Res<Option<String>> {
     blocking(move || {
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()

@@ -745,9 +745,16 @@ pub async fn shared_vault_rename(app: AppHandle, vault_id: String, label: String
                 .read_only_refusal(Some(&org))
                 .is_none()
             {
-                let _ = crate::account::with_api(&app, |api, _| {
-                    api.rename_vault(&org, &vault_id, &label)
-                });
+                // The name on this device changes even when the service can't be told.
+                if !label.is_empty() {
+                    let _ = crate::teams_admin::service_vault_id(&app, &org, &vault_id).and_then(
+                        |id| {
+                            crate::account::with_api(&app, |api, _| {
+                                api.rename_vault(&org, &id, &label)
+                            })
+                        },
+                    );
+                }
             }
         }
         let state = app_state(&app);
@@ -789,6 +796,18 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             .iter()
             .filter(|m| m.role == MemberRole::Manage)
             .count();
+        // Passyble Cloud: asked before the members list changes, so a refusal changes nothing.
+        let mut at_service = None;
+        if let (Some(b @ Backend::Cloud { .. }), Some(org)) = (
+            backend_of(&app, &config),
+            config.org.as_deref().or(info.org.as_deref()),
+        ) {
+            if info.role == MemberRole::Manage {
+                let overview = crate::account::with_api(&app, |api, _| api.overview(org))?;
+                crate::teams_admin::may_leave(&overview, &vault_id, b.account_id())?;
+            }
+            at_service = Some(crate::teams_admin::service_vault_id(&app, org, &vault_id)?);
+        }
         if info.role == MemberRole::Manage {
             if managers < 2 {
                 return Err(tr!("errors.teams_last_manager"));
@@ -811,7 +830,8 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             // department or everyone can't be left alone: `bad_state`).
             Some(Backend::Cloud { .. }) => match config.org.as_deref().or(info.org.as_deref()) {
                 Some(org) => {
-                    crate::account::with_api(&app, |api, _| api.leave_vault(org, &vault_id))?;
+                    let id = at_service.ok_or_else(|| tr!("errors.teams_vault_not_open"))?;
+                    crate::account::with_api(&app, |api, _| api.leave_vault(org, &id))?;
                 }
                 None if info.role != MemberRole::Manage => {
                     return Err(tr!("errors.teams_leave_ask_manager"));
@@ -823,7 +843,7 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             }
             None => {}
         }
-        agent.remove_shared(&config.key, true);
+        crate::vault_files::remove_shared(&agent, &config.key);
         teams::emit_changed(&app);
         Ok(json!({}))
     })
@@ -1340,7 +1360,7 @@ pub async fn server_vault_delete(app: AppHandle, vault_id: String) -> Res<Value>
             return Err(tr!("errors.teams_not_allowed"));
         }
         server.api().delete_vault(&config.key).map_err(api_err)?;
-        agent.remove_shared(&config.key, true);
+        crate::vault_files::remove_shared(&agent, &config.key);
         teams::emit_changed(&app);
         Ok(json!({}))
     })

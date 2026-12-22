@@ -46,6 +46,11 @@ pub fn hide_without_activation(window: &tauri::WebviewWindow) {
     let _ = window.hide();
 }
 
+pub use super::Away;
+
+/// Only decides when Windows Hello or Touch ID starts by itself (front.rs), which this platform has not.
+pub fn watch_away(_on_change: Box<dyn Fn(Away, bool) + Send + Sync>) {}
+
 pub fn watch_session_lock(on_lock: Box<dyn Fn() + Send + Sync>) {
     session::watch_lock(on_lock);
 }

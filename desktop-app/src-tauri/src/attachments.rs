@@ -15,9 +15,12 @@
 //! At most 10 MiB per file and 50 files per item; past 1 GiB in one vault's files the section says
 //! the storage may run short.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use pass_core::attachments::{attachment_limits, MAX_FILE_BYTES, MAX_ITEM_FILES};
 use pass_core::{AttachmentRef, Item, PassError, SendContent, SendKind, Vault};
@@ -29,7 +32,7 @@ use zeroize::Zeroizing;
 
 use crate::commands::{app_state, blocking, pass_err};
 use crate::i18n::tr;
-use crate::state::VAULT_LOCKED;
+use crate::state::{lock, VAULT_LOCKED};
 
 type Res<T> = Result<T, String>;
 
@@ -41,6 +44,29 @@ pub struct FileInfo {
     pub mime: String,
     pub size: u64,
     pub created_at: i64,
+    /// The vault's storage wouldn't take it at the last sync, so other devices can't open it yet
+    /// (`status.files_waiting` says why). Absent when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
+}
+
+/// `list` as the files of an item in `vault`, with the ones that wait marked.
+pub(crate) fn infos_in(vault: &Vault, list: &[AttachmentRef]) -> Vec<FileInfo> {
+    let mut infos = infos(list);
+    mark_waiting(vault, &mut infos);
+    infos
+}
+
+pub(crate) fn mark_waiting(vault: &Vault, infos: &mut [FileInfo]) {
+    // A file just added goes up within seconds: it waits once a sync couldn't send it.
+    let refused = |v: &Vault| v.attachments_waiting().is_some_and(|w| w.reason.is_some());
+    if infos.is_empty() || !refused(vault) {
+        return;
+    }
+    let pending = vault.attachments_pending();
+    for info in infos {
+        info.waiting = pending.contains(&info.id);
+    }
 }
 
 pub(crate) fn infos(list: &[AttachmentRef]) -> Vec<FileInfo> {
@@ -51,6 +77,7 @@ pub(crate) fn infos(list: &[AttachmentRef]) -> Vec<FileInfo> {
             mime: a.mime.clone(),
             size: a.size,
             created_at: a.created_at,
+            waiting: false,
         })
         .collect()
 }
@@ -168,6 +195,9 @@ const PROGRAMS: &[&str] = &[
     "sys", "app", "command", "sh", "bash", "zsh", "csh", "run", "bin", "appimage", "desktop",
     "pkg", "dmg", "deb", "rpm", "scpt", "workflow", "action", "py", "pyw", "pl", "rb",
     "application", "gadget", "msc", "settingcontent-ms", "library-ms", "search-ms",
+    // More that Windows or macOS runs or installs on opening, and disk images that hold such files.
+    "appinstaller", "appref-ms", "appxbundle", "chm", "diagcab", "fileloc", "img", "inetloc", "iso", "jnlp",
+    "mobileconfig", "msixbundle", "scf", "sct", "terminal", "vhd", "vhdx", "webloc", "ws", "wsc", "xll",
 ];
 
 pub(crate) fn is_program(name: &str) -> bool {
@@ -240,21 +270,67 @@ fn new_open_dir() -> Res<PathBuf> {
     Ok(dir)
 }
 
-/// Removes the files opened from the vault (on lock and quit). A file another app still holds open
-/// stays until the next lock.
+/// Opened files another app still held when the vault locked, by folder.
+static LEFT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+const RETRY_EVERY: Duration = Duration::from_secs(15);
+
+/// Removes the files opened from the vault (on lock, quit and start). One that another app still holds open is tried
+/// again until that app lets go of it; the rest go now.
 pub fn on_lock() {
-    let root = open_root();
-    if root.exists() {
-        let _ = std::fs::remove_dir_all(&root);
+    let left = remove_opened(&open_root());
+    if left.is_empty() {
+        return;
     }
+    crate::applog::plog!("attachments: {} opened files are still in use, removed later", left.len());
+    let mut waiting = lock(&LEFT);
+    let running = !waiting.is_empty();
+    waiting.extend(left);
+    drop(waiting);
+    if running {
+        return;
+    }
+    let spawned = thread::Builder::new().name("pass-opened-files".into()).spawn(|| loop {
+        thread::sleep(RETRY_EVERY);
+        let mut waiting = lock(&LEFT);
+        waiting.retain(|dir| !remove_folder(dir));
+        if waiting.is_empty() {
+            return;
+        }
+    });
+    if spawned.is_err() {
+        lock(&LEFT).clear();
+    }
+}
+
+/// Empties `root`, one folder per opened file, and returns the folders that could not go.
+fn remove_opened(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let left = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|dir| !remove_folder(dir))
+        .collect::<Vec<_>>();
+    if left.is_empty() {
+        let _ = std::fs::remove_dir(root);
+    }
+    left
+}
+
+/// `true`: it is gone.
+fn remove_folder(dir: &Path) -> bool {
+    std::fs::remove_dir_all(dir).is_ok() || !dir.exists()
 }
 
 fn open_with_default_app(path: &Path) -> Res<()> {
     let failed = |e: std::io::Error| crate::errors::logged(tr!("errors.file_not_opened"), "attachments", e);
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        // In quotes always: Explorer takes a comma outside them as the end of the path.
         let mut child = std::process::Command::new("explorer.exe")
-            .arg(path)
+            .raw_arg(format!("\"{}\"", path.display()))
             .spawn()
             .map_err(failed)?;
         std::thread::spawn(move || {
@@ -354,6 +430,7 @@ pub async fn attachment_add(app: AppHandle, id: String) -> Res<Option<Value>> {
     blocking(move || {
         let (vault_ref, _, _) = item_in(&app, &id)?;
         editable(&vault_ref)?;
+        let _open = crate::front::own_dialog();
         let mut dialog = app.dialog().file().set_title(tr!("dialog.attach_title"));
         if let Some(main) = app.get_webview_window("main") {
             dialog = dialog.set_parent(&main);
@@ -374,7 +451,7 @@ pub async fn attachment_add(app: AppHandle, id: String) -> Res<Option<Value>> {
         }
         let item = vault.get(id).ok_or_else(|| tr!("errors.item_not_found"))?;
         Ok(Some(json!({
-            "attachments": infos(&item.attachments),
+            "attachments": infos_in(&vault, &item.attachments),
             "added": added.added,
             "too_large": added.too_large,
             "too_many": added.too_many,
@@ -397,9 +474,15 @@ pub async fn attachment_open(app: AppHandle, id: String, attachment: String) -> 
         let Some((file, data)) = read(&app, &id, &attachment)? else {
             return Ok(json!({ "not_available": true }));
         };
-        let path = new_open_dir()?.join(safe_file_name(&file.name));
+        let dir = new_open_dir()?;
+        let path = dir.join(safe_file_name(&file.name));
         std::fs::write(&path, data.as_slice())
             .map_err(|e| crate::errors::logged(tr!("errors.file_not_opened"), "attachments", e))?;
+        // The vault may have locked while the file downloaded: the lock removed the opened files before this one.
+        if app_state(&app).require_agent()?.is_locked() {
+            remove_folder(&dir);
+            return Err(VAULT_LOCKED.to_string());
+        }
         open_with_default_app(&path)?;
         Ok(json!({ "opened": true }))
     })
@@ -414,6 +497,7 @@ pub async fn attachment_save_as(app: AppHandle, id: String, attachment: String) 
             return Ok(json!({ "not_available": true }));
         };
         let name = safe_file_name(&file.name);
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()
@@ -454,7 +538,7 @@ pub async fn attachment_rename(
             .attachment_rename(id, attachment, name.trim().to_string())
             .map_err(pass_err)?;
         saved(&app)?;
-        Ok(json!({ "attachments": infos(&item.attachments) }))
+        Ok(json!({ "attachments": infos_in(&vault, &item.attachments) }))
     })
     .await
 }
@@ -467,7 +551,7 @@ pub async fn attachment_remove(app: AppHandle, id: String, attachment: String) -
         file_of(&item, &attachment)?;
         let item = vault.attachment_remove(id, attachment).map_err(pass_err)?;
         saved(&app)?;
-        Ok(json!({ "attachments": infos(&item.attachments) }))
+        Ok(json!({ "attachments": infos_in(&vault, &item.attachments) }))
     })
     .await
 }
@@ -536,9 +620,40 @@ mod tests {
         for name in ["setup.EXE", "run.bat", "x.ps1", "a.lnk", "deploy.sh", "evil.exe. ", "s.js"] {
             assert!(is_program(name), "{name}");
         }
+        for name in ["help.chm", "disk.ISO", "app.appinstaller", "site.webloc", "sheet.xll"] {
+            assert!(is_program(name), "{name}");
+        }
         for name in ["scan.pdf", "photo.jpg", "notes", "archive.zip", "exe"] {
             assert!(!is_program(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_file_in_use_does_not_keep_the_other_opened_files() {
+        let root = std::env::temp_dir().join(format!("pass-opened-test-{}", std::process::id()));
+        let file = |dir: &str| {
+            let dir = root.join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("scan.pdf");
+            std::fs::write(&path, b"demo").unwrap();
+            path
+        };
+        let (first, held, last) = (file("a"), file("b"), file("c"));
+        // An app that shares nothing, as Office opens a document.
+        #[cfg(windows)]
+        let in_use = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(&held).unwrap()
+        };
+        #[cfg(windows)]
+        {
+            assert_eq!(remove_opened(&root), [root.join("b")]);
+            assert!(!first.exists() && held.exists() && !last.exists());
+            drop(in_use);
+        }
+        assert!(remove_opened(&root).is_empty());
+        assert!(!first.exists() && !held.exists() && !last.exists() && !root.exists());
+        assert!(remove_opened(&root).is_empty(), "nothing there");
     }
 
     #[test]
@@ -587,6 +702,19 @@ mod tests {
                 .unwrap(),
             b"demo"
         );
+        // Its storage can't be written to: a sync marks it, and says so for the vault.
+        assert!(!infos_in(&vault, &item.attachments)[0].waiting, "goes up at the next sync");
+        let blocked = dir.join("blocked.vault");
+        std::fs::write(dir.join("blocked.vault.files"), b"in the way").unwrap();
+        let store = pass_core::attachments::folder_blob_store(blocked.display().to_string());
+        let _ = vault.attachments_upload(store);
+        let marked = infos_in(&vault, &item.attachments);
+        assert!(marked[0].waiting);
+        assert!(serde_json::to_string(&marked).unwrap().contains("\"waiting\":true"));
+        let store = pass_core::attachments::folder_blob_store(small.display().to_string());
+        vault.attachments_upload(store).unwrap();
+        let sent = serde_json::to_string(&infos_in(&vault, &item.attachments)).unwrap();
+        assert!(!sent.contains("waiting"));
         // The 50th file goes in, the next ones are over the count.
         let paths: Vec<PathBuf> = std::iter::repeat_n(small, MAX_ITEM_FILES).collect();
         let added = add_paths(&vault, &item.id, &paths);

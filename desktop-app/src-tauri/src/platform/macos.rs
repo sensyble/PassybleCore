@@ -101,6 +101,12 @@ pub fn hide_without_activation(window: &tauri::WebviewWindow) {
     let _ = window.hide();
 }
 
+pub use pass_macos::session::Away;
+
+pub fn watch_away(on_change: Box<dyn Fn(Away, bool) + Send + Sync>) {
+    session::watch_away(on_change);
+}
+
 pub fn watch_session_lock(on_lock: Box<dyn Fn() + Send + Sync>) {
     session::watch_lock(on_lock);
 }
@@ -125,6 +131,7 @@ pub fn hello_available() -> bool {
 
 /// The Touch ID (or Mac password) prompt. `Ok(false)` when not verified or cancelled.
 pub fn hello_verify(_owner: Option<isize>, message: &str) -> Result<bool, String> {
+    let _open = crate::front::own_dialog();
     match touchid::verify(message) {
         Ok(verified) => Ok(verified),
         Err(Error::Cancelled) => Ok(false),
@@ -210,6 +217,7 @@ pub fn hello_key_sign(
     data: &[u8],
     _owner: Option<isize>,
 ) -> Result<Vec<u8>, HelloKeyError> {
+    let _open = crate::front::own_dialog();
     let unlock = crate::i18n::tr!("macos.touchid_key_reason");
     let enroll = crate::i18n::tr!("macos.touchid_enroll_reason");
     let reasons = secure_enclave::Reasons {

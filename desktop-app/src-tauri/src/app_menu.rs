@@ -234,8 +234,8 @@ fn run(app: &AppHandle, id: &str) {
             }
             let _ = app.emit_to("main", EVENT, json!({ "command": command }));
         }
-        Some(Route::Lock) => tray::lock_now(app),
-        Some(Route::LockFull) => tray::lock_and_forget_list(app),
+        Some(Route::Lock) => tray::lock_soon(app),
+        Some(Route::LockFull) => tray::lock_and_forget_list_soon(app),
         Some(Route::Quit) => tray::quit(app),
         Some(Route::CloseOther) => {
             let front = app

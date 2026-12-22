@@ -4,7 +4,8 @@
 //! `Pass.exe --background` (tray only) with its main window already created, hidden; the webview inside reports itself
 //! visible even then (wry), so the page can't tell. Instead the unlock screen starts Windows Hello only with a one-time
 //! grant ([`AutoHello`]) that `popups::open_main` gives when the user opens the window (tray icon, Start menu, a second
-//! launch, a start without `--background`, a restart or update the user chose, "Open in Passyble"). A start with
+//! launch, a start without `--background`, a restart or update the user chose, "Open in Passyble") or brings it to the
+//! front while it is locked (front.rs). A start with
 //! Windows, sign-in, resume, a lock and Windows Hello turning available later (`hello-available`) give none.
 
 use std::time::{Duration, Instant};
@@ -37,8 +38,20 @@ pub fn window_at_start(
     !(tray_only || start_minimized)
 }
 
+/// How long start-up waits before check number `attempt` (from 0) whether Windows Hello is available. Right after
+/// signing in to Windows it can say no for a while; later it turns available when the user sets it up, so the checks
+/// never end, they only get rarer.
+pub fn hello_recheck(attempt: u32) -> Duration {
+    Duration::from_secs(match attempt {
+        0 => 0,
+        1..=10 => 3,
+        11..=30 => 30,
+        _ => 10 * 60,
+    })
+}
+
 /// How long the grant of a window the user opened stays good when Windows Hello isn't ready yet: right after Windows
-/// sign-in it can take half a minute to report itself available (`main.rs`, `HELLO_CHECKS`).
+/// sign-in it can take half a minute to report itself available ([`hello_recheck`]).
 pub const AUTO_HELLO_TTL: Duration = Duration::from_secs(90);
 
 /// The one-time permission for the main window's unlock screen to start Windows Hello by itself: given when the
@@ -76,6 +89,16 @@ mod tests {
         assert!(!tray_only(["Pass.exe"]));
         assert!(!tray_only(["Pass.exe", "pass+server://example.com"]));
         assert!(!tray_only(Vec::<String>::new()));
+    }
+
+    #[test]
+    fn hello_is_asked_for_often_at_first_and_never_given_up() {
+        assert_eq!(hello_recheck(0), Duration::ZERO);
+        let first_half_minute: Duration = (0..=10).map(hello_recheck).sum();
+        assert_eq!(first_half_minute, Duration::from_secs(30));
+        assert!(first_half_minute < AUTO_HELLO_TTL);
+        assert!(hello_recheck(11) > hello_recheck(10));
+        assert_eq!(hello_recheck(u32::MAX), Duration::from_secs(600));
     }
 
     #[test]

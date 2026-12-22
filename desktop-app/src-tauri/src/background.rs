@@ -207,6 +207,7 @@ pub fn start(app: &AppHandle) {
                 if slow_tick && !agent.is_locked() {
                     crate::teams_vaults::sync_pending(&sync_app);
                 }
+                tell_files_waiting(&sync_app, &agent);
                 let sign_in = crate::gdrive::sign_in_needed(&lock(&state.settings));
                 let signed_out = lock(&state.sync).signed_out;
                 let configured =
@@ -295,6 +296,22 @@ fn set_flags(app: &AppHandle, pending: bool, sign_in_needed: bool) {
         if sign_in_needed {
             status.last_error = Some(crate::gdrive::sign_in_again());
         }
+        changed.then(|| status.clone())
+    };
+    if let Some(status) = changed {
+        let _ = app.emit("sync-status", status);
+    }
+}
+
+/// Tells the windows when attached files started or stopped waiting for their storage: a shared
+/// vault's sync, a save to the vault's own folder and a lock change that too.
+fn tell_files_waiting(app: &AppHandle, agent: &pass_agent::Agent) {
+    let waiting = crate::state::files_waiting(agent);
+    let state = app.state::<Arc<AppState>>();
+    let changed = {
+        let mut status = lock(&state.sync);
+        let changed = status.files_waiting != waiting;
+        status.files_waiting = waiting;
         changed.then(|| status.clone())
     };
     if let Some(status) = changed {
@@ -448,19 +465,21 @@ fn sync_with_linked(
         agent.forget_kept_list();
     }
     let sign_in_needed = crate::gdrive::sign_in_needed(&lock(&state.settings));
+    // Asked before the status is locked: the agent may be busy with the disk, and the windows read the status.
+    let pending = agent.sync_pending().is_some_and(|(p, _)| p);
+    let files_waiting = crate::state::files_waiting(&agent);
+    let mut changed = false;
     let mut status = lock(&state.sync);
     status.running = false;
     status.sign_in_needed = sign_in_needed;
     // Another failure (offline, say) doesn't tell whether the token works again.
     status.signed_out = signed_out || (status.signed_out && result.is_err());
-    status.pending = agent.sync_pending().is_some_and(|(p, _)| p);
+    status.pending = pending;
+    status.files_waiting = files_waiting;
     let outcome = match result {
         Ok(Some(r)) => {
             status.record_success(now_ms(), r.remote_bytes);
-            let changed = r.stats.added + r.stats.updated + r.stats.deleted > 0;
-            if changed {
-                let _ = app.emit("vault-changed", ());
-            }
+            changed = r.stats.added + r.stats.updated + r.stats.deleted > 0;
             Ok(Some(serde_json::json!({
                 "added": r.stats.added, "updated": r.stats.updated, "deleted": r.stats.deleted,
                 "uploaded": r.uploaded, "created_remote": r.created_remote,
@@ -472,7 +491,12 @@ fn sync_with_linked(
             Err(message)
         }
     };
-    let _ = app.emit("sync-status", status.clone());
+    let now = status.clone();
+    drop(status);
+    if changed {
+        let _ = app.emit("vault-changed", ());
+    }
+    let _ = app.emit("sync-status", now);
     outcome
 }
 
@@ -531,6 +555,7 @@ pub fn sync_all(app: &AppHandle) -> (pass_agent::SyncReport, Option<serde_json::
         None if !configs.is_empty() => {
             let results = agent.sync_linked();
             crate::teams::emit_changed(app);
+            tell_files_waiting(app, &agent);
             results
         }
         None => Vec::new(),

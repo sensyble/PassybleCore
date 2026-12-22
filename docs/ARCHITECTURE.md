@@ -1140,7 +1140,7 @@ to unlock. Same model on Windows (desktop agent + app), Android and, through the
   switching vaults drop the list from memory but keep the file, so they behave as soft locks across the restart. Android keeps its own encrypted copy
   (Android/README "Soft lock: the list stays").
 * **Soft by default, full only on request.** Every automatic lock and every ordinary "Lock" is soft: auto-lock
-  (timeout), OS lock (Win+L / screen off), sleep, the plain "Lock" (Ctrl+L, the window's lock button, tray, the
+  (timeout), OS lock (Win+L / screen off, switching the Windows user, a remote desktop that disconnects), sleep, the plain "Lock" (Ctrl+L, the window's lock button, tray, the
   Android lock button), and quitting, restarting, updating or process death, which keep the list on disk so the
   next start is soft-locked (Windows; Android likewise restores it in a new process). Going to the background is
   no lock. The one user action that hides the list is the clearly labelled **Lock completely** ("Also hides the

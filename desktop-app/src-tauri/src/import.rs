@@ -119,6 +119,7 @@ fn scanned_text() -> MutexGuard<'static, Option<zeroize::Zeroizing<String>>> {
 
 pub fn scanned(app: &AppHandle, links: zeroize::Zeroizing<String>) {
     *scanned_text() = Some(links);
+    crate::webview_memory::wake(app, "main");
     let _ = app.emit_to("main", "import-dropped", ());
 }
 
@@ -213,6 +214,7 @@ fn capitalize(s: &str) -> String {
 pub async fn import_file(app: AppHandle) -> Res<Option<Value>> {
     blocking(move || {
         app_state(&app).vault()?;
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()
@@ -309,6 +311,7 @@ pub async fn import_key_file(app: AppHandle) -> Res<Option<String>> {
         if encrypted().is_none() {
             return Err(tr!("errors.nothing_to_import"));
         }
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()

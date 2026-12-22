@@ -508,6 +508,11 @@ impl ItemDto {
         self
     }
 
+    fn with_waiting_files(mut self, vault: &pass_core::Vault) -> Self {
+        crate::attachments::mark_waiting(vault, &mut self.attachments);
+        self
+    }
+
     fn locked(s: &pass_core::ItemSummary) -> Self {
         Self {
             id: s.id.clone(),
@@ -727,6 +732,11 @@ pub fn status(state: AppState_<'_>) -> Value {
     // unlock unless "Finish later" paused it. Set apart: one more key overflows `json!`'s
     // recursion limit.
     out["setup_progress"] = json!(settings.setup);
+    // Attached files their storage wouldn't take, and why; the passwords synced.
+    let waiting = agent.map(|a| crate::state::files_waiting(&a)).unwrap_or_default();
+    if !waiting.is_empty() {
+        out["files_waiting"] = json!(waiting);
+    }
     out
 }
 
@@ -803,6 +813,7 @@ fn icloud_drive_dir() -> Option<PathBuf> {
 #[tauri::command]
 pub async fn pick_vault_file(app: AppHandle) -> Res<Option<String>> {
     blocking(move || {
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()
@@ -822,6 +833,7 @@ pub async fn pick_vault_file(app: AppHandle) -> Res<Option<String>> {
 #[tauri::command]
 pub async fn pick_vault_save(app: AppHandle) -> Res<Option<String>> {
     blocking(move || {
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()
@@ -1378,7 +1390,7 @@ pub fn get_item(state: AppState_<'_>, id: String, quiet: Option<bool>) -> Res<It
     let found = match &listing {
         Listing::Unlocked(vaults) => vaults.iter().find_map(|(r, v)| {
             v.get(id.clone())
-                .map(|i| (r.clone(), ItemDto::from(i).with_quarantine(v)))
+                .map(|i| (r.clone(), ItemDto::from(i).with_quarantine(v).with_waiting_files(v)))
         }),
         Listing::Locked(_) => listing.summary(&id).map(|(r, s)| (r, ItemDto::locked(&s))),
     };
@@ -1398,7 +1410,7 @@ pub fn get_item_for_edit(state: AppState_<'_>, id: String) -> Res<ItemDto> {
     revealable(&vault_ref)?;
     vault
         .get(id)
-        .map(|i| ItemDto::for_edit(i).in_vault(Some(&vault_ref)))
+        .map(|i| ItemDto::for_edit(i).with_waiting_files(&vault).in_vault(Some(&vault_ref)))
         .ok_or_else(|| tr!("errors.item_not_found"))
 }
 
@@ -1674,7 +1686,7 @@ pub fn save_item(state: AppState_<'_>, item: ItemDto) -> Res<ItemDto> {
     let agent = state.require_agent()?;
     agent.save().map_err(pass_err)?;
     let several = agent.open_vaults().len() > 1;
-    Ok(ItemDto::from(saved).in_vault(several.then_some(&vault_ref)))
+    Ok(ItemDto::from(saved).with_waiting_files(&vault).in_vault(several.then_some(&vault_ref)))
 }
 
 /// `target` (the vault's item, or a new one) with the window's copy `item` applied. Everything the
@@ -1882,6 +1894,7 @@ pub async fn ssh_key_export(
             .map(|n| n.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect::<String>())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "id_ed25519".to_string());
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()
@@ -2629,6 +2642,7 @@ pub async fn set_settings(app: AppHandle, update: SettingsUpdate) -> Res<Value> 
         let old = state.settings();
         let mut new = old.clone();
         let mut notes: Vec<String> = Vec::new();
+        let mut moved: Option<crate::vault_files::Moved> = None;
 
         if let Some(minutes) = update.auto_lock_minutes {
             new.auto_lock_minutes = minutes.clamp(1, 24 * 60);
@@ -2763,10 +2777,7 @@ pub async fn set_settings(app: AppHandle, update: SettingsUpdate) -> Res<Value> 
                     if let Some(agent) = state.agent() {
                         agent.save().map_err(pass_err)?;
                     }
-                    if let Some(dir) = path.parent() {
-                        std::fs::create_dir_all(dir).map_err(crate::errors::file_not_saved)?;
-                    }
-                    std::fs::copy(&old_path, &path).map_err(crate::errors::file_not_saved)?;
+                    moved = Some(crate::vault_files::copy_vault(&old_path, &path)?);
                     notes.push(tr!(
                         "settings.note_copied",
                         path = path.display(),
@@ -2829,6 +2840,9 @@ pub async fn set_settings(app: AppHandle, update: SettingsUpdate) -> Res<Value> 
         }
 
         state.replace_settings(&new)?;
+        if let Some(moved) = &mut moved {
+            moved.settle();
+        }
         if new.language != old.language {
             let before = crate::i18n::locale();
             if crate::i18n::apply_preference(new.language.as_deref()) != before {
@@ -2861,6 +2875,10 @@ pub async fn set_settings(app: AppHandle, update: SettingsUpdate) -> Res<Value> 
             .agent()
             .is_some_and(|agent| !webdav_eq(&agent.config(), &state.agent_config()));
         let locked = state.reconfigure_agent();
+        if let Some(Err(e)) = moved.map(crate::vault_files::Moved::keep) {
+            // The old place still has it all, and the note above says where that is.
+            notes.push(e);
+        }
         if webdav_changed {
             *guard(&state.sync) = SyncStatus::default();
         }
@@ -2970,18 +2988,23 @@ pub fn totp_popup_copy(state: AppState_<'_>) -> Res<()> {
 #[tauri::command]
 pub fn totp_popup_type(app: AppHandle) -> Res<()> {
     let state = app_state(&app);
-    let popup = guard(&state.totp_popup)
-        .take()
+    let (item_id, target) = guard(&state.totp_popup)
+        .as_ref()
+        .map(|p| (p.item_id.clone(), p.target.clone()))
         .ok_or_else(|| tr!("errors.no_code_to_type"))?;
-    let target = popup.target.ok_or_else(|| tr!("errors.no_window"))?;
-    let code = totp_for(&state, &popup.item_id)?["code"]
+    let target = target.ok_or_else(|| tr!("errors.no_window"))?;
+    let code = totp_for(&state, &item_id)?["code"]
         .as_str()
         .unwrap_or_default()
         .to_string();
+    // Only now: after an error the popup still shows its code and can copy it. Once: a double click types it once.
+    if guard(&state.totp_popup).take().is_none() {
+        return Ok(());
+    }
     popups::hide(&app, "totp");
     thread::spawn(move || {
         if autotype::type_into(&app, &target, &code) {
-            record_use(&app_state(&app), &popup.item_id);
+            record_use(&app_state(&app), &item_id);
         }
     });
     Ok(())
@@ -3014,13 +3037,13 @@ pub fn quickpick_state(state: AppState_<'_>) -> Res<Value> {
 #[tauri::command]
 pub fn quickpick_choose(app: AppHandle, id: String) -> Res<()> {
     let state = app_state(&app);
-    let pick = guard(&state.quickpick)
-        .take()
-        .ok_or_else(|| tr!("errors.nothing_to_type_into"))?;
     let item = state
         .vault()?
         .get(id)
         .ok_or_else(|| tr!("errors.item_not_found"))?;
+    let pick = guard(&state.quickpick)
+        .take()
+        .ok_or_else(|| tr!("errors.nothing_to_type_into"))?;
     popups::hide(&app, "quickpick");
     thread::spawn(move || autotype::type_login(&app, &pick.target, &item));
     Ok(())
@@ -3708,6 +3731,52 @@ mod tests {
         let dto: ItemDto = serde_json::from_value(sent).unwrap();
         let again = vault.upsert(edited(saved, dto).unwrap()).unwrap();
         assert_eq!(again.attachments.len(), 1);
+    }
+
+    #[test]
+    fn an_editor_opened_before_a_change_from_elsewhere_never_saves_over_it() {
+        let vault = test_vault();
+        let stored = vault
+            .upsert(Item {
+                title: "Bank".into(),
+                password: "old".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let bytes = vault.serialize().unwrap();
+        let open = || {
+            let mut dto = ItemDto::for_edit(vault.get(stored.id.clone()).unwrap());
+            dto.notes = "typed in the editor".into();
+            dto
+        };
+        let save = |dto: ItemDto| edited(vault.get(stored.id.clone()).unwrap(), dto);
+
+        // The extension changed the password here, even within the same millisecond.
+        let editor = open();
+        let mut item = vault.get(stored.id.clone()).unwrap();
+        item.password = "from the extension".into();
+        vault.upsert(item).unwrap();
+        assert_eq!(save(editor).unwrap_err(), tr!("errors.item_changed"));
+
+        // Another device changed it, and a sync merged that in.
+        let phone = pass_core::Vault::unlock(bytes, "demo".into(), "phone".into()).unwrap();
+        let mut item = phone.get(stored.id.clone()).unwrap();
+        item.username = "from the phone".into();
+        phone.upsert(item).unwrap();
+        let editor = open();
+        vault.merge_remote(phone.serialize().unwrap()).unwrap();
+        let merged = vault.get(stored.id.clone()).unwrap();
+        assert_eq!(
+            (merged.username.as_str(), merged.password.as_str()),
+            ("from the phone", "from the extension")
+        );
+        assert_eq!(save(editor).unwrap_err(), tr!("errors.item_changed"));
+
+        // Opened again, the edit goes in and keeps both.
+        let saved = save(open()).unwrap();
+        assert_eq!(saved.username, "from the phone");
+        assert_eq!(saved.password, "from the extension");
+        assert_eq!(saved.notes, "typed in the editor");
     }
 
     #[test]

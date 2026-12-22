@@ -119,6 +119,14 @@ pub fn hide_without_activation(window: &tauri::WebviewWindow) {
     }
 }
 
+pub use pass_windows::session::Away;
+
+/// Calls `on_change` when the person leaves the desktop (lock screen, user switch, sleep) and comes back. Before
+/// [`watch_session_lock`], which starts the watcher.
+pub fn watch_away(on_change: Box<dyn Fn(Away, bool) + Send + Sync>) {
+    session::watch_away(on_change)
+}
+
 /// Starts the session lock watcher; its problem reports go to the app log.
 pub fn watch_session_lock(on_lock: Box<dyn Fn() + Send + Sync>) {
     session::set_log(|m| crate::applog::plog!("{m}"));
@@ -174,6 +182,7 @@ fn run_prompt<T: RuntimeType + 'static>(
     start: impl FnOnce(Option<WindowId>) -> windows::core::Result<IAsyncOperation<T>>,
 ) -> Result<T, PromptError> {
     let owner = owner.filter(|raw| window::is_window(*raw));
+    let open = crate::front::own_dialog();
     let attempt = focus::begin(owner);
     if let Some(raw) = owner.filter(|raw| window::own_window(*raw)) {
         window::force_foreground(raw, true);
@@ -199,11 +208,12 @@ fn run_prompt<T: RuntimeType + 'static>(
         let stop = stop.clone();
         let attempt = attempt.shared();
         let trace = pass_agent::timing::current();
+        let ignored = before.clone();
         thread::Builder::new()
             .name("pass-hello-focus".into())
             .spawn(move || {
                 let _entered = pass_agent::timing::enter(trace);
-                follow_dialog(owner, &before, &attempt, &stop);
+                follow_dialog(owner, &ignored, &attempt, &stop);
             })
     };
     if follower.is_err() {
@@ -219,6 +229,7 @@ fn run_prompt<T: RuntimeType + 'static>(
             // Windows may leave its dialog up until the user closes it (checked on build 26300), so this
             // is only done on request.
             let _ = op.Cancel();
+            watch_left_open(owner, before, open);
             return Err(PromptError::Cancelled);
         }
         if woken {
@@ -233,6 +244,23 @@ fn run_prompt<T: RuntimeType + 'static>(
         AsyncStatus::Canceled => Err(PromptError::Cancelled),
         _ => Ok(op.GetResults()?),
     }
+}
+
+/// A cancelled Hello operation leaves its dialog on screen until the user closes it: it counts as open (front.rs) until
+/// then, so closing it doesn't start the next one.
+fn watch_left_open(owner: Option<isize>, before: Vec<isize>, open: crate::front::OwnDialog) {
+    const GIVE_UP: Duration = Duration::from_secs(10 * 60);
+    let _ = thread::Builder::new()
+        .name("pass-hello-left".into())
+        .spawn(move || {
+            let _open = open;
+            let started = Instant::now();
+            while started.elapsed() < GIVE_UP
+                && focus::find_dialog(&Desktop.top_windows(), owner, &before).is_some()
+            {
+                thread::sleep(Duration::from_millis(250));
+            }
+        });
 }
 
 /// Keeps the Hello dialog of `attempt` in front and publishes where it stands, every 50 ms until `stop`.

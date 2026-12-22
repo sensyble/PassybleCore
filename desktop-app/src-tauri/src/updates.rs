@@ -351,6 +351,24 @@ fn first_endpoint(app: &AppHandle) -> Option<String> {
         })
 }
 
+/// Whether a failed check the user didn't ask for shows in Settings. Being offline or a server without a feed is
+/// nothing to act on (the next check comes in an hour); an update that isn't signed as it must be is.
+fn shown_unasked(e: &tauri_plugin_updater::Error) -> bool {
+    use tauri_plugin_updater::Error as E;
+    !matches!(e, E::Reqwest(_) | E::Network(_) | E::ReleaseNotFound)
+}
+
+/// Logs a failed check, a failure that repeats every hour only once.
+fn log_failure(e: &tauri_plugin_updater::Error) {
+    static LAST: Mutex<Option<String>> = Mutex::new(None);
+    let text = e.to_string();
+    let mut last = lock(&LAST);
+    if last.as_deref() != Some(text.as_str()) {
+        plog!("updates: check failed: {text}");
+        *last = Some(text);
+    }
+}
+
 fn friendly(e: tauri_plugin_updater::Error) -> String {
     use tauri_plugin_updater::Error as E;
     match e {
@@ -366,8 +384,9 @@ fn friendly(e: tauri_plugin_updater::Error) -> String {
     }
 }
 
-/// Asks the update server once. Does nothing while a check, download or install is running.
-pub async fn check(app: &AppHandle) -> Result<(), String> {
+/// Asks the update server once. Does nothing while a check, download or install is running. `asked`: the user
+/// pressed a button, so every failure shows; else only those of [`shown_unasked`].
+pub async fn check(app: &AppHandle, asked: bool) -> Result<(), String> {
     let busy = with_state(|s| {
         let busy = s.checking || s.progress.is_some() || s.installing;
         if !busy {
@@ -396,6 +415,7 @@ pub async fn check(app: &AppHandle) -> Result<(), String> {
         return Err(message);
     }
     emit(app);
+    let mut quiet = false;
     let result = async {
         let mut builder = app.updater_builder().timeout(REQUEST_TIMEOUT);
         let custom = custom_endpoints(app);
@@ -408,7 +428,8 @@ pub async fn check(app: &AppHandle) -> Result<(), String> {
             .check()
             .await
             .map_err(|e| {
-                plog!("updates: check failed: {e}");
+                log_failure(&e);
+                quiet = !asked && !shown_unasked(&e);
                 friendly(e)
             })
     }
@@ -433,7 +454,7 @@ pub async fn check(app: &AppHandle) -> Result<(), String> {
                 Ok(())
             }
             Err(e) => {
-                s.error = Some(e.clone());
+                s.error = (!quiet).then(|| e.clone());
                 Err(e)
             }
         }
@@ -476,7 +497,7 @@ pub fn start(app: &AppHandle) {
                     && state.settings().update_auto_check
                     && automatic_checks_allowed(&app)
                 {
-                    let ok = tauri::async_runtime::block_on(check(&app)).is_ok();
+                    let ok = tauri::async_runtime::block_on(check(&app, false)).is_ok();
                     next = SystemTime::now() + if ok { CHECK_EVERY } else { RETRY_AFTER };
                 }
                 thread::sleep(POLL);
@@ -493,7 +514,7 @@ pub fn update_status(app: AppHandle) -> Value {
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> Result<Value, String> {
     crate::app_versions::refresh_soon(&app);
-    check(&app).await?;
+    check(&app, true).await?;
     Ok(status(&app))
 }
 
@@ -624,6 +645,15 @@ mod tests {
             release_page("https://github.com/sensyble/pass-releases", "1.0.0"),
             None
         );
+    }
+
+    #[test]
+    fn a_check_nobody_asked_for_only_reports_what_matters() {
+        use tauri_plugin_updater::Error as E;
+        assert!(!shown_unasked(&E::ReleaseNotFound), "no feed published");
+        assert!(!shown_unasked(&E::Network("offline".into())));
+        assert!(shown_unasked(&E::MissingSignedVersion));
+        assert!(shown_unasked(&E::TargetNotFound("windows-x86_64".into())));
     }
 
     const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMyRTg4RTI1MUZDOTI1OTcKUldTWEpja2ZKWTdvTXZUN0luU3dDTFZoK1BsZ2M1SnJaZWdkaXVncmpiRTIzY0lPZmp5TmkyQnEK";

@@ -689,6 +689,9 @@ impl Agent {
                 if self.update_required() {
                     status["update_required"] = json!(true);
                 }
+                if self.ui.window_stuck() {
+                    status["ui_stuck"] = json!(true);
+                }
                 Ok(status)
             }
             "unlock" => self.rpc_unlock(unlock::for_params(params)),

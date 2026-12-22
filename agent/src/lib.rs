@@ -377,6 +377,11 @@ pub trait Ui: Send + Sync {
     fn hello_in_browser(&self) -> bool {
         false
     }
+    /// Whether the app's windows don't answer now (its window thread hangs): `status` then says
+    /// `ui_stuck: true`. Must return at once. Default: no.
+    fn window_stuck(&self) -> bool {
+        false
+    }
     /// The browser extension asked for logins (`logins.find` for a page, `logins.search` from
     /// its popup): a hint that the vault is about to be used, so a host with a sync schedule can
     /// check for other devices' changes. Must return at once; the answer never waits for a sync.

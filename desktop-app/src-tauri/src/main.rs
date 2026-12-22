@@ -24,11 +24,13 @@ mod autotype;
 mod background;
 mod breach_watch;
 mod clipboard;
+mod command_threads;
 mod commands;
 mod contact_pins;
 mod devices;
 mod errors;
 mod export;
+mod front;
 mod gdrive;
 mod generator;
 #[cfg(feature = "gdrive")]
@@ -76,6 +78,7 @@ mod ui;
 mod ui_watchdog;
 mod undo;
 mod updates;
+mod vault_files;
 mod vaults;
 mod webview_memory;
 
@@ -89,11 +92,6 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 use crate::settings::Settings;
 use crate::state::{lock, AppState};
-
-/// How often, and how far apart, start-up asks whether Windows Hello is available (it can say no for a
-/// while right after signing in to Windows).
-const HELLO_CHECKS: u32 = 10;
-const HELLO_RECHECK: Duration = Duration::from_secs(3);
 
 /// Written before a settings-triggered restart so the relaunched app opens its window even after `--background`.
 pub fn show_on_start_marker() -> PathBuf {
@@ -174,10 +172,14 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
+            let started = std::time::Instant::now();
             applog::init();
             if let Some(hardening) = pass_agent::harden::last() {
                 applog::plog!("start: {hardening}");
             }
+            // First: the steps below run on the UI thread, and the log names the one that never ends.
+            ui_watchdog::start(app.handle());
+            ui_watchdog::stage("start: settings");
             // The cached version requirements first: below the minimum, the agent starts read-only.
             app_versions::init(app.handle());
             if start_link.is_some() {
@@ -204,6 +206,7 @@ fn main() {
             // scripts can't call a command before the state exists. All are kept out of screenshots and
             // screen sharing (popups::CAPTURE_PROTECTED), whatever the config says, and stay built so a warm
             // window opens at once (webview_memory.rs).
+            ui_watchdog::stage("start: build the windows");
             for window in app.config().app.windows.clone() {
                 let builder = tauri::WebviewWindowBuilder::from_config(&handle, &window)?
                     .content_protected(popups::CAPTURE_PROTECTED);
@@ -218,23 +221,27 @@ fn main() {
 
             // The agent (and the IPC pipe) is created only once there is a vault in the list; until then
             // the main window shows onboarding, which creates it.
+            ui_watchdog::stage("start: agent");
             if settings.active().is_some() {
                 state.ensure_agent(&handle);
             }
 
+            ui_watchdog::stage("start: links");
             signin::setup_deep_links(&handle);
             popups::set_dock_icon(&handle, false);
             #[cfg(target_os = "macos")]
             autostart::refresh();
             #[cfg(target_os = "linux")]
             autostart::refresh();
+            ui_watchdog::stage("start: tray icon");
             tray::create(&handle)?;
             app_menu::install(&handle);
+            ui_watchdog::stage("start: shortcuts");
             shortcuts::register_all(&handle, &settings);
+            ui_watchdog::stage("start: background work");
             background::start(&handle);
             updates::start(&handle);
             support::start(&handle);
-            ui_watchdog::start(&handle);
             app_versions::start(&handle);
             breach_watch::start(&handle);
             // Files opened from the vault before a crash.
@@ -243,6 +250,7 @@ fn main() {
 
             // Win+L, sleep, a Mac's screen lock: locks unless the vault stays unlocked until a restart (auto_lock.rs).
             let lock_handle = handle.clone();
+            platform::watch_away(Box::new(front::system));
             platform::watch_session_lock(Box::new(move || {
                 let settings = lock_handle.state::<Arc<AppState>>().settings();
                 if auto_lock::on_computer_lock(&settings) {
@@ -263,10 +271,8 @@ fn main() {
             let hello_state = state.clone();
             let hello_handle = handle.clone();
             thread::spawn(move || {
-                for attempt in 0..HELLO_CHECKS {
-                    if attempt > 0 {
-                        thread::sleep(HELLO_RECHECK);
-                    }
+                for attempt in 0.. {
+                    thread::sleep(startup::hello_recheck(attempt));
                     if platform::hello_available() {
                         hello_state.hello_available.store(true, Ordering::Relaxed);
                         let _ = hello_handle.emit("hello-available", ());
@@ -276,6 +282,7 @@ fn main() {
             });
 
             // Started with Windows or by the browser: tray only, the vault stays locked and nothing asks for Hello.
+            ui_watchdog::stage("start: main window");
             let marker = show_on_start_marker();
             let marker_age = marker.exists().then(|| {
                 std::fs::metadata(&marker)
@@ -304,6 +311,9 @@ fn main() {
                     }
                 }
             }
+            ui_watchdog::stage("");
+            // Together with the first line: a start that never got here stopped in one of the steps above.
+            applog::plog!("start: done after {} ms", started.elapsed().as_millis());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -314,6 +324,7 @@ fn main() {
             }
             if let WindowEvent::Focused(focused) = event {
                 background::window_focused(window.app_handle(), *focused);
+                front::window_focused(window.app_handle(), window.label(), *focused);
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -688,8 +699,8 @@ fn main() {
                 code: None, api, ..
             } => api.prevent_exit(),
             RunEvent::Exit => {
-                tray::lock_completely(app);
-                clipboard::clear_now();
+                command_threads::settle(Duration::from_secs(1));
+                tray::lock_before_exit(app);
                 // Linux X11: let go of the clipboard only after the secret is cleared.
                 #[cfg(target_os = "linux")]
                 pass_linux::clipboard::release();
