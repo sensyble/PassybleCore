@@ -142,23 +142,7 @@ impl SharedState {
             signed_by: cert.signed_by.clone(),
             account: self.account.clone(),
             role: self.role().unwrap_or(MemberRole::Fill),
-            members: self
-                .members
-                .entries
-                .iter()
-                .map(|e| MemberInfo {
-                    account: e.account.clone(),
-                    role: e.role(),
-                    group: e.group.clone(),
-                    fingerprint: match (key_bytes(&e.enc_pub), key_bytes(&e.sig_pub)) {
-                        (Ok(enc), Ok(sig)) => fingerprint(&enc, &sig),
-                        _ => String::new(),
-                    },
-                    added_by: e.added_by.clone(),
-                    added_at: e.added_at,
-                    waiting: self.members.is_pq() && e.waiting(),
-                })
-                .collect(),
+            members: member_infos(&self.members),
             anchored: self.anchored,
             quantum_resistant: self.members.is_pq(),
             signer_fingerprint: self.members.entry(&cert.signed_by).and_then(|e| {
@@ -169,6 +153,25 @@ impl SharedState {
             }),
         }
     }
+}
+
+/// The members of `list` as the apps show them.
+pub(super) fn member_infos(list: &MembersFile) -> Vec<MemberInfo> {
+    list.entries
+        .iter()
+        .map(|e| MemberInfo {
+            account: e.account.clone(),
+            role: e.role(),
+            group: e.group.clone(),
+            fingerprint: match (key_bytes(&e.enc_pub), key_bytes(&e.sig_pub)) {
+                (Ok(enc), Ok(sig)) => fingerprint(&enc, &sig),
+                _ => String::new(),
+            },
+            added_by: e.added_by.clone(),
+            added_at: e.added_at,
+            waiting: list.is_pq() && e.waiting(),
+        })
+        .collect()
 }
 
 /// Splits changes that lost to a concurrent list into those to apply again on top of `members`
@@ -277,7 +280,7 @@ pub(super) fn refuse_password(inner: &Inner) -> Result<()> {
 /// Opens the vault key wrapped for `keyset` in `members` and checks it against the list's
 /// commitment. In a quantum-resistant list only an X-Wing wrap opens; a member who is waiting
 /// for access (no wrap yet, or no X-Wing keys on this device) gets `share.waiting_update`.
-fn open_own_key(vault_id: &str, members: &MembersFile, keyset: &UserKeyset) -> Result<Key> {
+pub(super) fn open_own_key(vault_id: &str, members: &MembersFile, keyset: &UserKeyset) -> Result<Key> {
     let entry = members
         .entry(keyset.account())
         .ok_or_else(|| PassError::Crypto(tr!("share.not_a_member")))?;

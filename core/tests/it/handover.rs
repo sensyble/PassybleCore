@@ -50,22 +50,33 @@ fn a_removed_members_vault_goes_to_the_owner_only_if_the_member_allowed_it() {
             },
         )
         .unwrap();
-    let VaultHandoverCreated {
-        handover,
-        release_secret,
-    } = vault.handover_create(olga, &mia_home).unwrap();
+    let made = vault.handover_create(olga, &mia_home).unwrap();
+    let handover = made.handover();
 
     // What the service stores and gives back.
     let stored = serde_json::to_string(&handover).unwrap();
     let released: VaultHandover = serde_json::from_str(&stored).unwrap();
     assert_eq!(released, handover);
+    // Olga's app asks her first.
+    let asked = olga_home
+        .handover_preview(
+            uploaded.clone(),
+            released.clone(),
+            made.release_secret(),
+            "acc_olga",
+            None,
+        )
+        .unwrap();
+    assert_eq!(asked.from, "acc_mia");
+    assert_eq!(asked.members.len(), 1);
     let taken = Vault::open_handover(
         uploaded,
         released,
-        &release_secret,
+        made.release_secret(),
         &olga_home,
         "acc_olga",
         "olga-pc",
+        &asked.confirm,
     )
     .unwrap();
     assert_eq!(taken.shared_role(), Some(MemberRole::Manage));

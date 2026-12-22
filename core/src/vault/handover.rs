@@ -4,25 +4,70 @@
 
 use std::sync::Arc;
 
-use super::shared::{not_shared, setting_key, verify_file_list, SharedState};
-use super::{parse_file, Inner, PassError, Result, Vault};
-use crate::encoding::{b64_decode, b64_encode};
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+use super::shared::{
+    member_infos, not_shared, open_own_key, setting_key, verify_file_list, SharedState,
+};
+use super::{parse_file, Inner, PassError, Result, Vault, VaultFile};
+use crate::crypto;
+use crate::encoding::{b64_decode, b64_encode, hex};
 use crate::i18n::tr;
 use crate::now_ms;
 use crate::share::handover::{
-    self, HandoverChoice, HandoverContents, HandoverDecision, VaultHandover, VaultHandoverCreated,
-    HANDOVER_V1,
+    self, HandoverChoice, HandoverContents, HandoverDecision, HandoverPreview, VaultHandover,
+    VaultHandoverCreated, HANDOVER_V1,
 };
-use crate::share::keys::{key_bytes, valid_id};
+use crate::share::keys::{fingerprint, key_bytes, valid_id};
 use crate::share::members::{
     cert_digest, sign_members, verify_members, wrap_member_key_classic, wrap_member_key_pq,
     CertFile, MemberFile, MembersFile, MAX_CHAIN,
 };
-use crate::share::{MemberRole, PublicKeys, PERSONAL_SCOPE};
+use crate::share::{MemberRole, PublicKeys, ShareTrust, UserKeyset, PERSONAL_SCOPE};
 
-/// Prefix of the home vault setting that holds a [`HandoverChoice`]; the rest is a hash of the Team's
-/// group id.
-const CHOICE_SETTING: &str = "share.handover.v1.";
+/// Prefix of the home vault setting that holds the member's last "allow" ([`StoredAllow`]); the rest
+/// is a hash of the Team's group id. The later one wins a merge.
+const ALLOW_SETTING: &str = "share.handover.v1.";
+/// Prefix of the home vault settings that hold the member's refusals ([`StoredRefusal`]): the same
+/// hash, a dot and a random id. Each refusal is a setting of its own and none is ever changed or
+/// removed, so a merge keeps every one of them, in older versions of the app too. With the id a key
+/// has exactly the 64 characters a setting may have.
+const REFUSAL_SETTING: &str = "handover.no.v1.";
+
+/// An "allow" as it is stored. It counts only while it names every refusal the home vault has: a
+/// refusal it doesn't name was made without knowing of it (or after it), whatever the clocks of the
+/// two devices say. A field this version doesn't know makes it no choice at all, so nothing is ever
+/// prepared on a half-understood record.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredAllow {
+    owner: String,
+    owner_fingerprint: String,
+    at: i64,
+    /// Ids of the refusals this replaces.
+    replaces: Vec<String>,
+}
+
+/// A refusal as it is stored. That it is there is what counts; what it says is only shown.
+#[derive(Serialize, Deserialize)]
+struct StoredRefusal {
+    owner: String,
+    owner_fingerprint: String,
+    at: i64,
+}
+
+/// Every refusal for the Team `org` in this home vault: its id and its text. A removed one counts
+/// too: nothing removes one, so in doubt it stands.
+fn refusals<'a>(inner: &'a Inner, org: &str) -> Vec<(&'a str, Option<&'a str>)> {
+    let prefix = format!("{}.", setting_key(REFUSAL_SETTING, org));
+    inner
+        .settings
+        .iter()
+        .flat_map(|s| &s.data.entries)
+        .filter_map(|(k, e)| Some((k.strip_prefix(&prefix)?, e.value.as_deref())))
+        .collect()
+}
 
 fn internal() -> PassError {
     PassError::Crypto(tr!("error.internal"))
@@ -104,18 +149,57 @@ impl Vault {
     /// ([`HandoverChoice::owner`], [`HandoverChoice::owner_fingerprint`]), treat it as not chosen and
     /// ask again.
     pub fn handover_choice(&self, org: &str) -> Option<HandoverChoice> {
-        if self.is_shared() {
+        let inner = self.lock();
+        if inner.shared.is_some() {
             return None;
         }
-        self.setting(&setting_key(CHOICE_SETTING, org))
-            .and_then(|json| serde_json::from_str(&json).ok())
+        let allow: Option<StoredAllow> = inner
+            .setting(&setting_key(ALLOW_SETTING, org))
+            .and_then(|json| serde_json::from_str(json).ok());
+        let answered = |id: &str| {
+            allow
+                .as_ref()
+                .is_some_and(|a| a.replaces.iter().any(|r| r == id))
+        };
+        let refused = refusals(&inner, org)
+            .into_iter()
+            .filter(|(id, _)| !answered(id))
+            .map(|(_, json)| {
+                let known = json.and_then(|j| serde_json::from_str(j).ok());
+                known.unwrap_or(StoredRefusal {
+                    owner: String::new(),
+                    owner_fingerprint: String::new(),
+                    at: 0,
+                })
+            })
+            .max_by_key(|r| r.at);
+        if let Some(r) = refused {
+            return Some(HandoverChoice {
+                choice: HandoverDecision::Refuse,
+                owner: r.owner,
+                owner_fingerprint: r.owner_fingerprint,
+                at: r.at,
+            });
+        }
+        allow.map(|a| HandoverChoice {
+            choice: HandoverDecision::Allow,
+            owner: a.owner,
+            owner_fingerprint: a.owner_fingerprint,
+            at: a.at,
+        })
     }
 
-    /// Keeps this user's choice for the Team `org` in their home vault. It syncs to their other
-    /// devices, where the later call wins. Only for what the user chose themselves, or to copy a
-    /// refusal they made on the web: never to copy an "allow" from the account service. Save
-    /// afterwards. After a refusal, delete the handovers the service has and give each of those vaults
-    /// a new key ([`Vault::rotate_shared_key`]).
+    /// Keeps this user's choice for the Team `org` in their home vault, which syncs it to their other
+    /// devices. An "allow" replaces the refusals this device knows at that moment and no others: a
+    /// refusal made on another device without knowing of it wins, whatever the clocks say, and the
+    /// user has to allow again. Only for what the user chose themselves, or to copy a refusal they
+    /// made on the web (once: every call keeps another one). Never copy an "allow" from the account
+    /// service. Save afterwards. After a refusal, delete the handovers the service has and give each
+    /// of those vaults a new key ([`Vault::rotate_shared_key`]).
+    ///
+    /// A home vault restored from an old backup, with no other device to merge with, can't know of a
+    /// refusal made since. So also ask the account service, and prepare nothing while it has a
+    /// refusal.
     pub fn set_handover_choice(&self, org: &str, choice: HandoverChoice) -> Result<()> {
         if self.is_shared() {
             return Err(PassError::InvalidInput(tr!("share.keys_in_shared")));
@@ -129,8 +213,45 @@ impl Vault {
         if choice.choice == HandoverDecision::Allow && !valid_id(&choice.owner_fingerprint) {
             return Err(PassError::InvalidInput(tr!("share.fingerprint_mismatch")));
         }
-        let json = serde_json::to_string(&choice).map_err(|_| internal())?;
-        self.put_setting(&setting_key(CHOICE_SETTING, org), Some(json))?;
+        let mut inner = self.lock();
+        inner.check_writable()?;
+        let HandoverChoice {
+            choice,
+            owner,
+            owner_fingerprint,
+            at,
+        } = choice;
+        let (key, json) = match choice {
+            HandoverDecision::Allow => (
+                setting_key(ALLOW_SETTING, org),
+                serde_json::to_string(&StoredAllow {
+                    owner,
+                    owner_fingerprint,
+                    at,
+                    replaces: refusals(&inner, org)
+                        .into_iter()
+                        .map(|(id, _)| id.to_string())
+                        .collect(),
+                }),
+            ),
+            HandoverDecision::Refuse => (
+                format!(
+                    "{}.{}",
+                    setting_key(REFUSAL_SETTING, org),
+                    hex(&crypto::random_bytes::<8>())
+                ),
+                serde_json::to_string(&StoredRefusal {
+                    owner,
+                    owner_fingerprint,
+                    at,
+                }),
+            ),
+        };
+        let json = json.map_err(|_| internal())?;
+        if json.len() > crate::settings::MAX_VALUE_LEN {
+            return Err(PassError::InvalidInput(tr!("settings.too_long")));
+        }
+        inner.set_setting(&key, Some(json));
         Ok(())
     }
 
@@ -147,7 +268,11 @@ impl Vault {
     ///   ([`Vault::set_handover_choice`]; else `share.handover_not_allowed`);
     /// * for a quantum-resistant vault, the owner has published an X-Wing key
     ///   (else `share.needs_update`).
-    pub fn handover_create(&self, owner: PublicKeys, home: &Vault) -> Result<VaultHandoverCreated> {
+    pub fn handover_create(
+        &self,
+        owner: PublicKeys,
+        home: &Vault,
+    ) -> Result<Arc<VaultHandoverCreated>> {
         let (org, me, keyset) = {
             let inner = self.lock();
             let (shared, org) = only_manager(&inner)?;
@@ -179,9 +304,161 @@ impl Vault {
             return Err(PassError::InvalidInput(tr!("share.handover_not_allowed")));
         }
 
+        self.seal_handover(&owner).map(Arc::new)
+    }
+
+    /// Whether `h` is this account's handover of this vault and still follows the list the vault has
+    /// now. `false`: make a new one ([`Vault::handover_create`]). It doesn't look at the choice or at
+    /// the owner's present keys: compare those with [`Vault::handover_choice`] and `h`.
+    pub fn handover_current(&self, h: VaultHandover) -> bool {
         let inner = self.lock();
-        // Again: the list may have changed since the first look.
-        let (shared, _) = only_manager(&inner)?;
+        let Some(shared) = inner.shared.as_ref() else {
+            return false;
+        };
+        let cert = &shared.members.cert;
+        h.v == HANDOVER_V1
+            && h.vault_id == inner.vault_id
+            && h.from == shared.account
+            && h.base_epoch == cert.epoch
+            && h.key_epoch == cert.key_epoch
+            && cert_digest(&inner.vault_id, &shared.genesis_digest, cert)
+                .is_ok_and(|d| d == h.base_digest)
+    }
+
+    /// What the Team owner is asked before their app uses a released handover: who prepared it, and
+    /// everyone who will have the vault. This is the owner's home vault, `file` the shared vault as
+    /// downloaded, `account` the owner's, and `copy` this device's own copy of the vault, if the owner
+    /// was a member. Nothing is saved, changed or opened. Errors as in [`Vault::open_handover`].
+    ///
+    /// The question matters: whoever keeps both the file and the handover can offer an old pair of
+    /// them, from before somebody was removed, and nothing in the two shows it unless one of the
+    /// owner's devices saw a later list. The owner would then give those people the new key.
+    pub fn handover_preview(
+        &self,
+        file: Vec<u8>,
+        h: VaultHandover,
+        release_secret: String,
+        account: &str,
+        copy: Option<Arc<Vault>>,
+    ) -> Result<HandoverPreview> {
+        let secret = Zeroizing::new(release_secret);
+        let c = check_handover(&file, &h, &secret, self, account)?;
+        let members = c.parsed.members.as_ref().ok_or_else(not_shared)?;
+        // Who the owner's own copy has, with which keys.
+        let seen: Vec<(String, String, String)> = copy
+            .map(|copy| {
+                let inner = copy.lock();
+                inner
+                    .shared
+                    .iter()
+                    .filter(|s| inner.vault_id == h.vault_id && s.genesis_digest == c.trust.genesis)
+                    .flat_map(|s| &s.members.entries)
+                    .map(|e| (e.account.clone(), e.enc_pub.clone(), e.sig_pub.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let not_seen = members
+            .entries
+            .iter()
+            .filter(|e| e.account != account)
+            .filter(|e| {
+                !seen.iter().any(|(account, enc_pub, sig_pub)| {
+                    *account == e.account && *enc_pub == e.enc_pub && *sig_pub == e.sig_pub
+                })
+            })
+            .map(|e| e.account.clone())
+            .collect();
+        let from_fingerprint = match &c.sender {
+            Some(e) => Some(fingerprint(
+                &key_bytes(&e.enc_pub)?,
+                &key_bytes(&e.sig_pub)?,
+            )),
+            None => None,
+        };
+        let from_status = c
+            .sender
+            .as_ref()
+            .map(|e| self.status_of(&e.account, PERSONAL_SCOPE, &e.enc_pub, &e.sig_pub));
+        Ok(HandoverPreview {
+            from: h.from,
+            from_fingerprint,
+            from_status,
+            members: member_infos(members),
+            not_seen,
+            finished: c.finished,
+            confirm: c.confirm,
+        })
+    }
+
+    /// The Team owner opens the vault `file` with a released handover: checks it, puts the list it
+    /// holds after the file's, and makes a new vault key at once, since the member who left knows the
+    /// old one. `home` is the owner's home vault (keyset and trust record), `account` their account.
+    /// `confirmed` is [`HandoverPreview::confirm`] of what the owner said yes to
+    /// ([`Vault::handover_preview`]); with any other list than that one, nothing happens.
+    ///
+    /// Then: save the vault, upload it with `If-Match` on the version `file` was, and only after
+    /// that upload call [`Vault::remember_trust_of`] on `home` and save it. If the upload meets a
+    /// newer version, drop this vault, download again and start over with the preview: merging
+    /// instead would lose what a member saved in between. Ask again only if `confirm` changed. On a
+    /// device that comes second it opens the vault the first one finished.
+    ///
+    /// Only two errors are about the handover itself and final, so only these go to the account
+    /// service as a result: `share.handover_stale` (`Conflict`; the file's list provably came after
+    /// the one the handover follows) and `share.handover_invalid` (`Crypto`; altered, damaged,
+    /// someone else's or a wrong secret). A forged file causes neither. Any other error is about the
+    /// download or this device, or can't be told from a forged file: sync and try again. Among them:
+    /// * `share.handover_other_list` (`Conflict`): the file's list isn't the one the handover follows,
+    ///   and doesn't prove that it came after it. An old copy, another branch, an invented list, or
+    ///   64 or more changes since (the check keeps the last 64 lists, the current one included);
+    /// * `share.members_rollback` (`Conflict`): older than what the owner's devices saw;
+    /// * `share.members_unverified` (`Crypto`): more than 64 changes since the owner's devices
+    ///   last saw this vault. As for every member, the owner confirms the list with the
+    ///   person who signed it, then [`Vault::forget_share_trust`] and again.
+    ///
+    /// `home` never changes here.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    pub fn open_handover(
+        file: Vec<u8>,
+        h: VaultHandover,
+        release_secret: String,
+        home: &Vault,
+        account: &str,
+        device_id: &str,
+        confirmed: &str,
+    ) -> Result<Arc<Vault>> {
+        let secret = Zeroizing::new(release_secret);
+        let c = check_handover(&file, &h, &secret, home, account)?;
+        if confirmed != c.confirm {
+            return Err(handover::other_list());
+        }
+        // The handover itself is checked by now: what still fails here is the file's fault.
+        let vault = Self::open_shared_parsed(c.parsed, &c.keyset, Some(&c.trust), device_id)?;
+        {
+            let mut inner = vault.lock();
+            let shared = inner.shared.as_mut().ok_or_else(not_shared)?;
+            // Not more than the file itself showed: the trust above came from its own first check.
+            shared.anchored = c.anchored;
+            // Opening rotates when the signer left. Never hand out a vault still on the old key.
+            let rotated = shared.role() != Some(MemberRole::Manage)
+                || shared
+                    .members
+                    .entry(&shared.members.cert.signed_by)
+                    .is_some();
+            if !rotated {
+                return Err(internal());
+            }
+        }
+        Ok(vault)
+    }
+}
+
+impl Vault {
+    /// The rest of [`Vault::handover_create`], once the choice and the keys of `owner` are checked.
+    /// It looks at the managers itself: the list may have changed since.
+    fn seal_handover(&self, owner: &PublicKeys) -> Result<VaultHandoverCreated> {
+        let inner = self.lock();
+        let (shared, org) = only_manager(&inner)?;
+        let me = shared.account.clone();
         let (vault_id, base) = (&inner.vault_id, &shared.members);
         let key_epoch = base.cert.key_epoch;
         // The owner's entry is always made from the keys just checked, with a fresh wrap, whatever
@@ -245,7 +522,7 @@ impl Vault {
                 v: HANDOVER_V1,
                 handover_id: uuid::Uuid::new_v4().to_string(),
                 vault_id: vault_id.clone(),
-                org,
+                org: org.to_string(),
                 from: me,
                 to: owner.account.clone(),
                 to_fingerprint: owner.fingerprint(),
@@ -261,120 +538,106 @@ impl Vault {
             },
         )
     }
+}
 
-    /// Whether `h` is this account's handover of this vault and still follows the list the vault has
-    /// now. `false`: make a new one ([`Vault::handover_create`]). It doesn't look at the choice or at
-    /// the owner's present keys: compare those with [`Vault::handover_choice`] and `h`.
-    pub fn handover_current(&self, h: VaultHandover) -> bool {
-        let inner = self.lock();
-        let Some(shared) = inner.shared.as_ref() else {
-            return false;
-        };
-        let cert = &shared.members.cert;
-        h.v == HANDOVER_V1
-            && h.vault_id == inner.vault_id
-            && h.from == shared.account
-            && h.base_epoch == cert.epoch
-            && h.key_epoch == cert.key_epoch
-            && cert_digest(&inner.vault_id, &shared.genesis_digest, cert)
-                .is_ok_and(|d| d == h.base_digest)
+/// A released handover that fits the file it came with ([`check_handover`]).
+struct CheckedHandover {
+    /// The file, with the list to open it with.
+    parsed: VaultFile,
+    keyset: Arc<UserKeyset>,
+    /// The lists the first check of the file accepted, and whether they are tied to the vault's
+    /// creation or to what the owner's devices remember.
+    trust: ShareTrust,
+    anchored: bool,
+    /// See [`HandoverPreview::finished`].
+    finished: bool,
+    /// The sender's entry in the file's own list.
+    sender: Option<MemberFile>,
+    /// See [`HandoverPreview::confirm`].
+    confirm: String,
+}
+
+/// Checks a released handover against `file`, for the owner `account` with the home vault `home`, and
+/// changes nothing. The errors are those of [`Vault::open_handover`].
+fn check_handover(
+    file: &[u8],
+    h: &VaultHandover,
+    release_secret: &str,
+    home: &Vault,
+    account: &str,
+) -> Result<CheckedHandover> {
+    let keyset = home
+        .user_keyset(account)?
+        .ok_or_else(|| PassError::NotFound(tr!("share.no_keyset")))?;
+    let contents = handover::open(h, release_secret)?;
+    if h.to != account {
+        return Err(handover::invalid());
     }
-
-    /// The Team owner opens the vault `file` with a released handover: checks it, puts the list it
-    /// holds after the file's, and makes a new vault key at once, since the member who left knows the
-    /// old one. `home` is the owner's home vault (keyset and trust record), `account` their account.
-    ///
-    /// Then: save the vault, upload it with `If-Match` on the version `file` was, and only after
-    /// that upload call [`Vault::remember_trust_of`] on `home` and save it. If the upload meets a
-    /// newer version, drop this vault, download again and call this again: merging instead would lose
-    /// what a member saved in between. On a device that comes second it opens the vault the first one
-    /// finished.
-    ///
-    /// Only two errors are about the handover itself and final, so only these go to the account
-    /// service as a result: `share.handover_stale` (`Conflict`; the list changed since) and
-    /// `share.handover_invalid` (`Crypto`; altered, damaged, someone else's or a wrong secret). Any
-    /// other is about the download or this device (an old or damaged copy of the file, a home vault
-    /// that hasn't synced its keys yet): sync and try again. `home` never changes here.
-    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
-    pub fn open_handover(
-        file: Vec<u8>,
-        h: VaultHandover,
-        release_secret: &str,
-        home: &Vault,
-        account: &str,
-        device_id: &str,
-    ) -> Result<Arc<Vault>> {
-        let keyset = home
-            .user_keyset(account)?
-            .ok_or_else(|| PassError::NotFound(tr!("share.no_keyset")))?;
-        let contents = handover::open(&h, release_secret)?;
-        if h.to != account {
-            return Err(handover::invalid());
-        }
-        if h.to_fingerprint != keyset.fingerprint() {
-            return Err(PassError::Crypto(tr!("share.keys_mismatch")));
-        }
-        let mut parsed = parse_file(&file)?;
-        if parsed.vault_id != h.vault_id {
-            return Err(PassError::InvalidInput(tr!("emergency.wrong_vault")));
-        }
-        let (Some(genesis), Some(base)) = (parsed.genesis.clone(), parsed.members.clone()) else {
-            return Err(not_shared());
-        };
-        let trust = home.stored_share_trust(&h.vault_id);
-        let (genesis_digest, _) = verify_file_list(&h.vault_id, &genesis, &base, trust.as_ref())?;
-        let digest = |c: &CertFile| cert_digest(&h.vault_id, &genesis_digest, c);
-        let current = digest(&base.cert)?;
-        let made = digest(&contents.cert).map_err(|_| handover::invalid())?;
-        // Another device of the owner was first: an ordinary open, nothing is left to hand over.
-        let done = current == made
-            || base
-                .chain
-                .iter()
-                .any(|c| digest(c).is_ok_and(|d| d == made));
-        if !done {
-            if current != h.base_digest {
-                let behind = base.cert.epoch < h.base_epoch && base.cert.key_epoch <= h.key_epoch;
-                return Err(if behind {
-                    PassError::Conflict(tr!("share.members_rollback"))
-                } else {
-                    handover::stale()
-                });
-            }
-            let next = next_list(&h, &contents, &base, genesis.org.as_deref())?;
-            verify_file_list(&h.vault_id, &genesis, &next, trust.as_ref())
-                .map_err(|_| handover::invalid())?;
-            parsed.members = Some(next);
-        }
-        let vault =
-            Self::open_shared_parsed(parsed, &keyset, trust.as_ref(), device_id).map_err(|e| {
-                match e {
-                    PassError::Crypto(_) if !done => {
-                        // The key is wrapped for an X-Wing key this device may not have synced yet.
-                        let wrapped_for = contents.entry.kem_pub.as_deref().map(b64_decode);
-                        let mine = keyset.kem_pub().map(|k| k.to_vec());
-                        if wrapped_for.is_some_and(|k| k.ok() != mine) {
-                            PassError::InvalidInput(tr!("share.pq_keys_missing"))
-                        } else {
-                            handover::invalid()
-                        }
-                    }
-                    e => e,
-                }
-            })?;
-        {
-            // Opening rotates when the signer left. Never hand out a vault still on the old key.
-            let inner = vault.lock();
-            let rotated = inner.shared.as_ref().is_some_and(|s| {
-                s.role() != Some(MemberRole::Manage)
-                    || s.members.entry(&s.members.cert.signed_by).is_some()
+    if h.to_fingerprint != keyset.fingerprint() {
+        return Err(PassError::Crypto(tr!("share.keys_mismatch")));
+    }
+    let mut parsed = parse_file(file)?;
+    if parsed.vault_id != h.vault_id {
+        return Err(PassError::InvalidInput(tr!("emergency.wrong_vault")));
+    }
+    let (Some(genesis), Some(base)) = (parsed.genesis.clone(), parsed.members.clone()) else {
+        return Err(not_shared());
+    };
+    let remembered = home.stored_share_trust(&h.vault_id);
+    let (genesis_digest, verified) =
+        verify_file_list(&h.vault_id, &genesis, &base, remembered.as_ref())?;
+    let made = cert_digest(&h.vault_id, &genesis_digest, &contents.cert)
+        .map_err(|_| handover::invalid())?;
+    let current = verified.current.digest;
+    // Every list from here to the current one is signed by a manager of the one before, so a list
+    // that is in the path really was followed by the current one. What else the file's chain holds
+    // proves nothing: whoever writes the file can put anything there.
+    let trust = ShareTrust {
+        vault_id: h.vault_id.clone(),
+        genesis: genesis_digest,
+        path: verified.path,
+    };
+    let came_after = |digest: &str| trust.path.iter().any(|r| r.digest == digest);
+    let sender = base.entry(&h.from).cloned();
+    // Another device of the owner was first (or the list was put into the file without one).
+    let installed = came_after(&made);
+    if !installed {
+        if current != h.base_digest {
+            return Err(if came_after(&h.base_digest) {
+                handover::stale()
+            } else {
+                handover::other_list()
             });
-            if !rotated {
-                return Err(internal());
-            }
         }
-        Ok(vault)
+        let next = next_list(h, &contents, &base, genesis.org.as_deref())?;
+        // After the path just checked, not after what the owner remembers: that list may be the last
+        // one the file's chain reaches, and the next list's chain is one shorter at that end.
+        verify_file_list(&h.vault_id, &genesis, &next, Some(&trust))
+            .map_err(|_| handover::invalid())?;
+        // The vault key in it is the one the list the handover follows vouches for. If the file still
+        // doesn't open with it, the file is damaged, not the handover.
+        open_own_key(&h.vault_id, &next, &keyset).map_err(|_| {
+            // It is wrapped for an X-Wing key this device may not have synced yet.
+            let wrapped_for = contents.entry.kem_pub.as_deref().map(b64_decode);
+            let mine = keyset.kem_pub().map(|k| k.to_vec());
+            if wrapped_for.is_some_and(|k| k.ok() != mine) {
+                PassError::InvalidInput(tr!("share.pq_keys_missing"))
+            } else {
+                handover::invalid()
+            }
+        })?;
+        parsed.members = Some(next);
     }
+    let finished = installed && current != made;
+    Ok(CheckedHandover {
+        parsed,
+        keyset,
+        trust,
+        anchored: verified.anchored,
+        finished,
+        sender,
+        confirm: if finished { current } else { made },
+    })
 }
 
 #[cfg(test)]

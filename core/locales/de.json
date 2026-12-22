@@ -232,6 +232,7 @@
   "share.handover_to_self": "dir gehört dieses Team, deshalb gibt es niemanden, dem der geteilte Tresor übergeben werden kann",
   "share.handover_not_allowed": "du hast nicht erlaubt, dass dieser Team-Besitzer deine geteilten Tresore bekommt, deshalb wurde nichts vorbereitet",
   "share.handover_stale": "was für die Übergabe dieses geteilten Tresors vorbereitet wurde, ist veraltet und kann nicht verwendet werden",
+  "share.handover_other_list": "diese Kopie des geteilten Tresors passt nicht zu dem, was für die Übergabe vorbereitet wurde, deshalb wurde nichts geändert. Synchronisiere und versuche es erneut",
   "share.handover_invalid": "was für die Übergabe dieses geteilten Tresors vorbereitet wurde, ist beschädigt oder für jemand anderen bestimmt und kann nicht verwendet werden",
   "emergency.view_only": "du kannst diesen Tresor ansehen, aber nicht ändern",
   "emergency.damaged": "dieser Notfallzugriff ist beschädigt. Bitte den Besitzer, ihn neu einzurichten",

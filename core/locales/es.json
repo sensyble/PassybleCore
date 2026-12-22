@@ -237,6 +237,7 @@
   "share.handover_to_self": "eres el propietario de este equipo, así que no hay nadie a quien traspasar la bóveda compartida",
   "share.handover_not_allowed": "no has permitido que este propietario del equipo reciba tus bóvedas compartidas, así que no se ha preparado nada",
   "share.handover_stale": "lo que se preparó para traspasar esta bóveda compartida está desactualizado y no se puede usar",
+  "share.handover_other_list": "esta copia de la bóveda compartida no coincide con lo que se preparó para traspasarla, así que no se cambió nada. Sincroniza e inténtalo de nuevo",
   "share.handover_invalid": "lo que se preparó para traspasar esta bóveda compartida está dañado o es para otra persona y no se puede usar",
   "emergency.view_only": "puedes ver esta bóveda, pero no cambiarla",
   "emergency.damaged": "este acceso de emergencia está dañado. Pide al propietario que lo configure de nuevo",
