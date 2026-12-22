@@ -1358,6 +1358,124 @@ fn a_manager_can_leave_and_the_next_manager_replaces_the_key() {
     );
 }
 
+/// The same for a vault shared directly with one person, by an open and by a merge.
+#[test]
+fn a_direct_share_goes_on_with_the_manager_who_stays() {
+    let (alice, carol) = (keys("acc_alice"), keys("acc_carol"));
+    let vault = Vault::create_shared(&alice, SharedKind::Direct, None, "alice").unwrap();
+    vault
+        .add_member_unchecked(carol.public_keys(), MemberRole::View, None)
+        .unwrap();
+    let copy = Vault::open_shared(&bytes(&vault), &carol, None, "carol").unwrap();
+    vault
+        .set_member_role("acc_carol", MemberRole::Manage)
+        .unwrap();
+    vault.leave_shared().unwrap();
+    // Carol's copy never saw the list that made her a manager: the file's chain has it.
+    copy.merge_remote(bytes(&vault)).unwrap();
+    let opened = Vault::open_shared(&bytes(&vault), &carol, None, "carol").unwrap();
+    for v in [&copy, &opened] {
+        assert!(v.take_members_notice().unwrap().rotated_after_leave);
+        assert_eq!(v.shared_info().unwrap().signed_by, "acc_carol");
+        assert_eq!(v.shared_role(), Some(MemberRole::Manage));
+    }
+}
+
+/// Alice made Bob a manager and left, both without a sync, and lost to Carol's changes. Applied again,
+/// Bob is a manager before Alice leaves, as the first time.
+#[test]
+fn a_lost_promotion_and_leave_are_applied_again_one_after_the_other() {
+    let (t, _carol, alice, carol_v) = two_managers();
+    alice
+        .set_member_role("acc_bob", MemberRole::Manage)
+        .unwrap();
+    alice.leave_shared().unwrap();
+    carol_v.rotate_shared_key().unwrap();
+    carol_v.rotate_shared_key().unwrap();
+    let before = carol_v.shared_info().unwrap().epoch;
+    alice.merge_remote(bytes(&carol_v)).unwrap();
+    let info = alice.shared_info().unwrap();
+    assert_eq!(info.epoch, before + 2);
+    assert!(!info.members.iter().any(|m| m.account == "acc_alice"));
+    let bob = Vault::open_shared(&bytes(&alice), &t.bob, None, "bob").unwrap();
+    assert_eq!(bob.shared_role(), Some(MemberRole::Manage));
+    assert!(bob.take_members_notice().unwrap().rotated_after_leave);
+}
+
+/// Whether an app that isn't updated opens `file` for the first time, as far as its list goes.
+fn released_app_opens(file: &Value) -> bool {
+    let genesis: GenesisFile = serde_json::from_value(file["genesis"].clone()).unwrap();
+    let vault_id = file["vault_id"].as_str().unwrap();
+    let digest = verify_genesis(vault_id, &genesis).unwrap();
+    members::verify_members_as_released(vault_id, &genesis, &digest, &members_of(file), &[]).is_ok()
+}
+
+/// A list its signer left with, once it is the oldest the file still has, says nothing on its own.
+/// Everybody has to be able to open the vault for the first time then, too.
+#[test]
+fn a_leave_long_ago_never_blocks_a_first_open() {
+    use crate::share::members::MAX_CHAIN;
+    let (t, carol, alice, _) = two_managers();
+    alice.leave_shared().unwrap();
+    let left = members_of(&json(&alice)).cert;
+    let carol_v = Vault::open_shared(&bytes(&alice), &carol, None, "carol").unwrap();
+    let opens = |file: &Value| Vault::open_shared(&to_bytes(file), &t.bob, None, "bob").is_ok();
+    let mut met = false;
+    for i in 0..MAX_CHAIN + 3 {
+        let role = [MemberRole::Edit, MemberRole::View][i % 2];
+        carol_v.set_member_role("acc_victor", role).unwrap();
+        let file = json(&carol_v);
+        let mut list = members_of(&file);
+        assert!(opens(&file) && released_app_opens(&file), "{}", list.cert.epoch);
+        if list.cert.epoch != left.epoch + MAX_CHAIN as u64 {
+            continue;
+        }
+        met = true;
+        assert_eq!(list.chain.len(), MAX_CHAIN - 1);
+        // A released app wrote it, with that list at the end. It can't open that itself.
+        list.chain.push(left.clone());
+        let mut file = file.clone();
+        file["members"] = serde_json::to_value(&list).unwrap();
+        assert!(!released_app_opens(&file));
+        assert!(opens(&file));
+        assert!(!Vault::open_shared(&to_bytes(&file), &t.bob, None, "bob")
+            .unwrap()
+            .shared_info()
+            .unwrap()
+            .anchored);
+        // Everything after it is still checked: a step nobody may sign doesn't pass behind it.
+        let (vault_id, digest, vk) = {
+            let inner = carol_v.lock();
+            let s = inner.shared.as_ref().unwrap();
+            (inner.vault_id.clone(), s.genesis_digest.clone(), inner.vk.clone())
+        };
+        let mut by_victor = sign_members(
+            &vault_id,
+            &digest,
+            &t.victor,
+            Some(&list),
+            list.entries.clone(),
+            list.cert.key_epoch,
+            &vk,
+            list.is_pq(),
+        )
+        .unwrap();
+        by_victor.chain.push(left.clone());
+        file["members"] = serde_json::to_value(&by_victor).unwrap();
+        assert!(!opens(&file));
+        // Nor does such a list alone.
+        let mut alone = members_of(&json(&alice));
+        alone.cert.epoch = 1000;
+        alone.cert.signed_by = "acc_victor".into();
+        alone.chain.clear();
+        let message = members::cert_message(&vault_id, &digest, &alone.cert).unwrap();
+        alone.cert.sig = t.victor.sign(&message);
+        file["members"] = serde_json::to_value(&alone).unwrap();
+        assert!(!opens(&file));
+    }
+    assert!(met);
+}
+
 #[test]
 fn a_lost_leave_is_applied_again() {
     let (_t, _carol, alice, carol_v) = two_managers();
@@ -1836,7 +1954,10 @@ mod on_a_classic_vault {
         a_list_from_beyond_the_remembered_chain_is_not_trusted_blindly,
         a_lost_change_is_dropped_when_its_manager_no_longer_manages,
         a_lost_change_that_no_longer_makes_sense_is_dropped,
+        a_direct_share_goes_on_with_the_manager_who_stays,
+        a_leave_long_ago_never_blocks_a_first_open,
         a_lost_leave_is_applied_again,
+        a_lost_promotion_and_leave_are_applied_again_one_after_the_other,
         a_lost_member_change_is_applied_again_after_a_restart,
         a_lost_member_change_is_applied_again_and_reported,
         a_manager_can_leave_and_the_next_manager_replaces_the_key,

@@ -170,6 +170,12 @@ impl CertFile {
         self.v == Some(MEMBERS_V2)
     }
 
+    /// Whether the account that signed this list is one of its managers. Not so when a manager left
+    /// with it or handed the vault over.
+    fn signer_manages(&self) -> bool {
+        self.managers.iter().any(|m| m.account == self.signed_by)
+    }
+
     /// A format this version knows: v1 or v2.
     fn known_format(&self) -> bool {
         self.v.is_none() || self.is_pq()
@@ -590,7 +596,7 @@ pub(crate) fn verify_members(
     }
 
     let (anchor, anchored, mut path) = if trusted.is_empty() {
-        let last = certs.len() - 1;
+        let mut last = certs.len() - 1;
         let (oldest, _) = certs[last];
         if oldest.epoch == 1 {
             signed_by_manager(vault_id, genesis_digest, genesis, oldest, None)
@@ -602,6 +608,14 @@ pub(crate) fn verify_members(
             if m.cert.epoch <= MAX_CHAIN as u64 + 1 {
                 return Err(Rejected::Invalid);
             }
+            // A list its own signer isn't a manager of (they left with it, or handed the vault over)
+            // proves nothing without the one before: the next newer one is the anchor. A file that
+            // simply ends there is accepted too, so this accepts nothing its writer couldn't have
+            // had accepted by leaving the older end out.
+            while last > 0 && !certs[last].0.signer_manages() {
+                last -= 1;
+            }
+            let (oldest, _) = certs[last];
             signed_by_manager(
                 vault_id,
                 genesis_digest,
@@ -656,6 +670,50 @@ pub(crate) fn verify_members(
     })
 }
 
+/// The chain of the list that follows `prev`: its certificate and those before it, the newest first,
+/// at most [`MAX_CHAIN`].
+///
+/// Once the chain no longer reaches the vault's creation, apps up to 0.1.4 check its oldest
+/// certificate on a first open by that list's own managers, and refuse the file if its signer left
+/// with it. So such a certificate isn't kept at that end. It costs one step of reach, for a device
+/// that last saw exactly that list.
+pub(crate) fn chain_after(prev: &MembersFile) -> Vec<CertFile> {
+    let mut chain = Vec::with_capacity((prev.chain.len() + 1).min(MAX_CHAIN));
+    chain.push(prev.cert.clone());
+    chain.extend(prev.chain.iter().take(MAX_CHAIN - 1).cloned());
+    // A younger list must reach the creation, and does ([`verify_members`]).
+    if prev.cert.epoch > MAX_CHAIN as u64 {
+        while chain.len() > 1 && chain.last().is_some_and(|c| !c.signer_manages()) {
+            chain.pop();
+        }
+    }
+    chain
+}
+
+/// Whether using `m`, a verified list, would make `account` a manager on the word of someone who is
+/// no longer in it and whom `account` didn't manage the vault with: a sealed handover
+/// ([`crate::Vault::open_handover`]). In an ordinary leave a manager who stays was a manager in the
+/// list before. Without that list in the chain it can't be told, which counts as yes.
+pub(crate) fn takes_over(
+    vault_id: &str,
+    genesis_digest: &str,
+    m: &MembersFile,
+    account: &str,
+) -> bool {
+    let manages = m
+        .entry(account)
+        .is_some_and(|e| e.role() == MemberRole::Manage);
+    if !manages || m.entry(&m.cert.signed_by).is_some() {
+        return false;
+    }
+    // The certificate the current one names, not just one the file's writer put there.
+    let before = m.chain.first().filter(|c| {
+        cert_digest(vault_id, genesis_digest, c)
+            .is_ok_and(|d| m.cert.prev.as_deref() == Some(d.as_str()))
+    });
+    !before.is_some_and(|c| c.managers.iter().any(|x| x.account == account))
+}
+
 /// Signs a new list with `keyset` after `prev` (or the vault's first list without one): sorts
 /// the entries, derives the managers and the digests, and keeps `prev`'s certificate in the
 /// chain. `pq` makes a v2 (quantum-resistant) list; the entries must then carry X-Wing wraps.
@@ -676,16 +734,11 @@ pub(crate) fn sign_members(
     }
     entries.sort_by(|a, b| a.account.cmp(&b.account));
     let (epoch, prev_digest, chain) = match prev {
-        Some(p) => {
-            let mut chain = Vec::with_capacity((p.chain.len() + 1).min(MAX_CHAIN));
-            chain.push(p.cert.clone());
-            chain.extend(p.chain.iter().take(MAX_CHAIN - 1).cloned());
-            (
-                p.cert.epoch + 1,
-                Some(cert_digest(vault_id, genesis_digest, &p.cert)?),
-                chain,
-            )
-        }
+        Some(p) => (
+            p.cert.epoch + 1,
+            Some(cert_digest(vault_id, genesis_digest, &p.cert)?),
+            chain_after(p),
+        ),
         None => (1, None, Vec::new()),
     };
     let mut cert = CertFile {
@@ -704,5 +757,105 @@ pub(crate) fn sign_members(
         cert,
         entries,
         chain,
+    })
+}
+
+/// [`verify_members`] word for word as in the first public release (0.1), which reads version 2 vaults
+/// only: what an app that isn't updated makes of a list written now.
+#[cfg(test)]
+pub(crate) fn verify_members_as_released(
+    vault_id: &str,
+    genesis: &GenesisFile,
+    genesis_digest: &str,
+    m: &MembersFile,
+    trusted: &[CertRef],
+) -> std::result::Result<Verified, Rejected> {
+    check_entries(m).map_err(|_| Rejected::Invalid)?;
+    if m.cert.epoch == 0 || m.cert.key_epoch == 0 || (m.cert.epoch == 1) != m.cert.prev.is_none() {
+        return Err(Rejected::Invalid);
+    }
+    // The certificates, newest first, as far back as they link up. A chain entry that doesn't
+    // link is ignored with everything older (a damaged or doctored tail can only cost reach).
+    let mut certs: Vec<(&CertFile, String)> = Vec::with_capacity(1 + m.chain.len());
+    let digest =
+        |c: &CertFile| cert_digest(vault_id, genesis_digest, c).map_err(|_| Rejected::Invalid);
+    certs.push((&m.cert, digest(&m.cert)?));
+    for parent in m.chain.iter().take(MAX_CHAIN) {
+        let (child, _) = certs.last().expect("not empty");
+        let d = digest(parent)?;
+        let links = child.prev.as_deref() == Some(d.as_str())
+            && parent.epoch.checked_add(1) == Some(child.epoch)
+            && parent.key_epoch <= child.key_epoch
+            && (parent.epoch == 1) == parent.prev.is_none();
+        if !links {
+            break;
+        }
+        certs.push((parent, d));
+    }
+
+    let (anchor, anchored, mut path) = if trusted.is_empty() {
+        let last = certs.len() - 1;
+        let (oldest, _) = certs[last];
+        if oldest.epoch == 1 {
+            signed_by_manager(vault_id, genesis_digest, genesis, oldest, None)
+                .map_err(|_| Rejected::Invalid)?;
+            (last, true, Vec::new())
+        } else {
+            // A writer keeps the last MAX_CHAIN certificates, so a list this young that no longer
+            // reaches the genesis had its chain cut, perhaps to hide a step nobody may sign.
+            if m.cert.epoch <= MAX_CHAIN as u64 + 1 {
+                return Err(Rejected::Invalid);
+            }
+            signed_by_manager(
+                vault_id,
+                genesis_digest,
+                genesis,
+                oldest,
+                Some(&oldest.managers),
+            )
+            .map_err(|_| Rejected::Invalid)?;
+            (last, false, Vec::new())
+        }
+    } else {
+        let found = certs
+            .iter()
+            .position(|(_, d)| trusted.iter().any(|t| &t.digest == d));
+        let Some(i) = found else {
+            return Err(Rejected::Unanchored);
+        };
+        let at = trusted
+            .iter()
+            .position(|t| t.digest == certs[i].1)
+            .expect("found above");
+        (i, true, trusted[..at].to_vec())
+    };
+    // Every step after the anchor: signed by a manager of the list before it.
+    for j in (0..anchor).rev() {
+        let (child, _) = certs[j];
+        let (parent, _) = certs[j + 1];
+        signed_by_manager(
+            vault_id,
+            genesis_digest,
+            genesis,
+            child,
+            Some(&parent.managers),
+        )
+        .map_err(|_| Rejected::Invalid)?;
+    }
+    for (c, d) in certs[..=anchor].iter().rev() {
+        path.push(CertRef {
+            pq: false,
+            key_epoch: c.key_epoch,
+            epoch: c.epoch,
+            digest: d.clone(),
+        });
+    }
+    if path.len() > MAX_PATH {
+        path.drain(..path.len() - MAX_PATH);
+    }
+    Ok(Verified {
+        current: path.last().cloned().expect("the list itself"),
+        path,
+        anchored,
     })
 }

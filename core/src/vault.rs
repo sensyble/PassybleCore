@@ -3925,6 +3925,11 @@ impl Vault {
             inner.merge_usage(remote, &remote_key, same_key);
             inner.merge_settings(remote, &remote_key, same_key);
         }
+        // Except a refusal to hand vaults over: it can only take something away, and it may have been
+        // made offline just before this vault got its new key.
+        if matches!(on_old_key, OnOldKey::Review) {
+            inner.take_refusals(remote, &remote_key);
+        }
         // Member changes of this device that lost to a concurrent list, applied again.
         inner.after_members_merge();
         Ok(stats)

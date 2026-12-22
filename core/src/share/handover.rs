@@ -159,11 +159,18 @@ pub(crate) fn stale() -> PassError {
     PassError::Conflict(tr!("share.handover_stale"))
 }
 
-/// The file has another list than the one the handover follows, and nothing proves that it came
-/// after it (an old copy, another branch, a list someone made up); or it isn't the list the owner
-/// was asked about. Never final: the right file may still come.
+/// The file has an earlier list than the one the handover follows, so the right one may still come;
+/// or it isn't the list the owner was asked about. Never final.
 pub(crate) fn other_list() -> PassError {
     PassError::Conflict(tr!("share.handover_other_list"))
+}
+
+/// The file's list ranks after the one the handover follows, without proving that it came from it: a
+/// branch that won over it, more changes than the file keeps, or a made-up list. No sync brings the
+/// right list back, so the app may offer to give up. Not proof, so not final by itself: a repaired
+/// file still opens.
+pub(crate) fn overtaken() -> PassError {
+    PassError::Conflict(tr!("share.handover_overtaken"))
 }
 
 /// Altered, damaged, for someone else or without its secret: final.

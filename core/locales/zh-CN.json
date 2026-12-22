@@ -228,6 +228,8 @@
   "share.handover_not_allowed": "你没有允许此团队所有者获得你的共享密码库，因此未做任何准备",
   "share.handover_stale": "为移交此共享密码库所准备的内容已过期，无法使用",
   "share.handover_other_list": "此共享密码库的副本与为移交所准备的内容不符，因此未做任何更改。请同步后重试",
+  "share.handover_not_confirmed": "一位已离开此共享密码库的人将你设为管理者。接管前，请检查谁有访问权限并确认",
+  "share.handover_overtaken": "此共享密码库的成员列表已在未包含移交准备内容的情况下继续更新。同步不会改变这一点",
   "share.handover_invalid": "为移交此共享密码库所准备的内容已损坏或属于其他人，无法使用",
   "emergency.view_only": "你可以查看此密码库，但不能更改",
   "emergency.damaged": "此紧急访问已损坏。请让所有者重新设置",

@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 use super::shared::{
     member_infos, not_shared, open_own_key, setting_key, verify_file_list, SharedState,
 };
-use super::{parse_file, Inner, PassError, Result, Vault, VaultFile};
+use super::{decrypt_settings, parse_file, Inner, Key, PassError, Result, Vault, VaultFile};
 use crate::crypto;
 use crate::encoding::{b64_decode, b64_encode, hex};
 use crate::i18n::tr;
@@ -21,8 +21,8 @@ use crate::share::handover::{
 };
 use crate::share::keys::{fingerprint, key_bytes, valid_id};
 use crate::share::members::{
-    cert_digest, sign_members, verify_members, wrap_member_key_classic, wrap_member_key_pq,
-    CertFile, MemberFile, MembersFile, MAX_CHAIN,
+    cert_digest, chain_after, sign_members, verify_members, wrap_member_key_classic,
+    wrap_member_key_pq, CertFile, MemberFile, MembersFile,
 };
 use crate::share::{MemberRole, PublicKeys, ShareTrust, UserKeyset, PERSONAL_SCOPE};
 
@@ -57,10 +57,28 @@ struct StoredRefusal {
     at: i64,
 }
 
-/// Every refusal for the Team `org` in this home vault: its id and its text. A removed one counts
-/// too: nothing removes one, so in doubt it stands.
-fn refusals<'a>(inner: &'a Inner, org: &str) -> Vec<(&'a str, Option<&'a str>)> {
-    let prefix = format!("{}.", setting_key(REFUSAL_SETTING, org));
+/// How many refusals a home vault takes from copies on a key it replaced ([`Inner::take_refusals`]).
+const MAX_OLD_KEY_REFUSALS: usize = 256;
+/// Longest text of a refusal taken from such a copy.
+const MAX_REFUSAL_LEN: usize = 1024;
+
+/// The hash that stands for the Team `org` in the settings above.
+fn team_of(org: &str) -> String {
+    setting_key("", org)
+}
+
+/// The Team's hash in the setting key of a refusal; `None` for any other key.
+fn refused_team(key: &str) -> Option<&str> {
+    let (team, id) = key.strip_prefix(REFUSAL_SETTING)?.split_once('.')?;
+    let hex =
+        |s: &str, len| s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (hex(team, 32) && hex(id, 16)).then_some(team)
+}
+
+/// Every refusal for the Team with the hash `team` in this home vault: its id and its text. A removed
+/// one counts too: nothing removes one, so in doubt it stands.
+fn refusals<'a>(inner: &'a Inner, team: &str) -> Vec<(&'a str, Option<&'a str>)> {
+    let prefix = format!("{REFUSAL_SETTING}{team}.");
     inner
         .settings
         .iter()
@@ -130,14 +148,90 @@ fn next_list(
         .collect();
     entries.push(entry.clone());
     entries.sort_by(|a, b| a.account.cmp(&b.account));
-    let mut chain = Vec::with_capacity((base.chain.len() + 1).min(MAX_CHAIN));
-    chain.push(base.cert.clone());
-    chain.extend(base.chain.iter().take(MAX_CHAIN - 1).cloned());
     Ok(MembersFile {
         cert: cert.clone(),
         entries,
-        chain,
+        chain: chain_after(base),
     })
+}
+
+/// [`Vault::handover_choice`] for the Team with the hash `team`.
+fn choice_of(inner: &Inner, team: &str) -> Option<HandoverChoice> {
+    let allow: Option<StoredAllow> = inner
+        .setting(&format!("{ALLOW_SETTING}{team}"))
+        .and_then(|json| serde_json::from_str(json).ok());
+    let answered = |id: &str| {
+        allow
+            .as_ref()
+            .is_some_and(|a| a.replaces.iter().any(|r| r == id))
+    };
+    let refused = refusals(inner, team)
+        .into_iter()
+        .filter(|(id, _)| !answered(id))
+        .map(|(_, json)| {
+            let known = json.and_then(|j| serde_json::from_str(j).ok());
+            known.unwrap_or(StoredRefusal {
+                owner: String::new(),
+                owner_fingerprint: String::new(),
+                at: 0,
+            })
+        })
+        .max_by_key(|r| r.at);
+    if let Some(r) = refused {
+        return Some(HandoverChoice {
+            choice: HandoverDecision::Refuse,
+            owner: r.owner,
+            owner_fingerprint: r.owner_fingerprint,
+            at: r.at,
+        });
+    }
+    allow.map(|a| HandoverChoice {
+        choice: HandoverDecision::Allow,
+        owner: a.owner,
+        owner_fingerprint: a.owner_fingerprint,
+        at: a.at,
+    })
+}
+
+impl Inner {
+    /// Takes the refusals of `remote`, a copy of this home vault on `remote_key`, a key it replaced:
+    /// one made offline while another device changed the master password. Nothing else of that copy's
+    /// settings counts. Whoever kept the old key can make refusals up, which only denies, and the user
+    /// can allow again. Beyond [`MAX_OLD_KEY_REFUSALS`] only what changes an "allow" is taken, so
+    /// made-up ones neither fill the vault nor keep a real one out.
+    pub(super) fn take_refusals(&mut self, remote: &VaultFile, remote_key: &Key) {
+        let Some(theirs) = remote
+            .settings
+            .as_ref()
+            .and_then(|f| decrypt_settings(&remote.vault_id, remote_key, f))
+        else {
+            return;
+        };
+        for (key, entry) in &theirs.data.entries {
+            let Some(team) = refused_team(key) else {
+                continue;
+            };
+            let ours = self.settings.as_ref().map(|s| &s.data.entries);
+            if ours.is_some_and(|e| e.contains_key(key)) {
+                continue;
+            }
+            let kept = ours.map_or(0, |e| {
+                e.keys().filter(|k| refused_team(k).is_some()).count()
+            });
+            let allowed =
+                || choice_of(self, team).is_some_and(|c| c.choice == HandoverDecision::Allow);
+            if kept >= MAX_OLD_KEY_REFUSALS && !allowed() {
+                continue;
+            }
+            // Under a version of this device's own: the copy's dates prove nothing.
+            let text = entry
+                .value
+                .as_deref()
+                .filter(|v| v.len() <= MAX_REFUSAL_LEN)
+                .unwrap_or("{}");
+            self.set_setting(key, Some(text.to_string()));
+        }
+    }
 }
 
 /// Handing over a shared vault whose only manager departs.
@@ -153,40 +247,7 @@ impl Vault {
         if inner.shared.is_some() {
             return None;
         }
-        let allow: Option<StoredAllow> = inner
-            .setting(&setting_key(ALLOW_SETTING, org))
-            .and_then(|json| serde_json::from_str(json).ok());
-        let answered = |id: &str| {
-            allow
-                .as_ref()
-                .is_some_and(|a| a.replaces.iter().any(|r| r == id))
-        };
-        let refused = refusals(&inner, org)
-            .into_iter()
-            .filter(|(id, _)| !answered(id))
-            .map(|(_, json)| {
-                let known = json.and_then(|j| serde_json::from_str(j).ok());
-                known.unwrap_or(StoredRefusal {
-                    owner: String::new(),
-                    owner_fingerprint: String::new(),
-                    at: 0,
-                })
-            })
-            .max_by_key(|r| r.at);
-        if let Some(r) = refused {
-            return Some(HandoverChoice {
-                choice: HandoverDecision::Refuse,
-                owner: r.owner,
-                owner_fingerprint: r.owner_fingerprint,
-                at: r.at,
-            });
-        }
-        allow.map(|a| HandoverChoice {
-            choice: HandoverDecision::Allow,
-            owner: a.owner,
-            owner_fingerprint: a.owner_fingerprint,
-            at: a.at,
-        })
+        choice_of(&inner, &team_of(org))
     }
 
     /// Keeps this user's choice for the Team `org` in their home vault, which syncs it to their other
@@ -228,7 +289,7 @@ impl Vault {
                     owner,
                     owner_fingerprint,
                     at,
-                    replaces: refusals(&inner, org)
+                    replaces: refusals(&inner, &team_of(org))
                         .into_iter()
                         .map(|(id, _)| id.to_string())
                         .collect(),
@@ -407,9 +468,13 @@ impl Vault {
     /// the one the handover follows) and `share.handover_invalid` (`Crypto`; altered, damaged,
     /// someone else's or a wrong secret). A forged file causes neither. Any other error is about the
     /// download or this device, or can't be told from a forged file: sync and try again. Among them:
-    /// * `share.handover_other_list` (`Conflict`): the file's list isn't the one the handover follows,
-    ///   and doesn't prove that it came after it. An old copy, another branch, an invented list, or
-    ///   64 or more changes since (the check keeps the last 64 lists, the current one included);
+    /// * `share.handover_other_list` (`Conflict`): the file's list is an earlier one than the handover
+    ///   follows (or `confirmed` is for another list). Waiting for the right file can help;
+    /// * `share.handover_overtaken` (`Conflict`): the file's list ranks after the one the handover
+    ///   follows, but doesn't prove that it came from it: another branch, an invented list, or 64 or
+    ///   more changes since (the check keeps the last 64 lists, the current one included). Syncing
+    ///   won't bring the right one back, so the app may offer the owner to give up. It is the owner's
+    ///   decision, never the app's: a forged file looks the same;
     /// * `share.members_rollback` (`Conflict`): older than what the owner's devices saw;
     /// * `share.members_unverified` (`Crypto`): more than 64 changes since the owner's devices
     ///   last saw this vault. As for every member, the owner confirms the list with the
@@ -432,7 +497,7 @@ impl Vault {
             return Err(handover::other_list());
         }
         // The handover itself is checked by now: what still fails here is the file's fault.
-        let vault = Self::open_shared_parsed(c.parsed, &c.keyset, Some(&c.trust), device_id)?;
+        let vault = Self::open_shared_parsed(c.parsed, &c.keyset, Some(&c.trust), device_id, true)?;
         {
             let mut inner = vault.lock();
             let shared = inner.shared.as_mut().ok_or_else(not_shared)?;
@@ -573,6 +638,10 @@ fn check_handover(
     if h.to != account {
         return Err(handover::invalid());
     }
+    // Who sent it is shown before the list itself says so, or when it is in the file already.
+    if contents.cert.signed_by != h.from {
+        return Err(handover::invalid());
+    }
     if h.to_fingerprint != keyset.fingerprint() {
         return Err(PassError::Crypto(tr!("share.keys_mismatch")));
     }
@@ -588,6 +657,13 @@ fn check_handover(
         verify_file_list(&h.vault_id, &genesis, &base, remembered.as_ref())?;
     let made = cert_digest(&h.vault_id, &genesis_digest, &contents.cert)
         .map_err(|_| handover::invalid())?;
+    let followed = (
+        contents.cert.is_pq(),
+        h.key_epoch,
+        h.base_epoch,
+        h.base_digest.as_str(),
+    );
+    let behind = verified.current.order() < followed;
     let current = verified.current.digest;
     // Every list from here to the current one is signed by a manager of the one before, so a list
     // that is in the path really was followed by the current one. What else the file's chain holds
@@ -605,8 +681,10 @@ fn check_handover(
         if current != h.base_digest {
             return Err(if came_after(&h.base_digest) {
                 handover::stale()
-            } else {
+            } else if behind {
                 handover::other_list()
+            } else {
+                handover::overtaken()
             });
         }
         let next = next_list(h, &contents, &base, genesis.org.as_deref())?;
