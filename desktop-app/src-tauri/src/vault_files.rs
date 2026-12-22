@@ -113,7 +113,9 @@ impl Moved {
             self.files.push(id.clone());
             new.put(id.clone(), bytes.clone()).map_err(failed)?;
             if new.get(id.clone()).map_err(failed)?.as_ref() != Some(&bytes) {
-                return Err(failed(format!("attached file {id} reads back differently")));
+                return Err(crate::errors::file_not_saved(format!(
+                    "attached file {id} reads back differently"
+                )));
             }
         }
         Ok(())
