@@ -3310,6 +3310,7 @@
   "teams.pq_resistant": "Résistant au quantique",
   "teams.pq_resistant_sub": "Protégé aussi contre les futurs ordinateurs quantiques, pour chaque membre.",
   "teams.pq_info": "Détails techniques : partagé avec un chiffrement post-quantique (ML-KEM-768 associé à X25519).",
+  "teams.no_access": {"one": "{names} ne peut pas ouvrir {vault} tant que son Passyble n’est pas à jour. L’accès revient ensuite tout seul.", "many": "{names} ne peuvent pas ouvrir {vault} tant que leur Passyble n’est pas à jour. L’accès revient ensuite tout seul.", "other": "{names} ne peuvent pas ouvrir {vault} tant que leur Passyble n’est pas à jour. L’accès revient ensuite tout seul."},
   "teams.pq_waiting": {"one": "{names} utilise une ancienne version de Passyble et ne peut pas ouvrir ce coffre avant sa mise à jour.", "many": "{count} membres utilisent une ancienne version de Passyble et ne peuvent pas ouvrir ce coffre avant leur mise à jour : {names}.", "other": "{count} membres utilisent une ancienne version de Passyble et ne peuvent pas ouvrir ce coffre avant leur mise à jour : {names}."},
   "teams.pq_not_yet": "Pas encore résistant au quantique",
   "teams.pq_not_yet_sub": "Le Passyble d’un gestionnaire le met à niveau dès que chaque membre utilise Passyble 0.2 ou une version plus récente.",

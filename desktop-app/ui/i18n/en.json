@@ -3222,6 +3222,7 @@
   "teams.pq_resistant": "Quantum-resistant",
   "teams.pq_resistant_sub": "Also protected against future quantum computers, for every member.",
   "teams.pq_info": "Technical details: shared with post-quantum encryption (ML-KEM-768 together with X25519).",
+  "teams.no_access": {"one": "{names} can't open {vault} until their Passyble is up to date. Access comes back on its own.", "other": "{names} can't open {vault} until their Passyble is up to date. Access comes back on its own."},
   "teams.pq_waiting": {"one": "{names} uses an older Passyble and can't open this vault until they update.", "other": "{count} members use an older Passyble and can't open this vault until they update: {names}."},
   "teams.pq_not_yet": "Not yet quantum-resistant",
   "teams.pq_not_yet_sub": "A manager's Passyble upgrades it once every member uses Passyble 0.2 or later.",

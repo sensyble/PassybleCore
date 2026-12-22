@@ -1,4 +1,4 @@
-//! Quantum-resistant shared vaults (file version 4, docs/ARCHITECTURE.md §15.17) on the desktop:
+//! Quantum-resistant shared vaults (file version 5, docs/ARCHITECTURE.md §15.17) on the desktop:
 //! the status line of a shared vault's page, the automatic upgrade once every member has updated,
 //! waiting members given access again once they have, and "Upgrade now".
 //!
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use pass_agent::{Agent, LinkedVaultConfig};
 use pass_core::{MemberRole, PublicKeys, QuantumStatus, Vault};
+use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
@@ -43,7 +44,7 @@ pub fn accounts_to_check(info: &pass_core::SharedInfo) -> Vec<String> {
 
 /// Their keys as the vault's backend hands them out. Someone whose keys can't be fetched counts as
 /// not updated; the core checks every key against the signed members list.
-fn directory(app: &AppHandle, config: &LinkedVaultConfig, vault: &Vault) -> Vec<PublicKeys> {
+pub fn directory(app: &AppHandle, config: &LinkedVaultConfig, vault: &Vault) -> Vec<PublicKeys> {
     let Some(info) = vault.shared_info() else {
         return Vec::new();
     };
@@ -53,6 +54,85 @@ fn directory(app: &AppHandle, config: &LinkedVaultConfig, vault: &Vault) -> Vec<
         .filter(|m| to_check.contains(&m.account))
         .filter_map(|m| listed_keys(app, config, &m.account, &m.fingerprint))
         .collect()
+}
+
+/// Members who can't open a shared vault since its list changed on this device, for the person who manages it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NoAccess {
+    pub vault_id: String,
+    pub vault: String,
+    pub accounts: Vec<String>,
+}
+
+/// The members, other than this account, the current key isn't wrapped for (right after a change; before one the core
+/// also counts those who would lose access by it).
+pub fn without_access(vault: &Vault) -> Vec<String> {
+    let Some(info) = vault.shared_info() else { return Vec::new() };
+    info.members.iter().filter(|m| m.waiting && m.account != info.account).map(|m| m.account.clone()).collect()
+}
+
+/// A change to a shared vault's list, or a new key, made on this device. A list by a test build of 0.2 has X-Wing keys
+/// their members didn't sign; the next list can't keep those, and its members lose access with it. So everybody gets
+/// their signed key from the backend before the change ([`ListChange::before`]) and, whoever is left out then, right
+/// after it ([`ListChange::after`]), which names those who still can't open the vault.
+pub struct ListChange {
+    published: Vec<PublicKeys>,
+    epoch: Option<u64>,
+}
+
+impl ListChange {
+    /// `published`: the keys the backend has for [`accounts_to_check`], fetched only if somebody waits.
+    pub fn before(agent: &Agent, vault: &Vault, published: impl FnOnce() -> Vec<PublicKeys>) -> ListChange {
+        let info = vault.shared_info();
+        let needed = info.is_some_and(|i| i.role == MemberRole::Manage && i.quantum_resistant && !accounts_to_check(&i).is_empty());
+        let published = if needed { published() } else { Vec::new() };
+        match vault.pq_maintain(published.clone()) {
+            Ok(true) => {
+                let _ = agent.save_shared(&vault.vault_id());
+            }
+            Ok(false) => {}
+            Err(e) => crate::applog::plog!("teams: signed keys before a change failed: {e}"),
+        }
+        ListChange { published, epoch: vault.shared_info().map(|i| i.epoch) }
+    }
+
+    /// [`ListChange::before`] with the vault's own backend.
+    pub fn start(app: &AppHandle, agent: &Agent, vault: &Vault, key: &str) -> ListChange {
+        Self::before(agent, vault, || {
+            let config = agent.linked_configs().into_iter().find(|c| c.key == key);
+            config.map(|c| directory(app, &c, vault)).unwrap_or_default()
+        })
+    }
+
+    /// For a list that is there already, a vault just taken over.
+    pub fn made(vault: &Vault, published: impl FnOnce() -> Vec<PublicKeys>) -> ListChange {
+        let published = if without_access(vault).is_empty() { Vec::new() } else { published() };
+        ListChange { published, epoch: None }
+    }
+
+    /// After the change, whether its upload worked or not: the members who can't open the vault now.
+    pub fn after(self, agent: &Agent, vault: &Vault, key: &str) -> Vec<String> {
+        if vault.shared_info().map(|i| i.epoch) == self.epoch || without_access(vault).is_empty() {
+            return Vec::new();
+        }
+        if let Ok(true) = vault.pq_maintain(self.published) {
+            if let Err(e) = save_and_upload(agent, &vault.vault_id(), key) {
+                crate::applog::plog!("teams: upload after giving members access again failed: {e}");
+            }
+        }
+        let left = without_access(vault);
+        if !left.is_empty() {
+            check_soon(&vault.vault_id());
+        }
+        left
+    }
+}
+
+/// The next refresh asks for this vault's members' keys, however short ago the last one did.
+pub fn check_soon(vault_id: &str) {
+    if let Some(checked) = checked().as_mut() {
+        checked.remove(vault_id);
+    }
 }
 
 /// `shared_vault_info().pq` for the page: [`QuantumStatus`] plus `known` (whether `behind` was
@@ -256,6 +336,58 @@ mod tests {
             Vault::create_shared_for(&alice, SharedKind::Org, None, "d", vec![bob.public_keys()])
                 .unwrap();
         assert!(vault.shared_info().unwrap().quantum_resistant);
+    }
+
+    struct NoUi;
+
+    impl pass_agent::Ui for NoUi {
+        fn request_unlock(&self) -> bool {
+            false
+        }
+        fn confirm_passkey_create(&self, _rp_id: &str, _user_name: &str) -> pass_agent::Consent {
+            pass_agent::Consent::Deny
+        }
+        fn choose_passkey(&self, _rp_id: &str, _options: &[pass_agent::PasskeyChoice]) -> Option<usize> {
+            None
+        }
+        fn show_totp_popup(&self, _item_id: &str, _title: &str) {}
+        fn notify_lock_state(&self, _locked: bool) {}
+    }
+
+    #[test]
+    fn a_change_gives_signed_keys_first_and_names_who_is_left_without_access() {
+        let alice = UserKeyset::generate("acc_alice").unwrap();
+        let bob = UserKeyset::generate("acc_bob").unwrap();
+        let victor = UserKeyset::generate("acc_victor").unwrap();
+        let home = home_of(&alice, &[&bob, &victor]);
+        let config = pass_agent::AgentConfig::new("unused.vault".into(), "d".into(), CHECK_EVERY);
+        let agent = Agent::new(config, std::sync::Arc::new(NoUi));
+        let vault = Vault::create_shared_for(&alice, SharedKind::Org, None, "d", vec![published_by_0_1(&victor)]).unwrap();
+        for (keys, role) in [(bob.public_keys(), MemberRole::Edit), (published_by_0_1(&victor), MemberRole::View)] {
+            vault.add_member(keys, role, None, &home).unwrap();
+        }
+        // A classic vault: nobody can lose access this way, and nothing is fetched.
+        let change = ListChange::before(&agent, &vault, || panic!("not needed"));
+        vault.set_member_role("acc_bob", MemberRole::View).unwrap();
+        assert!(change.after(&agent, &vault, "k").is_empty());
+
+        vault.pq_upgrade_now(vec![bob.public_keys()]).unwrap();
+        // Nothing changed: nothing is said.
+        let change = ListChange::before(&agent, &vault, Vec::new);
+        assert!(change.after(&agent, &vault, "k").is_empty());
+        // Victor hasn't published keys the core takes.
+        checked().get_or_insert_with(HashMap::new).insert(vault.vault_id(), Instant::now());
+        let change = ListChange::before(&agent, &vault, || vec![published_by_0_1(&victor)]);
+        vault.set_member_role("acc_bob", MemberRole::Edit).unwrap();
+        assert_eq!(change.after(&agent, &vault, "k"), ["acc_victor"]);
+        // The next refresh looks again, however short ago the last one did.
+        assert!(!checked().as_ref().unwrap().contains_key(&vault.vault_id()));
+        // Now he has: he gets access before the change.
+        let change = ListChange::before(&agent, &vault, || vec![victor.public_keys()]);
+        assert!(without_access(&vault).is_empty());
+        vault.rotate_shared_key().unwrap();
+        assert!(change.after(&agent, &vault, "k").is_empty());
+        assert!(without_access(&vault).is_empty());
     }
 
     #[test]

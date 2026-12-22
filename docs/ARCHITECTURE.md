@@ -1881,6 +1881,10 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
 * **Limits.** Copies the host kept from before the upgrade still hold classic wraps of the old keys, so what was
   in the vault then stays as exposed as before; the upgrade protects what is written afterwards. Signatures stay
   Ed25519 (authentication only needs to hold when checked; ML-DSA later, under a `pass/members/v3` prefix).
+* **Nobody loses access silently** (desktop, `ListChange` in `teams_pq.rs`): around every change to a list and every new
+  key made on the device, members without a signed X-Wing key get it from the backend, before the change and once more
+  after it. Who still can't open the vault then is named where the change was made, and in a notice on the Teams page that
+  stays until it is dismissed; also for keys the app or a sync made by itself. The next refresh looks for their keys again.
 * **Apps**: the desktop (`desktop-app/src-tauri/src/teams_pq.rs`) runs `pq_maintain` after each refresh for vaults
   it manages (the members' keys at most every 15 minutes per vault, only for members not yet ready) and on the
   shared vault page, which shows the status line and "Upgrade now". The WebAssembly module exports `pqStatus`,
@@ -1926,6 +1930,10 @@ allowed it, and to nobody otherwise. The crypto is `core/src/vault/handover.rs`,
   as `finished`.
 * **Results**: only `stale` and `invalid` are reported by the app itself. Everything else is tried again, and only the
   person gives a handover up (`dismissed`, with a recent sign-in).
+* **What the preview can't prove is said**: members whose keys weren't compared are marked, whoever they are; `anchored:
+  false` (the history can't be checked fully, so the signer too is only what the file says) has its own warning above the
+  list; members who wait for access are shown as waiting, and get it right after the take-over if their app published its
+  keys.
 * A service without `features.vault_handover` in the Team's overview is asked nothing, and nothing of this is shown.
 
 ## 16. Secure send (`Core/core/src/send.rs`)

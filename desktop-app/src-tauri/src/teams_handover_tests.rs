@@ -376,6 +376,7 @@ struct Device {
     kept: RefCell<Kept>,
     names: RefCell<BTreeMap<String, String>>,
     reports: RefCell<Reports>,
+    no_access: RefCell<Vec<NoAccess>>,
 }
 
 impl Drop for Device {
@@ -404,6 +405,14 @@ impl Host for Device {
     fn strongest(&self, keys: PublicKeys) -> PublicKeys {
         keys
     }
+    fn published(&self, _config: &LinkedVaultConfig, vault: &Vault) -> Vec<PublicKeys> {
+        let s = self.service.0.lock().unwrap();
+        let wanted = crate::teams_pq::accounts_to_check(&vault.shared_info().unwrap());
+        wanted.iter().filter_map(|a| s.keys.get(a).cloned()).collect()
+    }
+    fn no_access(&self, left: NoAccess) {
+        self.no_access.borrow_mut().push(left);
+    }
 }
 
 impl Device {
@@ -425,6 +434,7 @@ impl Device {
             kept: RefCell::default(),
             names: RefCell::default(),
             reports: RefCell::default(),
+            no_access: RefCell::default(),
         }
     }
 
@@ -497,6 +507,11 @@ struct Acme {
 impl Acme {
     /// Mia made the vault, gave Ed access, and compared Olga's fingerprint. Olga isn't in the vault.
     fn new() -> Acme {
+        Acme::with(None)
+    }
+
+    /// `behind`: a member with a Passyble from before 0.2 when Mia pressed "Upgrade now", who waits for access.
+    fn with(behind: Option<PublicKeys>) -> Acme {
         let service = Arc::new(Service(Mutex::new(Books {
             feature: true,
             owner: OLGA.into(),
@@ -523,8 +538,14 @@ impl Acme {
         let ed = UserKeyset::generate(ED).unwrap();
         pin(&mia.home(), &ed.public_keys());
         pin(&mia.home(), &olga.keyset().public_keys());
-        let vault = Vault::create_shared(&mia.keyset(), SharedKind::Org, Some(ORG.into()), "laptop").unwrap();
+        let first = behind.iter().cloned().collect();
+        let vault = Vault::create_shared_for(&mia.keyset(), SharedKind::Org, Some(ORG.into()), "laptop", first).unwrap();
         vault.add_member(ed.public_keys(), MemberRole::Edit, None, &mia.home()).unwrap();
+        if let Some(keys) = behind {
+            pin(&mia.home(), &keys);
+            vault.add_member(keys, MemberRole::View, None, &mia.home()).unwrap();
+            vault.pq_upgrade_now(vec![ed.public_keys()]).unwrap();
+        }
         vault.upsert(login("Build server")).unwrap();
         {
             let mut s = service.0.lock().unwrap();
@@ -538,7 +559,11 @@ impl Acme {
 
     /// With everything ready for Olga.
     fn ready() -> Acme {
-        let acme = Acme::new();
+        Acme::new().made_ready()
+    }
+
+    fn made_ready(self) -> Acme {
+        let acme = self;
         let view = acme.mia.refresh().unwrap();
         assert_eq!((view.state, view.vaults[0].status), (State::NotChosen, Ready::Stays));
         let (view, saved) = acme.allow(&view);
@@ -550,7 +575,11 @@ impl Acme {
 
     /// Mia was removed while everything was ready.
     fn released() -> Acme {
-        let acme = Acme::ready();
+        Acme::ready().without_mia()
+    }
+
+    fn without_mia(self) -> Acme {
+        let acme = self;
         acme.s().gone(MIA);
         acme.olga.agent.set_linked_vaults(vec![acme.olga.config(&acme.url)]);
         acme
@@ -1053,7 +1082,7 @@ fn a_removal_while_the_members_app_is_closed_ends_with_the_owners_yes() {
     let r = acme.olga.receive();
     let q = one_question(&r).clone();
     assert_eq!((q.kind, q.person.as_str(), q.person_pin), ("handover", "mia@example.com", contact_pins::NOT_VERIFIED));
-    assert!(!q.had_copy && !q.confirm.is_empty());
+    assert!(!q.had_copy && q.anchored && !q.confirm.is_empty());
     let olga = q.members.iter().find(|m| m.you).unwrap();
     assert_eq!((olga.role, olga.pin), (MemberRole::Manage, contact_pins::PINNED));
     let ed = q.members.iter().find(|m| m.account == ED).unwrap();
@@ -1077,6 +1106,61 @@ fn a_removal_while_the_members_app_is_closed_ends_with_the_owners_yes() {
     // Ordinary from now on.
     acme.olga.agent.sync_shared(KEY).unwrap();
     assert_eq!(acme.olga.receive(), Receiving::default());
+}
+
+/// Dan's keys, and the same as his Passyble from before 0.2 had published them.
+fn dan() -> (PublicKeys, PublicKeys) {
+    let keys = UserKeyset::generate("acc_dan").unwrap().public_keys();
+    let old = PublicKeys { kem_pub: None, sig2: None, ..keys.clone() };
+    (keys, old)
+}
+
+#[test]
+fn a_member_who_waits_is_shown_and_gets_access_with_the_take_over() {
+    let (keys, old) = dan();
+    let acme = Acme::with(Some(old)).made_ready().without_mia();
+    let q = one_question(&acme.olga.receive()).clone();
+    assert!(q.members.iter().find(|m| m.account == "acc_dan").unwrap().waiting);
+    assert!(!q.members.iter().find(|m| m.account == ED).unwrap().waiting);
+    // Dan updated meanwhile.
+    acme.s().keys.insert("acc_dan".into(), keys);
+    assert!(matches!(acme.olga.accept(&q).unwrap(), Taken::Done(_)));
+    let members = acme.ed_reads().shared_info().unwrap().members;
+    assert_eq!(members.iter().filter(|m| m.waiting).count(), 0);
+    assert!(acme.olga.no_access.borrow().is_empty());
+}
+
+#[test]
+fn members_a_change_made_by_itself_leaves_without_access_are_named() {
+    let (_, old) = dan();
+    let acme = Acme::with(Some(old.clone())).made_ready();
+    acme.s().keys.insert("acc_dan".into(), old.clone());
+    // The new key after a refusal.
+    acme.refuse();
+    let told = NoAccess { vault_id: acme.s().vault_id.clone(), vault: "Engineering".into(), accounts: vec!["acc_dan".into()] };
+    assert_eq!(*acme.mia.no_access.borrow(), [told.clone()]);
+    acme.mia.refresh().unwrap();
+    assert_eq!(acme.mia.no_access.borrow().len(), 1, "once");
+
+    // A take-over.
+    let acme = Acme::with(Some(old)).made_ready().without_mia();
+    let q = one_question(&acme.olga.receive()).clone();
+    acme.olga.accept(&q).unwrap();
+    assert_eq!(acme.olga.no_access.borrow()[0].accounts, told.accounts);
+}
+
+#[test]
+fn a_history_too_long_to_check_is_said() {
+    let acme = Acme::new();
+    let vault = acme.mia.vault();
+    for i in 0..70 {
+        vault.set_member_role(ED, if i % 2 == 0 { MemberRole::View } else { MemberRole::Edit }).unwrap();
+    }
+    acme.mia.agent.save_shared(&vault.vault_id()).unwrap();
+    let acme = acme.made_ready().without_mia();
+    let q = one_question(&acme.olga.receive()).clone();
+    assert!(!q.anchored && !q.had_copy);
+    assert!(matches!(acme.olga.accept(&q).unwrap(), Taken::Done(_)));
 }
 
 #[test]

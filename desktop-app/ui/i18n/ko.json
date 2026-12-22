@@ -3144,6 +3144,7 @@
   "teams.pq_resistant": "양자 내성",
   "teams.pq_resistant_sub": "모든 멤버에 대해 미래의 양자 컴퓨터로부터도 보호돼요.",
   "teams.pq_info": "기술 정보: 포스트 양자 암호화(ML-KEM-768과 X25519 함께 사용)로 공유돼요.",
+  "teams.no_access": {"other": "{names} 님은 Passyble이 최신 버전이 될 때까지 {vault}을(를) 열 수 없어요. 그 후에는 액세스 권한이 자동으로 돌아와요."},
   "teams.pq_waiting": {"other": "멤버 {count}명이 이전 버전의 Passyble을 사용하고 있어 업데이트할 때까지 이 보관함을 열 수 없어요: {names}."},
   "teams.pq_not_yet": "아직 양자 내성이 아니에요",
   "teams.pq_not_yet_sub": "모든 멤버가 Passyble 0.2 이상을 사용하면 관리자의 Passyble이 업그레이드해요.",

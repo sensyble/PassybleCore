@@ -58,7 +58,7 @@ import {
   violationText,
   waitText,
 } from "./teams-model.js";
-import { quantumLine, upgradeConfirm } from "./teams-pq-model.js";
+import { noAccessText, quantumLine, upgradeConfirm } from "./teams-pq-model.js";
 
 // How long a shared vault's page waits for the e-mail addresses before it shows what it has.
 const NAMES_WAIT_MS = 1500;
@@ -218,7 +218,9 @@ export class TeamsView {
     if (gone) this.showMain();
     else if (this.page === "main") this.renderMain();
     else if (this.page === "vault" && this.vaultRef) this.showVault(this.vaultRef, { quiet: true });
-    const asks = [...(overviewVaultsToName(this.overview)), ...(((this.overview || {}).notifications || {}).confirm || []).map((x) => x.org)];
+    const unnamed = new Set(((this.overview || {}).notices || []).filter((n) => (n.no_access || []).length).map((n) => n.vault_id));
+    const noticed = ((this.overview || {}).vaults || []).filter((v) => v.vault && unnamed.has(v.vault.id)).map((v) => v.org);
+    const asks = [...noticed, ...(overviewVaultsToName(this.overview)), ...(((this.overview || {}).notifications || {}).confirm || []).map((x) => x.org)];
     if (asks.length) this.whenNamed(asks.filter(Boolean), () => { if (this.page === "main") this.renderMain(); });
     if (this.section) {
       const section = this.section;
@@ -347,12 +349,12 @@ export class TeamsView {
         rowButton(t("teams.compare"), () => this.pinSigner(this.vaultOf(v), { signed_by: v.signer, signer_fingerprint: v.signer_fingerprint }, true), "tonal")));
     }
     for (const n of o.notices || []) {
-      const lines = noticeLines(n);
+      const lines = noticeLines(n, (a) => this.nameOf(a));
       rows.push(h("div", { class: "set-row teams-notice", role: "note" },
         icon(n.rotated_after_leave ? "key" : "history", "set-ico"),
         h("span", { class: "set-text" },
           h("span", { class: "set-title", text: t("teams.notice_title", { vault: n.name }) }),
-          lines.map((l) => h("span", { class: `set-sub${l.kind === "dropped" ? " warn" : ""}`, text: l.text })))));
+          lines.map((l) => h("span", { class: `set-sub${l.kind === "dropped" || l.kind === "no_access" ? " warn" : ""}`, text: l.text })))));
     }
     if ((o.notices || []).length || handoverOf(o).events.length) {
       rows.push(h("div", { class: "set-row set-actions-row" }, h("span", { class: "spacer" }),
@@ -1048,8 +1050,9 @@ export class TeamsView {
     });
     if (!ok) return;
     try {
-      await invoke("shared_vault_leave", { vaultId: ref.id });
+      const r = await invoke("shared_vault_leave", { vaultId: ref.id });
       toast(t("teams.left", { vault: name }));
+      if (((r && r.no_access) || []).length) toast(noAccessText(name, r.no_access, (a) => this.nameOf(a)), "", 20000);
       this.afterChange();
       this.showMain();
     } catch (e) {

@@ -41,6 +41,7 @@ import { withFreshSignIn } from "./account-keys.js";
 import { departureRows, outcomeLines } from "./handover-model.js";
 import { handoverRows, leaveWithVaults, sayOnlyManager } from "./teams-handover.js";
 import { compareFirst, formDialog, labelled, openConfirmKeysDialog, openNeedsCompareDialog, selectOf } from "./teams-dialogs.js";
+import { noAccessText } from "./teams-pq-model.js";
 import { compareList, durationText, fingerprintText, orgKindLabel, orgRoleLabel, passwordModeLabel, recoveryQuantum, roleLabel, ROLES, strengthName } from "./teams-model.js";
 
 function rowButton(label, onClick, cls = "") {
@@ -82,8 +83,21 @@ export class OrgAdminView {
   }
 
   /** A change on the service; it may ask for a fresh sign-in in the browser first. */
-  send(cmd, args = {}) {
-    return withFreshSignIn(() => invoke(cmd, { org: this.org.id, ...args }));
+  async send(cmd, args = {}) {
+    const r = await withFreshSignIn(() => invoke(cmd, { org: this.org.id, ...args }));
+    // A removal says it in its result.
+    if (cmd !== "org_offboard") this.sayNoAccess(r);
+    return r;
+  }
+
+  /** Members a change here left without access, said at once; the Teams page keeps it as a notice. */
+  sayNoAccess(r) {
+    for (const text of this.noAccessLines(r)) toast(text, "", 20000);
+  }
+
+  noAccessLines(r) {
+    const names = peopleNames(this.data);
+    return ((r && r.no_access) || []).map((n) => noAccessText(n.vault, n.accounts, (a) => names[a]));
   }
 
   destroy() {
@@ -325,6 +339,7 @@ export class OrgAdminView {
   async confirmKeys(account, person, fingerprint) {
     const r = await invoke("org_confirm", { org: this.org.id, accountId: account, fingerprint });
     toast(tn("admin.confirmed", (r && r.vaults_updated) || 0, { person: person || account }));
+    this.sayNoAccess(r);
     this.changed();
     return r;
   }
@@ -576,6 +591,7 @@ export class OrgAdminView {
         ? h("div", { class: "banner ok-banner" }, icon("key"), h("span", { class: "grow", text: tn("admin.rotated", s.rotated.length, { vaults: s.rotated.join(", ") }) }))
         : null,
       outcome.map((text) => h("p", { text })),
+      this.noAccessLines(result).map((text) => h("div", { class: "banner warn" }, icon("alert"), h("span", { class: "grow", text }))),
       this.leftToDo(name, s, to),
       s.total
         ? h("div", { class: "col" },

@@ -3144,6 +3144,7 @@
   "teams.pq_resistant": "抗量子",
   "teams.pq_resistant_sub": "对每位成员都能抵御未来的量子计算机。",
   "teams.pq_info": "技术细节：使用后量子加密共享（ML-KEM-768 与 X25519 结合）。",
+  "teams.no_access": {"other": "{names} 的 Passyble 更新到最新版本之前，无法打开 {vault}。之后会自动恢复访问权限。"},
   "teams.pq_waiting": {"other": "{count} 位成员使用的是旧版 Passyble，更新前无法打开此密码库：{names}。"},
   "teams.pq_not_yet": "尚未抗量子",
   "teams.pq_not_yet_sub": "当每位成员都使用 Passyble 0.2 或更高版本后，管理员的 Passyble 会自动升级它。",

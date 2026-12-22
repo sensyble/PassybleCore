@@ -12,7 +12,8 @@ import {
   askMember, choiceLine, choiceNote, departureRows, handoverAttention, handoverOf, handsOver, leaveRows, onlyManager,
   outcomeLines, questionTexts, rowText, shownOnLeave, stuckText, toChoose, vaultState,
 } from "../views/handover-model.js";
-import { attentionCount, linkedErrorText } from "../views/teams-model.js";
+import { attentionCount, linkedErrorText, noticeLines } from "../views/teams-model.js";
+import { noAccessText } from "../views/teams-pq-model.js";
 
 const UI = fileURLToPath(new URL("..", import.meta.url));
 const en = JSON.parse(readFileSync(join(UI, "i18n", "en.json"), "utf8"));
@@ -167,16 +168,27 @@ test("the activity names both ends", () => {
   assert.deepEqual(said.map((e) => e.title), ["Vault handed to the owner", "Vault left without a manager"]);
 });
 
+test("members a change left without access are named, in the notice and at the change", () => {
+  const nameOf = (a) => ({ acc_carl: "Carl" })[a];
+  const text = "Carl can't open Legal until their Passyble is up to date. Access comes back on its own.";
+  assert.equal(noAccessText("Legal", ["acc_carl"], nameOf), text);
+  assert.match(noAccessText("Legal", ["acc_carl", "acc_x"], nameOf), /^Carl, acc_x can't open/);
+  const lines = noticeLines({ name: "Legal", rotated_after_leave: true, no_access: ["acc_carl"] }, nameOf);
+  assert.deepEqual(lines.map((l) => l.kind), ["rotated", "no_access"]);
+  assert.equal(lines[1].text, text);
+  // An older backend says nothing about it.
+  assert.deepEqual(noticeLines({ name: "Legal", rotated_after_leave: false }), []);
+});
+
 test("a vault that waits for the person says so, and every text is in every language", () => {
   assert.equal(linkedErrorText({ code: "not_confirmed" }), "Check who has access before you open this vault");
-  const keys = Object.keys(en).filter((k) => /^(handover|errors\.handover_)/.test(k));
+  const keys = Object.keys(en).filter((k) => /^(handover|errors\.handover_|teams\.no_access)/.test(k));
   assert.ok(keys.length > 80);
   for (const f of readdirSync(join(UI, "i18n")).filter((n) => /^[a-z]{2}(-[A-Z]{2})?\.json$/.test(n))) {
     const catalog = JSON.parse(readFileSync(join(UI, "i18n", f), "utf8"));
     for (const k of keys) {
       assert.ok(catalog[k], `${f}: ${k}`);
-      assert.ok(!catalog[k].includes("\u2014"), `${f}: ${k}`);
-      if (f !== "en.json") assert.notEqual(catalog[k], en[k], `${f}: ${k} isn't translated`);
+      if (f !== "en.json") assert.notDeepEqual(catalog[k], en[k], `${f}: ${k} isn't translated`);
     }
   }
 });

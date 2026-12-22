@@ -380,14 +380,13 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
             if rule.limit_writes(agent, &mut configs) {
                 agent.set_linked_vaults(configs.clone());
             }
-            let notices: Vec<Value> = agent
-                .take_linked_notices()
-                .iter()
-                .map(|n| teams::notice_json(&n.vault_id, &n.name, &n.notice))
-                .collect();
-            cache().notices.extend(notices);
-            // Quantum-resistant shared vaults (version 4) once every member has updated.
+            let notices = agent.take_linked_notices();
+            for n in &notices {
+                crate::teams_pq::check_soon(&n.vault_id);
+            }
+            // Quantum-resistant shared vaults (version 5) once every member has updated.
             crate::teams_pq::maintain_all(app, agent);
+            keep_notices(agent, &notices);
             // After the last thing that changes a members list by itself: a handover follows one list.
             crate::teams_handover::run(app, agent);
         }
@@ -444,15 +443,26 @@ pub fn sync_pending(app: &AppHandle) {
         return;
     }
     let _ = agent.sync_linked();
-    let notices: Vec<Value> = agent
-        .take_linked_notices()
-        .iter()
-        .map(|n| teams::notice_json(&n.vault_id, &n.name, &n.notice))
-        .collect();
-    if !notices.is_empty() {
-        cache().notices.extend(notices);
+    let notices = agent.take_linked_notices();
+    for n in &notices {
+        crate::teams_pq::check_soon(&n.vault_id);
     }
+    keep_notices(&agent, &notices);
     teams::emit_changed(app);
+}
+
+/// What a sync did to members lists by itself, and who can't open the vault since a new list or key it made.
+fn keep_notices(agent: &Agent, notices: &[pass_agent::LinkedNotice]) {
+    let notices: Vec<Value> = notices
+        .iter()
+        .map(|n| {
+            let made_a_list = n.notice.rotated_after_leave || !n.notice.reapplied.is_empty();
+            let vault = agent.shared_vault(&n.vault_id).filter(|_| made_a_list);
+            let no_access = vault.map(|v| crate::teams_pq::without_access(&v)).unwrap_or_default();
+            teams::notice_json(&n.vault_id, &n.name, &n.notice, &no_access)
+        })
+        .collect();
+    cache().notices.extend(notices);
 }
 
 fn now_ms() -> i64 {
@@ -813,6 +823,7 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             .iter()
             .filter(|m| m.role == MemberRole::Manage)
             .count();
+        let mut no_access = Vec::new();
         // Passyble Cloud: asked before the members list changes, so a refusal changes nothing.
         let mut at_service = None;
         if let (Some(b @ Backend::Cloud { .. }), Some(org)) = (
@@ -834,8 +845,11 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             {
                 return Err(reason);
             }
+            let change = crate::teams_pq::ListChange::start(&app, &agent, &vault, &config.key);
             vault.leave_shared().map_err(pass_err)?;
             save_and_upload(&agent, &vault_id, &config.key)?;
+            // This account can't help them any more, but may tell the ones who stay.
+            no_access = change.after(&agent, &vault, &config.key);
         }
         match backend_of(&app, &config) {
             Some(b @ Backend::Server { .. }) => {
@@ -862,7 +876,7 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
         }
         crate::vault_files::remove_shared(&agent, &config.key);
         teams::emit_changed(&app);
-        Ok(json!({}))
+        Ok(json!({ "no_access": no_access }))
     })
     .await
 }

@@ -7,6 +7,7 @@
 
 import { formatDate, t, tn } from "../i18n.js";
 import { handoverAttention } from "./handover-model.js";
+import { noAccessText } from "./teams-pq-model.js";
 
 export const ROLES = ["manage", "edit", "view", "fill"];
 
@@ -267,11 +268,12 @@ export function attentionCount(overview) {
     + (overview.keys && overview.keys.published === false ? 1 : 0);
 }
 
-export function noticeLines(notice) {
+export function noticeLines(notice, nameOf) {
   const lines = [];
   for (const text of notice.reapplied || []) lines.push({ kind: "reapplied", text: t("teams.notice_reapplied", { change: text }) });
   for (const text of notice.dropped || []) lines.push({ kind: "dropped", text: t("teams.notice_dropped", { change: text }) });
   if (notice.rotated_after_leave) lines.push({ kind: "rotated", text: t("teams.notice_rotated") });
+  if ((notice.no_access || []).length) lines.push({ kind: "no_access", text: noAccessText(notice.name, notice.no_access, nameOf) });
   return lines;
 }
 

@@ -32,6 +32,7 @@ use crate::shared_file::{self, Put};
 use crate::teams;
 use crate::teams_api::{AccountApi, ApiError, MyHandover, MyHandoverVault, ReleasedHandover};
 use crate::teams_new_key::NewKey;
+use crate::teams_pq::{ListChange, NoAccess};
 use crate::teams_vaults::{agent_of, key_of_path};
 
 type Res<T> = Result<T, String>;
@@ -93,6 +94,10 @@ pub trait Host {
     fn known_name(&self, account: &str) -> Option<String>;
     fn learn_name(&self, account: &str, name: &str);
     fn strongest(&self, keys: PublicKeys) -> PublicKeys;
+    /// The published keys of the members of `vault` who wait for access.
+    fn published(&self, config: &LinkedVaultConfig, vault: &Vault) -> Vec<PublicKeys>;
+    /// Tells the person that members can't open a vault since a change nobody asked for here.
+    fn no_access(&self, left: NoAccess);
 }
 
 /// A Team as the refresh knows it.
@@ -176,6 +181,7 @@ pub struct Question {
     pub person: String,
     pub person_pin: &'static str,
     pub had_copy: bool,
+    /// False: the list's history can't be checked fully, and `person` is then only what the file says.
     pub anchored: bool,
     /// Names the list the answer is for.
     pub confirm: String,
@@ -279,13 +285,6 @@ fn managers(info: &SharedInfo) -> Vec<String> {
 
 fn sha256(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// `anchored` of the core's preview: whether the list goes back to the vault's creation, or to one this account's
-/// devices know. Read from the preview's debug text, where each field of it stands on a line of its own, so that this
-/// also builds with a core that has no such field yet: then nothing is known, and the window says so.
-fn anchored(preview: &impl std::fmt::Debug) -> bool {
-    format!("{preview:#?}").lines().any(|line| line == "    anchored: true,")
 }
 
 /// What counts of the two places a choice is kept in.
@@ -700,10 +699,13 @@ impl<H: Host> Keeper<'_, H> {
             if others.iter().any(|o| team.contains_key(o)) {
                 return Err(None);
             }
-            for gone in &others {
-                m.vault.remove_member(gone).map_err(|e| later("list", pass_err(e)))?;
-            }
-            self.new_key(&v.vault_id, key, true).map_err(|e| later("key", e))?;
+            self.changing(&m.vault, key, || {
+                for gone in &others {
+                    m.vault.remove_member(gone).map_err(pass_err)?;
+                }
+                self.new_key(&v.vault_id, key, true)
+            })
+            .map_err(|e| later("list", e))?;
         }
         if m.vault.sync_pending() {
             return Err(None);
@@ -769,7 +771,7 @@ impl<H: Host> Keeper<'_, H> {
                 None if self.agent.shared_vault(vault_id).is_none() => false,
                 None => true,
                 Some(m) if due.made.is_none() && m.info.key_epoch > due.after => true,
-                Some(m) => match self.new_key(vault_id, &m.key, false) {
+                Some(m) => match self.changing(&m.vault, &m.key, || self.new_key(vault_id, &m.key, false)) {
                     Ok(()) => true,
                     Err(e) => {
                         crate::applog::plog!("teams: a new key after a refusal isn't finished: {e}");
@@ -782,6 +784,26 @@ impl<H: Host> Keeper<'_, H> {
                     k.new_keys.remove(vault_id);
                 });
             }
+        }
+    }
+
+    /// Runs a change to a vault's list, and says who can't open the vault because of it.
+    fn changing(&self, vault: &Vault, key: &str, change: impl FnOnce() -> Res<()>) -> Res<()> {
+        let listed = ListChange::before(self.agent, vault, || self.published(vault, key));
+        let done = change();
+        self.tell_no_access(vault, key, listed);
+        done
+    }
+
+    fn published(&self, vault: &Vault, key: &str) -> Vec<PublicKeys> {
+        self.config(key).map(|c| self.host.published(&c, vault)).unwrap_or_default()
+    }
+
+    fn tell_no_access(&self, vault: &Vault, key: &str, change: ListChange) {
+        let accounts = change.after(self.agent, vault, key);
+        if !accounts.is_empty() {
+            let name = self.config(key).map(|c| c.name).unwrap_or_default();
+            self.host.no_access(NoAccess { vault_id: vault.vault_id(), vault: name, accounts });
         }
     }
 
@@ -1065,7 +1087,7 @@ impl<H: Host> Keeper<'_, H> {
             person: self.name_of(&p.from, pin == contact_pins::PINNED, Some(&r.from_email)),
             person_pin: pin,
             had_copy,
-            anchored: anchored(&p),
+            anchored: p.anchored,
             members: self.ask_members(&p.members, &p.not_seen, &p.pins, people, &config.account),
             confirm: p.confirm,
         };
@@ -1091,7 +1113,7 @@ impl<H: Host> Keeper<'_, H> {
             person: self.name_of(&p.signed_by, pin == contact_pins::PINNED, people.get(&p.signed_by).map(String::as_str)),
             person_pin: pin,
             had_copy,
-            anchored: anchored(&p),
+            anchored: p.anchored,
             members: self.ask_members(&p.members, &p.not_seen, &p.pins, people, &config.account),
             confirm: p.confirm,
         })
@@ -1297,6 +1319,11 @@ impl<H: Host> Keeper<'_, H> {
             }
             let vault_id = vault.vault_id();
             self.adopt(&config, &home, vault)?;
+            // Members the preview showed as waiting get access now if their app published its keys.
+            if let Some(m) = self.managed(&vault_id) {
+                let made = ListChange::made(&m.vault, || self.published(&m.vault, key));
+                self.tell_no_access(&m.vault, key, made);
+            }
             match &released {
                 Some((org, r)) => {
                     self.complete(org, r);
@@ -1410,6 +1437,14 @@ impl Host for AppHost<'_> {
 
     fn strongest(&self, keys: PublicKeys) -> PublicKeys {
         crate::known_keys::strongest(keys)
+    }
+
+    fn published(&self, config: &LinkedVaultConfig, vault: &Vault) -> Vec<PublicKeys> {
+        crate::teams_pq::directory(self.0, config, vault)
+    }
+
+    fn no_access(&self, left: NoAccess) {
+        teams::note_no_access(&left);
     }
 }
 

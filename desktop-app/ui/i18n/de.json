@@ -3227,6 +3227,7 @@
   "teams.pq_resistant": "Quantenresistent",
   "teams.pq_resistant_sub": "Für alle Mitglieder auch vor künftigen Quantencomputern geschützt.",
   "teams.pq_info": "Technische Details: mit Post-Quanten-Verschlüsselung geteilt (ML-KEM-768 zusammen mit X25519).",
+  "teams.no_access": {"one": "{names} kann {vault} erst wieder öffnen, wenn Passyble dort aktuell ist. Der Zugriff kommt dann von selbst zurück.", "other": "{names} können {vault} erst wieder öffnen, wenn ihr Passyble aktuell ist. Der Zugriff kommt dann von selbst zurück."},
   "teams.pq_waiting": {"one": "{names} nutzt ein älteres Passyble und kann diesen Tresor erst nach einem Update öffnen.", "other": "{count} Mitglieder nutzen ein älteres Passyble und können diesen Tresor erst nach einem Update öffnen: {names}."},
   "teams.pq_not_yet": "Noch nicht quantenresistent",
   "teams.pq_not_yet_sub": "Das Passyble eines Verwalters stellt ihn um, sobald alle Mitglieder Passyble 0.2 oder neuer nutzen.",
