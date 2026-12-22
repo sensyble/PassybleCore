@@ -2139,6 +2139,26 @@ fn without_a_handover_it_opens_after_the_same_question() {
             .takeover_preview(left.clone(), OLGA, Some(copy.clone()))
             .unwrap();
         assert!(with_copy.not_seen.is_empty());
+        // Another vault with the same people says nothing about who is in this one.
+        let org = Some(ORG.to_string());
+        let other = Vault::create_shared_for(
+            &t.mia,
+            SharedKind::Org,
+            org,
+            "mia",
+            vec![t.ed.public_keys(), t.vic.public_keys()],
+        )
+        .unwrap();
+        for who in [&t.ed, &t.vic] {
+            other
+                .add_member_unchecked(who.public_keys(), MemberRole::Edit, None)
+                .unwrap();
+        }
+        let with_other = t
+            .olga_home
+            .takeover_preview(left.clone(), OLGA, Some(other))
+            .unwrap();
+        assert_eq!(with_other.not_seen, [ED, VIC]);
 
         // Only the answer to this very question.
         for wrong in ["", "x", &parsed(&left).members.unwrap().cert.prev.unwrap()] {
