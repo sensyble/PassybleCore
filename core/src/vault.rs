@@ -28,6 +28,7 @@ mod contacts;
 #[cfg(test)]
 pub(crate) use contacts::test_home_pinning;
 mod field_merge;
+mod handover;
 mod pins;
 mod shared;
 mod teams;

@@ -30,6 +30,11 @@ pub(crate) const APP_MATCHED_KEYS: &[&str] = &[
     "net.certificate_dates",
     "net.untrusted_certificate",
     "pinning.cant_connect",
+    // A sealed handover: only "stale" and "invalid" are final and go to the account service.
+    "share.handover_invalid",
+    "share.handover_not_allowed",
+    "share.handover_other_manager",
+    "share.handover_stale",
     "server.auth_failed",
     "server.cant_send_email",
     "server.too_many_*",
