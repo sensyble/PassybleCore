@@ -38,6 +38,8 @@ const root = document.getElementById("root");
 startTitlebar();
 let view = null;
 let viewName = "";
+// Counts the `status` calls: answers can arrive out of order, and an old one must not undo a newer one.
+let refreshSeq = 0;
 // "choose" while the add chooser or one of its forms is open, "server" for the Passyble Server form
 // (prefilled with `serverLink`).
 let adding = null;
@@ -67,7 +69,7 @@ try {
 
 class SingleUnlock {
   constructor(status, onDone, onAdd) {
-    this.panel = new UnlockPanel(root, status.vaults[0], status, onDone, { onAdd });
+    this.panel = new UnlockPanel(root, status.vaults[0], status, onDone, { onAdd, onRemoved: onDone });
     this.panel.focus();
   }
   update(status) {
@@ -80,13 +82,15 @@ class SingleUnlock {
 
 async function refresh() {
   if (switchingVault) return;
+  const seq = ++refreshSeq;
   let status;
   try {
     status = await invoke("status");
   } catch (e) {
-    toast(errorText(e), "error");
+    if (seq === refreshSeq) toast(errorText(e), "error");
     return;
   }
+  if (seq !== refreshSeq || switchingVault) return;
   setPlatform(status.platform);
   const vaults = status.vaults || [];
   const hasVaults = vaults.length > 0;
@@ -131,6 +135,7 @@ async function refresh() {
   } else {
     view = new VaultView(root, status, done);
     const vaultView = view;
+    vaultView.windowOpened();
     setSetupHost({
       vaultName: () => vaultView.status.active_vault_name || "",
       reload: () => vaultView.reload({ quiet: true }),
@@ -366,6 +371,11 @@ listen("vaults-changed", refresh);
 onShown(refresh);
 listen("unlock-requested", refresh);
 listen("hello-available", refresh);
+// The user opened the window or brought it to the front: the locked list may start Windows Hello once
+// (the unlock forms listen themselves, unlock.js).
+listen("main-opened", () => view && view.windowOpened && view.windowOpened()).catch(() => {});
+// Hello can report itself ready only after the window opened (right after Windows sign-in): the same grant still counts.
+listen("hello-available", () => view && view.windowOpened && view.windowOpened()).catch(() => {});
 // A sync or the browser extension changed the vault.
 listen("vault-changed", () => {
   if (view && view.reload) view.reload({ quiet: true });

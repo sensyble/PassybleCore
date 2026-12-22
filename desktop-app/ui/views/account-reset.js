@@ -7,7 +7,7 @@ import { adminKeyRow, errorCode, lockedWays, namesKey, resetStep, SECRET_KEY_NEE
 import { askFingerprintMatch, button, cancelButton, choice, codeInput, field, formOf, openKitDialog, showKeysDropped, withAccountKey, withFreshSignIn } from "./account-keys.js";
 import { newPasswordFields } from "./signin.js";
 import { enrolComparing, fingerprintBox, formDialog, requestCodeBox } from "./teams-dialogs.js";
-import { recoveryMemberQuantum } from "./teams-model.js";
+import { recoveryMemberQuantum, savedRequest, saveRequest } from "./teams-model.js";
 
 /** "Start fresh": what happens, then the 72-hour wait, then a new password and Emergency Kit. */
 export async function openStartFreshDialog({ email = "", onDone = null } = {}) {
@@ -321,9 +321,6 @@ function openRequiredDialog(n, { onChanged = null } = {}) {
     }, t("account_admin.enrol"), [], [h("button", { class: "btn", type: "button", text: t("common.later"), on: { click: () => m.close() } })]));
 }
 
-// The request sent in this session (the dialog may be closed while waiting for the admin).
-let pending = null;
-
 /** "Ask your Team or Family admin": once approved, a new password and Emergency Kit, or the old vaults relinked. */
 export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = null } = {}) {
   const m = modal({ label: t("account_admin.dialog_title") });
@@ -338,6 +335,8 @@ export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = nu
     return;
   }
   const want = vaultId || (status.ak_id ? `ak:${status.ak_id}` : "");
+  // The request already sent: the dialog, or Passyble, may be closed while waiting for the admin.
+  let pending = savedRequest("key", want);
   const orgs = (status.orgs || []).filter((o) => o.enrolment === want || (o.locked || []).some((l) => l.vault_id === want));
 
   const request = () => {
@@ -354,8 +353,11 @@ export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = nu
         const org = select.value || orgs[0].org;
         const r = await invoke("account_admin_recovery_request", { org, vaultId: want });
         pending = { org, requestId: r.request_id, vaultId: r.vault_id, code: r.code };
+        saveRequest("key", want, pending);
         finish();
-      }, t("recoveryadmin.send_request"), [], [cancelButton(m)]));
+      }, t("recoveryadmin.send_request"), [], [pending
+        ? h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => finish() } })
+        : cancelButton(m)]));
   };
 
   const finish = () => {
@@ -377,7 +379,7 @@ export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = nu
           r = await run({ fingerprint: r.fingerprint, matches: ok });
           if (r === null) return;
         }
-        pending = null;
+        saveRequest("key", want, null);
         m.close();
         if (r.state === "dropped") {
           showKeysDropped();
@@ -391,12 +393,12 @@ export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = nu
           if (onDone) onDone();
         }
       }, current ? t("account_keys.reset_button") : t("account_reset.unlock_button"), fields ? fields.els : [],
-      [h("button", { class: "link", type: "button", text: t("recoveryadmin.new_request"), on: { click: () => { pending = null; request(); } } }),
+      [h("button", { class: "link", type: "button", text: t("recoveryadmin.new_request"), on: { click: () => request() } }),
         h("button", { class: "btn", type: "button", text: t("common.later"), on: { click: () => m.close() } })]));
     if (fields) fields.first.focus();
   };
 
-  if (pending && pending.vaultId === want) finish();
+  if (pending) finish();
   else request();
 }
 
@@ -439,7 +441,7 @@ export async function adminKeyRows(card, { reload = () => {}, failed = (e) => to
         }
       }, "tonal")
       : button(t("recoveryadmin.withdraw"), async () => {
-        const ok = await confirmDialog({ title: t("recoveryadmin.withdraw_title", { org: r.name }), text: t("recoveryadmin.withdraw_text"), confirm: t("recoveryadmin.withdraw") });
+        const ok = await confirmDialog({ title: t("recoveryadmin.withdraw_title", { org: r.name }), text: t("recoveryadmin.withdraw_text"), confirm: t("recoveryadmin.withdraw"), safe: true });
         if (!ok) return;
         try {
           await invoke("account_admin_recovery_withdraw", { org: r.org });

@@ -3,7 +3,7 @@
 // and Unlock → "Forgot password?". A Passyble Server vault shares its password with the server account,
 // so its new password comes from the server's password reset, not from here.
 
-import { errorText, formatDate, h, icon, invoke, modal, mount, passwordField, settingsRow, t, toast } from "../lib.js";
+import { errorText, formatDate, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, toast } from "../lib.js";
 import { newPasswordFields, openLinkDialog } from "./signin.js";
 import { afterPasswordChange } from "./password-change.js";
 import { adminRecoveryLink } from "./teams-recovery.js";
@@ -24,10 +24,11 @@ function rowButton(iconName, label, onClick, cls = "") {
   return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: onClick } }, iconName ? icon(iconName) : null, label);
 }
 
+/** The dialog stays open while `onSubmit` runs: its answer may be a code that is shown only once. */
 function formOf(onSubmit, submitLabel, children, buttons = []) {
   const error = h("div", { class: "error-text", role: "alert" });
   const submit = h("button", { class: "btn primary", type: "submit", text: submitLabel });
-  return h("form", {
+  const form = h("form", {
     class: "col",
     on: {
       submit: async (e) => {
@@ -35,17 +36,22 @@ function formOf(onSubmit, submitLabel, children, buttons = []) {
         error.textContent = "";
         submit.disabled = true;
         submit.textContent = t("common.working");
+        // The box, not the form: the next step may have replaced the form by the time it lets go.
+        const box = form.closest(".modal");
+        if (box) holdDialog(box, true);
         try {
           await onSubmit();
         } catch (err) {
           error.textContent = errorText(err);
         } finally {
+          if (box) holdDialog(box, false);
           submit.disabled = false;
           submit.textContent = submitLabel;
         }
       },
     },
   }, children, error, h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), buttons, submit));
+  return form;
 }
 
 /** Prints the code on a sheet of its own (everything else is hidden while printing). */

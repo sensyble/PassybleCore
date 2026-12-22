@@ -38,6 +38,7 @@
 
 /* Typed kinds (item-types-model.js): long fields span the row; a multi-line secret stays dots until shown. */
 .typed-edit .field.wide { grid-column: 1 / -1; }
+.ssh-actions { flex-wrap: wrap; }
 .secret-area-group { align-items: flex-start; }
 .secret-area.masked { -webkit-text-security: disc; }
 .secret-area { resize: vertical; }

@@ -1,0 +1,166 @@
+// node --test Core/desktop-app/ui/test/*.test.mjs (Node 22 or later)
+// A dialog about something that can't be undone opens on its safe button, so Enter and Esc both keep things as they
+// are. `modal`, `confirmDialog`, `trustDialog` (lib.js) and `formDialog` (teams-dialogs.js) run here on a small
+// stand-in for the page.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const UI = fileURLToPath(new URL("..", import.meta.url));
+const read = (name) => readFileSync(join(UI, name), "utf8").replace(/\r\n/g, "\n");
+
+/** One top-level function of a file, without `export`. */
+function fn(source, name) {
+  const start = source.search(new RegExp(`^(export )?(async )?function ${name}\\(`, "m"));
+  assert.ok(start >= 0, `no function ${name}`);
+  return source.slice(start, source.indexOf("\n}\n", start) + 3).replace(/^export /, "");
+}
+
+function page() {
+  const listeners = [];
+  const doc = { activeElement: null, addEventListener: (type, f) => listeners.push(f), removeEventListener: (type, f) => listeners.splice(listeners.indexOf(f), 1) };
+  class Node {
+    constructor(tag, props = {}, children = []) {
+      Object.assign(this, { tag, props, children: [], dataset: {}, disabled: !!props.disabled, parent: null, textContent: props.text || "" });
+      this.append(...children);
+    }
+    append(...nodes) {
+      for (const n of nodes.flat(Infinity)) if (n instanceof Node) { n.parent = this; this.children.push(n); }
+    }
+    all() { return [this, ...this.children.flatMap((c) => c.all())]; }
+    contains(n) { return this.all().includes(n); }
+    remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
+    get isConnected() { return this === doc.body || !!(this.parent && this.parent.isConnected); }
+    has(cls) { return String(this.props.class || "").split(" ").includes(cls); }
+    closest(sel) { return sel.startsWith(".") && this.has(sel.slice(1)) ? this : this.parent ? this.parent.closest(sel) : null; }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    querySelectorAll(sel) {
+      if (sel.startsWith(".modal-actions")) return this.all().filter((n) => n.tag === "button" && !n.disabled && n.closest(".modal-actions"));
+      if (sel === "button[data-held]") return this.all().filter((n) => n.dataset.held);
+      return this.all().filter((n) => ["input", "select", "textarea"].includes(n.tag) && !["checkbox", "radio"].includes(n.props.type));
+    }
+    focus() { if (!this.disabled) doc.activeElement = this; }
+    /** Enter on a focused button: its click, or its form's submit. */
+    press() {
+      if (this.props.on && this.props.on.click) this.props.on.click({});
+      else if (this.props.type === "submit") {
+        let form = this.parent;
+        while (form.tag !== "form") form = form.parent;
+        return form.props.on.submit({ preventDefault() {} });
+      }
+      return undefined;
+    }
+  }
+  doc.body = new Node("body");
+  doc.querySelectorAll = () => doc.body.all().filter((n) => n.has("modal-backdrop"));
+  const h = (tag, props = {}, ...children) => new Node(tag, props, children);
+  const env = {
+    document: doc,
+    h,
+    mount: (el, ...children) => { el.children = []; el.append(...children); },
+    icon: () => null,
+    t: (key) => key,
+    tx: (key) => key,
+    errorText: (e) => e.message,
+    fingerprint: (pin) => pin,
+  };
+  const lib = read("lib.js");
+  const source = [
+    ...["modal", "keepFocusInside", "holdDialog", "confirmDialog", "confirmDiscard", "trustDialog"].map((name) => fn(lib, name)),
+    fn(read("views/teams-dialogs.js"), "formDialog"),
+    "return { modal, confirmDialog, confirmDiscard, trustDialog, formDialog, holdDialog };",
+  ].join("\n");
+  const api = new Function(...Object.keys(env), source)(...Object.values(env));
+  const escape = () => {
+    const e = { key: "Escape", preventDefault() {}, stopPropagation() {} };
+    for (const f of [...listeners]) f(e);
+  };
+  return { ...api, doc, h, escape, enter: () => doc.activeElement.press(), open: () => doc.querySelectorAll().length };
+}
+
+test("Enter and Esc on \"Discard your changes?\" keep the edits", async () => {
+  for (const key of ["enter", "escape"]) {
+    const p = page();
+    const answer = p.confirmDiscard();
+    assert.equal(p.doc.activeElement.textContent, "editor.keep_editing");
+    p[key]();
+    assert.equal(await answer, false, key);
+    assert.equal(p.open(), 0);
+  }
+});
+
+test("a danger or safe question opens on Cancel, a harmless one on its answer", async () => {
+  for (const options of [{ danger: true }, { safe: true }]) {
+    const p = page();
+    const answer = p.confirmDialog({ title: "x", confirm: "go", ...options });
+    p.enter();
+    assert.equal(await answer, false);
+  }
+  const p = page();
+  const answer = p.confirmDialog({ title: "x", confirm: "go" });
+  p.enter();
+  assert.equal(await answer, true);
+});
+
+test("a server's certificate isn't trusted by pressing Enter", async () => {
+  const p = page();
+  const answer = p.trustDialog({ host: "pass.example.com", pin: "ab" });
+  p.enter();
+  assert.equal(await answer, false);
+});
+
+test("a danger form opens on Cancel, even with a field in it", async () => {
+  const p = page();
+  let ran = 0;
+  const answer = p.formDialog({ title: "x", danger: true, body: [p.h("select")], onSubmit: () => { ran += 1; } });
+  p.enter();
+  assert.equal(await answer, null);
+  assert.equal(ran, 0);
+  const q = page();
+  const trust = q.formDialog({ title: "x", safe: true, submit: "Trust", onSubmit: () => { ran += 1; } });
+  q.enter();
+  assert.equal(await trust, null);
+  assert.equal(ran, 0);
+  assert.match(read("views/teams-dialogs.js"), /function openTrustDialog[\s\S]*?safe: true/);
+});
+
+test("a form runs once and can't be closed before its answer", async () => {
+  const p = page();
+  let ran = 0;
+  let finish;
+  const answer = p.formDialog({ title: "x", body: [], submit: "Go", onSubmit: () => { ran += 1; return new Promise((r) => { finish = r; }); } });
+  const go = p.doc.activeElement;
+  go.press();
+  go.press();
+  p.escape();
+  assert.equal(p.open(), 1);
+  assert.equal(ran, 1);
+  finish("made");
+  assert.equal(await answer, "made");
+});
+
+function scripts(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return name === "test" ? [] : scripts(path);
+    return name.endsWith(".js") ? [path] : [];
+  });
+}
+
+test("every question that deletes, removes, discards, leaves or refuses is asked the safe way", () => {
+  const loose = [];
+  let asked = 0;
+  for (const file of scripts(UI)) {
+    const source = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+    for (const m of source.matchAll(/confirmDialog\(\{[\s\S]*?\}\);/g)) {
+      const confirm = (/confirm: t\("([^"]+)"/.exec(m[0]) || [])[1] || "";
+      if (!/trash|delete|remove|discard|leave|withdraw|revoke|refuse|deny|owner|purge/i.test(`${confirm} ${(/iconName: "(\w+)"/.exec(m[0]) || [])[1] || ""}`)) continue;
+      asked += 1;
+      if (!/(danger|safe): (true|[a-z(])/.test(m[0]) || /safe: false/.test(m[0])) loose.push(`${file}: ${confirm}`);
+    }
+  }
+  assert.deepEqual(loose, []);
+  assert.ok(asked >= 15, `only ${asked} found`);
+});

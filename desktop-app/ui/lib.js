@@ -341,46 +341,22 @@ export function fingerprint(pin) {
 /** "Trust this server?" (trust on first use) for a certificate that isn't publicly trusted. Resolves `true` if trusted. */
 export function trustDialog({ host, pin }) {
   return new Promise((resolve) => {
-    const done = (ok) => {
-      document.removeEventListener("keydown", keys, true);
-      backdrop.remove();
-      resolve(ok);
-    };
-    const keys = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        done(false);
-      }
-    };
-    const trust = h("button", { class: "btn primary", type: "button", on: { click: () => done(true) } }, icon("shield"), t("trust.confirm"));
-    const backdrop = h(
-      "div",
-      { class: "modal-backdrop" },
-      h(
-        "div",
-        { class: "modal trust", role: "dialog", "aria-modal": "true", "aria-label": t("trust.title") },
-        h("div", { class: "row" }, h("span", { class: "modal-icon warn" }, icon("shieldAlert")), h("h2", { class: "grow", text: t("trust.title") })),
-        h("p", {}, tx("trust.body", { host: h("strong", { class: "selectable", text: host }) })),
-        h(
-          "div",
-          { class: "fingerprint" },
-          h("div", { class: "label", text: t("trust.fingerprint") }),
-          h("div", { class: "fp selectable mono", text: fingerprint(pin) }),
-        ),
-        h("p", { class: "muted", text: t("trust.compare") }),
-        h(
-          "div",
-          { class: "row modal-actions" },
-          h("span", { class: "spacer" }),
-          h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => done(false) } }),
-          trust,
-        ),
-      ),
-    );
-    document.addEventListener("keydown", keys, true);
-    document.body.append(backdrop);
-    trust.focus();
+    let ok = false;
+    const m = modal({ label: t("trust.title"), cls: "trust", onClose: () => resolve(ok) });
+    // Trusting comes after comparing: Enter doesn't do it by itself.
+    const cancel = h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } });
+    mount(m.box,
+      h("div", { class: "row" }, h("span", { class: "modal-icon warn" }, icon("shieldAlert")), h("h2", { class: "grow", text: t("trust.title") })),
+      h("p", {}, tx("trust.body", { host: h("strong", { class: "selectable", text: host }) })),
+      h("div", { class: "fingerprint" },
+        h("div", { class: "label", text: t("trust.fingerprint") }),
+        h("div", { class: "fp selectable mono", text: fingerprint(pin) })),
+      h("p", { class: "muted", text: t("trust.compare") }),
+      h("div", { class: "row modal-actions" },
+        h("span", { class: "spacer" }),
+        cancel,
+        h("button", { class: "btn primary", type: "button", on: { click: () => { ok = true; m.close(); } } }, icon("shield"), t("trust.confirm"))));
+    cancel.focus();
   });
 }
 
@@ -553,37 +529,117 @@ export function avatar(title, kind, letters = null) {
   return el;
 }
 
+const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
+
+function focusStops(box) {
+  return [...box.querySelectorAll(FOCUSABLE)].filter((el) => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length);
+}
+
+/** `fn` as a button's action: a second click while the first one still runs does nothing. */
+export function once(fn) {
+  let busy = false;
+  return async (...args) => {
+    if (busy) return undefined;
+    busy = true;
+    try {
+      return await fn(...args);
+    } finally {
+      busy = false;
+    }
+  };
+}
+
 /**
  * A dialog over the window; put the content in `box`. Esc closes it unless `escape` is false, or a
- * function that answers false right now (a step that must be finished).
+ * function that answers false right now (a step that must be finished), or [`holdDialog`] holds it. `onEscape`: runs
+ * instead of closing. Tab stays inside, and focus goes back to where it was once it closes.
  */
-export function modal({ label, cls = "", onClose = null, escape = true } = {}) {
-  const box = h("div", { class: `modal ${cls}`.trim(), role: "dialog", "aria-modal": "true", "aria-label": label || "" });
+export function modal({ label, cls = "", onClose = null, escape = true, onEscape = null } = {}) {
+  const box = h("div", { class: `modal ${cls}`.trim(), role: "dialog", "aria-modal": "true", "aria-label": label || "", tabindex: "-1" });
   const backdrop = h("div", { class: "modal-backdrop" }, box);
+  const opener = document.activeElement;
   let open = true;
   const keys = (e) => {
-    if (e.key !== "Escape" || !(typeof escape === "function" ? escape() : escape)) return;
-    // A dialog opened over this one handles its own Esc.
+    if (e.key !== "Escape" && e.key !== "Tab") return;
+    // A dialog opened over this one handles its own keys.
     const backdrops = document.querySelectorAll(".modal-backdrop");
     if (backdrops[backdrops.length - 1] !== backdrop) return;
+    if (e.key === "Tab") {
+      keepFocusInside(box, e);
+      return;
+    }
+    if (box.dataset.busy) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (!(typeof escape === "function" ? escape() : escape)) return;
     e.preventDefault();
     e.stopPropagation();
-    close();
+    if (onEscape) onEscape();
+    else close();
   };
   const close = () => {
     if (!open) return;
     open = false;
     document.removeEventListener("keydown", keys, true);
+    const hadFocus = backdrop.contains(document.activeElement);
     backdrop.remove();
+    if (hadFocus && opener && opener.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
     if (onClose) onClose();
   };
   document.addEventListener("keydown", keys, true);
   document.body.append(backdrop);
+  // The dialog itself, when its content focuses nothing: Enter must not press the button behind it again.
+  queueMicrotask(() => {
+    if (open && !backdrop.contains(document.activeElement)) box.focus({ preventScroll: true });
+  });
   return { box, close, isOpen: () => open };
 }
 
-/** "Are you sure?" for what can't be undone. Resolves `true` to go ahead. */
-export function confirmDialog({ title, text, confirm = t("common.ok"), iconName = "alert", danger = false }) {
+function keepFocusInside(box, e) {
+  const at = document.activeElement;
+  if (at && at.closest(".menu")) return;
+  const stops = focusStops(box);
+  if (!stops.length) {
+    e.preventDefault();
+    box.focus({ preventScroll: true });
+    return;
+  }
+  const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+  if (at !== edge && at !== box && box.contains(at)) return;
+  if (at === box && !e.shiftKey) return;
+  e.preventDefault();
+  (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+}
+
+/**
+ * Holds the dialog around `el` open while a step runs whose answer must be seen (codes shown once): Esc
+ * does nothing and its buttons wait. `on` false lets go again.
+ */
+export function holdDialog(el, on) {
+  const box = el.closest(".modal");
+  if (!box) return;
+  if (on) {
+    box.dataset.busy = "1";
+    for (const b of box.querySelectorAll(".modal-actions button:not(:disabled)")) {
+      b.disabled = true;
+      b.dataset.held = "1";
+    }
+  } else {
+    delete box.dataset.busy;
+    for (const b of box.querySelectorAll("button[data-held]")) {
+      b.disabled = false;
+      delete b.dataset.held;
+    }
+  }
+}
+
+/**
+ * "Are you sure?" for what can't be undone. Resolves `true` to go ahead. With `danger` (a red button) or
+ * `safe` the focus is on Cancel, so Enter and Esc both keep things as they are.
+ */
+export function confirmDialog({ title, text = null, confirm = t("common.ok"), cancel = t("common.cancel"), iconName = "alert", danger = false, safe = danger }) {
   return new Promise((resolve) => {
     let answer = false;
     const m = modal({ label: title, cls: "narrow", onClose: () => resolve(answer) });
@@ -592,14 +648,30 @@ export function confirmDialog({ title, text, confirm = t("common.ok"), iconName 
       type: "button",
       on: { click: () => { answer = true; m.close(); } },
     }, icon(iconName), confirm);
+    const back = h("button", { class: "btn", type: "button", text: cancel, on: { click: () => m.close() } });
     mount(m.box,
       h("div", { class: "row" }, h("span", { class: `modal-icon${danger ? " danger" : ""}` }, icon(iconName)), h("h2", { class: "grow", text: title })),
       typeof text === "string" ? h("p", { text }) : text,
       h("div", { class: "row modal-actions" },
         h("span", { class: "spacer" }),
-        h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }),
+        back,
         go));
-    go.focus();
+    (safe ? back : go).focus();
+  });
+}
+
+/**
+ * "Discard your changes?" Resolves `true` to discard. Never `window.confirm`: in the app Tauri's dialog
+ * plugin replaces it with one that answers with a promise, so `!confirm(...)` never stopped anything.
+ */
+export function confirmDiscard() {
+  return confirmDialog({
+    title: t("editor.discard"),
+    text: t("editor.discard_text"),
+    confirm: t("editor.discard_confirm"),
+    cancel: t("editor.keep_editing"),
+    iconName: "trash",
+    danger: true,
   });
 }
 

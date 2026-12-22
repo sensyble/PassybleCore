@@ -2,7 +2,7 @@
 // account's recent security activity. The QR code of the authenticator secret is drawn from Rust's module grid,
 // never by a web service. The 10 recovery codes are shown once; Done only after "I saved them".
 
-import { agoText, errorText, formatDate, formatDateTime, h, icon, invoke, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
 import { eventText } from "./items-model.js";
 import { twoFactorField } from "./signin.js";
 
@@ -116,16 +116,19 @@ export function openEnableDialog({ onDone } = {}) {
           e.preventDefault();
           error.textContent = "";
           submit.disabled = true;
+          // Closed while the code is checked, the recovery codes would never show.
+          holdDialog(m.box, true);
           try {
             await onSubmit();
           } catch (err) {
             error.textContent = errorText(err);
           } finally {
+            holdDialog(m.box, false);
             submit.disabled = false;
           }
         },
       },
-    }, children, error, h("div", { class: "row modal-actions" }, buttons, h("span", { class: "spacer" }), submit));
+    }, children, error, h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), buttons, submit));
   };
   const cancel = () => h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } });
 

@@ -89,10 +89,10 @@ export function generatorControls(options, onChange, { pin = false } = {}) {
   );
 
   const kindButtons = [
-    h("button", { type: "button", text: t("generator.characters"), on: { click: () => setKind("characters") } }),
-    h("button", { type: "button", text: t("generator.passphrase"), on: { click: () => setKind("passphrase") } }),
+    h("button", { type: "button", role: "tab", text: t("generator.characters"), on: { click: () => setKind("characters") } }),
+    h("button", { type: "button", role: "tab", text: t("generator.passphrase"), on: { click: () => setKind("passphrase") } }),
   ];
-  if (pin) kindButtons.push(h("button", { type: "button", text: t("generator.pin"), on: { click: () => setKind("pin") } }));
+  if (pin) kindButtons.push(h("button", { type: "button", role: "tab", text: t("generator.pin"), on: { click: () => setKind("pin") } }));
   const kindSwitch = h("div", { class: "segmented", role: "tablist" }, ...kindButtons);
 
   function setKind(kind) {
@@ -110,7 +110,9 @@ export function generatorControls(options, onChange, { pin = false } = {}) {
     wordOpts.hidden = kind !== "passphrase";
     pinOpts.hidden = kind !== "pin";
     ["characters", "passphrase", "pin"].forEach((k, i) => {
-      if (kindSwitch.children[i]) kindSwitch.children[i].classList.toggle("active", k === kind);
+      if (!kindSwitch.children[i]) return;
+      kindSwitch.children[i].classList.toggle("active", k === kind);
+      kindSwitch.children[i].setAttribute("aria-selected", String(k === kind));
     });
   }
 
@@ -170,7 +172,7 @@ export function generatorPanel() {
       { class: "row" },
       h("span", { class: "spacer" }),
       h("button", {
-        class: "btn",
+        class: "btn primary",
         type: "button",
         on: {
           click: () => current && invoke("copy_secret", { text: current })
@@ -272,8 +274,8 @@ export function usernamePanel(onUse, { website = "" } = {}) {
   const modeSwitch = h(
     "div",
     { class: "segmented", role: "tablist" },
-    h("button", { type: "button", text: t("generator.username"), on: { click: () => setMode("username") } }),
-    h("button", { type: "button", text: t("generator.email"), on: { click: () => setMode("email") } }),
+    h("button", { type: "button", role: "tab", text: t("generator.username"), on: { click: () => setMode("username") } }),
+    h("button", { type: "button", role: "tab", text: t("generator.email"), on: { click: () => setMode("email") } }),
   );
 
   function setMode(mode) {
@@ -295,6 +297,8 @@ export function usernamePanel(onUse, { website = "" } = {}) {
     const email = options.mode === "email";
     modeSwitch.children[0].classList.toggle("active", !email);
     modeSwitch.children[1].classList.toggle("active", email);
+    modeSwitch.children[0].setAttribute("aria-selected", String(!email));
+    modeSwitch.children[1].setAttribute("aria-selected", String(email));
     userOpts.hidden = email;
     emailOpts.hidden = !email;
     sepRow.hidden = options.kind !== "words";

@@ -14,12 +14,19 @@ const root = document.getElementById("root");
 let prompts = [];
 let current = null;
 
+let refreshSeq = 0;
+
 async function refresh() {
+  // Answers can arrive out of order: an old list must not bring back a prompt that was just answered.
+  const seq = ++refreshSeq;
+  let list;
   try {
-    prompts = await invoke("pending_prompts");
+    list = await invoke("pending_prompts");
   } catch (e) {
-    prompts = [];
+    list = [];
   }
+  if (seq !== refreshSeq) return;
+  prompts = list;
   const next = prompts[0] || null;
   if (!next) {
     current = null;
@@ -28,6 +35,7 @@ async function refresh() {
   }
   // "unlock" prompts change in place (waiting → failed → waiting).
   if (!current || current.request_id !== next.request_id || JSON.stringify(current.data) !== JSON.stringify(next.data)) {
+    if (!current || current.request_id !== next.request_id) shownAt = performance.now();
     current = next;
     render(next);
   } else {
@@ -35,10 +43,19 @@ async function refresh() {
   }
 }
 
+// A second click of a double-click must not answer the next request, which takes the same place on screen.
+const SETTLE_MS = 500;
+let answeredAt = -Infinity;
+let shownAt = -Infinity;
+
 function answer(value) {
   if (!current) return;
+  const now = performance.now();
+  if (shownAt - answeredAt < SETTLE_MS && now - shownAt < SETTLE_MS) return;
+  answeredAt = now;
   const id = current.request_id;
   current = null;
+  refreshSeq += 1;
   invoke("answer_prompt", { requestId: id, answer: value }).catch(() => {}).finally(refresh);
 }
 
@@ -549,8 +566,8 @@ function renderSshSign(data) {
 
 /**
  * Deny is the default. The program and terminal come from the OS (the process that started the
- * tool and the app it runs in); the item is what the command named. "Allow this terminal until
- * locked" when the terminal is known, else Allow once; adding an item is asked every time.
+ * tool and the app it runs in); the item is what the command named. Allow once is always there, "Allow this
+ * terminal until locked" only when the terminal is known; adding an item is asked every time.
  */
 function renderCli(data) {
   const strong = (text) => h("strong", { class: "selectable", text });
@@ -563,12 +580,13 @@ function renderCli(data) {
     add: () => t("prompt.cli_action_add", { item: data.item || "" }),
   }[data.action];
   const deny = h("button", { class: "btn", type: "button", text: t("prompt.cli_deny"), on: { click: () => answer({ decision: "deny" }) } });
-  const allow = data.can_remember
+  const once = h("button", { class: "btn primary", type: "button", text: t("prompt.cli_allow_once"), on: { click: () => answer({ decision: "once" }) } });
+  const untilLock = data.can_remember
     ? h("button", {
-        class: "btn primary", type: "button", text: t("prompt.cli_allow_until_lock"), title: t("prompt.cli_allow_until_lock_title"),
+        class: "btn", type: "button", text: t("prompt.cli_allow_until_lock"), title: t("prompt.cli_allow_until_lock_title"),
         on: { click: () => answer({ decision: "until_lock" }) },
       })
-    : h("button", { class: "btn primary", type: "button", text: t("prompt.cli_allow_once"), on: { click: () => answer({ decision: "once" }) } });
+    : null;
   const fact = (label, value) => (value ? [h("dt", { text: label }), h("dd", { class: "selectable", text: value })] : []);
   mount(
     root,
@@ -582,7 +600,7 @@ function renderCli(data) {
       fact(t("prompt.cli_program"), program),
       fact(t("prompt.cli_terminal"), data.terminal)),
     h("p", { class: "hint" }, t(data.always ? "prompt.cli_add_note" : data.can_remember ? "prompt.cli_note" : "prompt.cli_note_once")),
-    h("div", { class: "actions" }, counter(), h("span", { class: "spacer" }), deny, allow),
+    h("div", { class: "actions" }, counter(), h("span", { class: "spacer" }), deny, untilLock, once),
   );
   deny.focus();
 }

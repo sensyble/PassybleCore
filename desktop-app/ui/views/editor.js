@@ -7,7 +7,7 @@
 // Up front only what the item is; the rest sits under "More details" (closed for a new item, see `detailsOpen`).
 // A login's password is checked as typed (`password_check`, on this PC only); it only warns, saving is never blocked.
 
-import { errorText, formatCode, formatDate, formatNumber, h, icon, iconButton, modal, infoTip, invoke, keyLabel, mount, pressEscape, t, toast, tx } from "../lib.js";
+import { confirmDialog, confirmDiscard, errorText, formatCode, formatDate, formatNumber, h, icon, iconButton, modal, infoTip, invoke, keyLabel, mount, pressEscape, t, toast, tx } from "../lib.js";
 import { generatorControls, generatorOptions, saveGeneratorOptions, usernamePanel } from "./generator.js";
 import { siteOf } from "./generator-model.js";
 import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "./editor-model.js";
@@ -561,13 +561,15 @@ export class Editor {
           this.aiModeRow)),
       this.files.el ? h("div", { class: "card editor-card editor-files" }, this.files.el) : null,
       it.passkeys && it.passkeys.length ? (this.passkeySection = h("div", { class: "col" }, h("div", { class: "section-title", text: t("field.passkeys") }), this.passkeyList)) : null),
-      this.error,
+      // In the footer, so a failed Save is seen wherever the form is scrolled to.
       h("div", { class: "row sticky-actions" },
-        h("span", { class: "faint" }, tx("editor.shortcuts", { save: h("kbd", { text: keyLabel("Mod+S") }), cancel: h("kbd", { text: t("keys.esc") }) })),
+        this.error,
+        h("span", { class: "faint key-hints" }, tx("editor.shortcuts", { save: h("kbd", { text: keyLabel("Mod+S") }), cancel: h("kbd", { text: t("keys.esc") }) })),
         h("span", { class: "spacer" }),
         h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => this.cancel() } }),
-        h("button", { class: "btn primary", type: "submit", text: t("common.save") })),
+        this.saveBtn = h("button", { class: "btn primary", type: "submit", text: t("common.save") })),
     );
+    this.form = form;
     // Keys are caught on the whole window: after a click on empty space the focus is on the body.
     this.detachKeys();
     this.keys = (e) => {
@@ -774,18 +776,31 @@ export class Editor {
     this.paintSshKey();
   }
 
+  /** Asks before a new key takes the place of the one in the form. */
+  async mayReplaceSshKey() {
+    if (!String(this.typedValues["ssh_key.private_key"] || "").trim()) return true;
+    const ok = await confirmDialog({ title: t("typed.ssh_replace"), text: t("typed.ssh_replace_text"), confirm: t("editor.replace"), iconName: "key", danger: true });
+    return ok && this.isOpen();
+  }
+
+  /** False once the editor closed (Cancel, Save, a lock), also while a question was up. */
+  isOpen() {
+    return this.keys !== null && this.form.isConnected;
+  }
+
   /** "Import key": paste a private key or pick its file; an encrypted key asks for its passphrase. The key is stored decrypted. */
-  importSshKey() {
-    if (String(this.typedValues["ssh_key.private_key"] || "").trim() && !confirm(t("typed.ssh_replace"))) return;
+  async importSshKey() {
+    if (!(await this.mayReplaceSshKey())) return;
     const dialog = modal({ label: t("typed.ssh_import") });
-    const text = h("textarea", { class: "input mono secret-area masked", rows: "6", spellcheck: "false", autocomplete: "off", "aria-label": t("typed.private_key"), placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----" });
+    const area = secretArea({ rows: "6", "aria-label": t("typed.private_key"), placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----" }, () => {});
+    const text = area.input;
     const file = h("input", { type: "file", hidden: true });
     const pick = h("button", { class: "btn small", type: "button", on: { click: () => file.click() } }, icon("folder"), t("typed.ssh_choose_file"));
     const pass = secretInput({ id: nextId("ssh-pass"), "aria-label": t("typed.ssh_passphrase") }, () => {});
     const passRow = h("div", { class: "field", hidden: true }, h("label", { for: pass.input.id, text: t("typed.ssh_passphrase") }), pass.el,
       h("span", { class: "hint", text: t("typed.ssh_passphrase_hint") }));
     const error = h("div", { class: "error-text", role: "alert" });
-    const ok = h("button", { class: "btn primary", type: "button", text: t("typed.ssh_import") });
+    const ok = h("button", { class: "btn primary", type: "submit", text: t("typed.ssh_import") });
     file.addEventListener("change", async () => {
       const f = file.files && file.files[0];
       if (!f) return;
@@ -793,8 +808,12 @@ export class Editor {
         error.textContent = t("errors.ssh_invalid");
         return;
       }
-      text.value = await f.text();
-      error.textContent = "";
+      try {
+        text.value = await f.text();
+        error.textContent = "";
+      } catch {
+        error.textContent = t("errors.ssh_invalid");
+      }
     });
     let busy = false;
     const run = async () => {
@@ -820,11 +839,10 @@ export class Editor {
         ok.disabled = false;
       }
     };
-    ok.addEventListener("click", run);
-    mount(dialog.box, h("div", { class: "col" },
+    mount(dialog.box, h("form", { class: "col", on: { submit: (e) => { e.preventDefault(); run(); } } },
       h("h2", { text: t("typed.ssh_import") }),
       h("p", { class: "hint", text: t("typed.private_key_hint") }),
-      h("div", { class: "input-group secret-area-group" }, text, iconButton("eye", t("common.show"), () => text.classList.toggle("masked"), "")),
+      area.el,
       h("div", { class: "row" }, pick, file),
       passRow,
       error,
@@ -834,16 +852,17 @@ export class Editor {
   }
 
   /** "Generate key": a new ed25519 key (or ECDSA P-256 for servers that want a NIST curve) with the comment typed. */
-  generateSshKey() {
-    if (String(this.typedValues["ssh_key.private_key"] || "").trim() && !confirm(t("typed.ssh_replace"))) return;
+  async generateSshKey() {
+    if (!(await this.mayReplaceSshKey())) return;
     const dialog = modal({ label: t("typed.ssh_generate") });
     const algorithm = h("select", { class: "input", id: nextId("ssh-alg") },
       h("option", { value: "ed25519", text: t("typed.ssh_ed25519") }),
       h("option", { value: "ecdsa-p256", text: t("typed.ssh_ecdsa_p256") }));
     const comment = h("input", { class: "input", id: nextId("ssh-comment"), value: this.typedValues["ssh_key.comment"] || "", spellcheck: "false", autocomplete: "off", placeholder: "you@laptop" });
     const error = h("div", { class: "error-text", role: "alert" });
-    const ok = h("button", { class: "btn primary", type: "button", text: t("typed.ssh_generate") });
-    ok.addEventListener("click", async () => {
+    const ok = h("button", { class: "btn primary", type: "submit", text: t("typed.ssh_generate") });
+    const run = async () => {
+      if (ok.disabled) return;
       ok.disabled = true;
       try {
         const made = await invoke("ssh_key_new", { algorithm: algorithm.value, comment: comment.value });
@@ -854,8 +873,8 @@ export class Editor {
         error.textContent = errorText(e);
         ok.disabled = false;
       }
-    });
-    mount(dialog.box, h("div", { class: "col" },
+    };
+    mount(dialog.box, h("form", { class: "col", on: { submit: (e) => { e.preventDefault(); run(); } } },
       h("h2", { text: t("typed.ssh_generate") }),
       h("div", { class: "field" }, h("label", { for: algorithm.id, text: t("typed.ssh_algorithm") }), algorithm),
       h("div", { class: "field" }, h("label", { for: comment.id, text: t("typed.comment") }), comment,
@@ -879,8 +898,9 @@ export class Editor {
     const dialog = modal({ label: t("typed.ssh_export") });
     const pass = secretInput({ id: nextId("ssh-export-pass") }, () => {});
     const error = h("div", { class: "error-text", role: "alert" });
-    const ok = h("button", { class: "btn primary", type: "button", text: t("typed.ssh_export") });
-    ok.addEventListener("click", async () => {
+    const ok = h("button", { class: "btn primary", type: "submit", text: t("typed.ssh_export") });
+    const run = async () => {
+      if (ok.disabled) return;
       ok.disabled = true;
       try {
         const keyType = (this.item.ssh_key && this.item.ssh_key.key_type) || "";
@@ -891,8 +911,8 @@ export class Editor {
         error.textContent = errorText(e);
         ok.disabled = false;
       }
-    });
-    mount(dialog.box, h("div", { class: "col" },
+    };
+    mount(dialog.box, h("form", { class: "col", on: { submit: (e) => { e.preventDefault(); run(); } } },
       h("h2", { text: t("typed.ssh_export") }),
       h("div", { class: "field" }, h("label", { for: pass.input.id, text: t("typed.ssh_export_passphrase") }), pass.el,
         h("span", { class: "hint", text: t("typed.ssh_export_hint") })),
@@ -1294,11 +1314,15 @@ export class Editor {
     })));
   }
 
-  useScanned(code) {
+  async useScanned(code) {
     const current = this.totp.value.trim();
-    if (current && current !== code.uri && !confirm(t("editor.scan_replace"))) {
-      this.checkTotp();
-      return;
+    if (current && current !== code.uri) {
+      const ok = await confirmDialog({ title: t("editor.scan_replace"), confirm: t("editor.replace"), iconName: "qr", danger: true });
+      if (!this.isOpen()) return;
+      if (!ok) {
+        this.checkTotp();
+        return;
+      }
     }
     this.totp.value = code.uri;
     if (!this.title.value.trim() && code.issuer) this.title.value = code.issuer;
@@ -1315,7 +1339,8 @@ export class Editor {
   }
 
   /** Esc, Cancel and Cmd+W: an open popup or list closes first; then the editor closes, asking about unsaved changes. */
-  cancel() {
+  async cancel() {
+    if (this.saving || this.asking) return;
     const list = this.pane.querySelector(".tag-suggest:not([hidden])");
     const step = cancelStep({ popup: !!this.popup, list: !!list, dirty: this.dirty });
     if (step === "popup") {
@@ -1326,7 +1351,14 @@ export class Editor {
       pressEscape(list.parentElement.querySelector("input"));
       return;
     }
-    if (step === "ask" && !confirm(t("editor.discard"))) return;
+    if (step === "ask") {
+      this.asking = true;
+      const discard = await confirmDiscard();
+      this.asking = false;
+      // Locked or left meanwhile: nothing to close here.
+      if (!discard || !this.isOpen()) return;
+    }
+    this.dirty = false;
     this.detachKeys();
     this.hooks.onCancel();
   }
@@ -1334,6 +1366,7 @@ export class Editor {
   async save() {
     // A second Save (click or Mod+S) while the first is on its way would save a new item twice.
     if (this.saving) return;
+    this.error.textContent = "";
     const it = this.item;
     const kind = it.kind;
     const identity = {};
@@ -1392,6 +1425,11 @@ export class Editor {
     // "Save in": `save_item` reads a new item's vault from the item itself (`ItemDto.vault_id`).
     if (!it.id && this.vaultSelect && this.saveVault) dto.vault_id = this.saveVault;
     this.saving = true;
+    // What is typed after Save would be lost: the form waits for the answer.
+    const focused = document.activeElement;
+    this.saveBtn.disabled = true;
+    this.form.inert = true;
+    this.form.setAttribute("aria-busy", "true");
     try {
       const saved = await invoke("save_item", { item: dto });
       this.dirty = false;
@@ -1402,6 +1440,10 @@ export class Editor {
       this.error.textContent = errorText(e);
     } finally {
       this.saving = false;
+      this.saveBtn.disabled = false;
+      this.form.inert = false;
+      this.form.removeAttribute("aria-busy");
+      if (this.error.textContent && focused && focused.isConnected) focused.focus({ preventScroll: true });
     }
   }
 }

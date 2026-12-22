@@ -12,6 +12,8 @@ const root = document.getElementById("root");
 let items = [];
 let selected = 0;
 let searchSeq = 0;
+// The search on its way (null when the list matches what is typed).
+let searching = null;
 let closing = null;
 
 const input = h("input", {
@@ -25,12 +27,19 @@ const input = h("input", {
 const list = h("ul", { class: "list", role: "listbox", "aria-label": t("quickaccess.results") });
 const status = h("div", { class: "qa-status", role: "status", "aria-live": "polite" });
 const hint = (key, text) => h("span", {}, tx(text, { key: h("kbd", { text: keyLabel(key) }) }));
-const foot = h("div", { class: "foot" },
-  hint("Enter", "quickaccess.key_password"),
-  hint("Mod+C", "quickaccess.key_username"),
-  hint("Mod+Shift+C", "quickaccess.key_code"),
-  hint("Mod+O", "quickaccess.key_open"),
-  hint("Esc", "quickpick.key_close"));
+const foot = h("div", { class: "foot" });
+
+/** The keys that do something for the selected item: Enter copies a login's password and opens anything else. */
+function renderFoot() {
+  const item = items[selected];
+  const login = !!item && item.kind === "login";
+  mount(foot,
+    item ? hint("Enter", login ? "quickaccess.key_password" : "quickaccess.key_open") : null,
+    item && item.username ? hint("Mod+C", "quickaccess.key_username") : null,
+    item && item.has_totp ? hint("Mod+Shift+C", "quickaccess.key_code") : null,
+    login ? hint("Mod+O", "quickaccess.key_open") : null,
+    hint("Esc", "quickpick.key_close"));
+}
 
 mount(
   root,
@@ -60,6 +69,7 @@ function say(text, kind = "") {
 
 function renderList() {
   selected = Math.max(0, Math.min(items.length - 1, selected));
+  renderFoot();
   if (!items.length) {
     mount(list, h("li", { class: "empty small", role: "presentation", text: input.value.trim() ? t("quickpick.no_matches") : t("quickaccess.empty") }));
     return;
@@ -92,7 +102,13 @@ function renderList() {
   if (el) el.scrollIntoView({ block: "nearest" });
 }
 
-async function runSearch() {
+function runSearch() {
+  const run = search().finally(() => { if (searching === run) searching = null; });
+  searching = run;
+  return run;
+}
+
+async function search() {
   const seq = ++searchSeq;
   const query = input.value.trim();
   let result;
@@ -162,6 +178,8 @@ input.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (what === "down") { selected += 1; renderList(); }
   else if (what === "up") { selected -= 1; renderList(); }
+  // Not a row from before the last letters typed: that would copy another item's password.
+  else if (searching) searching.then(() => { if (!searching) act(selected, what); });
   else act(selected, what);
 });
 window.addEventListener("blur", () => {

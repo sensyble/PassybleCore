@@ -224,7 +224,7 @@ export class VaultsView {
       mount(this.pane, h("div", { class: "center-screen" }, h("p", { class: "muted", text: t("vaults.choose") })));
       return;
     }
-    this.panel = new UnlockPanel(this.pane, vault, this.status, this.onDone);
+    this.panel = new UnlockPanel(this.pane, vault, this.status, this.onDone, { onRemoved: (undone) => this.removed(vault, undone) });
     this.panel.focus();
   }
 
@@ -306,10 +306,12 @@ export class VaultsView {
   }
 
   remove(vault) {
-    removeVault(vault, (undone) => {
-      if (undone) this.selectedId = vault.id;
-      else if (this.selectedId === vault.id) this.selectedId = null;
-      this.onDone();
-    });
+    removeVault(vault, (undone) => this.removed(vault, undone));
+  }
+
+  removed(vault, undone) {
+    if (undone) this.selectedId = vault.id;
+    else if (this.selectedId === vault.id) this.selectedId = null;
+    this.onDone();
   }
 }

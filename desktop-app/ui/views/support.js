@@ -2,7 +2,7 @@
 // without a vault or read-only (people who can't get in need it most). Signed in: the account's tickets.
 // Otherwise guest tickets, confirmed once by e-mail. The pure rules are in support-model.js.
 
-import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, invoke, listen, modal, mount, t, tn, toast } from "../lib.js";
+import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, listen, modal, mount, t, tn, toast } from "../lib.js";
 import { accountRow } from "./account.js";
 import {
   BODY_MAX, diagnosticsLines, formatCode, NAME_MAX, parseCodeInput, problemMessage, SUBJECT_MAX, sortTickets, ticketProblems,
@@ -65,8 +65,12 @@ let claiming = false;
 /** `options`: `claim` (an app link arrived), `reference` (open that thread), `problem` (an error text to quote). */
 export function openSupport(options = {}) {
   if (options.claim && claiming) return;
-  if (current && current.isOpen()) current.close();
-  current = new SupportDialog(options);
+  const go = () => {
+    if (current && current.isOpen()) current.close();
+    current = new SupportDialog(options);
+  };
+  if (current && current.isOpen()) current.leave(go);
+  else go();
 }
 
 export function startSupport() {
@@ -87,11 +91,14 @@ export function reportProblem(message) {
 
 class SupportDialog {
   constructor(options) {
-    this.m = modal({ label: t("support.title"), cls: "support-dialog", onClose: () => this.stopChecking() });
+    this.m = modal({ label: t("support.title"), cls: "support-dialog", onClose: () => this.stopChecking(), onEscape: () => this.leave(() => this.close()) });
     this.status = null;
     this.tickets = null;
     this.meta = null;
     this.page = "list";
+    this.view = 0;
+    // Answers whether the open page holds text that wasn't sent.
+    this.written = null;
     this.checkTimer = null;
     this.start(options);
   }
@@ -104,14 +111,42 @@ class SupportDialog {
     this.m.close();
   }
 
+  /** Another page: what the one before still waits for must not draw over it (`shows(view)`). */
+  turn(page) {
+    this.page = page;
+    this.written = null;
+    this.stopChecking();
+    return ++this.view;
+  }
+
+  shows(view) {
+    return this.view === view && this.isOpen();
+  }
+
+  /** Runs `go`, with text written and not sent only after the user chose to discard it. */
+  async leave(go) {
+    if (this.m.box.dataset.busy || this.asking) return;
+    if (this.written && this.written()) {
+      this.asking = true;
+      const discard = await confirmDiscard();
+      this.asking = false;
+      if (!discard) return;
+    }
+    go();
+  }
+
   async start(options) {
+    const view = this.turn("loading");
     this.loading();
+    let status;
     try {
-      this.status = await invoke("support_status");
+      status = await invoke("support_status");
     } catch (e) {
-      this.status = { signed_in: false, guests: [] };
+      status = { signed_in: false, guests: [] };
       toast(errorText(e), "error");
     }
+    if (!this.shows(view)) return;
+    this.status = status;
     if (options.claim) {
       // Never submitted by the link itself: a web page could fire links to use up the code's tries.
       // The person sees the reference and confirms.
@@ -124,8 +159,7 @@ class SupportDialog {
   }
 
   showLinkConfirm(reference) {
-    this.page = "link";
-    this.stopChecking();
+    this.turn("link");
     const message = h("div", { class: "col", role: "alert" });
     const confirm = button(t("support.link_confirm"), async () => {
       confirm.disabled = true;
@@ -158,7 +192,7 @@ class SupportDialog {
   header(title, back = false) {
     return h("div", { class: "row" },
       back
-        ? h("button", { class: "btn icon ghost", type: "button", title: t("common.back"), "aria-label": t("common.back"), on: { click: () => this.showList() } }, icon("back"))
+        ? h("button", { class: "btn icon ghost", type: "button", title: t("common.back"), "aria-label": t("common.back"), on: { click: () => this.leave(() => this.showList()) } }, icon("back"))
         : h("span", { class: "modal-icon" }, icon("lifeBuoy")),
       h("h2", { class: "grow", text: title }));
   }
@@ -172,8 +206,7 @@ class SupportDialog {
   }
 
   showList() {
-    this.page = "list";
-    this.stopChecking();
+    this.turn("list");
     const s = this.status || {};
     this.listEl = h("div", { class: "col support-list", "aria-live": "polite" }, h("p", { class: "muted", text: t("common.loading") }));
     const intro = s.signed_in
@@ -196,13 +229,14 @@ class SupportDialog {
   }
 
   async loadTickets() {
+    const seq = this.ticketsSeq = (this.ticketsSeq || 0) + 1;
     let answer;
     try {
       answer = await invoke("support_tickets");
     } catch (e) {
       answer = { tickets: (this.status && this.status.guests) || [], errors: [errorText(e)] };
     }
-    if (this.page !== "list" || !this.listEl) return;
+    if (this.page !== "list" || !this.listEl || seq !== this.ticketsSeq) return;
     const tickets = sortTickets(answer.tickets);
     this.tickets = tickets;
     const errors = (answer.errors || []).map((e) => h("div", { class: "banner warn", text: errorText(e) }));
@@ -243,10 +277,15 @@ class SupportDialog {
   }
 
   async showCompose({ problem = "" } = {}) {
-    this.page = "compose";
-    this.stopChecking();
+    const view = this.turn("compose");
+    this.loading();
     const guest = !(this.status && this.status.signed_in);
-    if (!this.meta) this.meta = await invoke("support_meta").catch(() => null);
+    const [meta, diagnostics] = await Promise.all([
+      this.meta || invoke("support_meta").catch(() => null),
+      invoke("support_diagnostics").catch(() => null),
+    ]);
+    if (!this.shows(view)) return;
+    this.meta = meta;
     const topic = h("select", { class: "input" },
       h("option", { value: "", text: t("support.topic_choose") }),
       topicChoices(this.meta).map((c) => h("option", { value: c.id, text: topicLabel(c.id, c.label) })));
@@ -258,7 +297,6 @@ class SupportDialog {
     const email = guest ? h("input", { class: "input", type: "email", autocomplete: "email", spellcheck: "false", maxlength: "254" }) : null;
     const name = guest ? h("input", { class: "input", type: "text", autocomplete: "name", maxlength: String(NAME_MAX) }) : null;
     // Diagnostics: off until the person turns them on, and then shown in full.
-    const diagnostics = await invoke("support_diagnostics").catch(() => null);
     const lines = diagnosticsLines(diagnostics);
     const attach = h("input", { type: "checkbox", id: nextId("sd") });
     const preview = h("dl", { class: "support-diag", hidden: true },
@@ -273,6 +311,8 @@ class SupportDialog {
     const message = h("div", { class: "col", role: "alert" });
     const send = button(t("support.send"), () => this.send(), "primary", "send");
     this.form = { topic, subject, body, email, name, attach, diagnostics, message, send, guest };
+    const [firstSubject, firstBody] = [subject.value, body.value];
+    this.written = () => subject.value !== firstSubject || body.value !== firstBody;
     mount(this.m.box,
       this.header(t("support.new_ticket"), true),
       guest ? h("p", { class: "muted", text: t("support.guest_note") }) : null,
@@ -283,7 +323,7 @@ class SupportDialog {
       guest ? field(t("support.name"), name, t("support.name_hint")) : null,
       diagBlock,
       message,
-      this.actions(button(t("common.cancel"), () => this.showList()), send));
+      this.actions(button(t("common.cancel"), () => this.leave(() => this.showList())), send));
     (problem ? body : topic).focus();
   }
 
@@ -310,7 +350,8 @@ class SupportDialog {
       ({ topic: f.topic, subject: f.subject, body: f.body, email: f.email, name: f.name })[first].focus();
       return;
     }
-    f.send.disabled = true;
+    // Held until the answer is there: sending it twice would make two requests.
+    holdDialog(this.m.box, true);
     mount(f.message);
     try {
       const out = await invoke("support_create", {
@@ -323,6 +364,8 @@ class SupportDialog {
           name: f.guest && values.name.trim() ? values.name : null,
         },
       });
+      holdDialog(this.m.box, false);
+      if (!this.isOpen()) return;
       if (out.thread) {
         toast(t("support.sent"));
         this.showThread(out.thread);
@@ -331,14 +374,13 @@ class SupportDialog {
         this.showWaiting(out.guest);
       }
     } catch (e) {
-      f.send.disabled = false;
+      holdDialog(this.m.box, false);
       mount(f.message, h("div", { class: "banner error", text: errorText(e) }));
     }
   }
 
   showWaiting(ticket) {
-    this.page = "waiting";
-    this.stopChecking();
+    const view = this.turn("waiting");
     const expired = ticketStage(ticket) === "expired";
     const state = h("p", { class: "muted", role: "status", "aria-live": "polite", text: expired ? t("support.code_expired") : t("support.waiting_confirm") });
     const code = h("input", { class: "input mono", type: "text", autocomplete: "one-time-code", spellcheck: "false", placeholder: "ABCD-EFGH", maxlength: "300" });
@@ -355,7 +397,7 @@ class SupportDialog {
       try {
         const thread = await invoke("support_guest_claim", { reference: ticket.reference, code: code.value });
         this.status = await invoke("support_status").catch(() => this.status);
-        this.showThread(thread);
+        if (this.shows(view)) this.showThread(thread);
       } catch (e) {
         go.disabled = false;
         mount(message, h("div", { class: "banner error", text: errorText(e) }));
@@ -434,7 +476,7 @@ class SupportDialog {
   }
 
   showGone(ticket) {
-    this.page = "gone";
+    this.turn("gone");
     mount(this.m.box,
       this.header(ticket.subject || ticket.reference, true),
       h("p", { text: t("support.gone_text", { reference: ticket.reference }) }),
@@ -442,18 +484,21 @@ class SupportDialog {
   }
 
   async openThread(reference) {
+    const view = this.turn("loading");
     this.loading();
     try {
-      this.showThread(await invoke("support_ticket", { reference }));
+      const thread = await invoke("support_ticket", { reference });
+      if (this.shows(view)) this.showThread(thread);
     } catch (e) {
+      if (!this.shows(view)) return;
       toast(errorText(e), "error");
       this.showList();
     }
   }
 
-  showThread(thread) {
-    this.page = "thread";
-    this.stopChecking();
+  /** `draft`: a reply written before the ticket was drawn again. */
+  showThread(thread, draft = "") {
+    const view = this.turn("thread");
     const ticket = (thread && thread.ticket) || {};
     const messages = (thread && thread.messages) || [];
     const closed = ticket.status === "closed";
@@ -465,6 +510,8 @@ class SupportDialog {
           h("span", { class: "faint", text: m.created_at ? formatDateTime(m.created_at) : "" })),
         h("div", { class: "notes", text: m.body || "" }))));
     const reply = h("textarea", { class: "input", rows: "4", maxlength: String(BODY_MAX) });
+    reply.value = draft;
+    this.written = () => !!reply.value.trim();
     const message = h("div", { class: "col", role: "alert" });
     const sendReply = button(t("support.send_reply"), async () => {
       if (!reply.value.trim()) {
@@ -472,12 +519,15 @@ class SupportDialog {
         reply.focus();
         return;
       }
-      sendReply.disabled = true;
+      holdDialog(this.m.box, true);
+      mount(message);
       try {
-        this.showThread(await invoke("support_reply", { reference: ticket.reference, body: reply.value }));
+        const next = await invoke("support_reply", { reference: ticket.reference, body: reply.value });
+        holdDialog(this.m.box, false);
         toast(t("support.reply_sent"));
+        if (this.shows(view)) this.showThread(next);
       } catch (e) {
-        sendReply.disabled = false;
+        holdDialog(this.m.box, false);
         mount(message, h("div", { class: "banner error", text: errorText(e) }));
       }
     }, "primary", "send");
@@ -485,7 +535,8 @@ class SupportDialog {
       const ok = await confirmDialog({ title: t("support.close_title"), text: t("support.close_text"), confirm: t("support.close_ticket"), iconName: "check" });
       if (!ok) return;
       try {
-        this.showThread(await invoke("support_close", { reference: ticket.reference }));
+        const next = await invoke("support_close", { reference: ticket.reference });
+        if (this.shows(view)) this.showThread(next, reply.value);
       } catch (e) {
         toast(errorText(e), "error");
       }

@@ -6,6 +6,45 @@
 import { formatNumber, t, tn } from "../i18n.js";
 import { ROLES } from "./teams-model.js";
 
+const PAGE_FULL = 25;
+
+/** A member's key state as the service sends it (`"confirmed"` | `"pending"` | `"none"` and a `fingerprint`), or as an object. */
+function memberKeys(m) {
+  if (m.keys && typeof m.keys === "object") return m.keys;
+  return { confirmed: m.keys === "confirmed", published: m.keys === "confirmed" || m.keys === "pending", fingerprint: m.fingerprint || null };
+}
+
+/** `org_members`: who is in, and who was invited (rows of the same list with the status "invited"). */
+export function orgPeople(answer) {
+  const members = [];
+  const invites = [...((answer && answer.invites) || [])];
+  for (const m of (answer && answer.members) || []) {
+    if (m.status === "invited") {
+      invites.push({ invite_id: m.member_id, email: m.email, role: m.role, sent_at: m.sent_at || null, expires_at: m.invite_expires_at || null });
+    } else {
+      members.push({ ...m, keys: memberKeys(m) });
+    }
+  }
+  return { members, invites };
+}
+
+/** `org_departments`: the service answers `{ departments: [...] }`. */
+export function orgDepartments(answer) {
+  return Array.isArray(answer) ? answer : (answer && answer.departments) || [];
+}
+
+/** The overview's shared vaults, with who has access under `access` (the service's `grants`; null when it didn't say). */
+export function orgVaults(overview) {
+  return ((overview && overview.vaults) || []).map((v) => ({ ...v, access: v.access || v.grants || null }));
+}
+
+/** Account ids to e-mail addresses (or names), for lists that carry only the id. */
+export function peopleNames(answer) {
+  const names = {};
+  for (const m of (answer && answer.members) || []) if (m.account_id) names[m.account_id] = m.name || m.email || m.account_id;
+  return names;
+}
+
 export function seatsText(seats) {
   if (!seats) return "";
   const used = Number(seats.used) || 0;
@@ -131,34 +170,55 @@ export function csvInviteRows(text) {
     const email = (r[cols.email] || "").trim();
     const roleRaw = cols.role !== undefined ? (r[cols.role] || "").trim().toLowerCase() : "";
     const departments = cols.departments !== undefined
-      ? (r[cols.departments] || "").split(/[|,]/).map((d) => d.trim()).filter(Boolean)
+      ? (r[cols.departments] || "").split(/[|,;]/).map((d) => d.trim()).filter(Boolean)
       : [];
     const key = email.toLowerCase();
     let problem = "";
     if (!validEmail(email)) problem = "invalid_email";
     else if (seen.has(key)) problem = "duplicate";
+    else if (!["", "member", "admin"].includes(roleRaw)) problem = "bad_role";
     seen.add(key);
     return {
       line: i + 1 + (hasHeader ? 1 : 0),
       email,
       name: cols.name !== undefined ? (r[cols.name] || "").trim() : "",
       role: roleRaw === "admin" ? "admin" : "member",
+      // What the file says, for a role Passyble doesn't know.
+      roleText: problem === "bad_role" ? roleRaw : "",
       departments,
       problem,
     };
   });
 }
 
-/** The preview: the rows read here merged with the service's dry run (`org_invite_csv`). */
+/** The good rows as the service reads them: e-mail, role, departments in this order, whatever the file's columns were. */
+export function csvForService(rows) {
+  const cell = (s) => (/[",;|\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  const lines = rows.filter((r) => !r.problem).map((r) => [r.email, r.role, r.departments.join("|")].map(cell).join(","));
+  return lines.length ? ["email,role,departments", ...lines].join("\n") : "";
+}
+
+const CSV_PROBLEMS = { bad_email: "invalid_email", already_member: "exists", already_invited: "invited" };
+
+/** A row of the service's dry run: `{ line, input, invite, problem }`. */
+function csvServiceRow(r) {
+  const email = r.email || (r.invite && r.invite.email) || ((parseCsv(r.input)[0] || [])[0] || "");
+  return { email, state: r.state || (r.problem ? CSV_PROBLEMS[r.problem] || r.problem : "invite"), message: r.message || "" };
+}
+
+/** The preview: the rows read here merged with the service's dry run (`org_invite_csv`). `short`: seats missing for them all. */
 export function csvPreview(localRows, service = null) {
   const byEmail = new Map();
-  for (const r of (service && service.rows) || []) byEmail.set(String(r.email || "").toLowerCase(), r);
+  for (const r of ((service && service.rows) || []).map(csvServiceRow)) {
+    const key = String(r.email || "").toLowerCase();
+    if (!byEmail.has(key)) byEmail.set(key, r);
+  }
   const rows = localRows.map((r) => {
     const s = byEmail.get(r.email.toLowerCase());
     const state = r.problem || (s && s.state) || "invite";
     return { ...r, state, text: (s && s.message) || csvStateText(state) };
   });
-  return { rows, invite: rows.filter((r) => r.state === "invite").length };
+  return { rows, invite: rows.filter((r) => r.state === "invite").length, short: Math.max(0, Number(service && service.seats_short) || 0) };
 }
 
 export function csvStateText(state) {
@@ -176,6 +236,10 @@ export function csvStateText(state) {
       return t("admin.csv_state_duplicate");
     case "over_seats":
       return t("admin.csv_state_over_seats");
+    case "bad_role":
+      return t("admin.csv_state_bad_role");
+    case "unknown_department":
+      return t("admin.csv_state_no_department");
     default:
       return String(state || "");
   }
@@ -332,7 +396,88 @@ export function offboardSummary(result) {
   };
 }
 
-/** An activity event as a sentence; unknown actions show their detail or the action name. */
+/** The service's event names: the sentence's action when there is one, else a title. */
+const EVENTS = {
+  group_invite: "member.invited",
+  group_invite_sent: "member.invited",
+  group_joined: "member.joined",
+  org_key_confirmed: "member.confirmed",
+  group_member_removed: "member.removed",
+  org_offboarded: "member.removed",
+  group_left: "member.left",
+  group_role_changed: "member.role_changed",
+  org_vault_created: "vault.created",
+  org_vault_deleted: "vault.deleted",
+  org_access_changed: "vault.access_changed",
+  org_vault_rotated: "vault.rotated",
+  org_policy_changed: "policy.changed",
+  org_department_created: "department.created",
+  org_department_deleted: "department.deleted",
+  org_recovery_approved: "recovery.approved",
+};
+
+/** What a sentence can't do without: an event missing it shows its title instead. */
+const NEEDS_TARGET = /^(member\.(invited|confirmed|removed|role_changed)|vault\.|department\.|recovery\.)/;
+
+function eventTitle(event) {
+  switch (event) {
+    case "group_invite": case "group_invite_sent": return t("admin.event_invited");
+    case "group_invite_resent": return t("admin.event_invite_resent");
+    case "group_invite_revoked": return t("admin.event_invite_withdrawn");
+    case "group_joined": case "group_created": return t("admin.event_joined");
+    case "group_left": return t("admin.event_left");
+    case "group_member_removed": case "group_removed_you": case "org_offboarded": case "org_removed": return t("admin.event_removed");
+    case "group_role_changed": case "org_owner_transferred": return t("admin.event_role_changed");
+    case "group_seats_changed": return t("admin.event_seats");
+    case "org_member_bulk_invited": return t("admin.event_bulk_invited");
+    case "org_auto_joined": case "org_sso_joined": return t("admin.event_auto_joined");
+    case "org_keys_uploaded": return t("admin.event_keys_uploaded");
+    case "org_keys_replaced": case "org_keys_upgraded": return t("admin.event_keys_replaced");
+    case "org_key_confirmed": return t("admin.event_keys_confirmed");
+    case "org_access_changed": return t("admin.event_access_changed");
+    case "org_transfer_created": return t("admin.event_transfer_created");
+    case "org_transfer_done": return t("admin.event_transfer_done");
+    case "org_vault_created": return t("admin.event_vault_created");
+    case "org_vault_renamed": return t("admin.event_vault_renamed");
+    case "org_vault_deleted": return t("admin.event_vault_deleted");
+    case "org_vault_rotated": return t("admin.event_vault_rotated");
+    case "org_share_created": return t("admin.event_share_created");
+    case "org_department_created": return t("admin.event_department_created");
+    case "org_department_renamed": return t("admin.event_department_renamed");
+    case "org_department_deleted": return t("admin.event_department_deleted");
+    case "org_department_member_added": return t("admin.event_department_member_added");
+    case "org_department_member_removed": return t("admin.event_department_member_removed");
+    case "org_policy_changed": case "org_policy_access_held": case "org_policy_sso_off": case "org_policy_member_password_mode": return t("admin.event_policy_changed");
+    case "org_renamed": return t("admin.event_renamed");
+    case "org_emergency_added": return t("admin.event_emergency_added");
+    case "org_emergency_removed": return t("admin.event_emergency_removed");
+    case "sign_in": case "app_signed_in": return t("admin.event_signed_in");
+    default: return String(event || "").startsWith("org_domain") ? t("admin.event_domain") : t("admin.event_other");
+  }
+}
+
+/**
+ * `org_activity` for the screen: `events` as `{ at, action, title, actor, target }`, `next` the `before` of an older
+ * page (null when this one looks like the last). Names of vaults and departments come from `vaults` and `departments`.
+ */
+export function orgActivity(answer, { vaults = [], departments = [] } = {}) {
+  const raw = (answer && answer.events) || [];
+  const events = raw.map((e) => {
+    if (e.action) return e;
+    const d = e.detail && typeof e.detail === "object" ? e.detail : {};
+    const vault = vaults.find((v) => v.id === (e.vault || d.vault));
+    const dep = departments.find((x) => x.id === d.department);
+    const thing = d.label || d.name || (vault && (vault.label || vault.name)) || (dep && dep.name) || "";
+    const action = EVENTS[e.event] || "";
+    const target = /^(vault|department)\./.test(action) ? thing : e.target || thing;
+    return { at: e.ts, action: action && (target || !NEEDS_TARGET.test(action)) ? action : "", title: eventTitle(e.event), actor: e.actor || "", target, more: e.target && target !== e.target ? e.target : "" };
+  });
+  const last = raw[raw.length - 1];
+  const next = answer && answer.next !== undefined ? answer.next : raw.length >= PAGE_FULL && last ? last.ts : null;
+  return { events, next: next || null };
+}
+
+/** An activity event as a sentence; one without a sentence of its own shows its title and what it was about. */
 export function activityText(e) {
   const actor = e.actor || t("admin.activity_someone");
   const target = e.target || "";
@@ -366,6 +511,11 @@ export function activityText(e) {
     case "recovery.approved":
       return t("admin.act_recovery_approved", { actor, target });
     default:
-      return e.detail || [actor, e.action, target].filter(Boolean).join(" ");
+      return [e.title || t("admin.event_other"), [target, e.more].filter(Boolean).join(", ")].filter(Boolean).join(": ");
   }
+}
+
+/** The line under an activity event: who did it, when the text above doesn't say so. */
+export function activityActor(e) {
+  return !e.action && e.actor && e.actor !== e.target ? e.actor : "";
 }
