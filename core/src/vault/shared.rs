@@ -17,9 +17,9 @@ use crate::i18n::tr;
 use crate::now_ms;
 use crate::share::keys::{fingerprint, key_bytes, valid_id, PublicKeys, UserKeyset};
 use crate::share::members::{
-    self, cert_ref, sign_genesis, sign_members, unwrap_member_key, verify_genesis, verify_members,
-    wrap_member_key_classic, wrap_member_key_pq, CertRef, GenesisFile, MemberFile, MembersFile,
-    Rejected, Verified, MAX_MEMBERS,
+    self, cert_ref, sign_genesis, sign_members, takes_over, unwrap_member_key, verify_genesis,
+    verify_members, wrap_member_key_classic, wrap_member_key_pq, CertRef, GenesisFile, MemberFile,
+    MembersFile, Rejected, Verified, MAX_MEMBERS,
 };
 use crate::share::contacts::PERSONAL_SCOPE;
 use crate::share::{
@@ -45,6 +45,12 @@ fn invalid() -> PassError {
 
 pub(super) fn not_shared() -> PassError {
     PassError::InvalidInput(tr!("share.not_shared"))
+}
+
+/// The list came from a sealed handover this account hasn't said yes to: the app goes to
+/// [`Vault::handover_preview`].
+fn not_confirmed() -> PassError {
+    PassError::Conflict(tr!("share.handover_not_confirmed"))
 }
 
 /// A shared vault's members list and this device's place in it.
@@ -469,7 +475,8 @@ impl Inner {
     /// adopt the winning list.
     ///
     /// `Err` when the winning list no longer has this device's account (removed) or has other
-    /// keys for it: the vault can't follow it.
+    /// keys for it: the vault can't follow it. Also when it is a handover to this account that the
+    /// user hasn't confirmed ([`takes_over`]): adopting it would give everyone in it a new key.
     pub(super) fn merge_members(&mut self, remote: &VaultFile) -> Result<()> {
         let vault_id = self.vault_id.clone();
         let shared = self.shared.as_ref().ok_or_else(not_shared)?;
@@ -503,6 +510,9 @@ impl Inner {
                 || key_bytes(&entry.sig_pub)? != *keyset.sig_pub()
             {
                 return Err(PassError::Crypto(tr!("share.keys_mismatch")));
+            }
+            if takes_over(&vault_id, &shared.genesis_digest, theirs, keyset.account()) {
+                return Err(not_confirmed());
             }
             let same_key = theirs.cert.key_epoch == shared.members.cert.key_epoch
                 && theirs.cert.vk_commitment == shared.members.cert.vk_commitment;
@@ -585,10 +595,22 @@ impl Inner {
         if !lost.is_empty() {
             let (redo, dropped) = classify_lost(&shared.members, &shared.account, lost);
             notice.dropped = dropped;
-            if !redo.is_empty() {
-                match self.change_members(redo.clone(), false) {
-                    Ok(()) => notice.reapplied = redo,
-                    Err(_) => notice.dropped.extend(redo),
+            // This account's own leave comes last, in a list of its own: whoever it made a manager
+            // before is then one in the list before, as in any leave ([`takes_over`]).
+            let me = shared.account.clone();
+            let (leave, rest): (Vec<_>, Vec<_>) = redo
+                .into_iter()
+                .partition(|c| matches!(c, MemberChange::Remove { account } if *account == me));
+            let mut failed = false;
+            for part in [rest, leave] {
+                if part.is_empty() {
+                    continue;
+                }
+                failed = failed || self.change_members(part.clone(), false).is_err();
+                if failed {
+                    notice.dropped.extend(part);
+                } else {
+                    notice.reapplied.extend(part);
                 }
             }
         }
@@ -947,7 +969,7 @@ impl Vault {
         let parsed = parse_file(&file)?;
         let trust = home.stored_share_trust(&parsed.vault_id);
         let pending = home.stored_pending_members(&parsed.vault_id);
-        let vault = Self::open_shared_parsed(parsed, &keyset, trust.as_ref(), device_id)?;
+        let vault = Self::open_shared_parsed(parsed, &keyset, trust.as_ref(), device_id, false)?;
         vault.lock().restore_pending(pending);
         home.remember_trust_of(&vault)?;
         Ok(vault)
@@ -1304,21 +1326,25 @@ impl Vault {
     ///
     /// Errors: `InvalidInput` for a personal vault's file; `Crypto` when the list doesn't verify,
     /// the account isn't a member (or no longer is), or the list has other keys for it;
-    /// `Conflict` for a rollback or another vault under the same id.
+    /// `Conflict` for a rollback or another vault under the same id, and for a vault somebody handed
+    /// to this account without the user having confirmed it (`share.handover_not_confirmed`:
+    /// [`Vault::handover_preview`], then [`Vault::open_handover`]).
     pub fn open_shared(
         file: &[u8],
         keyset: &UserKeyset,
         trust: Option<&ShareTrust>,
         device_id: &str,
     ) -> Result<Arc<Vault>> {
-        Self::open_shared_parsed(parse_file(file)?, keyset, trust, device_id)
+        Self::open_shared_parsed(parse_file(file)?, keyset, trust, device_id, false)
     }
 
+    /// `confirmed`: the list may come from a handover, since the user said yes to it.
     pub(super) fn open_shared_parsed(
         parsed: VaultFile,
         keyset: &UserKeyset,
         trust: Option<&ShareTrust>,
         device_id: &str,
+        confirmed: bool,
     ) -> Result<Arc<Vault>> {
         let (Some(genesis), Some(members)) = (parsed.genesis.clone(), parsed.members.clone())
         else {
@@ -1326,6 +1352,9 @@ impl Vault {
         };
         let vault_id = parsed.vault_id.clone();
         let (genesis_digest, verified) = verify_file_list(&vault_id, &genesis, &members, trust)?;
+        if !confirmed && takes_over(&vault_id, &genesis_digest, &members, keyset.account()) {
+            return Err(not_confirmed());
+        }
         let vk = open_own_key(&vault_id, &members, keyset)?;
         let shared = SharedState::new(
             keyset,
