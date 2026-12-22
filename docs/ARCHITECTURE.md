@@ -1052,12 +1052,19 @@ rarely sees a reference before its blob; when it does, the file shows as not ava
 never stops the vault file: it stays pending in the local vault file, is tried at the next sync, and
 `SyncResult.files_waiting` (`Vault::attachments_waiting`, `Agent::files_waiting`, `sync.now`) says how many wait and
 why: the server is too old for files (404, 405 or 501; asked again after an hour), the storage is full (507, Drive's
-quota), the file is too large (413), offline, not on this device, or the storage's own answer. An error the vault file
-runs into as well (signed out, offline) is the sync's error, as before. Without a connection a sync waits for one once:
-the first request that finds no way to the server ends the files' part and the vault file's. Blobs go up smallest first; the first answer
-about the storage itself stops the rest. A blob sent while the vault file doesn't follow for 7 days is sent again, since
-other devices delete blobs they see unreferenced for 30. A vault that syncs with another address than before sends the
-files that address lacks; `Vault::attachments_mark_pending` does the same by hand (a folder).
+quota), the file is too large (413), offline, not on this device, or the storage's own answer. Before the first blob
+over 64 KB a Passyble Server is asked for `features.files` and `features.max_file_bytes` (`GET /api/v1/info`), so
+nothing is sent that it would refuse; other WebDAV servers, and an answer that doesn't help, are found out by trying.
+An error the vault file runs into as well (signed out, offline) is the sync's error, as before. Without a connection a
+sync waits for one once: the first request that finds no way to the server ends the files' part and the vault file's.
+Blobs go up smallest first; the first answer about the storage itself stops the rest. A blob sent while the vault file
+doesn't follow for 7 days is sent again, since other devices delete blobs they see unreferenced for 30. A vault that
+syncs with another address than before sends the files that address lacks; `Vault::attachments_mark_pending`
+does the same by hand (a folder).
+
+Requests with a short answer end after 60 s. Blobs and vault files, up and down, WebDAV and Drive, have no such total:
+they end after 60 s without any data, or when they trickle at under 4 KB/s after the first minute (`net::for_transfers`,
+`net::Paced`), so 10 MB pass on a slow phone link.
 
 ### Google Drive (`Core/core/src/gdrive.rs`, docs/GOOGLE_DRIVE.md)
 

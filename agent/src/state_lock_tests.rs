@@ -167,6 +167,12 @@ fn login(title: &str) -> Item {
     }
 }
 
+fn titles(vault: &Vault) -> Vec<String> {
+    let mut titles: Vec<String> = vault.items().into_iter().map(|i| i.title).collect();
+    titles.sort();
+    titles
+}
+
 #[test]
 fn the_window_gets_its_answer_during_all_slow_work() {
     let probe = Arc::new(Probe::default());
@@ -215,15 +221,24 @@ fn the_window_gets_its_answer_during_all_slow_work() {
     request("status");
     request("items.list");
     vault.upsert(login("Late")).unwrap();
-    agent.lock_as(crate::LockKind::Soft);
+    agent.save_and_lock_as(crate::LockKind::Soft).unwrap();
     request("status");
     request("items.list");
     agent.unlock(PASSWORD).unwrap();
-    assert_eq!(agent.vault().unwrap().items().len(), 6);
+    let mut all = vec![
+        "By folder",
+        "From here",
+        "From the phone",
+        "GitHub",
+        "Late",
+        "Not saved yet",
+    ];
+    assert_eq!(titles(&agent.vault().unwrap()), all);
     agent.lock_as(crate::LockKind::Full);
     let synced = stored.lock().unwrap().clone();
     let synced = Vault::unlock(synced, PASSWORD.into(), "x".into()).unwrap();
-    assert_eq!(synced.items().len(), 5);
+    all.retain(|title| *title != "Late");
+    assert_eq!(titles(&synced), all);
 
     assert_eq!(*probe.stuck.lock().unwrap(), Vec::<&str>::new());
     let seen = probe.seen.lock().unwrap();

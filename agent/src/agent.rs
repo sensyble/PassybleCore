@@ -275,6 +275,12 @@ impl AgentHost {
 /// builds, using it while this thread holds [`Agent::state`] panics (`pass_core::host_lock`).
 pub(crate) struct Slow<T: ?Sized>(Arc<T>);
 
+impl<T: ?Sized> AsRef<T> for Slow<T> {
+    fn as_ref(&self) -> &T {
+        self
+    }
+}
+
 impl<T: ?Sized> Clone for Slow<T> {
     fn clone(&self) -> Self {
         Slow(self.0.clone())
@@ -1143,10 +1149,9 @@ impl Agent {
     /// For the sync scheduler: usage counts have waited [`pass_core::USAGE_SYNC_INTERVAL_MS`] for
     /// a sync and should be uploaded on their own. `false` while locked.
     pub fn usage_sync_due(&self) -> bool {
-        self.state()
-            .vault
-            .clone()
-            .is_some_and(|vault| vault.usage_sync_due(self.unix_ms()))
+        // A statement of its own: `state` is free again before the vault may have to be waited for.
+        let vault = self.state().vault.clone();
+        vault.is_some_and(|vault| vault.usage_sync_due(self.unix_ms()))
     }
 
     /// Counts a use of login `item_id` so the most used logins are suggested first, saves it

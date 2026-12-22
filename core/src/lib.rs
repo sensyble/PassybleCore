@@ -40,6 +40,8 @@ mod model;
 mod multi;
 #[cfg(feature = "webdav")]
 mod net;
+#[cfg(all(test, feature = "webdav"))]
+mod slow_link_tests;
 mod otpauth;
 mod pairing;
 mod passkey;

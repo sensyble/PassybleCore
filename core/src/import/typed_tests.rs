@@ -1079,7 +1079,7 @@ fn typed_items_match_by_what_they_are() {
     let batch = import_parse(data.to_string().into_bytes(), "bw.json".into(), None).unwrap();
     let result = batch.commit(vault.clone()).unwrap();
     assert_eq!((result.added, result.merged), (1, 1), "{result:?}");
-    let merged = vault.get(have.id).unwrap().unwrap().bank.unwrap();
+    let merged = vault.get(have.id).unwrap().bank.unwrap();
     assert_eq!(
         (merged.holder.as_str(), merged.bank_name.as_str()),
         ("Ann", "Big Bank")

@@ -1007,13 +1007,14 @@ fn export_then_import_keeps_the_data() {
     );
     assert_eq!(api.api.unwrap().expires, "2027-01-01");
 
+    // CXF has no type for these three: they travel as named fields, and the names say what they are.
     let bank = get("Bank");
-    assert_eq!(bank.kind, ItemKind::Note);
+    assert_eq!(bank.kind, ItemKind::BankAccount);
+    let account = bank.bank.unwrap();
     assert_eq!(
-        field(&bank, "DE00 0000 0000 0000 0000 00").kind,
-        FieldKind::Hidden
+        (account.iban.as_str(), account.bank_name.as_str()),
+        ("DE00 0000 0000 0000 0000 00", "Demo Bank")
     );
-    assert_eq!(field(&bank, "Demo Bank").name, "Bank name");
 
     let passport = get("Passport").passport.unwrap();
     assert_eq!(
@@ -1044,14 +1045,13 @@ fn export_then_import_keeps_the_data() {
         }
     );
 
-    assert_eq!(
-        field(&get("Licence key"), "AAAA-BBBB").kind,
-        FieldKind::Hidden
-    );
-    assert_eq!(
-        field(&get("Wallet"), "demo words only").kind,
-        FieldKind::Hidden
-    );
+    let software = get("Licence key");
+    assert_eq!(software.kind, ItemKind::SoftwareLicence);
+    assert_eq!(software.licence.unwrap().license_key, "AAAA-BBBB");
+    let wallet = get("Wallet");
+    assert_eq!(wallet.kind, ItemKind::CryptoWallet);
+    assert_eq!(wallet.password, "wallet-pw");
+    assert_eq!(wallet.wallet.unwrap().recovery_phrase, "demo words only");
     assert_eq!(get("Note").notes, "just a note");
 }
 

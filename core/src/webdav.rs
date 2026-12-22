@@ -3,7 +3,6 @@
 
 use std::io::Read;
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::encoding::b64_encode;
 use crate::i18n::tr;
@@ -45,7 +44,10 @@ struct Remote {
 
 /// An HTTP agent for one operation, with the pin verifier when the config has pins.
 pub(crate) struct Client {
+    /// For requests with a short answer.
     pub(crate) agent: ureq::Agent,
+    /// For the vault file and attached files, up and down ([`net::for_transfers`]).
+    pub(crate) transfers: ureq::Agent,
     pins: Option<Arc<PinVerifier>>,
     /// The vault's URL, for the host in "can't connect" messages.
     url: String,
@@ -55,19 +57,21 @@ pub(crate) fn client(config: &WebDavConfig) -> Result<Client> {
     // Plain http:// only to this device or a private network (same rule as Passyble Server addresses),
     // so the app password and the vault never cross the internet unencrypted.
     crate::server::check_plain_http(&config.url)?;
-    let mut builder = crate::net::agent_builder()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60));
     let pins = normalize_pins(&config.pins)?;
-    let verifier = if pins.is_empty() {
-        None
+    let (verifier, tls) = if pins.is_empty() {
+        (None, None)
     } else {
         let verifier = PinVerifier::new(pins);
-        builder = builder.tls_connector(crate::net::ureq_tls(verifier.client_config()?));
-        Some(verifier)
+        let tls = net::ureq_tls(verifier.client_config()?);
+        (Some(verifier), Some(tls))
+    };
+    let builder = || match &tls {
+        Some(tls) => net::agent_builder().tls_connector(tls.clone()),
+        None => net::agent_builder(),
     };
     Ok(Client {
-        agent: builder.build(),
+        agent: net::for_answers(builder()).build(),
+        transfers: net::for_transfers(builder()).build(),
         pins: verifier,
         url: config.url.clone(),
     })
@@ -156,7 +160,7 @@ enum Fetched {
 /// no body.
 fn fetch(client: &Client, config: &WebDavConfig, known_etag: Option<&str>) -> Result<Fetched> {
     let mut request = client
-        .agent
+        .transfers
         .get(&config.url)
         .set("Authorization", &auth(config))
         .set("Cache-Control", "no-cache");
@@ -168,8 +172,7 @@ fn fetch(client: &Client, config: &WebDavConfig, known_etag: Option<&str>) -> Re
         Ok(response) => {
             let etag = response.header("ETag").map(str::to_string);
             let mut bytes = Vec::new();
-            response
-                .into_reader()
+            net::Paced::new(response.into_reader())
                 .take(MAX_VAULT_BYTES)
                 .read_to_end(&mut bytes)
                 .map_err(|e| {
@@ -210,7 +213,7 @@ fn upload(
     create: bool,
 ) -> Result<Uploaded> {
     let mut request = client
-        .agent
+        .transfers
         .put(&config.url)
         .set("Authorization", &auth(config))
         .set("Content-Type", "application/octet-stream");
@@ -219,7 +222,7 @@ fn upload(
     } else if let Some(etag) = etag {
         request = request.set("If-Match", etag);
     }
-    match request.send_bytes(bytes) {
+    match net::send_paced(request, bytes) {
         Ok(response) => Ok(Uploaded::Stored(
             response.header("ETag").map(str::to_string),
         )),

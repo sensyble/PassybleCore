@@ -1637,7 +1637,6 @@ async fn download_flow<T: Transport>(api: &Api<'_, T>, file_id: &str) -> Result<
 #[cfg(feature = "gdrive")]
 pub(crate) mod blocking {
     use std::io::Read;
-    use std::time::Duration;
 
     use super::*;
     use crate::http::block_on;
@@ -1646,26 +1645,38 @@ pub(crate) mod blocking {
     /// The apps' transport: ureq, answering inside `send`.
     pub(crate) struct UreqTransport {
         agent: ureq::Agent,
+        /// For the contents of files, up and down ([`net::for_transfers`]).
+        transfers: ureq::Agent,
     }
+
+    /// Bodies up to this size go up with the ordinary limits.
+    const SMALL_BODY: usize = 64 * 1024;
 
     impl UreqTransport {
         pub(crate) fn new() -> Self {
             Self {
-                agent: crate::net::agent_builder()
-                    .timeout_connect(Duration::from_secs(10))
-                    .timeout(Duration::from_secs(60))
-                    .build(),
+                agent: net::for_answers(net::agent_builder()).build(),
+                transfers: net::for_transfers(net::agent_builder()).build(),
             }
         }
 
         pub(crate) fn send_now(&self, request: HttpRequest, action: &str) -> Result<HttpResponse> {
-            let mut call = self.agent.request(&request.method, &request.url);
+            let contents =
+                request.body.len() > SMALL_BODY || request.url.contains("alt=media");
+            let agent = if contents {
+                &self.transfers
+            } else {
+                &self.agent
+            };
+            let mut call = agent.request(&request.method, &request.url);
             for (name, value) in &request.headers {
                 call = call.set(name, value);
             }
             let sent =
                 if request.body.is_empty() && matches!(request.method.as_str(), "GET" | "DELETE") {
                     call.call()
+                } else if contents {
+                    net::send_paced(call, &request.body)
                 } else {
                     call.send_bytes(&request.body)
                 };
@@ -1687,8 +1698,7 @@ pub(crate) mod blocking {
                 })
                 .collect();
             let mut body = Vec::new();
-            response
-                .into_reader()
+            net::Paced::new(response.into_reader())
                 .take(MAX_VAULT_BYTES)
                 .read_to_end(&mut body)
                 .map_err(|e| net::read_error(action, &e, || unexpected(action)))?;

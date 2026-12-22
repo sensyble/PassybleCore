@@ -6,8 +6,9 @@
 //!   was lost): fine when its ETag is this blob's (Passyble Server sends the first 32 hex digits
 //!   of its SHA-256). `MKCOL` of the collection when the server says it is missing (404 or 409).
 //! - A server without files (Passyble Server before 0.2.0) answers 404, 405 or 501, and may hang up
-//!   on a body it doesn't want, so before the first large blob a `PROPFIND` asks for the
-//!   collection.
+//!   on a body it doesn't want. So before the first large blob a Passyble Server is asked what it
+//!   can do (`GET /api/v1/info`), and any other server for the collection (`PROPFIND`).
+//! - Blobs may take as long as the link needs, while data moves ([`crate::net::for_transfers`]).
 //! - `GET` (404: not there), `DELETE` (404 is fine), `PROPFIND` with `Depth: 1` to list.
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -24,9 +25,49 @@ use super::{not_available, ready, FilesWaitReason, NotStored, Remote};
 
 /// Largest PROPFIND answer read.
 const MAX_LISTING_BYTES: u64 = 16 * 1024 * 1024;
+/// Largest `/api/v1/info` answer read.
+const MAX_INFO_BYTES: u64 = 256 * 1024;
 /// Blobs up to this size are sent without asking for the collection first.
 const SMALL_BLOB: usize = 64 * 1024;
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"#;
+
+/// What the server says about files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Says {
+    /// Not a Passyble Server, or no usable answer: found out by trying.
+    Nothing,
+    /// A Passyble Server from before files.
+    NoFiles,
+    /// Files up to this many bytes (the encrypted blob); `None`: it names no limit.
+    Files(Option<u64>),
+}
+
+/// A Passyble Server's `/api/v1/info` for the vault at `vault_url`, `…/dav/{owner}/{vault}`.
+fn info_url(vault_url: &str) -> Option<String> {
+    let mut url = url::Url::parse(vault_url.trim()).ok()?;
+    let mut path: Vec<&str> = url.path().trim_end_matches('/').split('/').collect();
+    let (vault, owner) = (path.pop()?, path.pop()?);
+    if vault.is_empty() || owner.is_empty() || path.pop()? != "dav" {
+        return None;
+    }
+    let path = format!("{}/api/v1/info", path.join("/"));
+    url.set_path(&path);
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
+/// What the answer to `GET /api/v1/info` says about files. `features.files` came with them.
+fn says(info: &serde_json::Value) -> Says {
+    if info["service"] != "pass-server" {
+        return Says::Nothing;
+    }
+    let features = &info["features"];
+    if features["files"] != true {
+        return Says::NoFiles;
+    }
+    Says::Files(features["max_file_bytes"].as_u64())
+}
 
 /// The blob collection of the vault at `config.url`. The HTTP client is made on first use, so a
 /// sync with nothing to do for files costs nothing.
@@ -35,6 +76,8 @@ pub(crate) struct WebDavBlobs {
     client: OnceCell<Client>,
     /// The collection is known to be there.
     found: Cell<bool>,
+    /// Asked at most once a sync ([`WebDavBlobs::says`]).
+    says: Cell<Option<Says>>,
     /// See [`Remote::unreachable`]; worded like the vault file's sync does.
     unreachable: RefCell<Option<PassError>>,
 }
@@ -98,6 +141,7 @@ impl WebDavBlobs {
             config: config.clone(),
             client: OnceCell::new(),
             found: Cell::new(false),
+            says: Cell::new(None),
             unreachable: RefCell::new(None),
         }
     }
@@ -128,11 +172,49 @@ impl WebDavBlobs {
         if let Some(e) = self.unreachable() {
             return Err(e);
         }
-        Ok(self
-            .client()?
-            .agent
+        let client = self.client()?;
+        let agent = match method {
+            "GET" | "PUT" => &client.transfers,
+            _ => &client.agent,
+        };
+        Ok(agent
             .request(method, url)
             .set("Authorization", &auth(&self.config)))
+    }
+
+    /// What the server says it can do. No answer is no error: trying tells it too.
+    fn says(&self) -> Result<Says> {
+        if let Some(says) = self.says.get() {
+            return Ok(says);
+        }
+        if let Some(e) = self.unreachable() {
+            return Err(e);
+        }
+        let mut says = Says::Nothing;
+        if let Some(url) = info_url(&self.config.url) {
+            match self.client()?.agent.get(&url).call() {
+                Ok(response) => {
+                    let mut bytes = Vec::new();
+                    let read = response
+                        .into_reader()
+                        .take(MAX_INFO_BYTES)
+                        .read_to_end(&mut bytes);
+                    if read.is_ok() {
+                        says = serde_json::from_slice(&bytes)
+                            .map_or(Says::Nothing, |info| self::says(&info));
+                    }
+                }
+                Err(ureq::Error::Status(..)) => {}
+                Err(err) => {
+                    let error = self.error(&tr!("action.upload"), err);
+                    if self.unreachable().is_some() {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        self.says.set(Some(says));
+        Ok(says)
     }
 
     /// The error for an upload answered with `err`.
@@ -179,17 +261,32 @@ impl WebDavBlobs {
 
     pub(crate) fn put_now(&self, id: &str, bytes: &[u8]) -> std::result::Result<(), NotStored> {
         let url = files_url(&self.config.url, Some(id))?;
-        if bytes.len() > SMALL_BLOB && !self.found.get() {
-            self.find_collection()?;
-            self.found.set(true);
+        if bytes.len() > SMALL_BLOB {
+            let action = || tr!("action.upload");
+            match self.says()? {
+                Says::NoFiles => {
+                    return Err(NotStored {
+                        reason: FilesWaitReason::ServerTooOld,
+                        error: crate::net::status_error(&action(), 404),
+                    })
+                }
+                Says::Files(Some(max)) if bytes.len() as u64 > max => {
+                    return Err(crate::net::status_error(&action(), 413).into())
+                }
+                Says::Files(_) => self.found.set(true),
+                Says::Nothing if !self.found.get() => {
+                    self.find_collection()?;
+                    self.found.set(true);
+                }
+                Says::Nothing => {}
+            }
         }
         for first in [true, false] {
-            let sent = self
+            let request = self
                 .request("PUT", &url)?
                 .set("Content-Type", "application/octet-stream")
-                .set("If-None-Match", "*")
-                .send_bytes(bytes);
-            match sent {
+                .set("If-None-Match", "*");
+            match crate::net::send_paced(request, bytes) {
                 Ok(_) => {
                     self.found.set(true);
                     return Ok(());
@@ -220,8 +317,7 @@ impl WebDavBlobs {
         match self.request("GET", &url)?.call() {
             Ok(response) => {
                 let mut bytes = Vec::new();
-                response
-                    .into_reader()
+                crate::net::Paced::new(response.into_reader())
                     .take(MAX_BLOB_BYTES as u64 + 1)
                     .read_to_end(&mut bytes)
                     .map_err(|e| {
@@ -349,6 +445,44 @@ mod tests {
             files_url("https://x.example/v/my%20vault.vault?a=1", Some("ab")).unwrap(),
             "https://x.example/v/my%20vault.vault.files/ab?a=1"
         );
+    }
+
+    #[test]
+    fn the_info_address_is_on_the_vaults_server() {
+        let info = |url: &str| info_url(url);
+        assert_eq!(
+            info("https://pass.example.com/dav/ann/home").as_deref(),
+            Some("https://pass.example.com/api/v1/info")
+        );
+        assert_eq!(
+            info("https://h:8443/pass/dav/ann/my%20home/?a=1").as_deref(),
+            Some("https://h:8443/pass/api/v1/info")
+        );
+        // Nextcloud and other WebDAV servers.
+        for url in [
+            "https://dav.example.com/remote.php/dav/files/me/pass.vault",
+            "https://dav.example.com/pass.vault",
+            "https://dav.example.com/dav/pass.vault",
+            "https://dav.example.com/",
+        ] {
+            assert_eq!(info(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_names_no_files_is_older() {
+        let of = |json: &str| says(&serde_json::from_str(json).unwrap());
+        assert_eq!(of(r#"{"service":"pass-server"}"#), Says::NoFiles);
+        assert_eq!(
+            of(r#"{"service":"pass-server","features":{"files":true,"max_file_bytes":5}}"#),
+            Says::Files(Some(5))
+        );
+        assert_eq!(
+            of(r#"{"service":"pass-server","features":{"files":true}}"#),
+            Says::Files(None)
+        );
+        assert_eq!(of(r#"{"service":"other","features":{}}"#), Says::Nothing);
+        assert_eq!(of("[1]"), Says::Nothing);
     }
 
     #[test]

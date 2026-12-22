@@ -4654,7 +4654,7 @@ mod tests {
         let late = tablet.upsert(Item { notes: "tablet".into(), ..other.clone() }).unwrap();
 
         laptop.merge_remote(phone.serialize().unwrap()).unwrap();
-        assert_eq!(laptop.get(shared.id.clone()).unwrap().unwrap().notes, "far");
+        assert_eq!(laptop.get(shared.id.clone()).unwrap().notes, "far");
         assert_eq!(laptop.lock().settings.as_ref().unwrap().data.get("demo"), Some("on"));
         let limit = crate::now_ms() + MAX_CLOCK_LEAD_MS + 60_000;
         for (what, at) in [
@@ -4665,15 +4665,15 @@ mod tests {
         }
         // The item with the far date can still be edited, and that edit wins everywhere.
         let edited = laptop
-            .upsert(Item { notes: "mine".into(), ..laptop.get(shared.id.clone()).unwrap().unwrap() })
+            .upsert(Item { notes: "mine".into(), ..laptop.get(shared.id.clone()).unwrap() })
             .unwrap();
         assert!(edited.updated_at > far.updated_at);
         assert!(laptop.upsert(item("After it")).unwrap().updated_at < limit);
         phone.merge_remote(laptop.serialize().unwrap()).unwrap();
-        assert_eq!(phone.get(shared.id.clone()).unwrap().unwrap().notes, "mine");
+        assert_eq!(phone.get(shared.id.clone()).unwrap().notes, "mine");
         // And the tablet's edit is neither lost nor older than what the laptop has.
         laptop.merge_remote(tablet.serialize().unwrap()).unwrap();
-        assert_eq!(laptop.get(other.id).unwrap().unwrap().notes, "tablet");
+        assert_eq!(laptop.get(other.id).unwrap().notes, "tablet");
         assert!(late.updated_at < limit);
         // Nor after a restart.
         let again = Vault::unlock(laptop.serialize().unwrap(), "pw".into(), "laptop".into()).unwrap();
