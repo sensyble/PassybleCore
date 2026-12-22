@@ -1024,6 +1024,41 @@ fn export_then_import_keeps_the_data() {
     assert_eq!(get("Note").notes, "just a note");
 }
 
+/// A login that has only a website (and notes) stays a login with it, and a website given with
+/// something that isn't a login is kept as a field.
+#[test]
+fn websites_without_a_password_are_kept() {
+    let v = vault();
+    for (title, notes) in [("Forum", "ask Ann for access"), ("Shop", "")] {
+        v.upsert(Item {
+            title: title.into(),
+            notes: notes.into(),
+            urls: vec![format!("https://{}.example.com", title.to_lowercase())],
+            ..Default::default()
+        })
+        .unwrap();
+    }
+    let (out, _) = exported(&v);
+    let r = parse_cxf(&out.json);
+    assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+    let forum = find(&r, "Forum");
+    assert_eq!(forum.kind, ItemKind::Login);
+    assert_eq!(forum.urls, ["https://forum.example.com"]);
+    assert_eq!(forum.notes, "ask Ann for access");
+    assert_eq!(find(&r, "Shop").urls, ["https://shop.example.com"]);
+
+    let mut card: Value = serde_json::from_str(&doc(json!([
+        {"type": "credit-card", "number": {"fieldType": "concealed-string", "value": "4111111111111111"}},
+    ])))
+    .unwrap();
+    card["accounts"][0]["items"][0]["scope"] =
+        json!({"urls": ["https://bank.example.com"], "androidApps": []});
+    let r = parse_cxf(&card.to_string());
+    let card = find(&r, "Example");
+    assert_eq!(card.kind, ItemKind::Card);
+    assert_eq!(field(card, "https://bank.example.com").kind, FieldKind::Url);
+}
+
 #[test]
 fn importing_the_same_file_twice_adds_nothing() {
     let v = vault();

@@ -540,7 +540,7 @@ categories as tags**, 2FA secrets, passkeys. Per source:
 
 * *Bitwarden JSON*: logins, notes, cards (brand, number, expiry, code), identities (name, contact, address, company; the
   user name, social security, passport and licence numbers become custom fields, the last three hidden), custom fields
-  (type hidden → hidden), passkeys; folders and collections become tags. Trash and SSH keys are skipped.
+  (type hidden → hidden), passkeys; folders and collections become tags; SSH keys. Trash is skipped.
 * *Bitwarden CSV*: folder (or collections) becomes a tag, the `fields` column custom fields (all plain text: the CSV
   doesn't mark hidden ones); only login and note rows: card, identity and other rows are skipped as "<type> items
   aren't supported".
@@ -548,7 +548,9 @@ categories as tags**, 2FA secrets, passkeys. Per source:
   and extra sections as custom fields), custom fields (hidden and 2FA-type extra fields hidden); with more than one
   vault each item is tagged with its vault's name. Aliases and trashed items are skipped.
 * *1Password 1PUX*: logins, passwords, notes, cards, identities, concealed fields as hidden custom fields, the item's
-  tags (plus the vault name when the export has several vaults); archived and trashed items and other categories are skipped.
+  tags (plus the vault name when the export has several vaults); SSH keys;
+  every other category (bank accounts, passports, servers, ...) as a note with all its fields. Archived and trashed
+  items and documents are skipped.
 * *KeePassXC CSV*: the group path becomes a nested tag (the `Root/` prefix dropped); the recycle bin is skipped.
 * *KeePass `.kdbx`*: title, user name, password, URL (plus KeePassXC's `KP2A_URL*` extra URLs), notes, TOTP (KeePassXC's
   `otp` URI, KeePass 2.47+'s `TimeOtp-*` fields, the older `TOTP Seed` / `TOTP Settings`; Steam codes are reported as
@@ -564,7 +566,7 @@ categories as tags**, 2FA secrets, passkeys. Per source:
   exports, so as before.
 * *Passyble JSON* (`PassybleJson`, below): everything it holds, nothing skipped except items that were in the trash.
 
-Still skipped (and listed): Bitwarden CSV cards and identities, aliases, HOTP and Steam codes, SSH keys and items in the
+Still skipped (and listed): Bitwarden CSV cards and identities, aliases, HOTP and Steam codes, damaged or passphrase-protected SSH keys and items in the
 source's trash or archive. Matching against the vault: a **card** matches a vault card with the same number (cards without
 a number match by title); an **identity** matches by title, full name and e-mail; both merge by filling fields the vault's
 item leaves empty (`merge::absorb_details`; tags and custom fields with a different name or value are added), and a
