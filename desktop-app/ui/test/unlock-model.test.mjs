@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { autoHelloMode, listMayAskHello, quickUnlock } from "../views/unlock-model.js";
+import { autoHelloMode, autoStartFailed, forgetFailedStart, listMayAskHello, noteFailedStart, quickUnlock } from "../views/unlock-model.js";
 
 const form = (extra = {}) => ({ auto: undefined, ready: true, active: true, usePassword: false, typed: false, ...extra });
 
@@ -95,10 +95,15 @@ test("the command-line prompt offers Allow once next to Allow this terminal unti
     const body = part(name);
     assert.match(body, /const once = h\("button", \{ class: "btn primary"[^\n]*answer\(\{ decision: "once" \}\)/, name);
     assert.match(body, /class: "btn", type: "button", text: t\("prompt\.\w+_allow_until_lock"\)/, name);
-    assert.match(body, /class: "spacer" \}\), deny, untilLock, once\)/, name);
+    assert.match(body, /decisions\(deny, untilLock, once\)/, name);
     assert.match(body, /deny\.focus\(\)/, name);
   }
   assert.match(part("renderCli"), /const untilLock = data\.can_remember\s+\?/);
+  // One layout for the three: a row, or a column when the row would wrap (also once the font came).
+  assert.match(part("decisions"), /class: "spacer" \}\), deny, untilLock, once\)/);
+  assert.match(part("stackDecisions"), /classList\.add\("stacked"\)/);
+  assert.match(part("render"), /renderCounter\(\);\s+stackDecisions\(\);\s+fitWindow\(\);/);
+  assert.match(part("render"), /document\.fonts\.ready\.then/);
 });
 
 test("the locked list starts Windows Hello only with the app's grant, on main-opened", () => {
@@ -108,4 +113,24 @@ test("the locked list starts Windows Hello only with the app's grant, on main-op
   const body = view.slice(view.indexOf("async windowOpened()"), view.indexOf("Runs `action` with the vault unlocked, after"));
   assert.match(body, /const granted = await invoke\("take_auto_hello"\);\s+if \(granted && /);
   assert.doesNotMatch(body, /visibilityState|hasFocus/);
+});
+
+test("a vault whose start by itself failed waits until it was opened another way", () => {
+  noteFailedStart("a");
+  assert.ok(autoStartFailed("a"));
+  assert.ok(!autoStartFailed("b"), "other vaults still start");
+  forgetFailedStart("b");
+  assert.ok(autoStartFailed("a"), "opening another vault changes nothing");
+  forgetFailedStart("a");
+  assert.ok(!autoStartFailed("a"));
+  noteFailedStart(null);
+  assert.ok(!autoStartFailed(null));
+
+  const view = readFileSync(new URL("../views/vault.js", import.meta.url), "utf8");
+  const list = view.slice(view.indexOf("async windowOpened()"), view.indexOf("Runs `action` with the vault unlocked, after"));
+  assert.ok(list.indexOf("autoStartFailed(vault.id)") > 0 && list.indexOf("autoStartFailed(vault.id)") < list.indexOf('invoke("take_auto_hello")'), "asked before the grant is used up");
+  assert.match(view, /if \(!status\.locked\) for \(const v of status\.vaults \|\| \[\]\) if \(v\.active\) forgetFailedStart\(v\.id\);/);
+  const form = readFileSync(new URL("../views/unlock.js", import.meta.url), "utf8");
+  assert.match(form, /this\.usePassword = !!status\.prefer_password \|\| autoStartFailed\(vault\.id\);/);
+  assert.match(form, /if \(!isHelloCancelled\(e\)\) noteFailedStart\(this\.vault\.id\);/, "a cancelled Windows Hello is not a failure");
 });

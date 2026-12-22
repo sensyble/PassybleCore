@@ -4,6 +4,7 @@
 
 import { t } from "../i18n.js";
 import { isCommandKey } from "./app-keys.js";
+import { NESTED_KEY } from "./item-types-model.js";
 import { APP_PIN } from "./merge-model.js";
 
 export const DEFAULT_RULE = "subdomains";
@@ -130,3 +131,103 @@ export function notesCounter(length, max = NOTES_MAX) {
 }
 
 export const notesMaxLength = (length, max = NOTES_MAX) => Math.max(max, length);
+
+// ---- an item that changed while it was being edited
+
+const PLAIN = ["title", "username", "password", "totp", "notes", "favorite", "ai_access"];
+// Lists merge entry by entry: what names an entry.
+const LISTS = {
+  urls: (r) => r.url,
+  fields: (f) => f.name,
+  tags: (tag) => tag.toLowerCase(),
+  android_never_show: (pkg) => pkg,
+  passkeys: (p) => p.credential_id,
+};
+const NESTED = ["card", "identity", ...new Set(Object.values(NESTED_KEY))];
+// The parts of an SSH key the user names or switches; the others belong to one key and stay together.
+const SSH_OWN = ["ssh_key.comment", "ssh_key.agent"];
+
+/** The same text for the same content: key order and empty values don't count. */
+function canon(v) {
+  if (v === undefined || v === null || v === "" || v === false || v === 0) return "";
+  if (Array.isArray(v)) return v.length ? `[${v.map(canon).join(",")}]` : "";
+  if (typeof v !== "object") return JSON.stringify(v);
+  const own = Object.keys(v).sort().map((k) => [k, canon(v[k])]).filter(([, x]) => x);
+  return own.length ? `{${own.map(([k, x]) => `${k}:${x}`).join(",")}}` : "";
+}
+
+const same = (a, b) => canon(a) === canon(b);
+
+/** An item's editable parts by key: `password`, `urls` (with their rules), `card.number`, `wifi.ssid`... */
+function parts(item) {
+  const out = { urls: urlRows(item.urls, item.url_rules), android_apps: item.android_apps || [] };
+  for (const key of PLAIN) out[key] = item[key];
+  for (const key of ["fields", "tags", "android_never_show", "passkeys"]) out[key] = item[key] || [];
+  for (const name of NESTED) for (const [k, v] of Object.entries(item[name] || {})) out[`${name}.${k}`] = v;
+  return out;
+}
+
+/** Both sides' changes to a list. `clash`: the same entry was changed on both; `mine` wins there. */
+function mergeList(base, mine, theirs, nameOf) {
+  const byName = (list) => {
+    const seen = {};
+    return new Map(list.map((x) => {
+      const name = nameOf(x) || "";
+      seen[name] = (seen[name] || 0) + 1;
+      return [`${seen[name]} ${name}`, x];
+    }));
+  };
+  const [b, m, o] = [byName(base), byName(mine), byName(theirs)];
+  const list = [];
+  let clash = false;
+  for (const [id, x] of m) {
+    const untouched = b.has(id) && same(x, b.get(id));
+    if (untouched) {
+      if (o.has(id)) list.push(o.get(id));
+      continue;
+    }
+    list.push(x);
+    if (!same(o.get(id), b.get(id)) && !same(o.get(id), x)) clash = true;
+  }
+  for (const [id, x] of o) {
+    if (m.has(id)) continue;
+    if (!b.has(id)) list.push(x);
+    else if (!same(x, b.get(id))) clash = true;
+  }
+  return { list, clash };
+}
+
+/**
+ * The user's edit on top of a newer version of the item. `loaded`: the item the editor started from, `fresh`: the
+ * newer version, `base` and `mine`: what the form gave when it opened and what it gives now. Only what the user
+ * changed is taken from `mine`; where both changed the same thing, `mine` wins and `both` says so. `{ item, theirs:
+ * [{ key, value, both }], changed }`: the item to save, what is new in the newer version (what both changed alike
+ * left out), and whether the user changed anything.
+ */
+export function mergeEdit({ loaded, fresh, base, mine }) {
+  const [was, now, from, to] = [loaded, fresh, base, mine].map(parts);
+  const keys = [...new Set([was, now, from, to].flatMap(Object.keys))];
+  const edited = new Set(keys.filter((key) => !same(from[key], to[key])));
+  if (keys.some((key) => key.startsWith("ssh_key.") && edited.has(key) && !SSH_OWN.includes(key))) {
+    for (const key of keys) if (key.startsWith("ssh_key.") && !SSH_OWN.includes(key)) edited.add(key);
+  }
+  const item = JSON.parse(JSON.stringify(fresh));
+  const clashes = new Set();
+  for (const key of edited) {
+    const [name, sub] = key.split(".");
+    if (LISTS[key]) {
+      const { list, clash } = mergeList(from[key], to[key], now[key], LISTS[key]);
+      if (key === "urls") Object.assign(item, savedUrls(list));
+      else item[key] = list;
+      if (clash) clashes.add(key);
+      continue;
+    }
+    if (sub) item[name] = { ...(item[name] || {}), [sub]: to[key] };
+    else item[key] = to[key];
+    if (!same(was[key], now[key])) clashes.add(key);
+  }
+  const theirs = keys
+    .filter((key) => !same(was[key], now[key]) && !same(now[key], to[key]))
+    .map((key) => ({ key, value: now[key], both: clashes.has(key) }));
+  return { item, theirs, changed: edited.size > 0 };
+}

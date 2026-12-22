@@ -7,10 +7,11 @@
 // Up front only what the item is; the rest sits under "More details" (closed for a new item, see `detailsOpen`).
 // A login's password is checked as typed (`password_check`, on this PC only); it only warns, saving is never blocked.
 
-import { confirmDialog, confirmDiscard, errorText, formatCode, formatDate, formatNumber, h, icon, iconButton, modal, infoTip, invoke, keyLabel, mount, pressEscape, t, toast, tx } from "../lib.js";
+import { confirmDialog, confirmDiscard, errorText, expiryText, formatCode, formatDate, formatNumber, h, icon, iconButton, modal, infoTip, invoke, keyLabel, mount, pressEscape, t, toast, tx } from "../lib.js";
+import { errorCode } from "./account-keys-model.js";
 import { generatorControls, generatorOptions, saveGeneratorOptions, usernamePanel } from "./generator.js";
 import { siteOf } from "./generator-model.js";
-import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "./editor-model.js";
+import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, mergeEdit, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "./editor-model.js";
 import { CLASSIC_KINDS, formValues, isTypedKind, KIND_ICONS, kindLabel, selectOptions, sshCanSign, sshFileName, TYPED_KINDS, titleFromFields, typedForm, typedHeading, typedSave, typedTitlePlaceholder } from "./item-types-model.js";
 import { checkContext, passwordFeedback } from "./password-issues-model.js";
 import { roleLabel, saveVaultChoices } from "./teams-model.js";
@@ -131,6 +132,87 @@ function secretInput(props, onInput) {
     mount(eye, icon(show ? "eyeOff" : "eye"));
   }, "");
   return { input, el: h("div", { class: "input-group" }, input, eye) };
+}
+
+const isItemChanged = (e) => errorCode(e) === "item_changed" || errorText(e) === t("errors.item_changed");
+
+/** The name of a part of an item (`mergeEdit`'s keys) and whether it is a secret; null for what no form shows. */
+function partName(key, kind) {
+  const typed = isTypedKind(kind) && typedForm(kind).find((f) => f.key === key);
+  if (typed) return { label: typed.label, secret: typed.key === "password" || String(typed.type).startsWith("secret") };
+  if (key.startsWith("identity.")) {
+    const row = IDENTITY_GROUPS.flatMap(([, rows]) => rows).find(([k]) => `identity.${k}` === key);
+    return row ? { label: row[1] } : null;
+  }
+  return {
+    title: { label: t("field.title") },
+    username: { label: t("field.username") },
+    password: { label: t("field.password"), secret: true },
+    urls: { label: t("editor.website") },
+    totp: { label: t("editor.totp"), secret: true },
+    notes: { label: t("field.notes") },
+    fields: { label: t("editor.custom_fields") },
+    tags: { label: t("editor.tags") },
+    favorite: { label: t("editor.favorite") },
+    ai_access: { label: t("editor.ai_share") },
+    passkeys: { label: t("field.passkeys") },
+    android_apps: { label: t("field.android_apps") },
+    android_never_show: { label: t("field.android_apps") },
+    "card.cardholder_name": { label: t("vault.cardholder") },
+    "card.number": { label: t("card.number"), secret: true },
+    "card.expiry_month": { label: t("card.expires") },
+    "card.expiry_year": { label: t("card.expires") },
+    "card.security_code": { label: t("vault.security_code"), secret: true },
+    "card.pin": { label: t("card.pin"), secret: true },
+  }[key] || null;
+}
+
+/** What `mergeEdit` found new in the other version, one row per name: `[{ label, secret, text, both }]`. */
+function newerRows(theirs, fresh) {
+  const rows = new Map();
+  for (const { key, value, both } of theirs) {
+    const name = partName(key, fresh.kind);
+    if (!name) continue;
+    const text = key.startsWith("card.expiry") ? expiryText(fresh.card.expiry_month, fresh.card.expiry_year)
+      : key === "urls" ? value.map((r) => r.url).join(", ")
+      : key === "tags" ? value.join(", ")
+      : typeof value === "string" ? value
+      : value === null || value === undefined ? "" : t("editor.conflict_changed");
+    const had = rows.get(name.label);
+    rows.set(name.label, { ...name, text, both: both || !!(had && had.both) });
+  }
+  return [...rows.values()];
+}
+
+/**
+ * The item changed while it was edited: what is new in the other version, and what to do with the edit. Resolves
+ * "save" (both together), "newer" (the edit is dropped) or "keep" (back to the form; also Esc).
+ */
+function openChangedDialog(rows) {
+  return new Promise((resolve) => {
+    let answer = "keep";
+    const m = modal({ label: t("editor.conflict_title"), cls: "compare", onClose: () => resolve(answer) });
+    const button = (label, cls, value) => h("button", { class: `btn ${cls}`.trim(), type: "button", text: label, on: { click: () => { answer = value; m.close(); } } });
+    const keep = button(t("editor.keep_editing"), "", "keep");
+    mount(m.box,
+      h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("history")), h("h2", { class: "grow", text: t("editor.conflict_title") })),
+      h("p", { text: t("editor.conflict_text") }),
+      h("div", { class: "section-title", text: t("editor.conflict_newer") }),
+      h("div", { class: "fields conflict-rows" }, rows.map((r) => h("div", { class: "frow" },
+        h("span", { class: "label", text: r.label }),
+        h("div", { class: "value" },
+          !r.text ? h("div", { class: "faint", text: t("editor.conflict_empty") })
+            : r.secret ? secretInput({ value: r.text, readonly: true, "aria-label": r.label }, () => {}).el
+            : h("div", { class: "conflict-text selectable", text: r.text }),
+          r.both ? h("div", { class: "hint", text: t("editor.conflict_both") }) : null)))),
+      h("p", { class: "muted", text: t("editor.conflict_rest") }),
+      h("div", { class: "row modal-actions" },
+        button(t("editor.conflict_discard"), "danger", "newer"),
+        h("span", { class: "spacer" }),
+        keep,
+        button(t("editor.conflict_save"), "primary", "save")));
+    keep.focus();
+  });
 }
 
 export function ruleBadgeEl(rule) {
@@ -352,6 +434,9 @@ export class Editor {
     this.nameSeq = 0;
     this.nameTimer = null;
     this.render();
+    // To tell what the user changed from what changed elsewhere, if the item did meanwhile (`mergeEdit`).
+    this.loaded = item ? JSON.parse(JSON.stringify(item)) : null;
+    this.untouched = item ? JSON.parse(JSON.stringify(this.collect())) : null;
   }
 
   render() {
@@ -1363,16 +1448,13 @@ export class Editor {
     this.hooks.onCancel();
   }
 
-  async save() {
-    // A second Save (click or Mod+S) while the first is on its way would save a new item twice.
-    if (this.saving) return;
-    this.error.textContent = "";
+  /** The item as the form has it now. */
+  collect() {
     const it = this.item;
     const kind = it.kind;
     const identity = {};
     for (const [key, el] of Object.entries(this.identityInputs)) identity[key] = el.value;
-    const year = Number(this.cardYear.value) || 0;
-    const dto = {
+    return {
       ...it,
       title: this.title.value,
       username: this.username.value,
@@ -1387,7 +1469,7 @@ export class Editor {
             cardholder_name: this.cardHolder.value,
             number: this.cardNumber.input.value,
             expiry_month: Number(this.cardMonth.value) || 0,
-            expiry_year: year,
+            expiry_year: Number(this.cardYear.value) || 0,
             security_code: this.cardCode.input.value,
             pin: this.cardPin.input.value,
             brand: (it.card && it.card.brand) || "",
@@ -1402,6 +1484,49 @@ export class Editor {
       tags: this.tags.values(),
       ai_access: this.aiShare.checked ? this.aiMode.value : null,
     };
+  }
+
+  /**
+   * Saves `dto`. If the item changed since the editor opened (a sync, the extension, a file added here), only what the
+   * user changed goes on top of the newer version; when that version has something the user hasn't seen, they decide
+   * first. Resolves the saved item, or null when nothing was saved.
+   */
+  async send(dto) {
+    let item = dto;
+    for (let round = 1; ; round++) {
+      try {
+        return await invoke("save_item", { item });
+      } catch (e) {
+        if (!dto.id || !isItemChanged(e) || round > 5) throw e;
+      }
+      const fresh = await invoke("get_item_for_edit", { id: dto.id });
+      if (!this.isOpen()) return null;
+      const merged = mergeEdit({ loaded: this.loaded, fresh, base: this.untouched, mine: dto });
+      item = merged.item;
+      const rows = newerRows(merged.theirs, fresh);
+      if (!rows.length) continue;
+      const choice = merged.changed ? await openChangedDialog(rows) : "newer";
+      if (!this.isOpen()) return null;
+      if (choice === "keep") throw new Error(t("editor.conflict_unsaved"));
+      if (choice === "newer") {
+        this.dirty = false;
+        this.detachKeys();
+        this.hooks.onNewer(dto.id);
+        return null;
+      }
+      round = 1;
+    }
+  }
+
+  async save() {
+    // A second Save (click or Mod+S) while the first is on its way would save a new item twice.
+    if (this.saving) return;
+    this.error.textContent = "";
+    const it = this.item;
+    const kind = it.kind;
+    const dto = this.collect();
+    const { identity } = dto;
+    const year = kind === "card" ? dto.card.expiry_year : 0;
     const unnamed = this.fieldRows.findIndex((f) => !f.name.trim() && f.value);
     if (unnamed >= 0) {
       this.error.textContent = t("editor.field_needs_name");
@@ -1431,7 +1556,8 @@ export class Editor {
     this.form.inert = true;
     this.form.setAttribute("aria-busy", "true");
     try {
-      const saved = await invoke("save_item", { item: dto });
+      const saved = await this.send(dto);
+      if (!saved) return;
       this.dirty = false;
       this.detachKeys();
       toast(t("common.saved"));

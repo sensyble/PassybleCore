@@ -54,7 +54,12 @@
 .attachment-row.busy { opacity: 0.65; }
 .attachment-row .attachment-name { font-weight: 500; }
 .attachment-row .actions { flex-wrap: wrap; justify-content: flex-end; }
-.attachment-missing { color: var(--warning-text); font-size: var(--fs-caption); }
+.attachment-waiting { display: flex; align-items: flex-start; gap: 5px; color: var(--text-2); font-size: var(--fs-caption); }
+.conflict-text { max-height: 120px; overflow-y: auto; white-space: pre-line; }
+.attachment-row.waits { flex-wrap: wrap; }
+.attachment-row.waits > .value { flex: 1 1 190px; }
+.attachment-row.waits > .actions { margin-inline-start: auto; }
+.attachment-waiting > svg { flex: none; width: 13px; height: 13px; margin-top: 2px; }
 .attachments-warning { align-items: flex-start; }
 .editor-files { gap: 8px; padding: 16px 24px; }
 .editor-files .section-title { margin-top: 0; }

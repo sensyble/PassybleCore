@@ -132,3 +132,17 @@ test("a Settings page opened directly loads its content", () => {
     assert.deepEqual(loaded.splice(0), [], "not again while it is open");
   }
 });
+
+test("a Team's page: sections in the sidebar, who waits first, and what the buttons do said before", () => {
+  const admin = readFileSync(new URL("../views/teams-admin.js", import.meta.url), "utf8");
+  const render = admin.slice(admin.indexOf("  render() {"), admin.indexOf("  waitingGroup(d) {"));
+  assert.match(render, /\["overview", [^\n]*\[this\.waitingGroup\(d\), this\.recoveryWaits, this\.orgGroup/);
+  assert.match(render, /this\.family \? null : \["departments"/);
+  assert.match(render, /this\.hooks\.onSections\(/);
+  assert.match(admin, /settingsRow\("users", t\("admin\.access_matrix"\), \{\s+value: t\("admin\.access_matrix_sub"\)/);
+  assert.match(admin, /effect: t\("admin\.confirm_effect"/);
+  const teams = readFileSync(new URL("../views/teams.js", import.meta.url), "utf8");
+  assert.match(teams, /if \(this\.hooks\.onSections\) this\.hooks\.onSections\(null\);/, "leaving gives the item list back");
+  const view = readFileSync(new URL("../views/vault.js", import.meta.url), "utf8");
+  assert.match(view, /this\.teamsView\.focus\(\);/, "out of the search box");
+});

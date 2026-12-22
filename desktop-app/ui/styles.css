@@ -562,6 +562,8 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--scrim); }
 .modal { width: 580px; max-width: 100%; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 24px 28px; background: var(--surface-raised); border-radius: var(--r-dialog); box-shadow: var(--shadow); }
 .modal.narrow { width: 460px; }
+.modal.compare { width: 660px; }
+.modal.compare .modal-actions .btn { padding-left: 12px; padding-right: 12px; }
 .modal:focus { outline: none; }
 .modal h2 { font-size: 20px; line-height: 1.2; letter-spacing: -0.02em; }
 .modal .modal-actions, .modal form > .row:last-child { position: sticky; bottom: -24px; margin-bottom: -24px; padding: var(--sp-3) 0 24px; background: var(--surface-raised); z-index: 1; }
@@ -744,12 +746,13 @@ button.pill.warn:hover { border-color: var(--warning-text); }
 .settings .set-card, .set-card { padding: 4px; gap: 0; margin: 0; border-radius: var(--r-card); background: var(--surface); }
 .modal .set-card { padding: 0; margin: 0 -12px; background: none; }
 .set-card:empty { display: none; }
+.files-waiting > .set-row { position: relative; }
 .set-row { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 10px 16px; border-radius: 12px; }
 /* A hairline between rows (and before a panel or "Developer options"), never above the first one
    shown, inset from the card's edges. */
 .set-card > :is(.set-row, .set-panel, details.more) { position: relative; }
 .set-card > :not([hidden]):not(:empty) ~ :is(.set-row, .set-panel, details.more):not([hidden])::before,
-.set-rows > .set-row + .set-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; border-top: 1px solid var(--border); pointer-events: none; }
+.set-rows > .set-row + .set-row::before, .files-waiting > .set-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; border-top: 1px solid var(--border); pointer-events: none; }
 label.set-row, .set-row.set-toggle { cursor: default; }
 .set-row.set-link:hover, label.set-row:hover, .set-row.set-toggle:hover { background: var(--fill-hover); }
 .set-row.set-link:active { background: var(--fill-selected); }
@@ -1262,6 +1265,11 @@ label.set-row:has(input:disabled):hover { background: transparent; }
 .onboard.welcome details.more { border-top: 0; padding-top: 0; }
 .btn.choice.big.recommended:hover { background: color-mix(in srgb, var(--surface-3), var(--text) 5%); }
 .prompt .actions > .btn:not(.primary) { flex: none; }
+/* Three answers that don't fit in a row: one under the other, all as wide as the window. */
+.prompt .actions.stacked { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 8px; }
+.prompt .actions.stacked > .btn { width: 100%; height: auto; min-height: 36px; justify-content: center; text-align: center; white-space: normal; }
+.prompt .actions.stacked > #counter:empty { display: none; }
+.teams-view .pane-header h2:focus { outline: none; }
 .sidebar-top { gap: 8px; padding-bottom: 6px; }
 .sidebar .list-item { padding-top: 7px; padding-bottom: 7px; }
 .list-head { margin-top: 2px; padding: 4px 2px 6px; }
@@ -1327,7 +1335,7 @@ p, .hint, .set-sub, .set-intro, .choice-text, .faint { text-wrap: pretty; }
 .center-stack > .switch-link { margin-top: -6px; font-size: 13px; }
 .center-stack > .switch-link .link { color: var(--text-2); font-weight: 500; }
 .onboard .google-note { justify-content: center; text-align: center; }
-.note-line > span { flex: 1; min-width: 0; }
+.note-line > :is(span, div) { flex: 1; min-width: 0; }
 .sidebar-bottom.stack { height: auto; padding: 12px 16px 16px; }
 .breach-section .breach-card > .row { flex-direction: row-reverse; justify-content: flex-end; }
 
