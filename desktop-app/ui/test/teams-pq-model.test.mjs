@@ -2,11 +2,11 @@
 // A shared vault's quantum-resistance line: what it says, whom it names, when "Upgrade now" shows, and the
 // confirmation naming who loses access. Demo accounts only.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 import { setCatalog } from "../i18n.js";
-import { namesText, quantumLine, upgradeConfirm } from "../views/teams-pq-model.js";
+import { namesText, quantumLine, riskTexts, upgradeConfirm } from "../views/teams-pq-model.js";
 
 const en = JSON.parse(readFileSync(new URL("../i18n/en.json", import.meta.url), "utf8"));
 setCatalog("en", en, en);
@@ -20,6 +20,49 @@ test("a quantum-resistant vault says so, and names members still waiting", () =>
   assert.equal(waiting.state, "waiting");
   assert.match(waiting.value, /acc_victor uses an older Passyble/);
   assert.equal(waiting.upgrade, false);
+});
+
+test("a member whose key isn't confirmed isn't said to be locked out", () => {
+  const one = quantumLine({ quantum_resistant: true, behind: [], unsigned: ["Bob"], known: true });
+  assert.equal(one.state, "unsigned");
+  assert.equal(one.cls, "warn");
+  assert.match(one.value, /^Bob may still be able to open this vault, but their new key isn't confirmed yet\. They should open Passyble once/);
+  const two = quantumLine({ quantum_resistant: true, behind: [], unsigned: ["Bob", "Carol"], known: true });
+  assert.equal(two.value, "These members may still be able to open this vault, but their new key isn't confirmed yet: Bob, Carol. They should open Passyble once, or they lose access the next time the members change.");
+  // Both kinds: each member is in one sentence only.
+  const both = quantumLine({ quantum_resistant: true, behind: ["Victor"], unsigned: ["Bob"], known: true });
+  assert.equal(both.state, "waiting");
+  assert.match(both.value, /^Victor uses an older Passyble and can't open this vault until they update\. Bob may still/);
+});
+
+test("the confirmation of a change names who may lose access by it", () => {
+  const risks = [
+    { vault_id: "v1", vault: "Engineering", members: ["acc_mia", "acc_bob", "acc_dan"], unsigned: ["acc_bob", "acc_dan"] },
+    { vault_id: "v2", vault: "Ops", members: ["acc_mia", "acc_bob"], unsigned: ["acc_bob"] },
+  ];
+  const nameOf = (a) => ({ acc_bob: "Bob", acc_dan: "Dan" })[a];
+  assert.deepEqual(riskTexts(risks, nameOf, { touches: (r) => r.members.includes("acc_dan"), leaving: "acc_dan" }), [
+    "Bob may lose access to Engineering when its members or their access change, because their new key isn't confirmed yet. Ask them to open Passyble once first.",
+  ]);
+  assert.equal(riskTexts(risks, nameOf).length, 2);
+  // Only the person who is removed anyway: nothing to say.
+  assert.deepEqual(riskTexts(risks, nameOf, { touches: (r) => r.vault_id === "v2", leaving: "acc_bob" }), []);
+  assert.deepEqual(riskTexts(undefined, nameOf), []);
+  // Every dialog that changes who is in a vault shows it.
+  const admin = readFileSync(new URL("../views/teams-admin.js", import.meta.url), "utf8");
+  assert.equal(admin.match(/riskBanners\(this\.risks/g).length, 6);
+  assert.match(admin, /risks: this\.risksOf\(\["everyone"/);
+});
+
+test("the texts about unconfirmed keys and lost access are in every language", () => {
+  const dir = new URL("../i18n/", import.meta.url);
+  for (const f of readdirSync(dir).filter((n) => /^[a-z]{2}(-[A-Z]{2})?\.json$/.test(n) && n !== "en.json")) {
+    const catalog = JSON.parse(readFileSync(new URL(f, dir), "utf8"));
+    for (const k of ["teams.pq_unsigned", "teams.pq_member_unsigned", "teams.may_lose_access", "teams.no_access", "teams_rs.notice_lost_access"]) {
+      assert.ok(catalog[k], `${f}: ${k}`);
+      assert.notDeepEqual(catalog[k], en[k], `${f}: ${k} isn't translated`);
+    }
+  }
 });
 
 test("before the upgrade a manager sees who is behind and may upgrade now", () => {

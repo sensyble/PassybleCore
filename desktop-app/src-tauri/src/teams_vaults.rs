@@ -447,19 +447,26 @@ pub fn sync_pending(app: &AppHandle) {
     for n in &notices {
         crate::teams_pq::check_soon(&n.vault_id);
     }
+    if !notices.is_empty() {
+        // First, so nobody is named who has access again a moment later.
+        crate::teams_pq::maintain_all(app, &agent);
+    }
     keep_notices(&agent, &notices);
     teams::emit_changed(app);
 }
 
-/// What a sync did to members lists by itself, and who can't open the vault since a new list or key it made.
+/// What a sync did to members lists by itself, and who lost access by it and hasn't got it back since
+/// ([`crate::teams_pq::maintain_all`]).
 fn keep_notices(agent: &Agent, notices: &[pass_agent::LinkedNotice]) {
     let notices: Vec<Value> = notices
         .iter()
         .map(|n| {
-            let made_a_list = n.notice.rotated_after_leave || !n.notice.reapplied.is_empty();
-            let vault = agent.shared_vault(&n.vault_id).filter(|_| made_a_list);
-            let no_access = vault.map(|v| crate::teams_pq::without_access(&v)).unwrap_or_default();
-            teams::notice_json(&n.vault_id, &n.name, &n.notice, &no_access)
+            let mut notice = n.notice.clone();
+            if let Some(vault) = agent.shared_vault(&n.vault_id) {
+                let out = crate::teams_pq::without_access(&vault);
+                notice.lost_access.retain(|a| out.contains(a));
+            }
+            teams::notice_json(&n.vault_id, &n.name, &notice)
         })
         .collect();
     cache().notices.extend(notices);
@@ -742,7 +749,6 @@ pub async fn shared_vault_info(app: AppHandle, vault_id: String) -> Res<Value> {
         };
         let mut answer = json!({
             "vault": vault_ref,
-            "info": serde_json::to_value(&info).unwrap_or(Value::Null),
             "pending": pending,
             "can_manage": can_manage,
             "key": config.key,
@@ -752,6 +758,8 @@ pub async fn shared_vault_info(app: AppHandle, vault_id: String) -> Res<Value> {
             .and_then(|home| home.shared_signer_status(&vault));
         put_signer_status(&mut answer, signer.as_ref());
         answer["pq"] = crate::teams_pq::page_status(&app, &agent, &vault, &config);
+        // That may have given somebody access.
+        answer["info"] = serde_json::to_value(vault.shared_info()).unwrap_or(Value::Null);
         Ok(answer)
     })
     .await

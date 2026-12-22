@@ -40,8 +40,8 @@ import {
 import { withFreshSignIn } from "./account-keys.js";
 import { departureRows, outcomeLines } from "./handover-model.js";
 import { handoverRows, leaveWithVaults, sayOnlyManager } from "./teams-handover.js";
-import { compareFirst, formDialog, labelled, openConfirmKeysDialog, openNeedsCompareDialog, selectOf } from "./teams-dialogs.js";
-import { noAccessText } from "./teams-pq-model.js";
+import { compareFirst, formDialog, labelled, openConfirmKeysDialog, openNeedsCompareDialog, riskBanners, selectOf } from "./teams-dialogs.js";
+import { noAccessText, riskTexts } from "./teams-pq-model.js";
 import { compareList, durationText, fingerprintText, orgKindLabel, orgRoleLabel, passwordModeLabel, recoveryQuantum, roleLabel, ROLES, strengthName } from "./teams-model.js";
 
 function rowButton(label, onClick, cls = "") {
@@ -98,6 +98,18 @@ export class OrgAdminView {
   noAccessLines(r) {
     const names = peopleNames(this.data);
     return ((r && r.no_access) || []).map((n) => noAccessText(n.vault, n.accounts, (a) => names[a]));
+  }
+
+  /** Members who may lose access by a change to the vaults `touches` picks, for its confirmation (`riskTexts`). */
+  risks(touches, leaving = "") {
+    const names = peopleNames(this.data);
+    return riskTexts((this.data.overview || {}).at_risk, (a) => names[a], { touches, leaving });
+  }
+
+  /** The vaults one of `keys` (`department:...`, `account:...`, `everyone`) is given access to. */
+  risksOf(keys) {
+    const given = new Set(this.data.vaults.filter((v) => keys.some((k) => grantRole(v.access, k))).map(vaultId));
+    return this.risks((r) => given.has(r.vault_id));
   }
 
   destroy() {
@@ -332,7 +344,8 @@ export class OrgAdminView {
   }
 
   confirm(m) {
-    openConfirmKeysDialog({ account: m.account_id, name: m.name || m.email, fingerprint: m.keys && m.keys.fingerprint, changed: keyState(m) === "changed", effect: t("admin.confirm_effect", { person: m.name || m.email }) },
+    openConfirmKeysDialog({ account: m.account_id, name: m.name || m.email, fingerprint: m.keys && m.keys.fingerprint, changed: keyState(m) === "changed", effect: t("admin.confirm_effect", { person: m.name || m.email }),
+      risks: this.risksOf(["everyone", `account:${m.account_id}`, ...(m.departments || []).map((id) => `department:${id}`)]) },
       (fingerprint) => this.confirmKeys(m.account_id, m.name || m.email, fingerprint));
   }
 
@@ -480,7 +493,10 @@ export class OrgAdminView {
     formDialog({
       title: t("admin.member_departments_title", { person: m.name || m.email }),
       iconName: "users",
-      body: [h("div", { class: "col" }, boxes.map(({ d, box }) => h("label", { class: "check" }, box, d.name)))],
+      body: [
+        h("div", { class: "col" }, boxes.map(({ d, box }) => h("label", { class: "check" }, box, d.name))),
+        riskBanners(this.risksOf(depts.map((d) => `department:${d.id}`))),
+      ],
       onSubmit: async () => {
         const steps = boxes.filter((b) => b.box.checked !== b.was).map((b) => ({
           cmd: "org_department_member", args: { id: b.d.id, accountId: m.account_id, add: b.box.checked }, done: () => { b.was = b.box.checked; },
@@ -526,6 +542,7 @@ export class OrgAdminView {
         h("p", { text: t(rows.some((r) => !r.goes) ? "handover.remove_text" : "admin.remove_text") }),
         rows.length ? h("div", { class: "section-title", text: t("handover.vaults_of", { person: name }) }) : null,
         rows.length ? handoverRows(rows, ownerName, t("handover.stays_note_admin", { person: name })) : null,
+        riskBanners(this.risks((r) => r.members.includes(m.account_id), m.account_id)),
       ],
       onSubmit: async () => {
         try {
@@ -570,6 +587,7 @@ export class OrgAdminView {
       body: [
         h("p", { text: t("admin.remove_text") }),
         labelled(t("admin.successor"), successor, t("admin.successor_hint")),
+        riskBanners(this.risks((r) => r.members.includes(m.account_id), m.account_id)),
       ],
       onSubmit: () => this.send("org_offboard", { member: m.member_id, accountId: m.account_id, transferTo: successor.value || null }),
     });
@@ -749,7 +767,7 @@ export class OrgAdminView {
           rowButton(t("admin.dept_members"), () => this.departmentMembers(dep)),
           rowButton(t("admin.rename"), () => this.renameDepartment(dep)),
           rowButton(t("common.remove"), async () => {
-            const ok = await confirmDialog({ title: t("admin.dept_delete_title", { name: dep.name }), text: t("admin.dept_delete_text"), confirm: t("common.remove"), danger: true });
+            const ok = await confirmDialog({ title: t("admin.dept_delete_title", { name: dep.name }), text: [h("p", { text: t("admin.dept_delete_text") }), riskBanners(this.risksOf([`department:${dep.id}`]))], confirm: t("common.remove"), danger: true });
             if (ok) this.run("org_department_delete", { id: dep.id }, () => toast(t("admin.dept_deleted", { name: dep.name })));
           }),
         ],
@@ -797,7 +815,10 @@ export class OrgAdminView {
     formDialog({
       title: t("admin.dept_members_title", { name: dep.name }),
       iconName: "users",
-      body: [h("div", { class: "col teams-checks" }, boxes.map(({ m, box }) => h("label", { class: "check" }, box, m.name || m.email)))],
+      body: [
+        h("div", { class: "col teams-checks" }, boxes.map(({ m, box }) => h("label", { class: "check" }, box, m.name || m.email))),
+        riskBanners(this.risksOf([`department:${dep.id}`])),
+      ],
       onSubmit: async () => {
         const steps = boxes.filter((b) => b.box.checked !== b.was).map((b) => ({
           cmd: "org_department_member", args: { id: dep.id, accountId: b.m.account_id, add: b.box.checked }, done: () => { b.was = b.box.checked; },
@@ -883,7 +904,8 @@ export class OrgAdminView {
       title: vaults.length === 1 ? t("admin.access_title", { vault: vaultName(vaults[0]) }) : t("admin.access_matrix"),
       iconName: "users",
       cls: "wide",
-      body: [h("p", { class: "muted", text: t("admin.access_text") }), matrix.el, h("p", { class: "faint", text: t("admin.access_rotation_note") })],
+      body: [h("p", { class: "muted", text: t("admin.access_text") }), matrix.el, h("p", { class: "faint", text: t("admin.access_rotation_note") }),
+        riskBanners(this.risks((r) => columns.some((c) => c.id === r.vault_id)))],
       onSubmit: async () => {
         const changes = changedAccess(before, matrix.read());
         const left = await this.sendAll(changes.map((c) => ({

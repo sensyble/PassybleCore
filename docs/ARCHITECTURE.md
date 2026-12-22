@@ -1895,7 +1895,10 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
 * **Nobody loses access silently** (desktop, `ListChange` in `teams_pq.rs`): around every change to a list and every new
   key made on the device, members without a signed X-Wing key get it from the backend, before the change and once more
   after it. Who still can't open the vault then is named where the change was made, and in a notice on the Teams page that
-  stays until it is dismissed; also for keys the app or a sync made by itself. The next refresh looks for their keys again.
+  stays until it is dismissed; also for keys the app or a sync made by itself (`MembersNotice::lost_access`, read after
+  `pq_maintain` had its turn). The next refresh looks for their keys again. Before a change, the confirmation names the
+  members with `unsigned_key` in the vaults it touches (`org_overview().at_risk`), and the vault's page lists them apart
+  from those who can't open it (`pq.unsigned`, `pq.behind`).
 * **Apps**: the desktop (`desktop-app/src-tauri/src/teams_pq.rs`) runs `pq_maintain` after each refresh for vaults
   it manages (the members' keys at most every 15 minutes per vault, only for members not yet ready) and on the
   shared vault page, which shows the status line and "Upgrade now". The WebAssembly module exports `pqStatus`,

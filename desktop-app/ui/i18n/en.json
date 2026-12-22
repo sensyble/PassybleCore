@@ -3222,8 +3222,10 @@
   "teams.pq_resistant": "Quantum-resistant",
   "teams.pq_resistant_sub": "Also protected against future quantum computers, for every member.",
   "teams.pq_info": "Technical details: shared with post-quantum encryption (ML-KEM-768 together with X25519).",
-  "teams.no_access": {"one": "{names} can't open {vault} until their Passyble is up to date. Access comes back on its own.", "other": "{names} can't open {vault} until their Passyble is up to date. Access comes back on its own."},
+  "teams.no_access": {"one": "{names} can't open {vault} now. Ask them to open an up-to-date Passyble once. A manager's Passyble then gives them access on its own.", "other": "{names} can't open {vault} now. Ask them to open an up-to-date Passyble once. A manager's Passyble then gives them access on its own."},
+  "teams.may_lose_access": {"one": "{names} may lose access to {vault} when its members or their access change, because their new key isn't confirmed yet. Ask them to open Passyble once first.", "other": "{names} may lose access to {vault} when its members or their access change, because their new key isn't confirmed yet. Ask them to open Passyble once first."},
   "teams.pq_waiting": {"one": "{names} uses an older Passyble and can't open this vault until they update.", "other": "{count} members use an older Passyble and can't open this vault until they update: {names}."},
+  "teams.pq_unsigned": {"one": "{names} may still be able to open this vault, but their new key isn't confirmed yet. They should open Passyble once, or they lose access the next time the members change.", "other": "These members may still be able to open this vault, but their new key isn't confirmed yet: {names}. They should open Passyble once, or they lose access the next time the members change."},
   "teams.pq_not_yet": "Not yet quantum-resistant",
   "teams.pq_not_yet_sub": "A manager's Passyble upgrades it once every member uses Passyble 0.2 or later.",
   "teams.pq_soon": "Every member has updated. It becomes quantum-resistant at the next sync.",
@@ -3235,6 +3237,7 @@
   "teams.pq_upgrade_text_all": "Every member can open it after the upgrade.",
   "teams.pq_upgraded": "{vault} is now quantum-resistant",
   "teams.pq_member_waiting": "Waiting for update",
+  "teams.pq_member_unsigned": "New key not confirmed",
   "teams.sync_state": "Sync",
   "teams.synced_ago": "Synced {ago}",
   "teams.this_shared_vault": "This shared vault",
@@ -3271,6 +3274,10 @@
   "teams_rs.notice_dropped": {
     "one": "{count} change to {vault} couldn't be applied.",
     "other": "{count} changes to {vault} couldn't be applied."
+  },
+  "teams_rs.notice_lost_access": {
+    "one": "{count} member lost access to {vault}. Ask them to open an up-to-date Passyble once. A manager's Passyble then gives them access on its own.",
+    "other": "{count} members lost access to {vault}. Ask them to open an up-to-date Passyble once. A manager's Passyble then gives them access on its own."
   },
   "teams_rs.notice_reapplied": {
     "one": "Your change to {vault} was applied again.",

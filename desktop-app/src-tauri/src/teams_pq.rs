@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use pass_agent::{Agent, LinkedVaultConfig};
-use pass_core::{MemberRole, PublicKeys, QuantumStatus, Vault};
+use pass_core::{MemberInfo, MemberRole, PublicKeys, QuantumStatus, SharedInfo, Vault};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::AppHandle;
@@ -33,7 +33,7 @@ fn checked() -> MutexGuard<'static, Option<HashMap<String, Instant>>> {
 
 /// The members whose published keys matter now: before the upgrade everyone but this account
 /// (all need X-Wing keys), after it the members still waiting for access.
-pub fn accounts_to_check(info: &pass_core::SharedInfo) -> Vec<String> {
+pub fn accounts_to_check(info: &SharedInfo) -> Vec<String> {
     info.members
         .iter()
         .filter(|m| m.account != info.account)
@@ -64,11 +64,39 @@ pub struct NoAccess {
     pub accounts: Vec<String>,
 }
 
-/// The members, other than this account, the current key isn't wrapped for (right after a change; before one the core
-/// also counts those who would lose access by it).
+/// The members, other than this account, who can't open the vault.
 pub fn without_access(vault: &Vault) -> Vec<String> {
-    let Some(info) = vault.shared_info() else { return Vec::new() };
-    info.members.iter().filter(|m| m.waiting && m.account != info.account).map(|m| m.account.clone()).collect()
+    vault.shared_info().map(|i| locked_out(&i)).unwrap_or_default()
+}
+
+fn locked_out(info: &SharedInfo) -> Vec<String> {
+    let out = |m: &&MemberInfo| m.waiting && !m.unsigned_key && m.account != info.account;
+    info.members.iter().filter(out).map(|m| m.account.clone()).collect()
+}
+
+/// The members who may still be able to open the vault, but lose access with the next change of the members or the key unless their
+/// signed key is there first ([`MemberInfo::unsigned_key`]).
+pub fn unsigned_keys(info: &SharedInfo) -> Vec<String> {
+    info.members.iter().filter(|m| m.unsigned_key).map(|m| m.account.clone()).collect()
+}
+
+/// For the confirmation before a change to the open vaults of `org` this account manages: `[{ vault_id, vault, members,
+/// unsigned }]`, only those with [`unsigned_keys`].
+pub fn at_risk(agent: &Agent, org: &str) -> Vec<Value> {
+    let vaults = agent.open_vaults().into_iter();
+    vaults.filter_map(|(r, vault)| Some((r, vault.shared_info()?)))
+        .filter(|(_, info)| info.role == MemberRole::Manage && info.org.as_deref() == Some(org))
+        .filter_map(|(r, info)| risk_of(&r.id, &r.name, &info))
+        .collect()
+}
+
+fn risk_of(vault_id: &str, name: &str, info: &SharedInfo) -> Option<Value> {
+    let unsigned = unsigned_keys(info);
+    if unsigned.is_empty() {
+        return None;
+    }
+    let members: Vec<&str> = info.members.iter().map(|m| m.account.as_str()).collect();
+    Some(json!({ "vault_id": vault_id, "vault": name, "members": members, "unsigned": unsigned }))
 }
 
 /// A change to a shared vault's list, or a new key, made on this device. A list by a test build of 0.2 has X-Wing keys
@@ -135,19 +163,28 @@ pub fn check_soon(vault_id: &str) {
     }
 }
 
-/// `shared_vault_info().pq` for the page: [`QuantumStatus`] plus `known` (whether `behind` was
-/// checked against the backend, a manager's view only).
-pub fn status_json(status: Option<QuantumStatus>, known: bool) -> Value {
+/// `shared_vault_info().pq` for the page, from the vault as it is now and the keys fetched for it.
+fn status_of(vault: &Vault, directory: Vec<PublicKeys>, known: bool) -> Value {
+    let unsigned = vault.shared_info().map(|i| unsigned_keys(&i)).unwrap_or_default();
+    status_json(vault.pq_status(directory), unsigned, known)
+}
+
+/// [`QuantumStatus`] plus `known` (whether `behind` was checked against the backend, a manager's view only). In a
+/// quantum-resistant vault the core's `behind` has two kinds of members: here `behind` are those who can't open the
+/// vault, and `unsigned` those who may still be able to ([`unsigned_keys`]).
+fn status_json(status: Option<QuantumStatus>, unsigned: Vec<String>, known: bool) -> Value {
     match status {
         Some(s) => {
-            let behind = if s.quantum_resistant || known {
+            let mut behind = if s.quantum_resistant || known {
                 s.behind
             } else {
                 Vec::new()
             };
+            behind.retain(|a| !unsigned.contains(a));
             json!({
                 "quantum_resistant": s.quantum_resistant,
                 "behind": behind,
+                "unsigned": unsigned,
                 "can_upgrade": s.can_upgrade && known,
                 "can_grant": s.can_grant,
                 "known": known || s.quantum_resistant,
@@ -167,7 +204,7 @@ pub fn page_status(
 ) -> Value {
     let manages = vault.shared_role() == Some(MemberRole::Manage);
     if !manages || crate::app_versions::blocked() {
-        return status_json(vault.pq_status(Vec::new()), false);
+        return status_of(vault, Vec::new(), false);
     }
     let dir = directory(app, config, vault);
     if let Ok(true) = vault.pq_maintain(dir.clone()) {
@@ -176,7 +213,7 @@ pub fn page_status(
         }
         checked().get_or_insert_with(HashMap::new).insert(vault.vault_id(), Instant::now());
     }
-    status_json(vault.pq_status(dir), true)
+    status_of(vault, dir, true)
 }
 
 /// After a sync of the shared vaults: in every open vault this account manages that isn't fully
@@ -234,7 +271,7 @@ pub async fn shared_vault_pq_upgrade(app: AppHandle, vault_id: String) -> Res<Va
         let dir = directory(&app, &config, &vault);
         vault.pq_upgrade_now(dir.clone()).map_err(pass_err)?;
         save_and_upload(&agent, &vault_id, &config.key)?;
-        Ok(json!({ "pq": status_json(vault.pq_status(dir), true) }))
+        Ok(json!({ "pq": status_of(&vault, dir, true) }))
     })
     .await
 }
@@ -274,7 +311,7 @@ mod tests {
         let info = vault.shared_info().unwrap();
         assert!(info.quantum_resistant);
         assert!(accounts_to_check(&info).is_empty());
-        let status = status_json(vault.pq_status(Vec::new()), true);
+        let status = status_of(&vault, Vec::new(), true);
         assert_eq!(status["quantum_resistant"], true);
         assert_eq!(status["behind"], json!([]));
     }
@@ -321,14 +358,14 @@ mod tests {
         // they update", with "Upgrade now".
         let dir = vec![bob.public_keys(), old_victor];
         assert!(!vault.pq_maintain(dir.clone()).unwrap());
-        let status = status_json(vault.pq_status(dir), true);
+        let status = status_of(&vault, dir, true);
         assert_eq!(status["quantum_resistant"], false);
         assert_eq!(status["behind"], json!(["acc_victor"]));
         assert_eq!(status["can_upgrade"], true);
         // Victor updated: the next check makes it quantum-resistant.
         let dir = vec![bob.public_keys(), victor.public_keys()];
         assert!(vault.pq_maintain(dir.clone()).unwrap());
-        let status = status_json(vault.pq_status(dir), true);
+        let status = status_of(&vault, dir, true);
         assert_eq!(status["quantum_resistant"], true);
         assert_eq!(status["behind"], json!([]));
         // Everyone on 0.2: quantum-resistant from the start.
@@ -390,6 +427,33 @@ mod tests {
         assert!(without_access(&vault).is_empty());
     }
 
+    /// A list by a test build of 0.2 can't be made here: only what the core says about it.
+    #[test]
+    fn who_may_still_open_the_vault_is_told_apart_from_who_cannot() {
+        let alice = UserKeyset::generate("acc_alice").unwrap();
+        let bob = UserKeyset::generate("acc_bob").unwrap();
+        let victor = UserKeyset::generate("acc_victor").unwrap();
+        let home = home_of(&alice, &[&bob, &victor]);
+        let vault = Vault::create_shared(&alice, SharedKind::Org, Some("org_acme".into()), "d").unwrap();
+        for k in [&bob, &victor] {
+            vault.add_member(k.public_keys(), MemberRole::Edit, None, &home).unwrap();
+        }
+        let mut info = vault.shared_info().unwrap();
+        assert_eq!(risk_of("v1", "Engineering", &info), None);
+        for m in info.members.iter_mut().filter(|m| m.account != "acc_alice") {
+            m.waiting = true;
+            m.unsigned_key = m.account == "acc_bob";
+        }
+        assert_eq!(locked_out(&info), ["acc_victor"]);
+        assert_eq!(unsigned_keys(&info), ["acc_bob"]);
+        // Both kinds need their published keys looked up.
+        assert_eq!(accounts_to_check(&info), ["acc_bob", "acc_victor"]);
+        let risk = risk_of("v1", "Engineering", &info).unwrap();
+        assert_eq!(risk["unsigned"], json!(["acc_bob"]));
+        assert_eq!(risk["members"], json!(["acc_alice", "acc_bob", "acc_victor"]));
+        assert_eq!((&risk["vault_id"], &risk["vault"]), (&json!("v1"), &json!("Engineering")));
+    }
+
     #[test]
     fn the_page_status_hides_names_it_could_not_check() {
         let status = QuantumStatus {
@@ -398,25 +462,27 @@ mod tests {
             can_upgrade: true,
             can_grant: false,
         };
-        let member = status_json(Some(status.clone()), false);
+        let member = status_json(Some(status.clone()), Vec::new(), false);
         assert_eq!(member["behind"], json!([]));
         assert_eq!(member["can_upgrade"], false);
         assert_eq!(member["known"], false);
-        let manager = status_json(Some(status), true);
+        let manager = status_json(Some(status), Vec::new(), true);
         assert_eq!(manager["behind"], json!(["acc_bob"]));
         assert_eq!(manager["can_upgrade"], true);
         // Waiting members of a quantum-resistant vault are in the list itself: always shown.
         let waiting = status_json(
             Some(QuantumStatus {
                 quantum_resistant: true,
-                behind: vec!["acc_victor".into()],
+                behind: vec!["acc_bob".into(), "acc_victor".into()],
                 can_upgrade: false,
                 can_grant: false,
             }),
+            vec!["acc_bob".into()],
             false,
         );
         assert_eq!(waiting["behind"], json!(["acc_victor"]));
+        assert_eq!(waiting["unsigned"], json!(["acc_bob"]));
         assert_eq!(waiting["known"], true);
-        assert_eq!(status_json(None, true), Value::Null);
+        assert_eq!(status_json(None, Vec::new(), true), Value::Null);
     }
 }

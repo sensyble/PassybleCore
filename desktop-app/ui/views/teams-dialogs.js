@@ -158,10 +158,14 @@ function changedBanner(name) {
   return h("div", { class: "banner error", role: "alert" }, icon("shieldAlert"), h("span", { class: "grow", text: t("contacts.changed_warning", { person: name }) }));
 }
 
+/** Who may lose access by the change being confirmed (`riskTexts`). */
+export const riskBanners = (texts) => texts.map((text) => h("div", { class: "banner warn" }, icon("alert"), h("span", { class: "grow", text })));
+
 /**
  * Confirm this person's keys: the fingerprint received next to what they read out (typed or pasted), group by group.
  * Confirm needs a match, or "We compared it" ticked. `person.changed`: other keys than compared before (loud warning
- * first), `person.effect`: what confirming gives them. Resolves the result of `onConfirm(fingerprint)`, or null.
+ * first), `person.effect`: what confirming gives them, `person.risks`: who may lose access by it (`riskTexts`). Resolves
+ * the result of `onConfirm(fingerprint)`, or null.
  */
 export function openConfirmKeysDialog(person, onConfirm) {
   const typed = h("input", { class: "input mono", spellcheck: "false", autocomplete: "off", placeholder: t("teams.confirm_typed_placeholder") });
@@ -196,6 +200,7 @@ export function openConfirmKeysDialog(person, onConfirm) {
       person.changed ? changedBanner(name) : null,
       person.intro ? h("p", { class: "muted", text: person.intro }) : null,
       person.effect ? h("p", { text: person.effect }) : null,
+      riskBanners(person.risks || []),
       h("p", {}, tx("teams.confirm_text", { person: h("strong", { class: "selectable", text: name }) })),
       grid,
       labelled(t("teams.confirm_typed"), typed),

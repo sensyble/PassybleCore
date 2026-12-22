@@ -129,6 +129,7 @@ export function askMember(m) {
   if (m.new && !m.you) marks.push({ text: t("handover.member_new"), cls: "warn" });
   if (!m.you && m.pin === "changed") marks.push({ text: t("handover.member_changed"), cls: "danger" });
   else if (!m.you && m.pin !== "pinned") marks.push({ text: t("handover.member_unverified"), cls: "warn" });
+  if (m.unsigned_key) marks.push({ text: t("teams.pq_member_unsigned"), cls: "warn" });
   return { role: roleLabel(m.role), marks, waiting: m.waiting ? t("handover.member_waiting", { person: m.name }) : "" };
 }
 

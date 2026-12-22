@@ -27,6 +27,7 @@ import {
   openEmergencyAcceptDialog,
   openEmergencyAddDialog,
   openConfirmKeysDialog,
+  riskBanners,
   openSendCreateDialog,
   openSendLinkDialog,
   openTrustDialog,
@@ -58,7 +59,7 @@ import {
   violationText,
   waitText,
 } from "./teams-model.js";
-import { noAccessText, quantumLine, upgradeConfirm } from "./teams-pq-model.js";
+import { noAccessText, quantumLine, riskTexts, upgradeConfirm } from "./teams-pq-model.js";
 
 // How long a shared vault's page waits for the e-mail addresses before it shows what it has.
 const NAMES_WAIT_MS = 1500;
@@ -897,7 +898,7 @@ export class TeamsView {
     const memberRows = members.map((m) => settingsRow(m.group ? "users" : "user", [
       h("span", { class: "ellipsis", text: this.nameOf(m.account) }),
       m.account === (this.overview && this.overview.account_id) ? h("span", { class: "chip", text: t("teams.you") }) : null,
-      m.waiting ? h("span", { class: "chip warn", text: t("teams.pq_member_waiting") }) : null,
+      m.waiting ? h("span", { class: "chip warn", text: t(m.unsigned_key ? "teams.pq_member_unsigned" : "teams.pq_member_waiting") }) : null,
     ], {
       value: [roleLabel(m.role), m.group ? t("teams.via_group", { group: m.group }) : "", m.added_by ? t("teams.added_by", { person: this.nameOf(m.added_by) }) : ""].filter(Boolean).join(" · "),
       valueTitle: m.added_at ? formatDateTime(m.added_at) : null,
@@ -910,7 +911,9 @@ export class TeamsView {
 
     const signer = signerState(info);
     // Quantum resistance: the status line, and "Upgrade now" for a manager while members are behind.
-    if (info.pq && info.pq.behind) info.pq.behind = info.pq.behind.map((x) => (typeof x === "string" ? this.nameOf(x) : x));
+    for (const list of ["behind", "unsigned"]) {
+      if (info.pq && info.pq[list]) info.pq[list] = info.pq[list].map((x) => (typeof x === "string" ? this.nameOf(x) : x));
+    }
     const signedBy = this.nameOf(i.signed_by);
     const pq = quantumLine(info.pq);
     const pqRow = pq
@@ -945,7 +948,7 @@ export class TeamsView {
     const owned = ov.backend === "server" && row.key && ov.account_id && String(row.key).startsWith(`${ov.account_id}/`);
     const leave = owned
       ? h("button", { class: "btn danger", type: "button", on: { click: () => this.serverVaultDelete(ref, name) } }, icon("trash"), t("teams.server_delete"))
-      : h("button", { class: "btn danger", type: "button", on: { click: () => this.leaveVault(ref, name) } }, icon("logOut"), t("teams.leave"));
+      : h("button", { class: "btn danger", type: "button", on: { click: () => this.leaveVault(ref, name, i) } }, icon("logOut"), t("teams.leave"));
     // A Team's vault while its password rule isn't met here.
     const ruleRows = ((ov.password_policy && ov.password_policy.blocked_vaults) || []).includes(ref.id)
       ? this.passwordRuleRows(ov.password_policy)
@@ -1040,10 +1043,13 @@ export class TeamsView {
     }
   }
 
-  async leaveVault(ref, name) {
+  async leaveVault(ref, name, info = {}) {
+    // Only a manager's leaving makes a new list here.
+    const unsigned = info.role === "manage" ? (info.members || []).filter((m) => m.unsigned_key).map((m) => m.account) : [];
+    const risks = riskTexts([{ vault: name, unsigned }], (a) => this.nameOf(a));
     const ok = await confirmDialog({
       title: t("teams.leave_title", { vault: name }),
-      text: t("teams.leave_text"),
+      text: [h("p", { text: t("teams.leave_text") }), riskBanners(risks)],
       confirm: t("teams.leave"),
       iconName: "logOut",
       danger: true,
@@ -1056,7 +1062,7 @@ export class TeamsView {
       this.afterChange();
       this.showMain();
     } catch (e) {
-      this.failed(e, () => this.leaveVault(ref, name));
+      this.failed(e, () => this.leaveVault(ref, name, info));
     }
   }
 

@@ -164,7 +164,10 @@ pub struct AskMember {
     pub new: bool,
     /// `pinned`, `not_verified` or `changed`.
     pub pin: &'static str,
+    /// Can't open the vault until their Passyble is up to date.
     pub waiting: bool,
+    /// May still be able to open it, with a key they didn't sign ([`MemberInfo::unsigned_key`]).
+    pub unsigned_key: bool,
 }
 
 /// What the person is asked before a vault becomes theirs. No secret in it.
@@ -1023,7 +1026,8 @@ impl<H: Host> Keeper<'_, H> {
                     you,
                     new: not_seen.contains(&m.account),
                     pin,
-                    waiting: m.waiting,
+                    waiting: m.waiting && !m.unsigned_key,
+                    unsigned_key: m.unsigned_key,
                 }
             })
             .collect();

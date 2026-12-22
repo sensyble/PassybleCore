@@ -3144,8 +3144,10 @@
   "teams.pq_resistant": "耐量子",
   "teams.pq_resistant_sub": "すべてのメンバーについて、将来の量子コンピューターからも保護されています。",
   "teams.pq_info": "技術的な詳細: 耐量子暗号 (ML-KEM-768 と X25519 の併用) で共有されています。",
-  "teams.no_access": {"other": "{names} さんは、Passyble が最新になるまで {vault} を開けません。その後、アクセスは自動的に戻ります。"},
+  "teams.no_access": {"other": "{names} さんは今 {vault} を開けません。最新の Passyble を一度開いてもらってください。その後、マネージャーの Passyble が自動的にアクセスを付与します。"},
+  "teams.may_lose_access": {"other": "{vault} のメンバーやアクセスを変更すると、{names} さんはアクセスできなくなる可能性があります。新しい鍵が未確認のためです。先に Passyble を一度開いてもらってください。"},
   "teams.pq_waiting": {"other": "{count} 人のメンバーが古い Passyble を使っているため、アップデートするまでこの保管庫を開けません: {names}。"},
+  "teams.pq_unsigned": {"other": "次のメンバーはまだこの保管庫を開ける可能性がありますが、新しい鍵が未確認です: {names}。Passyble を一度開いてもらってください。開かないと、次にメンバーが変更されたときにアクセスできなくなります。"},
   "teams.pq_not_yet": "まだ耐量子ではありません",
   "teams.pq_not_yet_sub": "すべてのメンバーが Passyble 0.2 以降を使うと、管理者の Passyble がアップグレードします。",
   "teams.pq_soon": "すべてのメンバーがアップデートしました。次回の同期で耐量子になります。",
@@ -3157,6 +3159,7 @@
   "teams.pq_upgrade_text_all": "アップグレード後もすべてのメンバーが開けます。",
   "teams.pq_upgraded": "{vault} は耐量子になりました",
   "teams.pq_member_waiting": "アップデート待ち",
+  "teams.pq_member_unsigned": "新しい鍵が未確認",
   "teams.sync_state": "同期",
   "teams.synced_ago": "最終同期: {ago}",
   "teams.this_shared_vault": "この共有保管庫",
@@ -3192,6 +3195,9 @@
   "teams_rs.direct_label": "{person} と共有",
   "teams_rs.notice_dropped": {
     "other": "{vault} への {count} 件の変更を適用できませんでした。"
+  },
+  "teams_rs.notice_lost_access": {
+    "other": "{count} 人のメンバーが {vault} にアクセスできなくなりました。最新の Passyble を一度開いてもらってください。その後、マネージャーの Passyble が自動的にアクセスを付与します。"
   },
   "teams_rs.notice_reapplied": {
     "other": "{vault} への {count} 件の変更を再適用しました。"

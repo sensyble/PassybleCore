@@ -131,6 +131,8 @@ test("everybody not compared is marked, whoever they are", () => {
   assert.deepEqual(marks({ pin: undefined }), ["Not compared"]);
   assert.deepEqual(marks({ you: true, new: true, pin: "not_verified" }), []);
   assert.equal(askMember({ name: "Dan", role: "view", waiting: true }).waiting, "Gets access once Dan's Passyble is up to date");
+  // Not locked out, only not confirmed.
+  assert.deepEqual(marks({ unsigned_key: true }), ["New key not confirmed"]);
 });
 
 test("a handover that can't be used is given up only by the person", () => {
@@ -170,7 +172,7 @@ test("the activity names both ends", () => {
 
 test("members a change left without access are named, in the notice and at the change", () => {
   const nameOf = (a) => ({ acc_carl: "Carl" })[a];
-  const text = "Carl can't open Legal until their Passyble is up to date. Access comes back on its own.";
+  const text = "Carl can't open Legal now. Ask them to open an up-to-date Passyble once. A manager's Passyble then gives them access on its own.";
   assert.equal(noAccessText("Legal", ["acc_carl"], nameOf), text);
   assert.match(noAccessText("Legal", ["acc_carl", "acc_x"], nameOf), /^Carl, acc_x can't open/);
   const lines = noticeLines({ name: "Legal", rotated_after_leave: true, no_access: ["acc_carl"] }, nameOf);

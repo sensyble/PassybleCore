@@ -3310,8 +3310,10 @@
   "teams.pq_resistant": "Résistant au quantique",
   "teams.pq_resistant_sub": "Protégé aussi contre les futurs ordinateurs quantiques, pour chaque membre.",
   "teams.pq_info": "Détails techniques : partagé avec un chiffrement post-quantique (ML-KEM-768 associé à X25519).",
-  "teams.no_access": {"one": "{names} ne peut pas ouvrir {vault} tant que son Passyble n’est pas à jour. L’accès revient ensuite tout seul.", "many": "{names} ne peuvent pas ouvrir {vault} tant que leur Passyble n’est pas à jour. L’accès revient ensuite tout seul.", "other": "{names} ne peuvent pas ouvrir {vault} tant que leur Passyble n’est pas à jour. L’accès revient ensuite tout seul."},
+  "teams.no_access": {"one": "{names} ne peut pas ouvrir {vault} pour l’instant. Demandez à cette personne d’ouvrir une fois Passyble à jour. Le Passyble d’un gestionnaire lui donne ensuite l’accès tout seul.", "many": "{names} ne peuvent pas ouvrir {vault} pour l’instant. Demandez à ces personnes d’ouvrir une fois Passyble à jour. Le Passyble d’un gestionnaire leur donne ensuite l’accès tout seul.", "other": "{names} ne peuvent pas ouvrir {vault} pour l’instant. Demandez à ces personnes d’ouvrir une fois Passyble à jour. Le Passyble d’un gestionnaire leur donne ensuite l’accès tout seul."},
+  "teams.may_lose_access": {"one": "{names} risque de perdre l’accès à {vault} quand ses membres ou leurs accès changent, car sa nouvelle clé n’est pas encore confirmée. Demandez d’abord à cette personne d’ouvrir Passyble une fois.", "many": "{names} risquent de perdre l’accès à {vault} quand ses membres ou leurs accès changent, car leur nouvelle clé n’est pas encore confirmée. Demandez d’abord à ces personnes d’ouvrir Passyble une fois.", "other": "{names} risquent de perdre l’accès à {vault} quand ses membres ou leurs accès changent, car leur nouvelle clé n’est pas encore confirmée. Demandez d’abord à ces personnes d’ouvrir Passyble une fois."},
   "teams.pq_waiting": {"one": "{names} utilise une ancienne version de Passyble et ne peut pas ouvrir ce coffre avant sa mise à jour.", "many": "{count} membres utilisent une ancienne version de Passyble et ne peuvent pas ouvrir ce coffre avant leur mise à jour : {names}.", "other": "{count} membres utilisent une ancienne version de Passyble et ne peuvent pas ouvrir ce coffre avant leur mise à jour : {names}."},
+  "teams.pq_unsigned": {"one": "{names} peut peut-être encore ouvrir ce coffre, mais sa nouvelle clé n’est pas encore confirmée. Cette personne doit ouvrir Passyble une fois, sinon elle perdra l’accès au prochain changement de membres.", "many": "Ces membres peuvent peut-être encore ouvrir ce coffre, mais leur nouvelle clé n’est pas encore confirmée : {names}. Ils doivent ouvrir Passyble une fois, sinon ils perdront l’accès au prochain changement de membres.", "other": "Ces membres peuvent peut-être encore ouvrir ce coffre, mais leur nouvelle clé n’est pas encore confirmée : {names}. Ils doivent ouvrir Passyble une fois, sinon ils perdront l’accès au prochain changement de membres."},
   "teams.pq_not_yet": "Pas encore résistant au quantique",
   "teams.pq_not_yet_sub": "Le Passyble d’un gestionnaire le met à niveau dès que chaque membre utilise Passyble 0.2 ou une version plus récente.",
   "teams.pq_soon": "Tous les membres ont fait la mise à jour. Il devient résistant au quantique à la prochaine synchronisation.",
@@ -3323,6 +3325,7 @@
   "teams.pq_upgrade_text_all": "Tous les membres pourront l’ouvrir après la mise à niveau.",
   "teams.pq_upgraded": "{vault} est maintenant résistant au quantique",
   "teams.pq_member_waiting": "En attente de mise à jour",
+  "teams.pq_member_unsigned": "Nouvelle clé non confirmée",
   "teams.sync_state": "Synchronisation",
   "teams.synced_ago": "Synchronisé {ago}",
   "teams.this_shared_vault": "Ce coffre partagé",
@@ -3360,6 +3363,11 @@
     "one": "{count} modification de {vault} n’a pas pu être appliquée.",
     "many": "{count} modifications de {vault} n’ont pas pu être appliquées.",
     "other": "{count} modifications de {vault} n’ont pas pu être appliquées."
+  },
+  "teams_rs.notice_lost_access": {
+    "one": "{count} membre a perdu l’accès à {vault}. Demandez à cette personne d’ouvrir une fois Passyble à jour. Le Passyble d’un gestionnaire lui donne ensuite l’accès tout seul.",
+    "many": "{count} membres ont perdu l’accès à {vault}. Demandez à ces personnes d’ouvrir une fois Passyble à jour. Le Passyble d’un gestionnaire leur donne ensuite l’accès tout seul.",
+    "other": "{count} membres ont perdu l’accès à {vault}. Demandez à ces personnes d’ouvrir une fois Passyble à jour. Le Passyble d’un gestionnaire leur donne ensuite l’accès tout seul."
   },
   "teams_rs.notice_reapplied": {
     "one": "Votre modification de {vault} a été appliquée de nouveau.",

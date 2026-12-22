@@ -3144,8 +3144,10 @@
   "teams.pq_resistant": "Tahan kuantum",
   "teams.pq_resistant_sub": "Juga terlindungi dari komputer kuantum di masa depan, untuk setiap anggota.",
   "teams.pq_info": "Detail teknis: dibagikan dengan enkripsi pascakuantum (ML-KEM-768 bersama X25519).",
-  "teams.no_access": {"other": "{names} tidak bisa membuka {vault} sampai Passyble mereka diperbarui. Setelah itu aksesnya kembali dengan sendirinya."},
+  "teams.no_access": {"other": "{names} tidak bisa membuka {vault} saat ini. Minta mereka membuka Passyble versi terbaru sekali. Setelah itu Passyble milik pengelola memberi mereka akses dengan sendirinya."},
+  "teams.may_lose_access": {"other": "{names} mungkin kehilangan akses ke {vault} saat anggota atau aksesnya berubah, karena kunci baru mereka belum dikonfirmasi. Minta mereka membuka Passyble sekali lebih dulu."},
   "teams.pq_waiting": {"other": "{count} anggota memakai Passyble versi lama dan tidak bisa membuka brankas ini sampai mereka memperbarui: {names}."},
+  "teams.pq_unsigned": {"other": "Anggota ini mungkin masih bisa membuka brankas ini, tetapi kunci baru mereka belum dikonfirmasi: {names}. Mereka perlu membuka Passyble sekali, atau akses mereka hilang saat daftar anggota berubah lagi."},
   "teams.pq_not_yet": "Belum tahan kuantum",
   "teams.pq_not_yet_sub": "Passyble milik pengelola akan meningkatkannya setelah setiap anggota memakai Passyble 0.2 atau yang lebih baru.",
   "teams.pq_soon": "Semua anggota sudah memperbarui. Brankas ini menjadi tahan kuantum pada sinkronisasi berikutnya.",
@@ -3157,6 +3159,7 @@
   "teams.pq_upgrade_text_all": "Semua anggota bisa membukanya setelah peningkatan.",
   "teams.pq_upgraded": "{vault} sekarang tahan kuantum",
   "teams.pq_member_waiting": "Menunggu pembaruan",
+  "teams.pq_member_unsigned": "Kunci baru belum dikonfirmasi",
   "teams.sync_state": "Sinkronisasi",
   "teams.synced_ago": "Disinkronkan {ago}",
   "teams.this_shared_vault": "Brankas bersama ini",
@@ -3192,6 +3195,9 @@
   "teams_rs.direct_label": "Dibagikan dengan {person}",
   "teams_rs.notice_dropped": {
     "other": "{count} perubahan pada {vault} tidak dapat diterapkan."
+  },
+  "teams_rs.notice_lost_access": {
+    "other": "{count} anggota kehilangan akses ke {vault}. Minta mereka membuka Passyble versi terbaru sekali. Setelah itu Passyble milik pengelola memberi mereka akses dengan sendirinya."
   },
   "teams_rs.notice_reapplied": {
     "other": "{count} perubahan Anda pada {vault} diterapkan lagi."
