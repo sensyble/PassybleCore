@@ -788,10 +788,13 @@ export class TeamsView {
     const label = h("input", { class: "input", value: old ? old.value : name, maxlength: "80", spellcheck: "false", autocomplete: "off" });
     const rename = rowButton(t("teams.rename"), async () => {
       const text = label.value.trim();
-      if (!text || text === name) return;
+      if (!text || (text === name && this.renameUntold !== ref.id)) return;
       rename.disabled = true;
+      // Refused by the service, the name is already the new one here: saving the same name again has to reach it.
+      this.renameUntold = ref.id;
       try {
         await invoke("shared_vault_rename", { vaultId: ref.id, label: text });
+        this.renameUntold = null;
         toast(t("teams.renamed"));
         ref.name = text;
         label.dataset.name = label.value;
