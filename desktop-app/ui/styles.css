@@ -1371,9 +1371,10 @@ body.has-version-bar #root { height: calc(100% - 44px); }
 .set-row.set-subhead { min-height: 36px; padding-top: 12px; padding-bottom: 2px; font-weight: 600; color: var(--text-2); }
 .set-row.set-actions-row { min-height: 44px; }
 /* Several buttons in a narrow window go under the text instead of squeezing it to a few letters a line. */
-.teams-view .set-row:not(.set-link) { flex-wrap: wrap; }
-.teams-view .set-row:not(.set-link) > .set-text { flex: 1 1 150px; }
-.teams-view .set-row:not(.set-link) > .set-control { max-width: calc(100% - 34px); margin-inline-start: auto; }
+:is(.teams-view, .account-keys) .set-row:not(.set-link) { flex-wrap: wrap; }
+:is(.teams-view, .account-keys) .set-row:not(.set-link) > .set-text { flex: 1 1 150px; }
+.account-keys .set-row:has(select) > .set-text { flex-basis: 220px; }
+:is(.teams-view, .account-keys) .set-row:not(.set-link) > .set-control { max-width: calc(100% - 34px); margin-inline-start: auto; }
 .teams-view #tv-label { width: 160px; }
 .row.wrap:has(> .spacer:first-child) { justify-content: flex-end; }
 .teams-notice .set-text { white-space: normal; }

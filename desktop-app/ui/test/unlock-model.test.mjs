@@ -63,13 +63,42 @@ test("the locked list asks for the grant only when Windows Hello can open the va
   assert.equal(listMayAskHello({ status: null }), false);
 });
 
-test("a vault that opens without asking anybody never opens by itself", () => {
+test("a remembered vault opens by itself with the same grant and the same guards as Windows Hello", () => {
   const remembered = { kind: "account", kept: "remember", kept_ready: true };
+  const list = (extra = {}, more = {}) => listMayAskHello({ status: soft(extra), linked: remembered, ...more });
   assert.equal(quickUnlock(vault, remembered, soft()), "remembered");
   assert.equal(quickUnlock(vault, { ...remembered, kept: "hello" }, soft()), "hello");
-  assert.equal(listMayAskHello({ status: soft(), linked: remembered }), false);
-  assert.equal(autoHelloMode(form({ asks: false })), "never");
-  assert.equal(autoHelloMode(form({ asks: false, auto: true })), "now", "the user asked for a secret");
+  assert.equal(quickUnlock(vault, { ...remembered, kept_ready: false }, soft()), null);
+  assert.equal(list(), true);
+  assert.equal(list({ hello_available: false }), true, "it needs no Windows Hello");
+  assert.equal(list({}, { covered: true }), false, "a dialog or menu is open");
+  assert.equal(list({ prefer_password: true }), false, "the password is due");
+  assert.equal(list({ unlock_requested: true }), false, "the browser asked, not the user");
+  // The form: only with the app's grant ("if-opened"), so not at a lock with the window in front.
+  assert.equal(autoHelloMode(form()), "if-opened");
+  assert.doesNotMatch(unlockSource, /asks:/);
+});
+
+test("the choice to remember says that Passyble then opens without asking", () => {
+  const keys = readFileSync(new URL("../views/account-keys.js", import.meta.url), "utf8");
+  assert.match(keys, /s\.device_key === "remember" \? t\("account_keys\.remember_note"\)/);
+  for (const lang of ["en", "de", "es", "fr", "hi", "id", "ja", "ko", "zh-CN"]) {
+    const catalog = JSON.parse(readFileSync(new URL(`../i18n/${lang}.json`, import.meta.url), "utf8"));
+    assert.ok(catalog["account_keys.remember_note"], lang);
+  }
+});
+
+test("the command-line prompt offers Allow once next to Allow this terminal until locked, like the SSH and AI ones", () => {
+  const prompt = readFileSync(new URL("../prompt.js", import.meta.url), "utf8");
+  const part = (name) => prompt.slice(prompt.indexOf(`function ${name}(`)).split("\n}\n")[0].split("\r\n}\r\n")[0];
+  for (const name of ["renderCli", "renderSshSign", "renderAiRun"]) {
+    const body = part(name);
+    assert.match(body, /const once = h\("button", \{ class: "btn primary"[^\n]*answer\(\{ decision: "once" \}\)/, name);
+    assert.match(body, /class: "btn", type: "button", text: t\("prompt\.\w+_allow_until_lock"\)/, name);
+    assert.match(body, /class: "spacer" \}\), deny, untilLock, once\)/, name);
+    assert.match(body, /deny\.focus\(\)/, name);
+  }
+  assert.match(part("renderCli"), /const untilLock = data\.can_remember\s+\?/);
 });
 
 test("the locked list starts Windows Hello only with the app's grant, on main-opened", () => {

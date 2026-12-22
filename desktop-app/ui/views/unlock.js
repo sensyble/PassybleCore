@@ -2,8 +2,8 @@
 // instead", or the master password. While Hello is up the password field shows too: typing into it (or
 // Unlock) calls Hello off (`cancel_hello_unlock`).
 //
-// Hello starts by itself only for something the user just did: opening the window (the app's one-time
-// grant, `take_auto_hello`) or asking the vault view for a secret (`options.autoHello`). Never in the
+// Hello starts by itself, and a vault remembered on this PC opens by itself, only for something the user
+// just did: opening the window or bringing it to the front (the app's one-time grant, `take_auto_hello`) or asking the vault view for a secret (`options.autoHello`). Never in the
 // hidden window of a start with Windows, after a lock, or only because Hello became available
 // (`hello-available`): that just offers it.
 //
@@ -226,6 +226,11 @@ export class UnlockPanel {
     });
   }
 
+  /** The vault opens without asking anybody: no Windows Hello text, no password field while it opens. */
+  remembered() {
+    return quickUnlock(this.vault, this.linked, this.status) === "remembered";
+  }
+
   helloReady() {
     return !!quickUnlock(this.vault, this.linked, this.status);
   }
@@ -255,8 +260,9 @@ export class UnlockPanel {
 
   render() {
     const ready = this.helloReady();
-    const helloFirst = ready && !this.usePassword && !this.helloUp;
-    this.helloStatus.hidden = !this.helloUp;
+    const remembered = this.remembered();
+    const helloFirst = ready && !this.usePassword && (!this.helloUp || remembered);
+    this.helloStatus.hidden = !this.helloUp || remembered;
     this.pw.el.hidden = helloFirst;
     this.submit.hidden = helloFirst;
     this.passwordLink.hidden = !helloFirst;
@@ -286,7 +292,7 @@ export class UnlockPanel {
     this.emailField.hidden = !linked || helloFirst || !(form.email || this.needEmail);
     this.approveLink.hidden = !linked || !form.secretKey;
     this.forgotText.textContent = linked ? (linked.locked ? t("account_reset.unlock_link") : t("account_keys.forgot_password")) : t("unlock.forgot");
-    mount(this.helloBtn, form && form.remembered ? icon("lockOpen") : icon("hello"), form && form.remembered ? t("unlock.unlock") : t("unlock.with_hello"));
+    mount(this.helloBtn, form && form.remembered ? icon("lockOpen") : icon("hello"), form && form.remembered ? t(this.helloUp ? "unlock.unlocking" : "unlock.unlock") : t("unlock.with_hello"));
   }
 
   autoMode() {
@@ -296,7 +302,6 @@ export class UnlockPanel {
       active: !!this.vault.active,
       usePassword: this.usePassword,
       typed: !!this.password.value,
-      asks: quickUnlock(this.vault, this.linked, this.status) !== "remembered",
     });
   }
 

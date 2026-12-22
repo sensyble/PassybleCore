@@ -101,7 +101,7 @@ test("the cli prompt: Deny by default, the page and prompt keys exist, the Rust 
   assert.match(prompt, /current\.kind === "cli"\) \{ answer\(\{ decision: "deny" \}\); return; \}/);
   assert.match(prompt, /function renderCli[\s\S]*?deny\.focus\(\);\r?\n\}/);
   // "Allow this terminal until locked" only for a known terminal; adding asks every time.
-  assert.match(prompt, /const allow = data\.can_remember/);
+  assert.match(prompt, /const untilLock = data\.can_remember/);
   const sources = [read("../views/developer.js"), read("../views/developer-model.js"), prompt];
   const keys = new Set();
   for (const src of sources) for (const m of src.matchAll(/"((?:developer|prompt)\.cli[a-z_]*)"/g)) keys.add(m[1]);

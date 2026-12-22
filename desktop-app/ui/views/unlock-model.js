@@ -4,7 +4,8 @@ import { linkedForm } from "./account-keys-model.js";
 
 /**
  * How `vault` opens without its password: `"hello"` (Windows Hello asks the user), `"remembered"` (a linked vault's
- * key kept on this PC without Windows Hello: opens at once, asking nothing) or null. `linked`: its `vault_access`.
+ * key kept on this PC without Windows Hello: opens at once, asking nothing) or null. Both start by themselves with the
+ * same one-time grant. `linked`: its `vault_access`.
  */
 export function quickUnlock(vault, linked, status) {
   const v = vault || {};
@@ -19,25 +20,24 @@ export function quickUnlock(vault, linked, status) {
 
 /**
  * Whether the locked list may ask the app for its one-time grant after the user opened the window or brought it to
- * the front. `covered`: a dialog or menu is open. An unlock the browser asked for never starts Windows Hello, nor
- * does a vault whose password is due.
+ * the front. `covered`: a dialog or menu is open. An unlock the browser asked for never starts by itself, nor does a
+ * vault whose password is due.
  */
 export function listMayAskHello({ status, linked = null, covered = false }) {
   if (!status || !status.locked || !status.soft_locked || covered) return false;
   if (status.unlock_requested || status.prefer_password) return false;
   const vault = (status.vaults || []).find((v) => v.active);
-  return !!vault && quickUnlock(vault, linked, status) === "hello";
+  return !!vault && !!quickUnlock(vault, linked, status);
 }
 
 /**
- * Whether the unlock form starts Windows Hello by itself: "never", "now" (`auto`: the user just asked
+ * Whether the unlock form starts Windows Hello, or opens a remembered vault, by itself: "never", "now" (`auto`: the user just asked
  * for a password, a code or an edit), or "if-opened" (only when the user just opened the window,
  * or brought it to the front, per the app's one-time grant `take_auto_hello`: a hidden window, a lock or a resume
- * never start it). `asks` false: the vault would open without asking anybody (`quickUnlock` "remembered"), so only
- * the user's own request opens it, never the window coming to the front.
+ * never start it, so a vault locked with the window in front stays locked until the user comes back to it).
  */
-export function autoHelloMode({ auto, ready, active, usePassword, typed, asks = true }) {
+export function autoHelloMode({ auto, ready, active, usePassword, typed }) {
   if (auto === false || !ready || !active || usePassword || typed) return "never";
   if (auto === true) return "now";
-  return asks ? "if-opened" : "never";
+  return "if-opened";
 }

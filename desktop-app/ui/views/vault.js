@@ -810,8 +810,8 @@ export class VaultView {
   }
 
   /**
-   * The user opened the window, or brought it to the front, over the locked list: Windows Hello starts by
-   * itself if the app grants it (`take_auto_hello`, once per opening; never for a lock, a resume or a sign-in).
+   * The user opened the window, or brought it to the front, over the locked list: Windows Hello starts, or a
+   * vault remembered on this PC opens, by itself if the app grants it (`take_auto_hello`, once per opening; never for a lock, a resume or a sign-in).
    * Calling it off closes the dialog again and leaves the list as it was.
    */
   async windowOpened() {

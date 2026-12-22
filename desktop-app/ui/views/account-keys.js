@@ -721,7 +721,8 @@ export function passwordSection({ onChanged = () => {} } = {}) {
           }
           load();
         });
-        const note = s.device_key === "hello" && !s.hello_available ? t("account_keys.hello_unavailable") : s.kept ? null : t("account_keys.not_kept_yet");
+        const note = s.device_key === "hello" && !s.hello_available ? t("account_keys.hello_unavailable")
+          : [s.device_key === "remember" ? t("account_keys.remember_note") : null, s.kept ? null : t("account_keys.not_kept_yet")].filter(Boolean).join(" ") || null;
         return settingsRow("hello", t("account_keys.on_this_pc"), { id: "ak-device-key", value: note, info: t("account_keys.on_this_pc_info"), control: select });
       },
       fingerprint: () => settingsRow("shield", t("account_keys.fingerprint"), { value: s.fingerprint || "", valueClass: "mono selectable", info: t("account_keys.fingerprint_info") }),
