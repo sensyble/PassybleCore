@@ -52,9 +52,23 @@ const VERSION_SHARED: u32 = 2;
 /// with "vault.unsupported_version".
 const VERSION_ACCOUNT: u32 = 3;
 /// The version of a quantum-resistant shared vault's file: its members list is v2 (each
-/// member's X-Wing key, the vault key wrapped with X-Wing only, `pass/members/v2`). Clients
-/// before 0.2 refuse it with "vault.unsupported_version" and never write it.
-const VERSION_SHARED_PQ: u32 = 4;
+/// member's X-Wing key with the member's signature over it, the vault key wrapped with X-Wing only,
+/// `pass/members/v2`). Clients before 0.2 refuse it with "vault.unsupported_version" and never write
+/// it. So do the test builds of 0.2 that wrote [`VERSION_SHARED_PQ_UNSIGNED`]: with that version they
+/// would drop the signatures, take the list for a broken one and upload an older list over it.
+const VERSION_SHARED_PQ: u32 = 5;
+/// The same without the members' signatures over their X-Wing keys, as test builds of 0.2 wrote it.
+/// Read only: a manager's next change to the list makes it [`VERSION_SHARED_PQ`].
+const VERSION_SHARED_PQ_UNSIGNED: u32 = 4;
+
+/// The version a shared vault's file has with the members list `m`.
+fn shared_version(m: &crate::share::members::MembersFile) -> u32 {
+    match (m.is_pq(), m.kem_signed()) {
+        (false, _) => VERSION_SHARED,
+        (true, true) => VERSION_SHARED_PQ,
+        (true, false) => VERSION_SHARED_PQ_UNSIGNED,
+    }
+}
 
 /// Argon2id parameters stored in the vault header.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,9 +448,15 @@ pub(crate) struct VaultFile {
 }
 
 impl VaultFile {
-    /// Whether this is a shared vault's file (version 2, or 4 when quantum-resistant).
+    /// Whether this is a shared vault's file (version 2, or 5 when quantum-resistant; 4 from a 0.2
+    /// test build).
     pub(crate) fn is_shared(&self) -> bool {
-        self.version == VERSION_SHARED || self.version == VERSION_SHARED_PQ
+        [
+            VERSION_SHARED,
+            VERSION_SHARED_PQ,
+            VERSION_SHARED_PQ_UNSIGNED,
+        ]
+        .contains(&self.version)
     }
 
     /// Whether this is a vault linked to a Passyble account (version 3).
@@ -871,7 +891,15 @@ pub(crate) fn parse_file(file: &[u8]) -> Result<VaultFile> {
         if format != FORMAT {
             return Err(PassError::Corrupt(tr!("vault.not_a_vault")));
         }
-        if ![VERSION, VERSION_SHARED, VERSION_ACCOUNT, VERSION_SHARED_PQ].contains(&version) {
+        if ![
+            VERSION,
+            VERSION_SHARED,
+            VERSION_ACCOUNT,
+            VERSION_SHARED_PQ,
+            VERSION_SHARED_PQ_UNSIGNED,
+        ]
+        .contains(&version)
+        {
             return Err(PassError::Corrupt(tr!("vault.unsupported_version")));
         }
         Ok(())
@@ -889,14 +917,14 @@ pub(crate) fn parse_file(file: &[u8]) -> Result<VaultFile> {
     };
     check(&parsed.format, parsed.version)?;
     if parsed.is_shared() {
-        // Version 4 carries a quantum-resistant list and version 2 a classic one; anything else
-        // was relabelled.
+        // Versions 5 and 4 carry a quantum-resistant list (with and without the members' signatures
+        // over their X-Wing keys) and version 2 a classic one; anything else was relabelled.
         if parsed.access.as_deref() != Some(shared::ACCESS_MEMBERS)
             || parsed.genesis.is_none()
             || parsed
                 .members
                 .as_ref()
-                .is_none_or(|m| m.is_pq() != (parsed.version == VERSION_SHARED_PQ))
+                .is_none_or(|m| parsed.version != shared_version(m))
         {
             return Err(PassError::Corrupt(tr!("vault.not_a_vault")));
         }
@@ -2172,11 +2200,7 @@ impl Inner {
         if let Some(shared) = &self.shared {
             return Ok(VaultFile {
                 format: FORMAT.into(),
-                version: if shared.members.is_pq() {
-                    VERSION_SHARED_PQ
-                } else {
-                    VERSION_SHARED
-                },
+                version: shared_version(&shared.members),
                 vault_id: self.vault_id.clone(),
                 header_updated_at: self.header_updated_at,
                 kdf: shared::stub_kdf(),

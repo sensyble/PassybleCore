@@ -137,12 +137,18 @@ pub struct HandoverPreview {
     /// Everyone who will have the vault, and its new key, afterwards. The owner is one of them.
     pub members: Vec<MemberInfo>,
     /// The accounts in `members`, without the owner's, that the owner's copy of this vault doesn't
-    /// have, or has with other keys. Everyone, if there is no such copy.
+    /// have, or has with other keys (another X-Wing key too, though it is their own: they signed it).
+    /// Everyone, if there is no such copy.
     pub not_seen: Vec<String>,
     /// What the owner's pins say about each of `members`, in the same order. Only for
     /// [`PinStatus::Pinned`] did the owner compare the keys; the app marks everybody else, and doesn't
     /// rely on a name the account service gives them.
     pub pins: Vec<MemberPin>,
+    /// Whether the list is tied to the vault's creation or to a list the owner's devices accepted.
+    /// `false`: the vault changed more often than the file can show, and this account never saw it
+    /// before. Then nothing in the file proves who managed it earlier; whoever wrote the file could
+    /// have made the history up, and name anybody. The app says that it can't be checked fully.
+    pub anchored: bool,
     /// One of the owner's devices has already taken the vault over with this handover: go on without
     /// asking. A later list that is itself a takeover nobody was asked about is an error instead
     /// (`share.handover_not_confirmed`).
@@ -170,6 +176,8 @@ pub struct TakeoverPreview {
     pub members: Vec<MemberInfo>,
     pub not_seen: Vec<String>,
     pub pins: Vec<MemberPin>,
+    /// As in [`HandoverPreview`]. `false`: `signed_by` too is only what the file says.
+    pub anchored: bool,
     /// Names exactly this list, for [`crate::Vault::open_takeover`].
     pub confirm: String,
 }
