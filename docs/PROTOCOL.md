@@ -2442,7 +2442,7 @@ Unknown account names are treated alike. Wrong two-factor codes (§3.7) count ex
 | `OPTIONS /dav/...` | none | `Allow: OPTIONS, GET, HEAD, PUT`, `DAV: 1` |
 | other methods on `/dav/...` | | 405 |
 | `GET /healthz` | none | `ok` |
-| `GET /api/v1/info` | none | `{ "service": "pass-server", "name", "version", "api": 1, "public_url", "features": { "password_login", "username_or_email", "email", "password_reset", "signup": "closed"\|"invite"\|"open", "versions", "two_factor" (`[auth] two_factor`: users may turn on two-factor sign-in, §3.7), "security_events" (the audit log is on, §3.8) } }`. Nothing about accounts. `Cache-Control: no-store`, `Access-Control-Allow-Origin: *`. For "Connect to *name*?" before trusting a server (§3.2, trust on first use) |
+| `GET /api/v1/info` | none | `{ "service": "pass-server", "name", "version", "api": 1, "public_url", "features": { "password_login", "username_or_email", "email", "password_reset", "signup": "closed"\|"invite"\|"open", "versions", "two_factor" (`[auth] two_factor`: users may turn on two-factor sign-in, §3.7), "security_events" (the audit log is on, §3.8), "files", "max_file_bytes" (attached files, the largest encrypted blob), "kem_keys" (quantum-resistant sharing keys) } }`. `files` and `kem_keys` are missing on servers before 0.2: they have neither. Nothing about accounts. `Cache-Control: no-store`, `Access-Control-Allow-Origin: *`. For "Connect to *name*?" before trusting a server (§3.2, trust on first use) |
 | `POST /api/v1/signup` | none | §3.6 |
 | `GET /status` | admin account's device | JSON: version, uptime, TLS mode and pin, user/device counts, vaults (size, modified, versions), backup schedule, targets and last results |
 | `GET /api/v1/whoami` | device | `{ "user", "device_id", "device_name", "admin", "vaults": [ { "vault": "alice/personal", "path": "/dav/alice/personal.vault" } ] }` |
@@ -2843,8 +2843,11 @@ accounts can always sign in.
   "methods": { "email": true, "passkey": true, "google": true },
   "authorize_url": "https://account.passyble.com/oauth/authorize",
   "token_url": "https://account.passyble.com/oauth/token",
-  "revoke_url": "https://account.passyble.com/oauth/revoke" }
+  "revoke_url": "https://account.passyble.com/oauth/revoke",
+  "features": { "kem_keys": true } }
 ```
+
+`features` is missing before 0.2: such a service drops or refuses quantum-resistant keys.
 
 `GET /healthz` answers `ok`. `/.well-known/assetlinks.json` lists the Android app (`com.sensyble.passyble`) once the
 operator has configured its signing-certificate fingerprints, else `[]`.

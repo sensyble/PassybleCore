@@ -25,6 +25,10 @@ struct Dav {
     refuse_blobs: Option<u16>,
     /// This blob is refused with 400.
     bad_blob: Option<String>,
+    /// `GET /api/v1/info` of a Passyble Server; `None`: another server, 404.
+    info: Option<String>,
+    /// How often that was asked (not in `log`).
+    info_asked: u32,
     /// Everything is answered with 401.
     signed_out: bool,
     /// (method, path, status) of every request.
@@ -59,6 +63,22 @@ fn serve(dav: Arc<Mutex<Dav>>) -> String {
                     .find(|(k, _)| k == name)
                     .map(|(_, v)| v.clone())
             };
+            if path == "/api/v1/info" {
+                assert_eq!(header("authorization"), None, "public, so no password goes along");
+                let mut d = dav.lock().unwrap();
+                d.info_asked += 1;
+                let (status, body) = match &d.info {
+                    Some(info) => (200, info.clone()),
+                    None => (404, String::new()),
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                continue;
+            }
             assert_eq!(
                 header("authorization").as_deref(),
                 Some("Basic bWU6c2VjcmV0")
@@ -524,4 +544,104 @@ fn one_bad_file_stops_no_other() {
     let files = dav.lock().unwrap().files.clone();
     assert!(files.contains_key(&format!("/dav/ann/home.files/{good}")));
     assert!(!files.contains_key(&format!("/dav/ann/home.files/{damaged}")));
+}
+
+/// A Passyble Server says what it can do: one from before files gets no file at all, and one with
+/// a lower limit no file above it. The person is told which it is, and the passwords sync.
+#[test]
+fn a_passyble_server_is_asked_before_a_large_file_goes_up() {
+    let info = |features: &str| {
+        Some(format!(
+            r#"{{"service":"pass-server","version":"0.2.0","api":1,"features":{features}}}"#
+        ))
+    };
+    let (dav, config) = setup();
+    dav.lock().unwrap().info = info(r#"{"versions":true}"#);
+    let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+    let (_, middle) = with_file(&laptop, "Middle", &[7; 100_000]);
+    let (_, large) = with_file(&laptop, "Large", &[8; 300_000]);
+
+    let result = webdav_sync(laptop.clone(), config.clone()).unwrap();
+    assert!(result.uploaded, "the passwords went up");
+    let waiting = result.files_waiting.unwrap();
+    assert_eq!(waiting.reason, Some(FilesWaitReason::ServerTooOld));
+    assert_eq!(waiting.files, 2);
+    assert_eq!(log(&dav), ["GET 404", "PUT 201"], "no file was tried");
+    assert_eq!(dav.lock().unwrap().info_asked, 1);
+
+    // Updated, with a limit of its own. "Try again" doesn't wait for the hour to pass.
+    dav.lock().unwrap().info = info(r#"{"files":true,"max_file_bytes":200000,"kem_keys":true}"#);
+    assert!(laptop.attachments_mark_pending(None).unwrap().is_empty());
+    let waiting = webdav_sync(laptop.clone(), config.clone()).unwrap().files_waiting.unwrap();
+    assert_eq!(waiting.reason, Some(FilesWaitReason::TooLarge));
+    assert_eq!((waiting.files, waiting.bytes), (1, 300_000));
+    assert!(core_message_is(waiting.message, "attachments.waiting.too_large".into()));
+    let puts = |dav: &Arc<Mutex<Dav>>| -> Vec<String> {
+        paths(dav).into_iter().filter(|(m, _)| m == "PUT").map(|(_, p)| p).collect()
+    };
+    let sent = puts(&dav);
+    assert!(sent.iter().any(|p| p.ends_with(&middle)));
+    assert!(!sent.iter().any(|p| p.ends_with(&large)), "{sent:?}");
+
+    // A higher limit: it goes up.
+    dav.lock().unwrap().info = info(r#"{"files":true,"max_file_bytes":11534336}"#);
+    assert_eq!(webdav_sync(laptop, config).unwrap().files_waiting, None);
+    assert!(puts(&dav).iter().any(|p| p.ends_with(&large)));
+}
+
+/// Hangs up on every connection before it is secure, like a server that is down behind its
+/// address, and counts them.
+fn unreachable_server() -> (WebDavConfig, Arc<Mutex<u32>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            *count.lock().unwrap() += 1;
+            drop(stream);
+        }
+    });
+    let config = WebDavConfig {
+        url: format!("https://{addr}/dav/ann/home"),
+        username: "me".into(),
+        password: "secret".into(),
+        pins: Vec::new(),
+    };
+    (config, asked)
+}
+
+/// Offline, a sync waits for the connection once, not once for the file list, once per file and
+/// once for the vault: the files stay, and the person is told why.
+#[test]
+fn offline_a_sync_asks_once_and_says_why_the_files_wait() {
+    let (dav, config) = setup();
+    let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+    let (_, one) = with_file(&laptop, "One", b"one");
+    let (_, two) = with_file(&laptop, "Two", &[7; 100_000]);
+    let (offline, asked) = unreachable_server();
+
+    let error = webdav_sync(laptop.clone(), offline.clone()).unwrap_err();
+    assert_eq!(*asked.lock().unwrap(), 1, "one wait for all of it");
+    let PassError::Network(message) = error else {
+        panic!("{error:?}");
+    };
+    assert!(core_message_is(message, "pinning.cant_connect".into()));
+    let waiting = laptop.attachments_waiting().unwrap();
+    assert_eq!((waiting.files, waiting.bytes), (2, 100_003));
+    assert_eq!(waiting.reason, Some(FilesWaitReason::Offline));
+    assert_eq!(waiting.reason.unwrap().as_str(), "offline");
+    assert!(core_message_is(waiting.message, "attachments.waiting.offline".into()));
+    assert_eq!(laptop.attachments_pending().len(), 2);
+
+    // The next sync asks again; back online everything goes up.
+    assert!(webdav_sync(laptop.clone(), offline).is_err());
+    assert_eq!(*asked.lock().unwrap(), 2);
+    let result = webdav_sync(laptop.clone(), config).unwrap();
+    assert!(result.uploaded);
+    assert_eq!((result.files_waiting, laptop.attachments_waiting()), (None, None));
+    let files = &dav.lock().unwrap().files;
+    for id in [one, two] {
+        assert!(files.contains_key(&format!("/dav/ann/home.files/{id}")));
+    }
 }

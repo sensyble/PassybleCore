@@ -6,6 +6,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::time::Duration;
 
+use pass_core::host_lock::{slow_work, HostLock};
 use pass_core::{registrable_domain, Item, ItemKind, ItemSummary, PassError, Vault};
 
 #[path = "files.rs"]
@@ -270,6 +271,52 @@ impl AgentHost {
     }
 }
 
+/// Something of the host's whose calls can take long (its files, its prompts, its sealer): in debug
+/// builds, using it while this thread holds [`Agent::state`] panics (`pass_core::host_lock`).
+pub(crate) struct Slow<T: ?Sized>(Arc<T>);
+
+impl<T: ?Sized> AsRef<T> for Slow<T> {
+    fn as_ref(&self) -> &T {
+        self
+    }
+}
+
+impl<T: ?Sized> Clone for Slow<T> {
+    fn clone(&self) -> Self {
+        Slow(self.0.clone())
+    }
+}
+
+impl<T: ?Sized> std::ops::Deref for Slow<T> {
+    type Target = T;
+
+    #[track_caller]
+    fn deref(&self) -> &T {
+        slow_work();
+        &self.0
+    }
+}
+
+/// [`Agent::state`], held.
+struct StateGuard<'a> {
+    state: MutexGuard<'a, State>,
+    _held: HostLock,
+}
+
+impl std::ops::Deref for StateGuard<'_> {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        &self.state
+    }
+}
+
+impl std::ops::DerefMut for StateGuard<'_> {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+}
+
 /// # Locks
 ///
 /// Taken in this order, any of them left out: `sync_lock` (one sync, held over the network),
@@ -281,7 +328,8 @@ impl AgentHost {
 /// [`Ui`] call or a method of an open [`Vault`] that takes the vault's own lock (a merge of
 /// thousands of items holds that one for as long as it takes). Copy the `Arc<Vault>` out, let go of
 /// `state`, work, take `state` again and check that the vault is still the one
-/// ([`State::is_home`]).
+/// ([`State::is_home`]). Debug builds panic when this is broken, whatever the timing ([`Slow`],
+/// `pass_core::host_lock`), so every test of the agent checks it.
 ///
 /// `announced`, `ai`, `ssh`, `cli`, `files`, `saver`, `save_due`, `unlock_for`, `otp_history` and
 /// `kept_sealer` are leaves: nothing else is taken while one of them is held, and no [`Ui`] method
@@ -290,7 +338,7 @@ impl AgentHost {
 pub struct Agent {
     /// Changed at runtime by [`Agent::reconfigure`]. Never held while taking `state`.
     config: RwLock<AgentConfig>,
-    pub(crate) ui: Arc<dyn Ui>,
+    pub(crate) ui: Slow<dyn Ui>,
     state: Mutex<State>,
     /// One user of the vault file at a time: a save, an unlock, a lock, a reload.
     file_lock: Mutex<()>,
@@ -310,11 +358,11 @@ pub struct Agent {
     /// How the 2FA step went per site after a fill (`otp.outcome`, `skips_2fa`).
     otp_history: Mutex<crate::otp_history::OtpHistory>,
     /// Seals the kept list on disk; `None`: memory only.
-    kept_sealer: Mutex<Option<Arc<dyn crate::kept_list::Sealer>>>,
+    kept_sealer: Mutex<Option<Slow<dyn crate::kept_list::Sealer>>>,
     /// Pending unlocks the browser asked for to fill a login: (number, item id). See
     /// [`Agent::unlock_requested_for`].
     unlock_for: Mutex<Vec<(u64, String)>>,
-    store: Arc<dyn VaultStore>,
+    store: Slow<dyn VaultStore>,
     clock: Arc<dyn Clock>,
     timers: Timers,
     /// [`Timers::Host`]: when [`Agent::save_soon`]'s save is due.
@@ -570,7 +618,7 @@ impl Agent {
         let started = host.clock.now();
         Arc::new_cyclic(|me| Agent {
             config: RwLock::new(config),
-            ui,
+            ui: Slow(ui),
             file_lock: Mutex::new(()),
             saver: Mutex::new(None),
             me: me.clone(),
@@ -603,9 +651,9 @@ impl Agent {
             keep_list: AtomicBool::new(true),
             icon_cache_dir: RwLock::new(None),
             otp_history: Mutex::new(Default::default()),
-            kept_sealer: Mutex::new(crate::kept_list::platform_sealer()),
+            kept_sealer: Mutex::new(crate::kept_list::platform_sealer().map(Slow)),
             unlock_for: Mutex::new(Vec::new()),
-            store: host.store,
+            store: Slow(host.store),
             clock: host.clock,
             timers: host.timers,
             save_due: Mutex::new(None),
@@ -635,7 +683,7 @@ impl Agent {
         self.clock.unix_ms()
     }
 
-    fn kept_sealer(&self) -> Option<Arc<dyn crate::kept_list::Sealer>> {
+    fn kept_sealer(&self) -> Option<Slow<dyn crate::kept_list::Sealer>> {
         self.kept_sealer
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -644,7 +692,14 @@ impl Agent {
 
     #[cfg(all(test, feature = "native"))]
     pub(crate) fn set_kept_sealer(&self, sealer: Option<Arc<dyn crate::kept_list::Sealer>>) {
-        *self.kept_sealer.lock().unwrap_or_else(|p| p.into_inner()) = sealer;
+        *self.kept_sealer.lock().unwrap_or_else(|p| p.into_inner()) = sealer.map(Slow);
+    }
+
+    /// Runs `f` while this thread holds [`Agent::state`].
+    #[cfg(all(test, feature = "native", feature = "webdav"))]
+    pub(crate) fn with_state_held<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _state = self.state();
+        f()
     }
 
     #[cfg(all(test, feature = "native"))]
@@ -855,8 +910,11 @@ impl Agent {
             .clone()
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    fn state(&self) -> StateGuard<'_> {
+        StateGuard {
+            state: self.state.lock().unwrap_or_else(|p| p.into_inner()),
+            _held: HostLock::new(),
+        }
     }
 
     fn cfg(&self) -> RwLockReadGuard<'_, AgentConfig> {
@@ -1091,10 +1149,9 @@ impl Agent {
     /// For the sync scheduler: usage counts have waited [`pass_core::USAGE_SYNC_INTERVAL_MS`] for
     /// a sync and should be uploaded on their own. `false` while locked.
     pub fn usage_sync_due(&self) -> bool {
-        self.state()
-            .vault
-            .clone()
-            .is_some_and(|vault| vault.usage_sync_due(self.unix_ms()))
+        // A statement of its own: `state` is free again before the vault may have to be waited for.
+        let vault = self.state().vault.clone();
+        vault.is_some_and(|vault| vault.usage_sync_due(self.unix_ms()))
     }
 
     /// Counts a use of login `item_id` so the most used logins are suggested first, saves it

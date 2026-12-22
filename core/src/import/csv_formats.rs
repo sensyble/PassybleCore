@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use super::{brand_id, invalid, parse_expiry, split_tags, Collector, Draft, ImportFormat};
+use super::apply::same_text;
+use super::typed::{self, Raw};
+use super::{invalid, json_formats, parse_expiry, split_tags, Collector, Draft, ImportFormat};
 use crate::i18n::tr;
 use crate::model::{CardData, FieldKind, IdentityData, ItemKind};
 use crate::Result;
@@ -27,6 +29,15 @@ fn header_map(text: &str) -> Option<HashMap<String, usize>> {
     Some(map)
 }
 
+/// The columns of Dashlane's `ids.csv`.
+const DASHLANE_IDS: &[&str] = &[
+    "type",
+    "number",
+    "issue_date",
+    "expiration_date",
+    "place_of_issue",
+];
+
 /// Recognises a CSV export from its header row.
 pub(crate) fn detect(text: &str) -> Option<ImportFormat> {
     let h = header_map(text)?;
@@ -46,8 +57,11 @@ pub(crate) fn detect(text: &str) -> Option<ImportFormat> {
         || all(&["title", "password", "note", "category"])
         || all(&["cc_number", "account_holder"])
         || all(&["item_name", "first_name", "last_name", "place_of_birth"])
+        || all(DASHLANE_IDS)
     {
         ImportFormat::DashlaneCsv
+    } else if all(&["cardholdername", "cardnumber", "cvc"]) {
+        ImportFormat::NordpassCsv
     } else if has("otpauth") && (has("archived") || has("tags") || has("favorite")) {
         ImportFormat::OnePasswordCsv
     } else if all(&["title", "url", "username", "password"]) && has("otpauth") {
@@ -111,6 +125,12 @@ pub(crate) fn parse(text: &str, format: ImportFormat, c: &mut Collector) -> Resu
         if cols.map.contains_key("first_name") && cols.map.contains_key("item_name") {
             return parse_dashlane_personal(text, &cols, c);
         }
+        if DASHLANE_IDS.iter().all(|k| cols.map.contains_key(*k)) {
+            return parse_dashlane_ids(text, &cols, c);
+        }
+    }
+    if format == ImportFormat::NordpassCsv {
+        return parse_nordpass(text, &cols, c);
     }
     let title = cols.find(&["name", "title"]);
     let url = cols.find(&[
@@ -145,6 +165,38 @@ pub(crate) fn parse(text: &str, format: ImportFormat, c: &mut Collector) -> Resu
     if password.is_none() && notes.is_none() && totp.is_none() {
         return Err(invalid(tr!("import.csv_no_columns")));
     }
+    // The other columns of a format become custom fields, but for the app's own bookkeeping.
+    let read = [
+        title,
+        url,
+        username,
+        email,
+        password,
+        notes,
+        totp,
+        favorite,
+        group,
+        tags_col,
+        fields,
+        archived,
+        alt_users[0],
+        alt_users[1],
+    ];
+    let reads_type = matches!(
+        format,
+        ImportFormat::BitwardenCsv | ImportFormat::ProtonPassCsv
+    );
+    let names = header_names(text);
+    let rest: Vec<(usize, String)> = names
+        .into_iter()
+        .enumerate()
+        .filter(|(i, name)| {
+            !name.trim().is_empty()
+                && !read.contains(&Some(*i))
+                && !(reads_type && kind_col == Some(*i))
+                && !BOOKKEEPING.contains(&name.trim().to_ascii_lowercase().as_str())
+        })
+        .collect();
 
     let mut r = reader(text);
     for (row, record) in r.records().enumerate() {
@@ -194,16 +246,20 @@ pub(crate) fn parse(text: &str, format: ImportFormat, c: &mut Collector) -> Resu
                 match kind.as_str() {
                     "" | "login" => {}
                     "note" => d.kind = ItemKind::Note,
-                    other => {
+                    // The CSV has no columns for the other types: only a name is nothing to keep.
+                    other
+                        if d.notes.trim().is_empty() && cell(&record, fields).trim().is_empty() =>
+                    {
                         c.skip(label, tr!("import.skip.unsupported_type", kind = other));
                         continue;
                     }
+                    _ => d.kind = ItemKind::Note,
                 }
                 // Custom fields: "name: value" lines (hidden ones aren't marked).
                 let custom = cell(&record, fields);
                 for line in custom.lines().filter(|l| !l.trim().is_empty()) {
                     match line.split_once(':') {
-                        Some((k, v)) => d.field(k, v, FieldKind::Text),
+                        Some((k, v)) => typed::place_fields(&mut d, vec![Raw::new("", k, v, None)]),
                         None => d.field("", line, FieldKind::Text),
                     }
                 }
@@ -212,8 +268,27 @@ pub(crate) fn parse(text: &str, format: ImportFormat, c: &mut Collector) -> Resu
                 "" | "login" => {}
                 "note" => d.kind = ItemKind::Note,
                 other => {
-                    c.skip(label, tr!("import.skip.unsupported_type", kind = other));
-                    continue;
+                    // The note column holds the item's content as JSON, its own note included; for a
+                    // type with a content of text only, just that text.
+                    if other == "alias" || d.notes.trim().is_empty() {
+                        c.skip(label, tr!("import.skip.unsupported_type", kind = other));
+                        continue;
+                    }
+                    let content = serde_json::from_str::<serde_json::Value>(&d.notes)
+                        .ok()
+                        .filter(serde_json::Value::is_object);
+                    match content {
+                        Some(mut content) => {
+                            d.notes = content
+                                .as_object_mut()
+                                .and_then(|o| o.remove("note"))
+                                .and_then(|n| n.as_str().map(str::to_string))
+                                .unwrap_or_default();
+                            let kind = proton_type(other);
+                            json_formats::proton_content(kind, &content, &label, &mut d, c);
+                        }
+                        None => d.kind = ItemKind::Note,
+                    }
                 }
             },
             ImportFormat::FirefoxCsv if url_cell.starts_with("chrome://") => {
@@ -223,7 +298,7 @@ pub(crate) fn parse(text: &str, format: ImportFormat, c: &mut Collector) -> Resu
             ImportFormat::LastpassCsv if url_cell.trim().eq_ignore_ascii_case("http://sn") => {
                 d.kind = ItemKind::Note;
                 d.urls.clear();
-                lastpass_note_type(&mut d);
+                lastpass_note_type(&mut d, &label, c);
             }
             ImportFormat::KeepassxcCsv
                 if group_name.to_ascii_lowercase().contains("recycle bin") =>
@@ -257,9 +332,65 @@ pub(crate) fn parse(text: &str, format: ImportFormat, c: &mut Collector) -> Resu
         {
             d.kind = ItemKind::Note;
         }
+        // A type column of a file no format is known for (or of 1Password's CSV).
+        let named = match format {
+            ImportFormat::GenericCsv | ImportFormat::OnePasswordCsv => typed::kind_named(&kind),
+            _ => None,
+        };
+        let raws: Vec<Raw> = rest
+            .iter()
+            .filter(|(i, _)| named.is_none() || kind_col != Some(*i))
+            .map(|(i, name)| Raw::new("", name, cell(&record, Some(*i)), None))
+            .filter(|r| !r.value.trim().is_empty())
+            .collect();
+        match named {
+            None | Some(ItemKind::Login) => typed::place_fields(&mut d, raws),
+            Some(kind) => typed::place_any(&mut d, kind, raws, &label, c),
+        }
         c.add(d);
     }
     Ok(())
+}
+
+/// Columns with an app's own state, not the person's data.
+const BOOKKEEPING: &[&str] = &[
+    "reprompt",
+    "archiveddate",
+    "createtime",
+    "modifytime",
+    "icon",
+    "last modified",
+    "created",
+    "formactionorigin",
+    "guid",
+    "timecreated",
+    "timelastused",
+    "timepasswordchanged",
+];
+
+fn header_names(text: &str) -> Vec<String> {
+    reader(text)
+        .headers()
+        .map(|h| {
+            h.iter()
+                .map(|n| {
+                    n.trim_matches('\u{feff}')
+                        .trim()
+                        .trim_matches('"')
+                        .to_string()
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A Proton Pass type as its JSON export spells it, from a lowercased one.
+fn proton_type(kind: &str) -> &str {
+    match kind {
+        "creditcard" => "creditCard",
+        "sshkey" => "sshKey",
+        other => other,
+    }
 }
 
 /// The tags of a folder / group cell. KeePassXC's root group (`Root/…`) is dropped and LastPass
@@ -290,101 +421,196 @@ fn group_tags(format: ImportFormat, group: &str) -> Vec<String> {
     }
 }
 
-/// LastPass secure notes of type "Credit Card" and "Address" (`NoteType:` lines in the notes)
-/// become a card and an identity; their `Notes:` stay the notes.
-fn lastpass_note_type(d: &mut Draft) {
+/// LastPass secure notes with a type (`NoteType:` in the first line, then `Name:value` lines, a
+/// value going on over the lines after it, and `Notes:` last) become items of that kind. A type
+/// Passyble has no kind for stays a note, its lines as custom fields.
+fn lastpass_note_type(d: &mut Draft, label: &str, c: &mut Collector) {
     let text = d.notes.replace("\r\n", "\n");
     let Some(rest) = text.strip_prefix("NoteType:") else {
         return;
     };
     let mut lines = rest.lines();
     let note_type = lines.next().unwrap_or_default().trim().to_string();
-    let mut map: HashMap<String, String> = HashMap::new();
+    let mut raws: Vec<Raw> = Vec::new();
     let mut notes = String::new();
     let mut in_notes = false;
+    let mut in_key = false;
     for line in lines {
         if in_notes {
             notes.push('\n');
             notes.push_str(line);
             continue;
         }
-        if let Some((k, v)) = line.split_once(':') {
-            if k == "Notes" {
+        match line.split_once(':').filter(|_| !in_key) {
+            Some(("Notes", v)) => {
                 in_notes = true;
                 notes = v.to_string();
-                continue;
             }
-            map.insert(k.trim().to_string(), v.trim().to_string());
+            Some((k, v)) => raws.push(Raw::new("", k, v.trim(), None)),
+            None => match raws.last_mut() {
+                Some(last) => {
+                    last.value.push('\n');
+                    last.value.push_str(line);
+                }
+                None => notes.push_str(line),
+            },
+        }
+        if line.contains("-----BEGIN ") {
+            in_key = true;
+        }
+        if line.contains("-----END ") {
+            in_key = false;
         }
     }
-    let get = |k: &str| map.get(k).cloned().unwrap_or_default();
-    match note_type.as_str() {
-        "Credit Card" => {
-            let (expiry_month, expiry_year) = parse_expiry(&get("Expiration Date"));
-            d.kind = ItemKind::Card;
-            d.card = Some(CardData {
-                cardholder_name: get("Name on Card"),
-                number: get("Number"),
-                expiry_month,
-                expiry_year,
-                security_code: get("Security Code"),
-                brand: brand_id(&get("Type")),
-                ..Default::default()
-            });
-        }
-        "Address" => {
-            // Phones are JSON (`{"num":"…","ext":"","cc3l":"USA"}`) in newer exports.
-            let phone = get("Phone");
-            let phone = serde_json::from_str::<serde_json::Value>(&phone)
-                .ok()
-                .and_then(|v| v.get("num").and_then(|n| n.as_str()).map(str::to_string))
-                .unwrap_or(phone);
-            let birthday = get("Birthday");
-            d.kind = ItemKind::Identity;
-            d.identity = Some(IdentityData {
-                honorific: get("Title"),
-                first_name: get("First Name"),
-                middle_name: get("Middle Name"),
-                last_name: get("Last Name"),
-                email: get("Email Address"),
-                phone,
-                address1: get("Address 1"),
-                address2: get("Address 2"),
-                address3: get("Address 3"),
-                city: get("City / Town"),
-                region: match get("State") {
-                    s if s.is_empty() => get("County"),
-                    s => s,
-                },
-                postal_code: get("Zip / Postal Code"),
-                country: get("Country"),
-                company: get("Company"),
-                birth_date: if birthday.trim_matches(',').trim().is_empty() {
-                    String::new()
-                } else {
-                    birthday
-                },
-            });
-            d.field(
-                &tr!("import.field.username"),
-                &get("Username"),
-                FieldKind::Text,
-            );
-        }
-        _ => return,
+    // The language of the form, not something the person wrote.
+    raws.retain(|r| r.label != "Language");
+    for r in &mut raws {
+        r.value = lastpass_value(&r.value);
     }
     d.notes = notes.trim().to_string();
+    let kind = typed::kind_named(&note_type).unwrap_or(ItemKind::Note);
+    if kind == ItemKind::Note {
+        raws.insert(0, Raw::new("", "NoteType", note_type, None));
+    }
+    typed::place_any(d, kind, raws, label, c);
 }
 
-/// Dashlane `payments.csv`: payment cards, and bank accounts as notes with custom fields.
-fn parse_dashlane_payments(text: &str, cols: &Columns, c: &mut Collector) -> Result<()> {
-    let col = |n: &str| cols.find(&[n]);
+/// A phone is JSON (`{"num":"…","ext":"","cc3l":"USA"}`) in newer exports, a date `June,5,2030`.
+fn lastpass_value(v: &str) -> String {
+    let phone = serde_json::from_str::<serde_json::Value>(v)
+        .ok()
+        .and_then(|p| {
+            let num = p.get("num")?.as_str()?.to_string();
+            match p
+                .get("ext")
+                .and_then(|e| e.as_str())
+                .filter(|e| !e.is_empty())
+            {
+                Some(ext) => Some(format!("{num} ext. {ext}")),
+                None => Some(num),
+            }
+        });
+    phone.unwrap_or_else(|| typed::date(v))
+}
+
+/// NordPass: a `type` column (`password`, `credit_card`, `identity`, `note`, `folder`, ...) and one
+/// set of columns for all of them; the person's own fields are JSON in `custom_fields`.
+fn parse_nordpass(text: &str, cols: &Columns, c: &mut Collector) -> Result<()> {
+    let names = header_names(text);
     let mut r = reader(text);
-    for record in r.records() {
+    for (row, record) in r.records().enumerate() {
         if c.full() {
             break;
         }
         let Ok(record) = record else {
+            c.skip(
+                tr!("import.row_number", number = row + 2),
+                tr!("import.skip.unreadable_row"),
+            );
+            continue;
+        };
+        let get = |n: &str| cell(&record, cols.find(&[n]));
+        let kind_name = get("type").trim().to_ascii_lowercase();
+        // A row per folder; the items name theirs.
+        if kind_name == "folder" || record.iter().all(|f| f.trim().is_empty()) {
+            continue;
+        }
+        let mut d = Draft {
+            title: get("name"),
+            notes: get("note"),
+            totp: [get("totp"), get("otp")]
+                .into_iter()
+                .find(|t| !t.trim().is_empty())
+                .unwrap_or_default(),
+            tags: vec![get("folder")],
+            ..Default::default()
+        };
+        let kind = match typed::kind_named(&kind_name) {
+            Some(kind) => kind,
+            // Older exports have no type.
+            None if !kind_name.is_empty() => ItemKind::Note,
+            None if !get("cardnumber").trim().is_empty() => ItemKind::Card,
+            None if !(get("url") + &get("username") + &get("password"))
+                .trim()
+                .is_empty() =>
+            {
+                ItemKind::Login
+            }
+            None if !(get("full_name") + &get("address1")).trim().is_empty() => ItemKind::Identity,
+            None => ItemKind::Note,
+        };
+        let mut raws: Vec<Raw> = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            let value = cell(&record, Some(i));
+            let lower = name.to_ascii_lowercase();
+            if value.trim().is_empty() {
+                continue;
+            }
+            match lower.as_str() {
+                "name" | "note" | "totp" | "otp" | "folder" | "type" | "shared_folder" => {}
+                "username" if d.username.is_empty() => d.username = value,
+                "password" if d.password.is_empty() => d.password = value,
+                "url" => d.urls.push(value),
+                "additional_urls" => match serde_json::from_str::<Vec<String>>(&value) {
+                    Ok(more) => d.urls.extend(more),
+                    Err(_) => d.urls.extend(split_urls(&value)),
+                },
+                "custom_fields" => raws.extend(nordpass_fields(&value)),
+                _ => raws.push(Raw::new(&lower, "", value, None)),
+            }
+        }
+        match kind {
+            ItemKind::Login => {
+                raws.retain(|r| {
+                    let email = r.key == "email";
+                    if email {
+                        d.email = r.value.clone();
+                    }
+                    !email
+                });
+                typed::place_fields(&mut d, raws);
+            }
+            kind => {
+                let label = c.label(&d.title);
+                typed::place_any(&mut d, kind, raws, &label, c);
+            }
+        }
+        c.add(d);
+    }
+    Ok(())
+}
+
+/// NordPass's `custom_fields`: `[{"type": "hidden", "label": "PIN", "value": "1234"}]`.
+fn nordpass_fields(json: &str) -> Vec<Raw> {
+    let Ok(serde_json::Value::Array(list)) = serde_json::from_str(json) else {
+        return vec![Raw::new("custom_fields", "", json, None)];
+    };
+    list.iter()
+        .map(|f| {
+            let s = |k: &str| f.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+            let kind = match s("type") {
+                "hidden" | "password" => FieldKind::Hidden,
+                _ => FieldKind::Text,
+            };
+            Raw::new("", s("label"), s("value"), Some(kind))
+        })
+        .collect()
+}
+
+/// Dashlane `payments.csv`: payment cards and bank accounts.
+fn parse_dashlane_payments(text: &str, cols: &Columns, c: &mut Collector) -> Result<()> {
+    let col = |n: &str| cols.find(&[n]);
+    let names = header_names(text);
+    let mut r = reader(text);
+    for (row, record) in r.records().enumerate() {
+        if c.full() {
+            break;
+        }
+        let Ok(record) = record else {
+            c.skip(
+                tr!("import.row_number", number = row + 2),
+                tr!("import.skip.unreadable_row"),
+            );
             continue;
         };
         if record.iter().all(|f| f.trim().is_empty()) {
@@ -412,40 +638,104 @@ fn parse_dashlane_payments(text: &str, cols: &Columns, c: &mut Collector) -> Res
                     ..Default::default()
                 });
             }
-            "bank" => {
-                d.kind = ItemKind::Note;
-                d.field(
-                    &tr!("import.field.account_holder"),
-                    &get("account_holder"),
-                    FieldKind::Text,
-                );
-                d.field(
-                    &tr!("import.field.account_number"),
-                    &get("account_number"),
-                    FieldKind::Hidden,
-                );
-                d.field(
-                    &tr!("import.field.routing_number"),
-                    &get("routing_number"),
-                    FieldKind::Text,
-                );
-                d.field(
-                    &tr!("import.field.bank"),
-                    &get("issuing_bank"),
-                    FieldKind::Text,
-                );
-                d.field(
-                    &tr!("import.field.country"),
-                    &get("country"),
-                    FieldKind::Text,
-                );
+            "bank" => d.kind = ItemKind::BankAccount,
+            _ => d.kind = ItemKind::Note,
+        }
+        let used: &[&str] = match d.kind {
+            ItemKind::Card => &[
+                "type",
+                "name",
+                "account_name",
+                "note",
+                "account_holder",
+                "cc_number",
+                "code",
+                "expiration_month",
+                "expiration_year",
+            ],
+            ItemKind::BankAccount => &["type", "name", "account_name", "note"],
+            _ => &["name", "note"],
+        };
+        let kind = d.kind;
+        // A bank has no field for its country, a card none for its bank: they stay custom fields.
+        let raws = others(&names, &record, used);
+        if kind == ItemKind::Card {
+            typed::place_fields(&mut d, raws);
+        } else {
+            typed::place(&mut d, kind, raws);
+        }
+        if !same_text(&d.title, &get("account_name")) && kind != ItemKind::Note {
+            typed::place_fields(
+                &mut d,
+                vec![Raw::new("account_name", "", get("account_name"), None)],
+            );
+        }
+        c.add(d);
+    }
+    Ok(())
+}
+
+/// The non-empty cells of a row but the columns `used`, by the header's name.
+fn others(names: &[String], record: &csv::StringRecord, used: &[&str]) -> Vec<Raw> {
+    names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| !used.contains(&name.to_ascii_lowercase().as_str()))
+        .map(|(i, name)| Raw::new(name, "", cell(record, Some(i)), None))
+        .filter(|r| !r.value.trim().is_empty())
+        .collect()
+}
+
+/// Dashlane `ids.csv`: passports, driver's licences, and ID cards, social security and tax numbers
+/// as notes (their number hidden).
+fn parse_dashlane_ids(text: &str, cols: &Columns, c: &mut Collector) -> Result<()> {
+    let names = header_names(text);
+    let mut r = reader(text);
+    for (row, record) in r.records().enumerate() {
+        if c.full() {
+            break;
+        }
+        let Ok(record) = record else {
+            c.skip(
+                tr!("import.row_number", number = row + 2),
+                tr!("import.skip.unreadable_row"),
+            );
+            continue;
+        };
+        if record.iter().all(|f| f.trim().is_empty()) {
+            continue;
+        }
+        let doc_type = cell(&record, cols.find(&["type"]))
+            .trim()
+            .to_ascii_lowercase();
+        let mut raws = others(&names, &record, &["type"]);
+        let kind = match doc_type.as_str() {
+            "passport" => ItemKind::Passport,
+            "license" | "licence" | "driver_license" => ItemKind::DriverLicence,
+            _ => ItemKind::Note,
+        };
+        let mut d = Draft::default();
+        d.title = match kind {
+            ItemKind::Note => match doc_type.as_str() {
+                "card" => tr!("import.title.id_card"),
+                "social_security" => tr!("import.field.ssn"),
+                "tax_number" => tr!("import.title.tax_number"),
+                _ => String::new(),
+            },
+            kind => crate::item_kind_label(kind),
+        };
+        if kind == ItemKind::Note {
+            for r in raws
+                .iter_mut()
+                .filter(|r| r.key.eq_ignore_ascii_case("number"))
+            {
+                r.kind = Some(FieldKind::Hidden);
             }
-            other => {
-                let label = c.label(&d.title);
-                c.skip(label, tr!("import.skip.unsupported_type", kind = other));
-                continue;
+            if d.title.is_empty() {
+                raws.insert(0, Raw::new("type", "", doc_type, None));
             }
         }
+        typed::place(&mut d, kind, raws);
         c.add(d);
     }
     Ok(())
@@ -472,12 +762,47 @@ fn parse_dashlane_personal(text: &str, cols: &Columns, c: &mut Collector) -> Res
             d.field(name, &value, FieldKind::Text);
         }
     };
+    let names = header_names(text);
     for record in r.records() {
         let Ok(record) = record else {
             continue;
         };
         let get = |n: &str| cell(&record, col(n));
-        match get("type").to_ascii_lowercase().as_str() {
+        let row_type = get("type").to_ascii_lowercase();
+        // The columns read below; what another one holds is a custom field of its own.
+        let used: &[&str] = match row_type.as_str() {
+            "name" => &[
+                "title",
+                "first_name",
+                "middle_name",
+                "last_name",
+                "date_of_birth",
+                "place_of_birth",
+            ],
+            "email" => &["email", "email_type", "item_name"],
+            "number" => &["phone_number", "item_name"],
+            "address" => &[
+                "address",
+                "address_building",
+                "address_apartment",
+                "address_floor",
+                "city",
+                "state",
+                "zip",
+                "country",
+                "item_name",
+            ],
+            "website" => &["url", "item_name"],
+            "company" => &["item_name"],
+            _ => &[],
+        };
+        for raw in others(&names, &record, used) {
+            if !matches!(raw.key.to_ascii_lowercase().as_str(), "type" | "job_title") {
+                let kind = raw.field_kind();
+                d.field(&raw.label, &raw.value, kind);
+            }
+        }
+        match row_type.as_str() {
             "name" => {
                 set(
                     &mut id.honorific,

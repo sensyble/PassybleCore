@@ -13,6 +13,8 @@ use crate::{PassError, Result};
 
 /// Most members looked at in one archive.
 const MAX_MEMBERS: usize = 10_000;
+/// Most bytes of attached files read from one archive, however well they compress.
+const MAX_FILES_BYTES: usize = 200 * 1024 * 1024;
 
 type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
@@ -181,7 +183,9 @@ pub(crate) fn parse_zip(
             return Err(wrong_format(format));
         }
         let value = parse_json(&member_text(&mut archive, &entry)?)?;
+        c.documents = documents(&mut archive, &names, &onepux_file_id, password);
         json_formats::parse(&value, ImportFormat::OnePassword, c)?;
+        c.documents.clear();
         return Ok(ImportFormat::OnePassword);
     }
     // Proton Pass: "Proton Pass/data.json", or data.pgp when passphrase-encrypted.
@@ -211,21 +215,7 @@ pub(crate) fn parse_zip(
     }
     // The files of a Credential Exchange export (`documents/<id>`), by id, for the entries that
     // point at them. A file that can't be read or is too large is left out: its entry is reported.
-    let mut documents = std::collections::HashMap::new();
-    for entry in &names {
-        let Some(id) = document_id(&entry.1) else {
-            continue;
-        };
-        if let Ok(bytes) = read_member(
-            &mut archive,
-            entry.0,
-            crate::attachments::MAX_FILE_BYTES as usize,
-            password_for(entry).ok().flatten(),
-        ) {
-            documents.insert(id.to_string(), bytes);
-        }
-    }
-    c.documents = documents;
+    c.documents = documents(&mut archive, &names, &document_id, password);
     // Anything else: a ZIP of CSV / JSON exports (Dashlane, or a zipped export). Read each.
     let mut detected = None;
     let mut errors = Vec::new();
@@ -268,6 +258,40 @@ pub(crate) fn parse_zip(
             None => tr!("import.zip_unknown"),
         })),
     }
+}
+
+/// The attached files of an archive by the id `id_of` finds in a member's name. One that can't be
+/// read, is over the size limit or comes after [`MAX_FILES_BYTES`] is left out: its entry reports
+/// it.
+fn documents(
+    archive: &mut Archive<'_>,
+    names: &[Member],
+    id_of: &dyn Fn(&str) -> Option<&str>,
+    password: Option<&str>,
+) -> std::collections::HashMap<String, Vec<u8>> {
+    let mut out = std::collections::HashMap::new();
+    let mut total = 0usize;
+    for (index, name, encrypted) in names {
+        let Some(id) = id_of(name) else {
+            continue;
+        };
+        if *encrypted && password.is_none() {
+            continue;
+        }
+        let limit = (crate::attachments::MAX_FILE_BYTES as usize).min(MAX_FILES_BYTES - total);
+        if let Ok(bytes) = read_member(archive, *index, limit, password.filter(|_| *encrypted)) {
+            total += bytes.len();
+            out.insert(id.to_string(), bytes);
+        }
+    }
+    out
+}
+
+/// `<id>` of a 1Password file `files/<id>__<name>`.
+fn onepux_file_id(name: &str) -> Option<&str> {
+    let file = name.strip_prefix("files/")?;
+    let id = file.split_once("__").map_or(file, |(id, _)| id);
+    (!id.is_empty() && !id.contains('/')).then_some(id)
 }
 
 /// `<id>` of a member `documents/<id>` or `<folder>/documents/<id>`.

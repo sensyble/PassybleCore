@@ -1,7 +1,7 @@
 //! KeePass databases (`.kdbx` 3.1 and 4, KeePass 1 `.kdb`) opened through the `keepass` crate. The
 //! outer header is read first to bound the key derivation the file asks for, since the crate would
-//! run whatever the file says. The recycle bin is skipped; attachments, history and icons are not
-//! imported.
+//! run whatever the file says. Attached files come along within the limits of an item. The recycle
+//! bin is skipped; history and icons are not imported.
 
 /// Reads the KDF parameters from the outer header and refuses heavy ones. `Ok` when the header
 /// can't be read: the crate then reports the damage.
@@ -130,9 +130,9 @@ mod imp {
 
     use super::super::encrypted::Unlock;
     use super::super::otp_formats::build_otpauth;
-    use super::super::{invalid, Collector, Draft, ImportFormat};
+    use super::super::{invalid, typed, Collector, Draft, ImportFormat};
     use crate::i18n::tr;
-    use crate::model::{FieldKind, Passkey};
+    use crate::model::{FieldKind, ItemKind, Passkey};
     use crate::{PassError, Result};
 
     /// Fields with a meaning of their own (not copied as custom fields).
@@ -188,7 +188,6 @@ mod imp {
 
     fn read(db: &Database, c: &mut Collector) {
         let bin = db.recycle_bin().map(|g| g.id());
-        let mut attachments: Vec<String> = Vec::new();
         // (group, path below the root, in the recycle bin); a stack, not recursion, whatever
         // the nesting.
         let mut stack: Vec<(GroupId, Vec<String>, bool)> =
@@ -211,10 +210,6 @@ mod imp {
                     c.skip(label, tr!("import.skip.keepass_recycle_bin"));
                     continue;
                 }
-                let names: Vec<&str> = entry.attachments_named().map(|(n, _)| n).collect();
-                if !names.is_empty() && attachments.len() < 20 {
-                    attachments.push(format!("{label} ({})", names.join(", ")));
-                }
                 add_entry(&entry, &path, c);
             }
             let children: Vec<GroupId> = group.group_ids().collect();
@@ -230,12 +225,6 @@ mod imp {
                 }
                 stack.push((child, child_path, in_bin));
             }
-        }
-        if !attachments.is_empty() {
-            c.warn(tr!(
-                "import.keepass_attachments",
-                entries = attachments.join("; ")
-            ));
         }
     }
 
@@ -296,7 +285,44 @@ mod imp {
             };
             d.field(name, text, kind);
         }
+        for (name, file) in entry.attachments_named() {
+            // Copied only when it can be kept.
+            let bytes = file.data.get();
+            if bytes.len() as u64 > crate::attachments::MAX_FILE_BYTES {
+                c.files_left_out.push(format!("{label}: {name}"));
+            } else {
+                d.files.push((name.to_string(), bytes.to_vec()));
+            }
+        }
+        d.files.sort_by(|a, b| a.0.cmp(&b.0));
+        if !ssh_key_of(&mut d) {
+            typed::recognise(&mut d);
+        }
         c.add(d);
+    }
+
+    /// An entry KeeAgent uses: the private key is an attached file, the password its passphrase. It
+    /// becomes an SSH key when the key can be read and nothing says it is a login too.
+    fn ssh_key_of(d: &mut Draft) -> bool {
+        if !d.files.iter().any(|(name, _)| name == "KeeAgent.settings")
+            || !d.urls.is_empty()
+            || !d.totp.is_empty()
+            || !d.passkeys.is_empty()
+        {
+            return false;
+        }
+        let key = d
+            .files
+            .iter()
+            .filter_map(|(_, bytes)| std::str::from_utf8(bytes).ok())
+            .find(|text| text.contains("PRIVATE KEY-----"))
+            .and_then(|text| typed::read_ssh_key(text, Some(&d.password)).ok());
+        let Some(key) = key else {
+            return false;
+        };
+        d.kind = ItemKind::SshKey;
+        d.typed.ssh_key = Some(key);
+        true
     }
 
     /// The entry's TOTP (an `otpauth://` URI or a base32 secret) and which fields it came from.

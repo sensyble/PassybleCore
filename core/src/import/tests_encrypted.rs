@@ -344,10 +344,119 @@ mod keepass_tests {
         assert_eq!(cfg.algorithm, crate::TotpAlgorithm::Sha256);
         assert!(crm.fields.is_empty(), "{:?}", crm.fields);
         assert_eq!(r.skipped.len(), 1, "the recycle bin entry");
-        assert!(r
-            .warnings
-            .iter()
-            .any(|w| w.contains("Mail") && w.contains("scan.pdf")));
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert_eq!(mail.attachments.len(), 1);
+        assert_eq!((mail.attachments[0].name.as_str(), mail.attachments[0].size), ("scan.pdf", 4));
+        assert_eq!(r.files.len(), 1);
+    }
+
+    /// A database with one entry per closure.
+    fn with_entries(entries: &[&dyn Fn(&mut keepass::db::EntryMut<'_>)]) -> ImportReport {
+        let mut config = DatabaseConfig::default();
+        config.kdf_config = KdfConfig::Aes { rounds: 100 };
+        let mut db = Database::with_config(config);
+        for fill in entries {
+            let mut root = db.root_mut();
+            fill(&mut root.add_entry());
+        }
+        let mut out = Vec::new();
+        db.save(&mut out, DatabaseKey::new().with_password("pw")).unwrap();
+        open(&out, "db.kdbx", "pw").unwrap()
+    }
+
+    /// KeePass has no item types: the names of an entry's own fields say what it is, unless
+    /// something says it is a login.
+    #[test]
+    fn entries_get_the_kind_their_fields_name() {
+        let r = with_entries(&[
+            &|e| {
+                e.set_unprotected("Title", "Bank");
+                e.set_unprotected("IBAN", "DE89370400440532013000");
+                e.set_unprotected("Bank name", "Big Bank");
+                e.set_protected("PIN", "9911");
+                e.set_unprotected("Adviser", "Joe");
+            },
+            &|e| {
+                e.set_unprotected("Title", "Net");
+                e.set_unprotected("SSID", "Home net");
+                e.set_protected("Password", "wifi-pw");
+            },
+            &|e| {
+                e.set_unprotected("Title", "Netbank");
+                e.set_unprotected("UserName", "ann");
+                e.set_protected("Password", "pw");
+                e.set_unprotected("URL", "https://bank.example");
+                e.set_unprotected("IBAN", "DE89370400440532013000");
+            },
+        ]);
+        let bank = find(&r, "Bank");
+        assert_eq!(bank.kind, ItemKind::BankAccount);
+        let b = bank.bank.as_ref().unwrap();
+        assert_eq!(
+            [&b.iban, &b.bank_name, &b.pin],
+            ["DE89370400440532013000", "Big Bank", "9911"]
+        );
+        assert_eq!((bank.fields.len(), bank.fields[0].value.as_str()), (1, "Joe"));
+        let net = find(&r, "Net");
+        assert_eq!((net.kind, net.password.as_str()), (ItemKind::Wifi, "wifi-pw"));
+        assert_eq!(net.wifi.as_ref().unwrap().ssid, "Home net");
+        let login = find(&r, "Netbank");
+        assert_eq!(login.kind, ItemKind::Login);
+        assert_eq!((login.fields.len(), login.fields[0].name.as_str()), (1, "IBAN"));
+    }
+
+    /// An entry KeeAgent serves: the attached key becomes the item's SSH key; the files stay.
+    #[test]
+    fn a_keeagent_entry_becomes_an_ssh_key() {
+        let key = crate::ssh::ssh_key_generate(crate::ssh::SshKeyAlgorithm::Ed25519, "ann@pc").unwrap();
+        let r = with_entries(&[&|e| {
+            e.set_unprotected("Title", "Server");
+            e.add_attachment("id_ed25519", KpValue::unprotected(key.private_key.clone().into_bytes()));
+            e.add_attachment("KeeAgent.settings", KpValue::unprotected(b"<EntrySettings/>".to_vec()));
+        }]);
+        let server = find(&r, "Server");
+        assert_eq!(server.kind, ItemKind::SshKey);
+        assert_eq!(server.ssh_key.as_ref().unwrap().fingerprint, key.fingerprint);
+        assert_eq!(server.attachments.len(), 2);
+    }
+
+    /// Attached files are imported within the limits of an item; the ones left out are named.
+    #[test]
+    fn files_over_the_limits_are_named() {
+        let r = with_entries(&[
+            &|e| {
+                e.set_unprotected("Title", "Large");
+                e.set_unprotected("UserName", "ann");
+                let big = vec![7; crate::attachments::MAX_FILE_BYTES as usize + 1];
+                e.add_attachment("movie.mkv", KpValue::unprotected(big));
+                e.add_attachment("ok.txt", KpValue::unprotected(b"fine".to_vec()));
+            },
+            &|e| {
+                e.set_unprotected("Title", "Many");
+                e.set_unprotected("UserName", "ann");
+                for n in 0..=crate::attachments::MAX_ITEM_FILES {
+                    e.add_attachment(format!("f{n:03}"), KpValue::unprotected(vec![n as u8 + 1]));
+                }
+            },
+        ]);
+        let names = |title: &str| -> Vec<String> {
+            find(&r, title).attachments.iter().map(|a| a.name.clone()).collect()
+        };
+        assert_eq!(names("Large"), ["ok.txt"]);
+        assert_eq!(names("Many").len(), crate::attachments::MAX_ITEM_FILES as usize);
+        assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+        assert!(r.warnings[0].contains("Large: movie.mkv") && r.warnings[0].contains("Many: f050"));
+        // On commit they are in the vault, waiting for the next sync like any attached file.
+        let vault = Vault::create("pw".into(), "dev".into()).unwrap();
+        let expected = r.files.len();
+        ImportBatch::new(r).commit(vault.clone()).unwrap();
+        assert_eq!(vault.attachments_pending().len(), expected);
+        let large = vault.items().into_iter().find(|i| i.title == "Large").unwrap();
+        let blobs = crate::attachments::MemoryBlobStore::new();
+        vault.attachments_upload(blobs.clone()).unwrap();
+        let blob = crate::attachments::BlobStore::get(&*blobs, large.attachments[0].id.clone()).unwrap().unwrap();
+        let plain = vault.attachment_open(large.id, large.attachments[0].id.clone(), blob).unwrap();
+        assert_eq!(&plain[..], b"fine");
     }
 
     #[test]

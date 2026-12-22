@@ -4,6 +4,7 @@
 
 use std::error::Error as StdError;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use rustls::crypto::{aws_lc_rs, CryptoProvider};
 use rustls::CertificateError;
@@ -54,7 +55,112 @@ pub fn tls_client_config() -> Arc<rustls::ClientConfig> {
 /// its own TLS (whose rustls setup is fixed to ring, without the post-quantum key exchange), so an
 /// agent without this connector can't make HTTPS requests at all.
 pub(crate) fn agent_builder() -> ureq::AgentBuilder {
+    crate::host_lock::slow_work();
     ureq::AgentBuilder::new().tls_connector(ureq_tls(tls_client_config()))
+}
+
+/// How long requests may take.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limits {
+    /// A request with a short answer, from start to end.
+    pub answer: Duration,
+    /// A file or vault on its way, up or down: this long without any data ends it. In all it may
+    /// take as long as the link needs ([`Paced`]). Passyble Server waits 45 s for data.
+    pub no_data: Duration,
+}
+
+const LIMITS: Limits = Limits {
+    answer: Duration::from_secs(60),
+    no_data: Duration::from_secs(60),
+};
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LIMITS: std::cell::Cell<Option<Limits>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with other limits for the requests this thread makes, so a test needn't wait minutes.
+#[cfg(test)]
+pub(crate) fn with_limits<R>(limits: Limits, f: impl FnOnce() -> R) -> R {
+    let before = TEST_LIMITS.replace(Some(limits));
+    let result = f();
+    TEST_LIMITS.set(before);
+    result
+}
+
+fn limits() -> Limits {
+    #[cfg(test)]
+    if let Some(limits) = TEST_LIMITS.get() {
+        return limits;
+    }
+    LIMITS
+}
+
+/// `builder` for requests with a short answer: 10 s to connect, a minute in all.
+pub(crate) fn for_answers(builder: ureq::AgentBuilder) -> ureq::AgentBuilder {
+    builder
+        .timeout_connect(Duration::from_secs(10))
+        .timeout(limits().answer)
+}
+
+/// `builder` for files and vaults, up and down: 10 s to connect, then as long as data moves
+/// ([`Limits::no_data`]). A total limit would cut a 10 MB file off on every link below 1.4 Mbit/s.
+/// No connection is used twice: ureq 2 takes the read and write timeouts off one it keeps, so the
+/// next request on it could wait for ever.
+pub(crate) fn for_transfers(builder: ureq::AgentBuilder) -> ureq::AgentBuilder {
+    builder
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(limits().no_data)
+        .timeout_write(limits().no_data)
+        .max_idle_connections(0)
+}
+
+/// The body of a file or vault on its way: ends one that only trickles, slower than
+/// [`Paced::MIN_RATE`] after the first minute (Passyble Server's rule too), so a sync always ends.
+pub(crate) struct Paced<R> {
+    inner: R,
+    started: Instant,
+    done: u64,
+}
+
+impl<R> Paced<R> {
+    const BASE: Duration = Duration::from_secs(60);
+    /// Bytes a second.
+    const MIN_RATE: u64 = 4 * 1024;
+
+    pub(crate) fn new(inner: R) -> Paced<R> {
+        Paced {
+            inner,
+            started: Instant::now(),
+            done: 0,
+        }
+    }
+
+    fn too_slow(done: u64, after: Duration) -> bool {
+        after > Self::BASE + Duration::from_secs(done / Self::MIN_RATE)
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for Paced<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if Self::too_slow(self.done, self.started.elapsed()) {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        let n = self.inner.read(buf)?;
+        self.done += n as u64;
+        Ok(n)
+    }
+}
+
+/// Sends `request` (of an agent [`for_transfers`]) with `bytes` as its body.
+#[allow(clippy::result_large_err)] // ureq's error
+pub(crate) fn send_paced(
+    request: ureq::Request,
+    bytes: &[u8],
+) -> std::result::Result<ureq::Response, ureq::Error> {
+    request
+        .set("Content-Length", &bytes.len().to_string())
+        .send(Paced::new(bytes))
 }
 
 /// ureq 2's TLS through `config` (for `AgentBuilder::tls_connector`): what ureq's own rustls
@@ -84,10 +190,25 @@ impl ureq::TlsConnector for UreqTls {
         let mut conn = rustls::ClientConnection::new(self.0.clone(), server_name)
             .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
         // Handshake errors stay `io::Error`s around the `rustls::Error` (see `tls_error`).
-        conn.complete_io(&mut io)?;
+        conn.complete_io(&mut io).map_err(|e| match tls_error(&e) {
+            Some(_) => e,
+            None => Error::new(e.kind(), HandshakeCutOff(e)),
+        })?;
         Ok(Box::new(TlsStream(rustls::StreamOwned::new(conn, io))))
     }
 }
+
+/// The connection ended (or timed out) before it was secure: nothing was sent over it yet.
+#[derive(Debug)]
+struct HandshakeCutOff(std::io::Error);
+
+impl std::fmt::Display for HandshakeCutOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl StdError for HandshakeCutOff {}
 
 struct TlsStream(rustls::StreamOwned<rustls::ClientConnection, Box<dyn ureq::ReadWrite>>);
 
@@ -197,6 +318,30 @@ pub(crate) fn classify(t: &ureq::Transport) -> Failure {
     }
 }
 
+/// Whether `t` means that there is no way to the server at all: the name doesn't resolve, nothing
+/// answers, or the connection ends before it is secure. The next request would only wait for the
+/// same. A connection lost later (an upload the server cut off) is not that.
+pub(crate) fn never_connected(t: &ureq::Transport) -> bool {
+    use ureq::ErrorKind as K;
+    if classify(t) != Failure::Unreachable {
+        return false;
+    }
+    if matches!(t.kind(), K::Dns | K::ConnectionFailed | K::ProxyConnect) {
+        return true;
+    }
+    let mut current = t.source();
+    while let Some(e) = current {
+        let inner = e
+            .downcast_ref::<std::io::Error>()
+            .and_then(|io| io.get_ref());
+        if inner.is_some_and(|i| i.is::<HandshakeCutOff>()) {
+            return true;
+        }
+        current = e.source();
+    }
+    false
+}
+
 /// `host` or `host:port` (a port other than the scheme's default) of a URL.
 fn host_of(url: &url::Url) -> Option<String> {
     let host = url.host_str()?;
@@ -288,6 +433,20 @@ pub(crate) fn plain_message(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transfer_may_be_slow_but_must_not_trickle() {
+        let too_slow = Paced::<()>::too_slow;
+        let secs = Duration::from_secs;
+        assert!(!too_slow(0, secs(59)));
+        assert!(too_slow(0, secs(61)));
+        // 10 MB at 64 kbit/s take 22 minutes.
+        for minutes in 1..=22 {
+            assert!(!too_slow(minutes * 60 * 8_000, secs(minutes * 60)));
+        }
+        // A byte every 30 seconds.
+        assert!(too_slow(10, secs(300)));
+    }
     use rustls::NamedGroup;
 
     /// A server with a self-signed P-256 certificate on aws-lc-rs with `kx_groups`, and a client on

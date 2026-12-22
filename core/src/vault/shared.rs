@@ -520,7 +520,7 @@ impl Inner {
             shared.members = theirs.clone();
             shared.path = verified.path;
             self.header_updated_at = self.header_updated_at.max(remote.header_updated_at);
-            self.last_ts = self.last_ts.max(remote.header_updated_at);
+            self.note_ts(remote.header_updated_at);
             self.changed();
         } else {
             let shared = self.shared.as_mut().expect("checked above");

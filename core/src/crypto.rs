@@ -59,6 +59,7 @@ fn argon2id_runner() -> Option<Argon2idRunner> {
 
 /// [`derive_kek`] for a secret that is bytes, not text (the recovery secret, `crate::recovery`).
 pub(crate) fn derive_kek_bytes(secret: &[u8], kdf: &KdfParams, salt: &[u8]) -> Result<Key> {
+    crate::host_lock::slow_work();
     let params = Params::new(kdf.m_kib, kdf.t, kdf.p, Some(KEY_LEN))
         .map_err(|_| PassError::Crypto(crate::i18n::tr!("crypto.key_failed")))?;
     if let Some(runner) = argon2id_runner() {

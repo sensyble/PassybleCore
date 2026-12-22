@@ -26,6 +26,8 @@ mod protocol;
 mod read_only;
 /// The SSH agent (`ssh`, `git` and `ssh-keygen -Y sign` with the vault's SSH keys).
 pub mod ssh;
+#[cfg(all(test, feature = "native", feature = "webdav"))]
+mod state_lock_tests;
 pub mod store;
 pub mod timing;
 

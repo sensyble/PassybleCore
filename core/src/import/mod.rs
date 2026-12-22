@@ -18,12 +18,15 @@ mod pair;
 mod pgp;
 #[cfg(feature = "import-qr")]
 mod qr;
+pub(crate) mod typed;
 #[cfg(feature = "import-qr")]
 pub use qr::{qr_decode_image, qr_decode_rgba};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_encrypted;
+#[cfg(test)]
+mod typed_tests;
 
 pub(crate) use duplicates::duplicate_groups;
 pub use duplicates::{find_duplicates, merge_items};
@@ -66,6 +69,9 @@ pub enum ImportFormat {
     /// ZIP with `Proton Pass/data.json`, or that `data.json` on its own.
     ProtonPass,
     ProtonPassCsv,
+    /// Enpass's JSON export.
+    Enpass,
+    NordpassCsv,
     /// `.1pux` (ZIP with `export.data`), or that `export.data` on its own.
     OnePassword,
     OnePasswordCsv,
@@ -97,6 +103,8 @@ impl ImportFormat {
             Self::AppleCsv => "Apple Passwords / Safari (CSV)",
             Self::ProtonPass => "Proton Pass",
             Self::ProtonPassCsv => "Proton Pass (CSV)",
+            Self::Enpass => "Enpass (JSON)",
+            Self::NordpassCsv => "NordPass (CSV)",
             Self::OnePassword => "1Password (1PUX)",
             Self::OnePasswordCsv => "1Password (CSV)",
             Self::BitwardenJson => "Bitwarden (JSON)",
@@ -123,6 +131,8 @@ impl ImportFormat {
             Self::AppleCsv => tr!("import.format.apple_csv"),
             Self::ProtonPass => tr!("import.format.proton_pass"),
             Self::ProtonPassCsv => tr!("import.format.proton_pass_csv"),
+            Self::Enpass => tr!("import.format.enpass"),
+            Self::NordpassCsv => tr!("import.format.nordpass_csv"),
             Self::OnePassword => tr!("import.format.one_password"),
             Self::OnePasswordCsv => tr!("import.format.one_password_csv"),
             Self::BitwardenJson => tr!("import.format.bitwarden_json"),
@@ -149,6 +159,7 @@ impl ImportFormat {
                 | Self::KeepassxcCsv
                 | Self::LastpassCsv
                 | Self::DashlaneCsv
+                | Self::NordpassCsv
                 | Self::GenericCsv
         )
     }
@@ -582,6 +593,24 @@ fn parse_import_inner(
         }
         c.warn(tr!("import.notes_truncated", entries = entries));
     }
+    if !c.files_left_out.is_empty() {
+        let mut files = c
+            .files_left_out
+            .iter()
+            .take(50)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ");
+        if c.files_left_out.len() > 50 {
+            files.push_str("; …");
+        }
+        c.warn(tr!(
+            "import.files_left_out",
+            megabytes = crate::attachments::MAX_FILE_BYTES / (1024 * 1024),
+            max = crate::attachments::MAX_ITEM_FILES,
+            files = files
+        ));
+    }
     if c.items.is_empty() && c.skipped.is_empty() {
         return Err(invalid(tr!("import.no_entries", format = format.name())));
     }
@@ -830,7 +859,7 @@ pub(crate) struct Draft {
     pub kind: ItemKind,
     pub title: String,
     pub username: String,
-    /// Kept as the username when there is none, otherwise added to the notes.
+    /// Kept as the username when there is none, otherwise a custom field.
     pub email: String,
     pub password: String,
     pub urls: Vec<String>,
@@ -845,6 +874,11 @@ pub(crate) struct Draft {
     pub card: Option<CardData>,
     /// For `ItemKind::Identity`.
     pub identity: Option<IdentityData>,
+    /// Holds the nested object of the newer kinds (`ssh_key`, `bank`, `wifi`, ...), filled by
+    /// [`typed::place`]; nothing else of it is used.
+    pub typed: Item,
+    /// Attached files (name, contents): kept with the item within the limits.
+    pub files: Vec<(String, Vec<u8>)>,
     pub favorite: bool,
     pub passkeys: Vec<Passkey>,
     /// Unix milliseconds, 0 if unknown.
@@ -947,6 +981,8 @@ pub(crate) struct Collector {
     pub documents: HashMap<String, Vec<u8>>,
     /// Blobs of the files attached to `items`, as [`ImportReport::files`].
     pub blobs: Vec<(String, Vec<u8>)>,
+    /// Files that could not be attached ("entry: file"), for one warning at the end.
+    pub files_left_out: Vec<String>,
     seen: usize,
     capped: bool,
 }
@@ -999,6 +1035,7 @@ impl Collector {
             .extend(other.skipped.into_iter().take(skipped_room));
         self.seen += items + skipped;
         self.blobs.extend(other.blobs);
+        self.files_left_out.extend(other.files_left_out);
         for w in other.warnings {
             self.warn(w);
         }
@@ -1039,35 +1076,75 @@ impl Collector {
                 urls.push(url);
             }
         }
+        // What the entry's kind has no field for becomes custom fields, ahead of the others.
+        let mut spilled: Vec<CustomField> = Vec::new();
+        let mut spill = |name: String, value: String, kind: FieldKind| {
+            spilled.push(CustomField { name, value, kind });
+        };
+        let kind = d.kind;
+        let mut username = d.username.trim().to_string();
+        let mut email = d.email.trim().to_string();
+        let mut identity = d.identity;
+        if let Some(id) = identity
+            .as_mut()
+            .filter(|i| kind == ItemKind::Identity && i.email.trim().is_empty())
+        {
+            id.email = std::mem::take(&mut email);
+        }
+        if username.is_empty() && kind != ItemKind::Identity {
+            username = email;
+        } else if !email.is_empty() && !email.eq_ignore_ascii_case(&username) {
+            spill(tr!("import.field.email"), email, FieldKind::Text);
+        }
+        if !matches!(
+            kind,
+            ItemKind::Login | ItemKind::ApiCredential | ItemKind::SoftwareLicence
+        ) {
+            spill(
+                tr!("import.field.username"),
+                std::mem::take(&mut username),
+                FieldKind::Text,
+            );
+        }
+        let mut password = d.password;
+        if !matches!(
+            kind,
+            ItemKind::Login | ItemKind::ApiCredential | ItemKind::Wifi | ItemKind::CryptoWallet
+        ) {
+            spill(
+                tr!("import.cxf.field.password"),
+                std::mem::take(&mut password),
+                FieldKind::Hidden,
+            );
+        }
         let totp = match normalize_totp(&d.totp) {
-            Ok(t) => t,
+            Ok(t) if kind == ItemKind::Login => t,
+            Ok(t) => {
+                spill("TOTP".into(), t.unwrap_or_default(), FieldKind::Hidden);
+                None
+            }
             Err(reason) => {
                 self.warn(tr!(
                     "import.totp_not_imported",
                     entry = label,
                     reason = reason
                 ));
+                spill("TOTP".into(), d.totp, FieldKind::Hidden);
                 None
             }
         };
-        let mut username = d.username.trim().to_string();
-        let email = d.email.trim().to_string();
-        let mut fields = d.fields;
-        if username.is_empty() {
-            username = email;
-        } else if !email.is_empty() && !email.eq_ignore_ascii_case(&username) {
-            fields.insert(
-                0,
-                CustomField {
-                    name: tr!("import.field.email"),
-                    value: email,
-                    kind: FieldKind::Text,
-                },
-            );
+        if !matches!(
+            kind,
+            ItemKind::Login | ItemKind::ApiCredential | ItemKind::SoftwareLicence
+        ) {
+            for url in std::mem::take(&mut urls) {
+                spill(tr!("import.field.website"), url, FieldKind::Url);
+            }
         }
-        let notes = d.notes.trim().to_string();
-        let fields: Vec<CustomField> = fields
+        let mut notes = d.notes.trim().to_string();
+        let mut fields: Vec<CustomField> = spilled
             .into_iter()
+            .chain(d.fields)
             .map(|f| CustomField {
                 name: f.name.trim().to_string(),
                 value: f.value.trim().to_string(),
@@ -1075,42 +1152,56 @@ impl Collector {
             })
             .filter(|f| !f.value.is_empty())
             .collect();
-        let password = d.password;
+        typed::fit_fields(&mut fields, &mut notes);
+        if urls.len() > crate::limits::MAX_ITEM_URLS {
+            merge::append_notes(
+                &mut notes,
+                &urls.split_off(crate::limits::MAX_ITEM_URLS).join("\n"),
+            );
+        }
+        let mut item = Item { kind, ..d.typed };
+        item.normalize_typed();
+        let has_files = !d.files.is_empty();
         let empty_login = username.is_empty()
             && password.is_empty()
             && urls.is_empty()
             && totp.is_none()
             && d.passkeys.is_empty()
             && notes.is_empty()
-            && fields.is_empty();
-        if d.kind == ItemKind::Login && empty_login {
+            && fields.is_empty()
+            && !has_files;
+        let untitled = d.title.trim().is_empty();
+        let empty_typed = kind.is_newer_than_0_1_4()
+            && untitled
+            && empty_login
+            && crate::fields::item_named_fields(&item).is_empty();
+        if kind == ItemKind::Login && empty_login || empty_typed {
             self.skip(label, tr!("import.skip.empty_entry"));
             return;
         }
-        if d.kind == ItemKind::Note
-            && notes.is_empty()
-            && fields.is_empty()
-            && d.title.trim().is_empty()
+        if kind == ItemKind::Note && notes.is_empty() && fields.is_empty() && !has_files && untitled
         {
             self.skip(label, tr!("import.skip.empty_note"));
             return;
         }
         let card = d.card.filter(|c| *c != CardData::default());
-        let identity = d.identity.filter(|i| !i.is_empty());
-        if d.kind == ItemKind::Card
+        let identity = identity.filter(|i| !i.is_empty());
+        if kind == ItemKind::Card
             && card.is_none()
             && notes.is_empty()
             && fields.is_empty()
-            && d.title.trim().is_empty()
+            && !has_files
+            && untitled
         {
             self.skip(label, tr!("import.skip.empty_card"));
             return;
         }
-        if d.kind == ItemKind::Identity
+        if kind == ItemKind::Identity
             && identity.is_none()
             && notes.is_empty()
             && fields.is_empty()
-            && d.title.trim().is_empty()
+            && !has_files
+            && untitled
         {
             self.skip(label, tr!("import.skip.empty_identity"));
             return;
@@ -1125,7 +1216,7 @@ impl Collector {
                         .and_then(|t| crate::totp_parse(t.to_string()).ok())
                         .and_then(|c| c.issuer)
                 })
-                .unwrap_or_else(|| match d.kind {
+                .unwrap_or_else(|| match kind {
                     ItemKind::Card => card
                         .as_ref()
                         .map(|c| {
@@ -1149,42 +1240,45 @@ impl Collector {
                         .map(IdentityData::full_name)
                         .filter(|n| !n.is_empty())
                         .unwrap_or_else(|| tr!("import.title.identity")),
+                    k if k.is_newer_than_0_1_4() => typed::default_title(&item),
                     _ if !username.is_empty() => username.clone(),
                     ItemKind::Login => tr!("import.title.login"),
-                    // Drafts of other apps' exports are logins, notes, cards and identities.
                     _ => tr!("import.title.note"),
                 });
         }
+        let mut attachments = Vec::new();
+        for (name, bytes) in d.files {
+            let sealed = (attachments.len() < crate::attachments::MAX_ITEM_FILES)
+                .then(|| {
+                    crate::attachments::prepare_file(&name, crate::cxf::mime_of(&name), &bytes)
+                })
+                .and_then(|r| r.ok());
+            match sealed {
+                Some((file, blob)) => {
+                    self.blobs.push((file.id.clone(), blob));
+                    attachments.push(file);
+                }
+                None => self.files_left_out.push(format!("{label}: {name}")),
+            }
+        }
         self.seen += 1;
         self.items.push(Item {
-            kind: d.kind,
             title,
-            username: if d.kind == ItemKind::Login {
-                username
-            } else {
-                String::new()
-            },
-            password: if d.kind == ItemKind::Login {
-                password
-            } else {
-                String::new()
-            },
-            urls: if d.kind == ItemKind::Login {
-                urls
-            } else {
-                Vec::new()
-            },
-            totp: totp.filter(|_| d.kind == ItemKind::Login),
+            username,
+            password,
+            urls,
+            totp,
             passkeys: d.passkeys,
             notes,
             favorite: d.favorite,
             created_at: d.created_at.max(0),
             updated_at: d.updated_at.max(0),
-            card: card.filter(|_| d.kind == ItemKind::Card),
-            identity: identity.filter(|_| d.kind == ItemKind::Identity),
+            card: card.filter(|_| kind == ItemKind::Card),
+            identity: identity.filter(|_| kind == ItemKind::Identity),
             fields,
             tags: crate::model::normalize_tags(&d.tags),
-            ..Default::default()
+            attachments,
+            ..item
         });
     }
 }

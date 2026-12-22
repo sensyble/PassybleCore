@@ -23,6 +23,8 @@ mod fields;
 mod gdrive;
 mod generator;
 mod health;
+#[doc(hidden)]
+pub mod host_lock;
 #[cfg(feature = "gdrive-core")]
 mod http;
 mod i18n;
@@ -38,6 +40,8 @@ mod model;
 mod multi;
 #[cfg(feature = "webdav")]
 mod net;
+#[cfg(all(test, feature = "webdav"))]
+mod slow_link_tests;
 mod otpauth;
 mod pairing;
 mod passkey;

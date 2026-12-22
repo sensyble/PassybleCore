@@ -128,6 +128,27 @@ fn identity_key(item: &Item) -> (String, String) {
         .unwrap_or_default()
 }
 
+/// Whether two items of a newer kind (bank account, passport, SSH key, ...) are the same one: the
+/// same account, document or key whatever their titles, or the same title when one of them lacks
+/// it. Never when a field both have differs, so merging loses nothing. A password that changed is
+/// the same item only under the same title (a Wi-Fi network named "Guest" can be another place's).
+fn same_typed_item(a: &Item, b: &Item) -> bool {
+    if a.kind != b.kind || super::typed::typed_clash(a, b) {
+        return false;
+    }
+    let or_missing = |x: &str, y: &str| x.trim().is_empty() || y.trim().is_empty() || same_text(x, y);
+    let same_title = same_text(&a.title, &b.title);
+    let same_password = a.password.is_empty() || b.password.is_empty() || a.password == b.password;
+    if !or_missing(&a.username, &b.username) || !(same_password || same_title) {
+        return false;
+    }
+    match (super::typed::typed_key(a), super::typed::typed_key(b)) {
+        (Some(x), Some(y)) if x == y => true,
+        (Some(_), Some(_)) => a.kind == ItemKind::ApiCredential && same_title,
+        _ => same_title,
+    }
+}
+
 /// Indices (in pool order) of the items `imported` matches.
 fn candidates(pool: &Pool, imported: &Item) -> Vec<usize> {
     if imported.kind == ItemKind::Card {
@@ -165,6 +186,11 @@ fn candidates(pool: &Pool, imported: &Item) -> Vec<usize> {
                     && same_text(&e.title, &imported.title)
                     && e.notes.contains(imported.notes.trim())
             })
+            .collect();
+    }
+    if imported.kind.is_newer_than_0_1_4() {
+        return (0..pool.slots.len())
+            .filter(|&i| same_typed_item(&pool.slots[i].item, imported))
             .collect();
     }
     let import_hosts = hosts(imported);
