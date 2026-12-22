@@ -124,12 +124,12 @@ export function questionTexts(q, team = "") {
 }
 
 /** A member in a question: `{ role, marks: [{ text, cls }] }`. */
-export function askMember(m, person) {
+export function askMember(m) {
   const marks = [];
   if (m.new && !m.you) marks.push({ text: t("handover.member_new"), cls: "warn" });
   if (!m.you && m.pin === "changed") marks.push({ text: t("handover.member_changed"), cls: "danger" });
   else if (!m.you && m.pin !== "pinned") marks.push({ text: t("handover.member_unverified"), cls: "warn" });
-  return { role: roleLabel(m.role), marks, waiting: m.waiting ? t("handover.member_waiting", { person }) : "" };
+  return { role: roleLabel(m.role), marks, waiting: m.waiting ? t("handover.member_waiting", { person: m.name }) : "" };
 }
 
 export function stuckText(s) {

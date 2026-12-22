@@ -3999,6 +3999,7 @@
   "handover.row_stays": "{vault}: bleibt ohne Verwalter",
   "handover.stays_note": "Bei einem Tresor ohne Verwalter kann niemand ändern, wer Zugriff hat. Mache vorher jemand anderen zum Verwalter, um das zu vermeiden.",
   "handover.stays_note_admin": "Wer schon Zugriff hat, nutzt ihn weiter, aber niemand kann ändern, wer Zugriff hat, oder ihm einen neuen Schlüssel geben. Hier kannst du das nicht ändern. Bitte {person} wenn möglich, vorher jemand anderen zum Verwalter zu machen.",
+  "handover.remove_text": "Der Zugriff endet sofort, und die geteilten Tresore, die noch einen Verwalter haben, bekommen einen neuen Schlüssel.",
   "handover.vaults_of": "Tresore, die nur {person} verwaltet",
   "handover.change_choice": "Meine Wahl ändern",
   "handover.leave_changed": "Inzwischen hat sich etwas geändert. Es ist noch nichts passiert. Sieh es dir noch einmal an.",

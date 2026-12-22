@@ -220,8 +220,10 @@ export function openTakeOverDialog(q, { team = "", nameOfTeam = () => team } = {
         changed ? h("div", { class: "banner warn", role: "alert" }, icon("alert"), h("span", { class: "grow", text: t("handover.ask_changed") })) : null,
         h("p", { text: texts.text }),
         texts.warnings.map(banner),
+        // Above the list: with many members it would be out of sight while the button isn't.
+        h("p", { text: texts.note }),
         h("div", { class: "set-card handover-members", role: "list", "aria-label": t("teams.who_has_access") }, now.members.map((member) => {
-          const a = askMember(member, now.person);
+          const a = askMember(member);
           const row = settingsRow("user", [
             h("span", { class: "ellipsis selectable", text: member.name }),
             member.you ? h("span", { class: "chip", text: t("teams.you") }) : null,
@@ -230,7 +232,6 @@ export function openTakeOverDialog(q, { team = "", nameOfTeam = () => team } = {
           row.setAttribute("role", "listitem");
           return row;
         })),
-        h("p", { class: "muted", text: texts.note }),
         message ? h("div", { class: "error-text", role: "alert", text: message }) : null,
         h("div", { class: "row wrap modal-actions" }, h("span", { class: "spacer" }), later, take));
       later.focus();

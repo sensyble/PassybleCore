@@ -3906,6 +3906,7 @@
   "handover.row_stays": "{vault}: tetap tanpa pengelola",
   "handover.stays_note": "Tidak ada yang dapat mengubah siapa yang memiliki akses ke brankas tanpa pengelola. Untuk menghindarinya, jadikan dulu orang lain pengelola.",
   "handover.stays_note_admin": "Orang yang sudah ada di dalamnya tetap dapat memakainya, tetapi tidak ada yang dapat mengubah siapa yang memiliki akses atau memberinya kunci baru. Anda tidak dapat mengubahnya di sini. Jika bisa, minta {person} menjadikan orang lain pengelola dulu.",
+  "handover.remove_text": "Aksesnya langsung berakhir, dan brankas bersama yang masih memiliki pengelola mendapat kunci baru.",
   "handover.vaults_of": "Brankas yang hanya dikelola {person}",
   "handover.change_choice": "Ubah pilihan saya",
   "handover.leave_changed": "Ada yang berubah. Belum ada yang dilakukan. Periksa lagi.",

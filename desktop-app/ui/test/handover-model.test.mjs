@@ -124,13 +124,13 @@ test("a list without a handover says only that the person signed it and is no lo
 });
 
 test("everybody not compared is marked, whoever they are", () => {
-  const marks = (m) => askMember({ role: "edit", pin: "pinned", new: false, you: false, waiting: false, ...m }, "Ben").marks.map((x) => x.text);
+  const marks = (m) => askMember({ role: "edit", pin: "pinned", new: false, you: false, waiting: false, ...m }).marks.map((x) => x.text);
   assert.deepEqual(marks({}), []);
   assert.deepEqual(marks({ new: true, pin: "not_verified" }), ["New to you", "Not compared"]);
   assert.deepEqual(marks({ pin: "changed" }), ["Different keys than you compared"]);
   assert.deepEqual(marks({ pin: undefined }), ["Not compared"]);
   assert.deepEqual(marks({ you: true, new: true, pin: "not_verified" }), []);
-  assert.equal(askMember({ role: "view", waiting: true }, "Ben").waiting, "Gets access once Ben's Passyble is up to date");
+  assert.equal(askMember({ name: "Dan", role: "view", waiting: true }).waiting, "Gets access once Dan's Passyble is up to date");
 });
 
 test("a handover that can't be used is given up only by the person", () => {

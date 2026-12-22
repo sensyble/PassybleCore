@@ -3906,6 +3906,7 @@
   "handover.row_stays": "{vault}：将没有管理者",
   "handover.stays_note": "没有管理者的密码库，没有人能更改谁有访问权限。为避免这种情况，请先将其他人设为管理者。",
   "handover.stays_note_admin": "已在其中的人可以继续使用，但没有人能更改谁有访问权限或为其更换新密钥。你无法在此更改。如有可能，请让 {person} 先将其他人设为管理者。",
+  "handover.remove_text": "对方的访问权限会立即终止，仍有管理者的共享密码库会更换新密钥。",
   "handover.vaults_of": "只有 {person} 管理的密码库",
   "handover.change_choice": "更改我的选择",
   "handover.leave_changed": "在此期间有内容发生了变化。尚未执行任何操作。请重新检查。",

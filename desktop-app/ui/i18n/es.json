@@ -4090,6 +4090,7 @@
   "handover.row_stays": "{vault}: se queda sin gestor",
   "handover.stays_note": "En una bóveda sin gestor, nadie puede cambiar quién tiene acceso. Para evitarlo, haz gestor antes a otra persona.",
   "handover.stays_note_admin": "Quienes ya están en ella la siguen usando, pero nadie puede cambiar quién tiene acceso ni darle una clave nueva. Aquí no puedes cambiarlo. Si es posible, pide a {person} que antes haga gestor a otra persona.",
+  "handover.remove_text": "Su acceso termina de inmediato y las bóvedas compartidas que aún tienen gestor reciben una clave nueva.",
   "handover.vaults_of": "Bóvedas que solo gestiona {person}",
   "handover.change_choice": "Cambiar mi elección",
   "handover.leave_changed": "Algo cambió mientras tanto. Todavía no se ha hecho nada. Vuelve a comprobarlo.",

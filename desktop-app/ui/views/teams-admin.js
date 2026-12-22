@@ -523,7 +523,7 @@ export class OrgAdminView {
       cls: rows.length ? "" : "narrow",
       body: [
         changed ? h("div", { class: "banner warn", role: "alert" }, icon("alert"), h("span", { class: "grow", text: t("handover.leave_changed") })) : null,
-        h("p", { text: t("admin.remove_text") }),
+        h("p", { text: t(rows.some((r) => !r.goes) ? "handover.remove_text" : "admin.remove_text") }),
         rows.length ? h("div", { class: "section-title", text: t("handover.vaults_of", { person: name }) }) : null,
         rows.length ? handoverRows(rows, ownerName, t("handover.stays_note_admin", { person: name })) : null,
       ],

@@ -3986,6 +3986,7 @@
   "handover.row_stays": "{vault}: stays without a manager",
   "handover.stays_note": "Nobody can change who has access to a vault without a manager. To avoid that, make someone else a manager first.",
   "handover.stays_note_admin": "People already in it keep using it, but nobody can change who has access or give it a new key. You can't change this here. If you can, ask {person} to make someone else a manager first.",
+  "handover.remove_text": "Their access ends at once, and the shared vaults that still have a manager get a new key.",
   "handover.vaults_of": "Vaults only {person} manages",
   "handover.change_choice": "Change my choice",
   "handover.leave_changed": "Something changed meanwhile. Nothing was done yet. Check this again.",
