@@ -1,6 +1,7 @@
 //! The vault side of the sealed handover ([`crate::share::handover`]): the member's choice in their
 //! home vault, making a handover of a shared vault only they manage, and the Team owner opening it
-//! after the member departed.
+//! after the member departed. Also the same question for a list like it without a handover
+//! ([`Vault::takeover_preview`]).
 
 use std::sync::Arc;
 
@@ -8,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::shared::{
-    member_infos, not_shared, open_own_key, setting_key, verify_file_list, SharedState,
+    invalid, member_infos, not_confirmed, not_shared, open_own_key, setting_key, verify_file_list,
+    SharedState,
 };
 use super::{decrypt_settings, parse_file, Inner, Key, PassError, Result, Vault, VaultFile};
 use crate::crypto;
@@ -16,15 +18,17 @@ use crate::encoding::{b64_decode, b64_encode, hex};
 use crate::i18n::tr;
 use crate::now_ms;
 use crate::share::handover::{
-    self, HandoverChoice, HandoverContents, HandoverDecision, HandoverPreview, VaultHandover,
-    VaultHandoverCreated, HANDOVER_V1,
+    self, HandoverChoice, HandoverContents, HandoverDecision, HandoverPreview, TakeoverPreview,
+    VaultHandover, VaultHandoverCreated, HANDOVER_V1,
 };
 use crate::share::keys::{fingerprint, key_bytes, valid_id};
 use crate::share::members::{
-    cert_digest, chain_after, sign_members, verify_members, wrap_member_key_classic,
-    wrap_member_key_pq, CertFile, MemberFile, MembersFile,
+    cert_digest, chain_after, list_before, sign_members, takes_over, verify_members,
+    wrap_member_key_classic, wrap_member_key_pq, CertFile, ManagerFile, MemberFile, MembersFile,
 };
-use crate::share::{MemberRole, PublicKeys, ShareTrust, UserKeyset, PERSONAL_SCOPE};
+use crate::share::{
+    MemberInfo, MemberPin, MemberRole, PublicKeys, ShareTrust, UserKeyset, PERSONAL_SCOPE,
+};
 
 /// Prefix of the home vault setting that holds the member's last "allow" ([`StoredAllow`]); the rest
 /// is a hash of the Team's group id. The later one wins a merge.
@@ -405,30 +409,7 @@ impl Vault {
         let secret = Zeroizing::new(release_secret);
         let c = check_handover(&file, &h, &secret, self, account)?;
         let members = c.parsed.members.as_ref().ok_or_else(not_shared)?;
-        // Who the owner's own copy has, with which keys.
-        let seen: Vec<(String, String, String)> = copy
-            .map(|copy| {
-                let inner = copy.lock();
-                inner
-                    .shared
-                    .iter()
-                    .filter(|s| inner.vault_id == h.vault_id && s.genesis_digest == c.trust.genesis)
-                    .flat_map(|s| &s.members.entries)
-                    .map(|e| (e.account.clone(), e.enc_pub.clone(), e.sig_pub.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let not_seen = members
-            .entries
-            .iter()
-            .filter(|e| e.account != account)
-            .filter(|e| {
-                !seen.iter().any(|(account, enc_pub, sig_pub)| {
-                    *account == e.account && *enc_pub == e.enc_pub && *sig_pub == e.sig_pub
-                })
-            })
-            .map(|e| e.account.clone())
-            .collect();
+        let shown = shown_members(self, members, &h.vault_id, &c.trust.genesis, account, copy);
         let from_fingerprint = match &c.sender {
             Some(e) => Some(fingerprint(
                 &key_bytes(&e.enc_pub)?,
@@ -444,8 +425,9 @@ impl Vault {
             from: h.from,
             from_fingerprint,
             from_status,
-            members: member_infos(members),
-            not_seen,
+            members: shown.members,
+            not_seen: shown.not_seen,
+            pins: shown.pins,
             finished: c.finished,
             confirm: c.confirm,
         })
@@ -475,6 +457,9 @@ impl Vault {
     ///   more changes since (the check keeps the last 64 lists, the current one included). Syncing
     ///   won't bring the right one back, so the app may offer the owner to give up. It is the owner's
     ///   decision, never the app's: a forged file looks the same;
+    /// * `share.handover_not_confirmed` (`Conflict`): this handover was used already, and since then the
+    ///   vault was handed over again. Another handover goes with the file, or none:
+    ///   [`Vault::takeover_preview`];
     /// * `share.members_rollback` (`Conflict`): older than what the owner's devices saw;
     /// * `share.members_unverified` (`Crypto`): more than 64 changes since the owner's devices
     ///   last saw this vault. As for every member, the owner confirms the list with the
@@ -497,24 +482,194 @@ impl Vault {
             return Err(handover::other_list());
         }
         // The handover itself is checked by now: what still fails here is the file's fault.
-        let vault = Self::open_shared_parsed(c.parsed, &c.keyset, Some(&c.trust), device_id, true)?;
-        {
-            let mut inner = vault.lock();
-            let shared = inner.shared.as_mut().ok_or_else(not_shared)?;
-            // Not more than the file itself showed: the trust above came from its own first check.
+        // Nobody asks about a finished one, so it opens as any shared vault does.
+        let asked = !c.finished;
+        let vault =
+            Self::open_shared_parsed(c.parsed, &c.keyset, Some(&c.trust), device_id, asked)?;
+        // Not more than the file itself showed: the trust above came from its own first check.
+        if let Some(shared) = vault.lock().shared.as_mut() {
             shared.anchored = c.anchored;
-            // Opening rotates when the signer left. Never hand out a vault still on the old key.
-            let rotated = shared.role() != Some(MemberRole::Manage)
-                || shared
-                    .members
-                    .entry(&shared.members.cert.signed_by)
-                    .is_some();
-            if !rotated {
-                return Err(internal());
-            }
         }
-        Ok(vault)
+        with_new_key(vault)
     }
+
+    /// What the user is asked when a shared vault doesn't open with `share.handover_not_confirmed` and
+    /// the account service has no handover that goes with it. This is their home vault; `file`,
+    /// `account` and `copy` are as in [`Vault::handover_preview`], which comes first where there is a
+    /// handover. Nothing is saved, changed or opened.
+    ///
+    /// It happens for real when somebody made this user a manager and left while offline, and an app up
+    /// to 0.1.4 wrote both as one list. A host that kept an old file and a handover can also show such
+    /// a list on purpose. The app says that [`TakeoverPreview::signed_by`] signed this list and is no
+    /// longer in it, never that they left the Team or handed the vault over.
+    ///
+    /// Errors, besides those of [`Vault::open_shared`]:
+    /// * `share.takeover_not_needed` (`Conflict`): nothing to confirm here. Sync and open the vault as
+    ///   usual;
+    /// * `share.members_invalid` (`Crypto`): the file doesn't have the list before this one, so nothing
+    ///   shows with which key the former manager signed.
+    pub fn takeover_preview(
+        &self,
+        file: Vec<u8>,
+        account: &str,
+        copy: Option<Arc<Vault>>,
+    ) -> Result<TakeoverPreview> {
+        let c = check_takeover(&file, self, account)?;
+        let members = c.parsed.members.as_ref().ok_or_else(not_shared)?;
+        let shown = shown_members(self, members, &c.parsed.vault_id, &c.genesis, account, copy);
+        Ok(TakeoverPreview {
+            signer_status: self.signer_status(&c.signer.account, &c.signer.sig_pub),
+            signed_by: c.signer.account,
+            members: shown.members,
+            not_seen: shown.not_seen,
+            pins: shown.pins,
+            confirm: c.confirm,
+        })
+    }
+
+    /// Opens the shared vault `file` after the user said yes to [`Vault::takeover_preview`], and makes
+    /// a new vault key at once, since the one who signed the list knows the old one. `confirmed` is
+    /// [`TakeoverPreview::confirm`]; with any other list in the file nothing happens
+    /// (`share.takeover_changed`, `Conflict`: ask again). `home` never changes here. What follows is
+    /// as for [`Vault::open_handover`]: save, upload with `If-Match`, then
+    /// [`Vault::remember_trust_of`]; there is no result to send. The other errors are those of the
+    /// preview.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    pub fn open_takeover(
+        file: Vec<u8>,
+        home: &Vault,
+        account: &str,
+        device_id: &str,
+        confirmed: &str,
+    ) -> Result<Arc<Vault>> {
+        let c = check_takeover(&file, home, account)?;
+        if confirmed != c.confirm {
+            return Err(PassError::Conflict(tr!("share.takeover_changed")));
+        }
+        with_new_key(Self::open_shared_parsed(
+            c.parsed,
+            &c.keyset,
+            c.trust.as_ref(),
+            device_id,
+            true,
+        )?)
+    }
+}
+
+/// Opening makes a new key when the signer left. Never hand out a vault still on the old one.
+fn with_new_key(vault: Arc<Vault>) -> Result<Arc<Vault>> {
+    let still_old = vault.lock().shared.as_ref().is_some_and(|s| {
+        s.role() == Some(MemberRole::Manage) && s.members.entry(&s.members.cert.signed_by).is_none()
+    });
+    if still_old {
+        return Err(internal());
+    }
+    Ok(vault)
+}
+
+/// The members of a list as the user is asked about them.
+struct ShownMembers {
+    members: Vec<MemberInfo>,
+    /// See [`HandoverPreview::not_seen`] and [`HandoverPreview::pins`].
+    not_seen: Vec<String>,
+    pins: Vec<MemberPin>,
+}
+
+/// `list`, of the vault `vault_id` with the genesis `genesis`, for the user `account` with the home
+/// vault `home` and perhaps their own `copy` of it.
+fn shown_members(
+    home: &Vault,
+    list: &MembersFile,
+    vault_id: &str,
+    genesis: &str,
+    account: &str,
+    copy: Option<Arc<Vault>>,
+) -> ShownMembers {
+    // Who the user's own copy has, with which keys.
+    let seen: Vec<(String, String, String)> = copy
+        .map(|copy| {
+            let inner = copy.lock();
+            inner
+                .shared
+                .iter()
+                .filter(|s| inner.vault_id == vault_id && s.genesis_digest == genesis)
+                .flat_map(|s| &s.members.entries)
+                .map(|e| (e.account.clone(), e.enc_pub.clone(), e.sig_pub.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let was_seen = |e: &MemberFile| {
+        seen.iter().any(|(account, enc_pub, sig_pub)| {
+            *account == e.account && *enc_pub == e.enc_pub && *sig_pub == e.sig_pub
+        })
+    };
+    let pin = |e: &MemberFile| MemberPin {
+        account: e.account.clone(),
+        status: home.status_of(&e.account, PERSONAL_SCOPE, &e.enc_pub, &e.sig_pub),
+    };
+    ShownMembers {
+        members: member_infos(list),
+        not_seen: list
+            .entries
+            .iter()
+            .filter(|e| e.account != account && !was_seen(e))
+            .map(|e| e.account.clone())
+            .collect(),
+        pins: list.entries.iter().map(pin).collect(),
+    }
+}
+
+/// A shared vault whose list made this account a manager, signed by somebody who left with it
+/// ([`check_takeover`]).
+struct CheckedTakeover {
+    parsed: VaultFile,
+    keyset: Arc<UserKeyset>,
+    /// What the user's devices remember about the vault.
+    trust: Option<ShareTrust>,
+    /// Digest of the vault's genesis.
+    genesis: String,
+    /// Who signed the list, as the list before it has them.
+    signer: ManagerFile,
+    /// See [`TakeoverPreview::confirm`].
+    confirm: String,
+}
+
+/// Checks `file` for [`Vault::takeover_preview`] and [`Vault::open_takeover`], and changes nothing.
+fn check_takeover(file: &[u8], home: &Vault, account: &str) -> Result<CheckedTakeover> {
+    let keyset = home
+        .user_keyset(account)?
+        .ok_or_else(|| PassError::NotFound(tr!("share.no_keyset")))?;
+    let parsed = parse_file(file)?;
+    let (Some(genesis), Some(members)) = (&parsed.genesis, &parsed.members) else {
+        return Err(not_shared());
+    };
+    let vault_id = &parsed.vault_id;
+    let trust = home.stored_share_trust(vault_id);
+    let (genesis, verified) = verify_file_list(vault_id, genesis, members, trust.as_ref())?;
+    if !takes_over(vault_id, &genesis, members, account) {
+        return Err(PassError::Conflict(tr!("share.takeover_not_needed")));
+    }
+    // Only a list that was accepted vouches for the key the current one is signed with.
+    let accepted = |digest: &str| verified.path.iter().any(|r| r.digest == digest);
+    let signer = list_before(vault_id, &genesis, members)
+        .filter(|_| members.cert.prev.as_deref().is_some_and(accepted))
+        .and_then(|c| {
+            c.managers
+                .iter()
+                .find(|m| m.account == members.cert.signed_by)
+        })
+        .cloned()
+        .ok_or_else(invalid)?;
+    // Nothing to ask about a file that doesn't open.
+    open_own_key(vault_id, members, &keyset)?;
+    Ok(CheckedTakeover {
+        confirm: verified.current.digest,
+        parsed,
+        keyset,
+        trust,
+        genesis,
+        signer,
+    })
 }
 
 impl Vault {
@@ -707,6 +862,12 @@ fn check_handover(
         parsed.members = Some(next);
     }
     let finished = installed && current != made;
+    // It took the vault over once. That is no answer to a later takeover, which the file may have by
+    // now: somebody the owner made the only manager handed it over again.
+    let list = parsed.members.as_ref().ok_or_else(not_shared)?;
+    if finished && takes_over(&h.vault_id, &trust.genesis, list, account) {
+        return Err(not_confirmed());
+    }
     Ok(CheckedHandover {
         parsed,
         keyset,

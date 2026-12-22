@@ -1402,6 +1402,132 @@ fn a_lost_promotion_and_leave_are_applied_again_one_after_the_other() {
     assert!(bob.take_members_notice().unwrap().rotated_after_leave);
 }
 
+/// Several changes at once, among them a new manager and this account's own leave: Core never writes
+/// them as one list, which the new manager's app couldn't tell from a handover.
+#[test]
+fn a_new_manager_and_a_leave_never_share_a_list() {
+    let leave = || MemberChange::Remove {
+        account: "acc_alice".into(),
+    };
+    let role = |account: &str, role| MemberChange::SetRole {
+        account: account.into(),
+        role,
+    };
+    let dan = keys("acc_dan");
+    let add_dan = MemberChange::Add {
+        keys: dan.public_keys(),
+        role: MemberRole::Manage,
+        group: None,
+    };
+    for (promote, dan_manages) in [
+        (role("acc_bob", MemberRole::Manage), false),
+        (add_dan, true),
+    ] {
+        for leave_last in [true, false] {
+            let t = team();
+            let before = t.vault.shared_info().unwrap();
+            let mut changes = vec![
+                promote.clone(),
+                role("acc_victor", MemberRole::Edit),
+                role("acc_alice", MemberRole::View),
+            ];
+            changes.insert(if leave_last { 3 } else { 1 }, leave());
+            if !leave_last {
+                changes.pop();
+            }
+            let info = t.vault.change_members_unchecked(changes).unwrap();
+            assert_eq!(info.epoch, before.epoch + 2);
+            assert_eq!(info.key_epoch, before.key_epoch + 1);
+            let names: Vec<&str> = info.members.iter().map(|m| m.account.as_str()).collect();
+            assert!(!names.contains(&"acc_alice"));
+            let who = if dan_manages { &dan } else { &t.bob };
+            let v = Vault::open_shared(&bytes(&t.vault), who, None, "new").unwrap();
+            assert_eq!(v.shared_role(), Some(MemberRole::Manage));
+            assert_eq!(titles(&v), ["Router"]);
+            assert!(v.take_members_notice().unwrap().rotated_after_leave);
+            let victor = Vault::open_shared(&bytes(&v), &t.victor, None, "victor").unwrap();
+            assert_eq!(victor.shared_role(), Some(MemberRole::Edit));
+        }
+    }
+
+    // All of it or nothing.
+    let t = team();
+    let before = (t.vault.shared_info(), t.vault.export_vault_key());
+    for bad in [
+        vec![role("acc_bob", MemberRole::Manage), leave(), leave()],
+        vec![
+            role("acc_bob", MemberRole::Manage),
+            role("acc_bob", MemberRole::View),
+            leave(),
+        ],
+        vec![
+            role("acc_bob", MemberRole::Manage),
+            leave(),
+            role("acc_nobody", MemberRole::View),
+        ],
+    ] {
+        assert!(t.vault.change_members_unchecked(bad).is_err());
+        assert_eq!((t.vault.shared_info(), t.vault.export_vault_key()), before);
+    }
+
+    // One list as before when nobody becomes a manager.
+    let (_t, _carol, alice, _) = two_managers();
+    let before = alice.shared_info().unwrap().epoch;
+    let info = alice
+        .change_members_unchecked(vec![role("acc_victor", MemberRole::Edit), leave()])
+        .unwrap();
+    assert_eq!(info.epoch, before + 1);
+}
+
+/// An app up to 0.1.4 does write both as one list when a merge applies them again. The new manager of a
+/// direct share, who is refused at first, gets in after the question.
+#[test]
+fn a_manager_made_by_a_released_app_gets_in_after_the_question() {
+    let (alice, carol) = (keys("acc_alice"), keys("acc_carol"));
+    let vault = Vault::create_shared(&alice, SharedKind::Direct, None, "alice").unwrap();
+    vault
+        .add_member_unchecked(carol.public_keys(), MemberRole::View, None)
+        .unwrap();
+    vault.upsert(login("Router", "router-pass-1")).unwrap();
+    let mut file = json(&vault);
+    let before = members_of(&file);
+    let mut entries = before.entries.clone();
+    entries.retain(|e| e.account == "acc_carol");
+    entries[0].role = "manage".into();
+    let list = {
+        let inner = vault.lock();
+        let digest = &inner.shared.as_ref().unwrap().genesis_digest;
+        sign_members(
+            &inner.vault_id,
+            digest,
+            &alice,
+            Some(&before),
+            entries,
+            before.cert.key_epoch,
+            &inner.vk,
+            before.is_pq(),
+        )
+        .unwrap()
+    };
+    file["members"] = serde_json::to_value(&list).unwrap();
+    let file = to_bytes(&file);
+    let home = home_pinning(&carol, &[&alice]);
+    assert!(is_err_text(
+        Vault::open_shared_with_home(file.clone(), &home, "acc_carol", "carol"),
+        "share.handover_not_confirmed"
+    ));
+    let asked = home
+        .takeover_preview(file.clone(), "acc_carol", None)
+        .unwrap();
+    assert_eq!(asked.signed_by, "acc_alice");
+    assert_eq!(asked.signer_status, PinStatus::Pinned);
+    let v = Vault::open_takeover(file, &home, "acc_carol", "carol", &asked.confirm).unwrap();
+    assert_eq!(v.shared_role(), Some(MemberRole::Manage));
+    assert_eq!(titles(&v), ["Router"]);
+    home.remember_trust_of(&v).unwrap();
+    assert!(Vault::open_shared_with_home(bytes(&v), &home, "acc_carol", "carol").is_ok());
+}
+
 /// Whether an app that isn't updated opens `file` for the first time, as far as its list goes.
 fn released_app_opens(file: &Value) -> bool {
     let genesis: GenesisFile = serde_json::from_value(file["genesis"].clone()).unwrap();
@@ -1958,6 +2084,7 @@ mod on_a_classic_vault {
         a_leave_long_ago_never_blocks_a_first_open,
         a_lost_leave_is_applied_again,
         a_lost_promotion_and_leave_are_applied_again_one_after_the_other,
+        a_new_manager_and_a_leave_never_share_a_list,
         a_lost_member_change_is_applied_again_after_a_restart,
         a_lost_member_change_is_applied_again_and_reported,
         a_manager_can_leave_and_the_next_manager_replaces_the_key,

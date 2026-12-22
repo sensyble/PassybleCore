@@ -180,6 +180,17 @@ impl Vault {
         }
     }
 
+    /// The same for a signing key alone (base64): of somebody who is no longer in the list, the list
+    /// before it vouches for nothing else.
+    pub(crate) fn signer_status(&self, account: &str, sig_pub: &str) -> PinStatus {
+        // The fingerprint is what the user compared, and it stands for both keys. So the pin's other
+        // key with this signing key has it only if this is the one they compared.
+        match self.contact_pin(account, PERSONAL_SCOPE) {
+            Some(pin) => self.status_of(account, PERSONAL_SCOPE, &pin.enc_pub, sig_pub),
+            None => PinStatus::NotPinned,
+        }
+    }
+
     /// `Ok` when `keys` are pinned (or the user's own), else the error for the app to show.
     pub(crate) fn require_pinned(&self, keys: &PublicKeys, scope: &str) -> Result<()> {
         keys.verify()?;

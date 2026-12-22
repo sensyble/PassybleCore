@@ -240,6 +240,8 @@
   "share.handover_other_list": "esta copia de la bóveda compartida no coincide con lo que se preparó para traspasarla, así que no se cambió nada. Sincroniza e inténtalo de nuevo",
   "share.handover_not_confirmed": "alguien que ya no está en esta bóveda compartida te hizo su gestor. Comprueba quién tiene acceso y confirma antes de hacerte cargo de ella",
   "share.handover_overtaken": "la lista de miembros de esta bóveda compartida siguió adelante sin lo que se preparó para traspasarla. Sincronizar no lo cambiará",
+  "share.takeover_changed": "la lista de miembros de esta bóveda compartida cambió desde que la comprobaste, así que no se cambió nada. Comprueba de nuevo quién tiene acceso",
+  "share.takeover_not_needed": "no hay nada que confirmar para esta bóveda compartida. Sincroniza y ábrela como siempre",
   "share.handover_invalid": "lo que se preparó para traspasar esta bóveda compartida está dañado o es para otra persona y no se puede usar",
   "emergency.view_only": "puedes ver esta bóveda, pero no cambiarla",
   "emergency.damaged": "este acceso de emergencia está dañado. Pide al propietario que lo configure de nuevo",

@@ -69,6 +69,8 @@ fn a_removed_members_vault_goes_to_the_owner_only_if_the_member_allowed_it() {
         .unwrap();
     assert_eq!(asked.from, "acc_mia");
     assert_eq!(asked.members.len(), 1);
+    assert_eq!(asked.pins[0].account, "acc_olga");
+    assert_eq!(asked.pins[0].status, PinStatus::Pinned);
     let taken = Vault::open_handover(
         uploaded,
         released,
@@ -88,5 +90,10 @@ fn a_removed_members_vault_goes_to_the_owner_only_if_the_member_allowed_it() {
     assert!(
         Vault::open_shared_with_home(after.clone(), &olga_home, "acc_olga", "olga-phone").is_ok()
     );
+    assert!(matches!(
+        olga_home.takeover_preview(after.clone(), "acc_olga", None),
+        Err(PassError::Conflict(_))
+    ));
+    assert!(Vault::open_takeover(after.clone(), &olga_home, "acc_olga", "olga-pc", "").is_err());
     assert!(Vault::open_shared_with_home(after, &mia_home, "acc_mia", "mia-laptop").is_err());
 }

@@ -250,6 +250,8 @@
   "share.handover_other_list": "this copy of the shared vault doesn't match what was prepared to hand it over, so nothing was changed. Sync and try again",
   "share.handover_not_confirmed": "someone who is no longer in this shared vault made you its manager. Check who has access and confirm before you take it over",
   "share.handover_overtaken": "the members list of this shared vault went on without what was prepared to hand it over. Syncing won't change that",
+  "share.takeover_changed": "the members list of this shared vault changed since you checked it, so nothing was changed. Check who has access again",
+  "share.takeover_not_needed": "there is nothing to confirm for this shared vault. Sync and open it as usual",
   "share.handover_invalid": "what was prepared to hand over this shared vault is damaged or meant for someone else, so it can't be used",
   "emergency.view_only": "you can view this vault but not change it",
   "emergency.damaged": "this emergency access is damaged. Ask the owner to set it up again",

@@ -38,6 +38,9 @@ pub(crate) const APP_MATCHED_KEYS: &[&str] = &[
     "share.handover_other_manager",
     "share.handover_overtaken",
     "share.handover_stale",
+    // Taking a vault over without a handover: ask again, or there is nothing to ask.
+    "share.takeover_changed",
+    "share.takeover_not_needed",
     "server.auth_failed",
     "server.cant_send_email",
     "server.too_many_*",

@@ -15,7 +15,7 @@ use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use super::members::{CertFile, MemberFile};
-use super::{MemberInfo, PinStatus, PublicKeys};
+use super::{MemberInfo, MemberPin, PinStatus, PublicKeys};
 use crate::crypto::{self, Key, KEY_LEN, NONCE_LEN};
 use crate::encoding::{b64_decode, b64_encode};
 use crate::i18n::tr;
@@ -139,10 +139,38 @@ pub struct HandoverPreview {
     /// The accounts in `members`, without the owner's, that the owner's copy of this vault doesn't
     /// have, or has with other keys. Everyone, if there is no such copy.
     pub not_seen: Vec<String>,
-    /// One of the owner's devices has already taken the vault over: nothing to ask.
+    /// What the owner's pins say about each of `members`, in the same order. Only for
+    /// [`PinStatus::Pinned`] did the owner compare the keys; the app marks everybody else, and doesn't
+    /// rely on a name the account service gives them.
+    pub pins: Vec<MemberPin>,
+    /// One of the owner's devices has already taken the vault over with this handover: go on without
+    /// asking. A later list that is itself a takeover nobody was asked about is an error instead
+    /// (`share.handover_not_confirmed`).
     pub finished: bool,
     /// Names exactly this list of members, for [`crate::Vault::open_handover`]. The same handover has
     /// the same value after a member changed an item, so an answer stays good for a retry.
+    pub confirm: String,
+}
+
+/// What the user is asked about before a shared vault is opened whose list made them a manager and was
+/// signed by somebody who is no longer in it, without a handover from the account service
+/// ([`crate::Vault::takeover_preview`]).
+///
+/// It is not a handover: nobody confirmed that `signed_by` left the Team, or meant to give the vault
+/// away. The app may say that they signed this list and are no longer in it, and nothing more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct TakeoverPreview {
+    /// The former manager who signed the list and is no longer in it.
+    pub signed_by: String,
+    /// Whether they signed it with the key the user compared. There is no fingerprint to show: the
+    /// file has only their signing key left.
+    pub signer_status: PinStatus,
+    /// As in [`HandoverPreview`]: everyone who will have the vault, and its new key, afterwards.
+    pub members: Vec<MemberInfo>,
+    pub not_seen: Vec<String>,
+    pub pins: Vec<MemberPin>,
+    /// Names exactly this list, for [`crate::Vault::open_takeover`].
     pub confirm: String,
 }
 

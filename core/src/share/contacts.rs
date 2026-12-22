@@ -76,6 +76,15 @@ pub struct PinProblem {
     pub status: PinStatus,
 }
 
+/// What this user's pins say about one member of a list they are shown
+/// ([`crate::HandoverPreview::pins`], [`crate::TakeoverPreview::pins`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct MemberPin {
+    pub account: String,
+    pub status: PinStatus,
+}
+
 /// A fingerprint as people type or read it: letters and digits only, upper case (Crockford
 /// base32 reads `O` as `0` and `I`, `L` as `1`).
 pub(crate) fn normalize_fingerprint(text: &str) -> String {

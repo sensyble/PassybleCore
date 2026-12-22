@@ -12,13 +12,16 @@ pub(crate) mod xwing;
 
 use serde::{Deserialize, Serialize};
 
-pub use contacts::{ContactPin, PinProblem, PinSource, PinStatus, ORG_SCOPE_PREFIX, PERSONAL_SCOPE};
+pub use contacts::{
+    ContactPin, MemberPin, PinProblem, PinSource, PinStatus, ORG_SCOPE_PREFIX, PERSONAL_SCOPE,
+};
 pub use emergency::{
     emergency_grant_needs_upgrade, emergency_grant_quantum_resistant, EmergencyAccess,
     EmergencyGrant, EmergencyGrantCreated, EMERGENCY_GRANT_V1, EMERGENCY_GRANT_V2,
 };
 pub use handover::{
-    HandoverChoice, HandoverDecision, HandoverPreview, VaultHandover, VaultHandoverCreated,
+    HandoverChoice, HandoverDecision, HandoverPreview, TakeoverPreview, VaultHandover,
+    VaultHandoverCreated,
 };
 pub use keys::{
     all_have_kem, hybrid_open, hybrid_seal, public_keys_fingerprint, public_keys_has_kem,
@@ -193,7 +196,8 @@ impl SharedInfo {
 }
 
 /// One change to a members list; [`crate::Vault::change_members`] applies several at once
-/// under one signature. JSON (WebAssembly): `{"op": "add", "keys", "role", "group"}`, `{"op":
+/// under one signature (two, if this account leaves and makes somebody else a manager at once: its
+/// leave is then a list of its own). JSON (WebAssembly): `{"op": "add", "keys", "role", "group"}`, `{"op":
 /// "set_role", "account", "role"}`, `{"op": "set_group", "account", "group"}`, `{"op":
 /// "replace_keys", "keys"}`, `{"op": "remove", "account"}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +228,18 @@ pub enum MemberChange {
     Remove {
         account: String,
     },
+}
+
+impl MemberChange {
+    /// The account it changes.
+    pub(crate) fn account(&self) -> &str {
+        match self {
+            MemberChange::Add { keys, .. } | MemberChange::ReplaceKeys { keys } => &keys.account,
+            MemberChange::SetRole { account, .. }
+            | MemberChange::SetGroup { account, .. }
+            | MemberChange::Remove { account } => account,
+        }
+    }
 }
 
 /// One member of a group (a department) as the account service lists it, with the keys the

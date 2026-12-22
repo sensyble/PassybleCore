@@ -235,6 +235,8 @@
   "share.handover_other_list": "diese Kopie des geteilten Tresors passt nicht zu dem, was für die Übergabe vorbereitet wurde, deshalb wurde nichts geändert. Synchronisiere und versuche es erneut",
   "share.handover_not_confirmed": "jemand, der nicht mehr in diesem geteilten Tresor ist, hat dich zum Manager gemacht. Prüfe, wer Zugriff hat, und bestätige, bevor du ihn übernimmst",
   "share.handover_overtaken": "die Mitgliederliste dieses geteilten Tresors hat sich ohne das weiterentwickelt, was für die Übergabe vorbereitet wurde. Synchronisieren ändert daran nichts",
+  "share.takeover_changed": "die Mitgliederliste dieses geteilten Tresors hat sich geändert, seit du sie geprüft hast, daher wurde nichts geändert. Prüfe noch einmal, wer Zugriff hat",
+  "share.takeover_not_needed": "für diesen geteilten Tresor gibt es nichts zu bestätigen. Synchronisiere und öffne ihn wie gewohnt",
   "share.handover_invalid": "was für die Übergabe dieses geteilten Tresors vorbereitet wurde, ist beschädigt oder für jemand anderen bestimmt und kann nicht verwendet werden",
   "emergency.view_only": "du kannst diesen Tresor ansehen, aber nicht ändern",
   "emergency.damaged": "dieser Notfallzugriff ist beschädigt. Bitte den Besitzer, ihn neu einzurichten",
