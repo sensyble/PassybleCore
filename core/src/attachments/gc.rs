@@ -48,17 +48,18 @@ pub(crate) fn plan(
 }
 
 /// Runs the collector on `remote` when it is due (`force`: whatever the last run). Returns how
-/// many blobs were deleted. Unreferenced blobs are dropped from the local cache at once (they can
-/// be downloaded again).
+/// many blobs were deleted. With `empty_cache`, unreferenced blobs are dropped from the local
+/// cache at once (they can be downloaded again).
 pub(crate) async fn collect<R: Remote>(
     vault: &Vault,
     remote: &R,
     now: i64,
     force: bool,
+    empty_cache: bool,
 ) -> Result<u32> {
-    let referenced = referenced(vault);
+    let any = !referenced(vault).is_empty();
     let (due, synced_at) = vault.files_state(|s| {
-        if !referenced.is_empty() {
+        if any {
             s.local.seen = true;
         }
         let fresh = s
@@ -72,15 +73,15 @@ pub(crate) async fn collect<R: Remote>(
         return Ok(0);
     }
     let stored = remote.list().await?;
-    let (delete, keep, cache) = vault.files_state(|s| {
-        let keep: HashSet<String> = referenced
-            .iter()
-            .chain(s.local.pending.iter())
-            .cloned()
-            .collect();
+    // Read after the listing, which may take a while: a file attached or restored meanwhile is
+    // kept. Pending ones first, since a blob is marked once its item references it.
+    let mut keep: HashSet<String> = vault.files_state(|s| s.local.pending.iter().cloned().collect());
+    keep.extend(referenced(vault));
+    let (delete, cache) = vault.files_state(|s| {
+        keep.extend(s.local.pending.iter().cloned());
         s.local.gc_at = now;
         let delete = plan(&mut s.local, &stored, &keep, now, synced_at);
-        (delete, keep, s.cache.clone())
+        (delete, s.cache.clone())
     });
     let mut deleted = 0;
     for id in delete {
@@ -88,7 +89,7 @@ pub(crate) async fn collect<R: Remote>(
         vault.files_state(|s| s.local.unreferenced.remove(&id));
         deleted += 1;
     }
-    if let Some(cache) = cache {
+    if let Some(cache) = cache.filter(|_| empty_cache) {
         for id in cache.list().unwrap_or_default() {
             if super::blob::is_id(&id) && !keep.contains(&id) {
                 let _ = cache.delete(id);
@@ -102,7 +103,7 @@ pub(crate) async fn collect<R: Remote>(
 /// it is due. A failure here doesn't fail the sync (the next one tries again).
 pub(crate) async fn after_sync<R: Remote>(vault: &Vault, remote: &R, now: i64) {
     vault.files_state(|s| s.synced_at = Some(now));
-    let _ = collect(vault, remote, now, false).await;
+    let _ = collect(vault, remote, now, false, true).await;
 }
 
 #[cfg(test)]

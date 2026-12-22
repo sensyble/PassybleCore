@@ -449,7 +449,8 @@ impl Agent {
         let shared: Vec<SharedItem> = vaults
             .iter()
             .flat_map(|v| {
-                v.vault.usable_items().into_iter().filter_map(move |item| {
+                let shared = v.vault.usable_items_where(|i| i.ai_access().is_some());
+                shared.into_iter().filter_map(move |item| {
                     let access = v.access(item.ai_access()?);
                     Some(SharedItem {
                         item,
@@ -526,7 +527,8 @@ impl Agent {
         let items: Vec<Value> = vaults
             .iter()
             .flat_map(|v| {
-                v.vault.usable_items().into_iter().filter_map(move |item| {
+                let shared = v.vault.usable_items_where(|i| i.ai_access().is_some());
+                shared.into_iter().filter_map(move |item| {
                     let access = v.access(item.ai_access()?);
                     let fields: Vec<String> = item_fields(&item, now, v.vref.can_reveal)
                         .into_iter()

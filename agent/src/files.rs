@@ -120,13 +120,8 @@ impl Agent {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let store = folder_store(&path);
-            // The cache is that same folder, and the collector empties a cache of every file
-            // without a reference at once: without it only the 30-day rule applies.
-            vault.set_attachment_cache(None);
-            let result = vault.attachments_collect(store.clone(), now);
-            vault.set_attachment_cache(Some(store));
-            if let Err(e) = result {
+            // The cache is that same folder.
+            if let Err(e) = vault.attachments_collect_folder(folder_store(&path), now) {
                 eprintln!("pass-agent: unused files not cleaned up: {e}");
             }
             if vault.is_dirty() {
@@ -159,7 +154,7 @@ impl Agent {
             .linked
             .open
             .iter()
-            .find(|o| o.vault.vault_id() == vault_ref.id)
+            .find(|o| o.id == vault_ref.id)
         else {
             return FileRemote::Nowhere;
         };

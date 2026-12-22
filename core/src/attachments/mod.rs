@@ -76,6 +76,10 @@ pub(crate) struct LocalFiles {
     /// This vault has had files on this device: only then does the collector list the storage.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub seen: bool,
+    /// The storage the vault last synced with (a key of its address): with another one, the files
+    /// it lacks go up again ([`entering_storage`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<String>,
 }
 
 fn is_zero(v: &i64) -> bool {
@@ -227,17 +231,19 @@ fn local_blob(vault: &Vault, cache: Option<&dyn BlobStore>, id: &str) -> Option<
 /// `blob` it is marked only: [`Vault::attachments_unavailable`] lists it until the host hands it
 /// over.
 fn keep_local(vault: &Vault, id: &str, blob: Option<Vec<u8>>) {
+    // Marked first: the collector empties the cache of blobs that are neither referenced as of
+    // its start nor pending, and may be running.
+    vault.files_state(|s| {
+        s.local.pending.insert(id.to_string());
+        s.local.seen = true;
+    });
     let cached = match (&blob, cache_of(vault)) {
         (Some(bytes), Some(cache)) => cache.put(id.to_string(), bytes.clone()).is_ok(),
         _ => false,
     };
-    vault.files_state(|s| {
-        s.local.pending.insert(id.to_string());
-        s.local.seen = true;
-        if let (Some(bytes), false) = (blob, cached) {
-            s.staged.insert(id.to_string(), bytes);
-        }
-    });
+    if let (Some(bytes), false) = (blob, cached) {
+        vault.files_state(|s| s.staged.insert(id.to_string(), bytes));
+    }
 }
 
 /// A new reference for `data` and its encrypted blob (a new id and key), within the size limit.
@@ -298,28 +304,120 @@ pub(crate) fn adopt(source: &Vault, target: &Vault, item: &Item) {
     }
 }
 
+/// Whether the storage answered that it won't take a file: it is full, or the file is too large
+/// for it. Anything else (offline, signed out, a missing folder) concerns the vault file too.
+fn refused(e: &PassError) -> bool {
+    let PassError::Network(message) = e else {
+        return false;
+    };
+    [
+        "webdav.quota_reached",
+        "webdav.quota_reached_detail",
+        "gdrive.storage_full",
+        "net.too_large",
+    ]
+    .iter()
+    .any(|key| crate::i18n::core_message_is(message.clone(), key.to_string()))
+}
+
+/// Marks the vault's files this device has and `remote` lacks for upload, when the vault wasn't
+/// last synced with this `storage`: they were stored somewhere else (a folder, another server) and
+/// would never arrive here otherwise. `false`: `remote` couldn't be listed, to be tried again at
+/// the next sync.
+pub(crate) async fn entering_storage<R: Remote>(vault: &Vault, remote: &R, storage: &str) -> bool {
+    if vault.files_state(|s| s.local.storage.as_deref() == Some(storage)) {
+        return true;
+    }
+    mark_missing(vault, remote).await.is_ok()
+}
+
+async fn mark_missing<R: Remote>(vault: &Vault, remote: &R) -> Result<()> {
+    let mut ids = referenced(vault);
+    let (staged, cache) = vault.files_state(|s| {
+        ids.retain(|id| !s.local.pending.contains(id));
+        (
+            s.staged.keys().cloned().collect::<HashSet<_>>(),
+            s.cache.clone(),
+        )
+    });
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let cached: HashSet<String> = cache
+        .and_then(|c| c.list().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    ids.retain(|id| staged.contains(id) || cached.contains(id));
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let stored: HashSet<String> = remote.list().await?.into_iter().collect();
+    vault.files_state(|s| {
+        s.local
+            .pending
+            .extend(ids.into_iter().filter(|id| !stored.contains(id)))
+    });
+    Ok(())
+}
+
+/// What [`upload_pending`] did.
+#[derive(Debug, Default)]
+pub(crate) struct Uploads {
+    pub uploaded: u32,
+    /// Why the storage wouldn't take a file ([`refused`]): it stays pending. The vault file still
+    /// goes up, so a file that doesn't fit never holds back the passwords; the sync fails with
+    /// this afterwards.
+    pub refused: Option<PassError>,
+}
+
 /// Uploads the vault's pending blobs to `remote`, before the vault file goes up. A pending blob
 /// no item references any more is dropped; one whose bytes aren't on this device stays pending
-/// (and is skipped). Any failure stops the sync: the vault file then isn't uploaded either.
-pub(crate) async fn upload_pending<R: Remote>(vault: &Vault, remote: &R) -> Result<u32> {
-    if vault.files_state(|s| s.local.pending.is_empty()) {
-        return Ok(0);
-    }
-    let referenced = referenced(vault);
+/// (and is skipped), as do one the storage refuses ([`Uploads::refused`]) and the larger ones,
+/// which are sent again at the next sync. Any other failure stops the sync: the vault file then
+/// isn't uploaded either.
+pub(crate) async fn upload_pending<R: Remote>(vault: &Vault, remote: &R) -> Result<Uploads> {
+    let mut out = Uploads::default();
     let (pending, cache) = vault.files_state(|s| {
-        s.local.pending.retain(|id| referenced.contains(id));
-        s.staged.retain(|id, _| referenced.contains(id));
         (
             s.local.pending.iter().cloned().collect::<Vec<_>>(),
             s.cache.clone(),
         )
     });
-    let mut uploaded = 0;
+    if pending.is_empty() {
+        return Ok(out);
+    }
+    // Read after the pending ones: a blob is marked once its item is saved, so one attached right
+    // now is never taken for one no item references.
+    let sizes: HashMap<String, u64> = vault
+        .attachment_refs()
+        .into_iter()
+        .map(|(_, a)| (a.id, a.size))
+        .collect();
+    let (mut pending, dropped): (Vec<_>, Vec<_>) =
+        pending.into_iter().partition(|id| sizes.contains_key(id));
+    // The smallest first: once one is refused, the larger ones aren't sent for nothing.
+    pending.sort_by_key(|id| sizes[id]);
+    if !dropped.is_empty() {
+        vault.files_state(|s| {
+            for id in &dropped {
+                s.local.pending.remove(id);
+                s.staged.remove(id);
+            }
+        });
+    }
     for id in pending {
         let Some(bytes) = local_blob(vault, cache.as_deref(), &id) else {
             continue;
         };
-        remote.put(&id, &bytes).await?;
+        match remote.put(&id, &bytes).await {
+            Ok(()) => {}
+            Err(e) if refused(&e) => {
+                out.refused = Some(e);
+                break;
+            }
+            Err(e) => return Err(e),
+        }
         // Held in memory for lack of a cache: into the cache now if there is one.
         let staged = vault.files_state(|s| s.staged.contains_key(&id));
         let cached = staged
@@ -332,10 +430,39 @@ pub(crate) async fn upload_pending<R: Remote>(vault: &Vault, remote: &R) -> Resu
                 s.staged.remove(&id);
             }
         });
-        uploaded += 1;
+        out.uploaded += 1;
     }
-    Ok(uploaded)
+    Ok(out)
 }
+
+/// After the vault file synced: notes the storage and the time, uploads again what a storage that
+/// started empty lacks, and runs the collector if it is due. `entered`: what
+/// [`entering_storage`] answered; `created`: the vault file was new there. A failure here doesn't
+/// fail the sync (the next one tries again).
+pub(crate) async fn after_sync<R: Remote>(
+    vault: &Vault,
+    remote: &R,
+    storage: &str,
+    entered: bool,
+    created: bool,
+) {
+    let known = vault.files_state(|s| {
+        let known = s.local.storage.as_deref() == Some(storage);
+        if entered && !known && s.local.seen {
+            s.local.storage = Some(storage.to_string());
+        }
+        known
+    });
+    // The same address, but the vault file was gone (another account, a folder that was emptied):
+    // its files are too.
+    if known && created && mark_missing(vault, remote).await.is_ok() {
+        let _ = upload_pending(vault, remote).await;
+    }
+    gc::after_sync(vault, remote, now_ms()).await;
+}
+
+/// [`Vault::attachments_upload`]'s key for "a folder" ([`LocalFiles::storage`]).
+const FOLDER: &str = "folder";
 
 /// The contents of file `attachment_id` of item `item_id`: from this device if it has the blob,
 /// else downloaded from `remote` and kept in the cache. `NotFound` with
@@ -551,7 +678,18 @@ impl Vault {
     /// Google Drive syncs do it themselves. Returns how many were uploaded. Save the vault
     /// afterwards.
     pub fn attachments_upload(&self, remote: Arc<dyn BlobStore>) -> Result<u32> {
-        ready(upload_pending(self, &Blocking(remote.as_ref())))
+        let remote = Blocking(remote.as_ref());
+        let entered = ready(entering_storage(self, &remote, FOLDER));
+        let done = ready(upload_pending(self, &remote))?;
+        self.files_state(|s| {
+            if entered && s.local.seen {
+                s.local.storage = Some(FOLDER.into());
+            }
+        });
+        match done.refused {
+            Some(e) => Err(e),
+            None => Ok(done.uploaded),
+        }
     }
 
     /// Notes that the vault just synced with its storage (folder sync); WebDAV, Passyble Server
@@ -565,7 +703,8 @@ impl Vault {
     /// in the last 24 hours, and drops unreferenced blobs from the cache. Returns how many blobs
     /// were deleted from `remote`. Save the vault afterwards.
     pub fn attachments_collect(&self, remote: Arc<dyn BlobStore>, now_ms: i64) -> Result<u32> {
-        ready(gc::collect(self, &Blocking(remote.as_ref()), now_ms, true))
+        let remote = Blocking(remote.as_ref());
+        ready(gc::collect(self, &remote, now_ms, true, true))
     }
 
     /// Sets (or with `None` clears) the device's local cache of blobs: downloaded files are kept
@@ -600,6 +739,19 @@ impl Vault {
             bytes,
             over_warning: bytes > FILES_WARNING_BYTES,
         }
+    }
+}
+
+impl Vault {
+    /// [`Vault::attachments_collect`] for a `remote` that is the cache as well (the desktop's
+    /// folder beside the vault file): only the 30-day rule applies, nothing leaves it at once.
+    pub fn attachments_collect_folder(
+        &self,
+        remote: Arc<dyn BlobStore>,
+        now_ms: i64,
+    ) -> Result<u32> {
+        let remote = Blocking(remote.as_ref());
+        ready(gc::collect(self, &remote, now_ms, true, false))
     }
 }
 

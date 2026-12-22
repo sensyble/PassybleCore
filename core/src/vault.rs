@@ -3453,6 +3453,21 @@ impl Vault {
     }
 }
 
+impl Vault {
+    /// The [`Vault::usable_items`] that `keep` picks. Only those are copied, so a lookup in a
+    /// large vault doesn't copy every secret in it. `keep` must not call back into the vault.
+    pub fn usable_items_where(&self, keep: impl Fn(&Item) -> bool) -> Vec<Item> {
+        let mut items: Vec<Item> = self
+            .lock()
+            .usable_items()
+            .filter(|i| keep(i))
+            .cloned()
+            .collect();
+        items.sort_by_cached_key(|i| i.title.to_lowercase());
+        items
+    }
+}
+
 /// File attachments ([`crate::attachments`]): the device-local state and the references.
 impl Vault {
     /// Runs `f` on the attachments' local state. The vault is marked dirty (to be saved) when the

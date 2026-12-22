@@ -146,8 +146,13 @@ impl BlobStore for FolderBlobStore {
         }
         std::fs::create_dir_all(&self.dir).map_err(io_error)?;
         let tmp = self.dir.join(format!(".{id}.{}.tmp", blob::new_id()));
-        std::fs::write(&tmp, &blob).map_err(io_error)?;
-        std::fs::rename(&tmp, &path).map_err(|e| {
+        // On the disk before it has its name: the folder may be the file's only home, and a power
+        // cut must not leave an empty file under it.
+        let written = std::fs::File::create(&tmp).and_then(|mut file| {
+            std::io::Write::write_all(&mut file, &blob)?;
+            file.sync_all()
+        });
+        written.and_then(|()| std::fs::rename(&tmp, &path)).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             io_error(e)
         })

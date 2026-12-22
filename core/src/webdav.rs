@@ -242,19 +242,22 @@ fn is_weak(etag: &str) -> bool {
 /// after a merge or sync-state change so the caller persists it.
 ///
 /// File attachments waiting for upload go first, to `<vault file URL>.files/`, then the vault file
-/// (see [`crate::attachments`]); once a day after a sync, blobs no item has used for 30 days are
+/// (see [`crate::attachments`]). A file the storage has no room for doesn't hold the vault file
+/// back: that syncs, and the error comes after it, so persist the vault on an error too. Once a day after a sync, blobs no item has used for 30 days are
 /// deleted there.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn webdav_sync(vault: Arc<Vault>, config: WebDavConfig) -> Result<SyncResult> {
     let files = crate::attachments::webdav::WebDavBlobs::new(&config);
-    crate::attachments::ready(crate::attachments::upload_pending(&vault, &files))?;
-    let result = sync_vault(&vault, &config)?;
-    crate::attachments::ready(crate::attachments::gc::after_sync(
-        &vault,
-        &files,
-        crate::now_ms(),
-    ));
-    Ok(result)
+    let storage = url_key(&config.url);
+    crate::attachments::ready(async {
+        let entered = crate::attachments::entering_storage(&vault, &files, &storage).await;
+        let uploads = crate::attachments::upload_pending(&vault, &files).await?;
+        let result = sync_vault(&vault, &config)?;
+        crate::attachments::after_sync(&vault, &files, &storage, entered, result.created_remote)
+            .await;
+        // The passwords are synced; a file that didn't fit is still to be told.
+        uploads.refused.map_or(Ok(result), Err)
+    })
 }
 
 /// [`webdav_sync`] of the vault file alone.

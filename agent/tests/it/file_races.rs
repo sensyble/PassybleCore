@@ -247,3 +247,232 @@ fn unlocking_again_keeps_edits_that_were_not_saved() {
     assert_eq!(titles_in(&path), ["Unsaved"], "and written by the unlock's save");
     drop(dir);
 }
+
+/// A file store whose reads wait for the test: OneDrive or iCloud fetching a file it only kept in
+/// the cloud, or a network drive that hangs.
+#[derive(Default)]
+struct SlowStore {
+    /// While set, a read says it started and waits here.
+    gate: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+}
+
+impl VaultStore for SlowStore {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let gate = self.gate.lock().unwrap().take();
+        if let Some((started, go)) = gate {
+            started.send(()).unwrap();
+            go.recv_timeout(Duration::from_secs(20)).unwrap();
+        }
+        FileStore.read(path)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        FileStore.exists(path)
+    }
+    fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        FileStore.write(path, bytes)
+    }
+    fn replace(&self, path: &Path, bytes: &[u8], expected: Option<Stamp>) -> io::Result<Replaced> {
+        FileStore.replace(path, bytes, expected)
+    }
+    fn stamp(&self, path: &Path) -> Option<Stamp> {
+        FileStore.stamp(path)
+    }
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        FileStore.remove(path)
+    }
+    fn siblings(&self, path: &Path) -> Vec<PathBuf> {
+        FileStore.siblings(path)
+    }
+}
+
+/// The app's window asks `is_locked`, the list and the shared vaults all the time. While the vault
+/// file takes seconds to read (a request, a save), those must answer at once: the window froze
+/// when they waited for the disk.
+#[test]
+fn a_slow_vault_file_never_holds_up_the_window() {
+    let store = Arc::new(SlowStore::default());
+    let (_dir, agent, path) = agent_with(store.clone());
+    agent.create_vault(PASSWORD).unwrap();
+    add(&agent.vault().unwrap(), "From laptop");
+    agent.save().unwrap();
+
+    for save in [false, true] {
+        let title = if save { "Second" } else { "First" };
+        let copy = phone_copy(&path, title);
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&path, copy).unwrap();
+        let (started, reading) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel();
+        *store.gate.lock().unwrap() = Some((started, wait));
+        let worker = std::thread::spawn({
+            let agent = agent.clone();
+            move || {
+                if save {
+                    agent.save()
+                } else {
+                    agent.reload_if_changed()
+                }
+            }
+        });
+        reading.recv_timeout(Duration::from_secs(20)).unwrap();
+
+        // On a thread of its own, so a blocked call fails the test instead of hanging it.
+        let (answered, answer) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let agent = agent.clone();
+            move || {
+                assert!(!agent.is_locked());
+                assert!(!agent.summaries().unwrap().is_empty());
+                agent.linked_status();
+                agent.open_vaults();
+                agent.note_activity();
+                agent.tick();
+                // Another request doesn't wait for the same file either.
+                agent.reload_if_changed().unwrap();
+                answered.send(()).unwrap();
+            }
+        });
+        let prompt = answer.recv_timeout(Duration::from_secs(5));
+        go.send(()).unwrap();
+        assert!(prompt.is_ok(), "waited for the disk (save: {save})");
+        worker.join().unwrap().unwrap();
+        let titles: Vec<String> = agent.vault().unwrap().items().into_iter().map(|i| i.title).collect();
+        assert!(titles.contains(&title.to_string()), "{titles:?}");
+    }
+}
+
+/// The user confirmed an edit while the vault locked (Win+L during the prompt). The edit's own
+/// save writes it, whether the vault is still locked or was unlocked again.
+#[test]
+fn an_edit_that_lands_after_the_lock_is_saved() {
+    let (_dir, agent, path) = agent_with(Arc::new(FileStore));
+    agent.create_vault(PASSWORD).unwrap();
+    let held = agent.vault().unwrap();
+    agent.save_and_lock().unwrap();
+    add(&held, "Late");
+    agent.save().unwrap();
+    assert!(agent.is_locked(), "saving doesn't unlock");
+    assert_eq!(titles_in(&path), ["Late"]);
+
+    agent.unlock(PASSWORD).unwrap();
+    add(&agent.vault().unwrap(), "Newer");
+    add(&held, "Later");
+    agent.save().unwrap();
+    let mut open: Vec<String> = agent.vault().unwrap().items().into_iter().map(|i| i.title).collect();
+    open.sort();
+    assert_eq!(open, ["Late", "Later", "Newer"]);
+    assert_eq!(titles_in(&path), ["Late", "Later", "Newer"]);
+}
+
+/// A vault removed from this device after it locked doesn't come back through a late edit.
+#[test]
+fn a_late_edit_never_brings_back_a_removed_vault() {
+    let (_dir, agent, path) = agent_with(Arc::new(FileStore));
+    agent.create_vault(PASSWORD).unwrap();
+    let held = agent.vault().unwrap();
+    agent.save_and_lock().unwrap();
+    std::fs::remove_file(&path).unwrap();
+    add(&held, "Late");
+    agent.save().unwrap();
+    assert!(!path.exists());
+}
+
+/// The drive with the vault was unplugged with edits not saved yet: the auto-lock keeps them in
+/// the app's own folder, and the next unlock puts them back.
+#[test]
+fn edits_survive_a_lock_while_the_vaults_drive_is_gone() {
+    let (dir, own) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let drive = dir.path().join("usb");
+    std::fs::create_dir(&drive).unwrap();
+    let path = drive.join("pass.vault");
+    let mut config = AgentConfig::new(path.clone(), "laptop".into(), Duration::from_secs(900));
+    config.old_key_dir = Some(own.path().join("copies"));
+    let agent = Agent::with_host(
+        config,
+        Arc::new(NoUi),
+        AgentHost::hosted(Arc::new(FileStore)),
+    );
+    agent.create_vault(PASSWORD).unwrap();
+    let away = dir.path().join("away");
+    std::fs::rename(&drive, &away).unwrap();
+    // Nothing can be written at its path until it is back.
+    std::fs::write(&drive, b"").unwrap();
+    add(&agent.vault().unwrap(), "On the train");
+    agent.save_and_lock().unwrap();
+
+    std::fs::remove_file(&drive).unwrap();
+    std::fs::rename(&away, &drive).unwrap();
+    agent.unlock(PASSWORD).unwrap();
+    assert_eq!(titles_in(&path), ["On the train"]);
+    let left = std::fs::read_dir(own.path().join("copies")).unwrap().count();
+    assert_eq!(left, 0, "the copy is gone once merged");
+}
+
+/// A [`Ui`] that changes the vault while the user is asked, as a sync or a window would.
+struct ChangedWhileAsked(Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+impl Ui for ChangedWhileAsked {
+    fn request_unlock(&self) -> bool {
+        false
+    }
+    fn confirm_passkey_create(&self, _: &str, _: &str) -> Consent {
+        Consent::Deny
+    }
+    fn choose_passkey(&self, _: &str, _: &[PasskeyChoice]) -> Option<usize> {
+        None
+    }
+    fn show_totp_popup(&self, _: &str, _: &str) {}
+    fn notify_lock_state(&self, _: bool) {}
+    fn verify_user(&self, _: &pass_agent::Reason) -> pass_agent::Verification {
+        let change = self.0.lock().unwrap().take();
+        if let Some(change) = change {
+            change();
+        }
+        pass_agent::Verification::Verified
+    }
+}
+
+/// The extension's editor changes the title; while Windows Hello waits, the phone's new password
+/// for the same login syncs in. Saving the title must not bring the old password back.
+#[test]
+fn an_edit_confirmed_late_keeps_what_changed_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui = Arc::new(ChangedWhileAsked(Mutex::new(None)));
+    let agent = Agent::with_host(
+        AgentConfig::new(dir.path().join("pass.vault"), "laptop".into(), Duration::from_secs(900)),
+        ui.clone(),
+        AgentHost::hosted(Arc::new(FileStore)),
+    );
+    agent.create_vault(PASSWORD).unwrap();
+    let vault = agent.vault().unwrap();
+    let item = vault
+        .upsert(Item {
+            title: "Old title".into(),
+            password: "old".into(),
+            urls: vec!["https://example.com".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    let id = item.id.clone();
+    *ui.0.lock().unwrap() = Some(Box::new({
+        let (vault, item) = (vault.clone(), item.clone());
+        move || {
+            vault
+                .upsert(Item {
+                    password: "from phone".into(),
+                    ..item
+                })
+                .unwrap();
+        }
+    }));
+    agent
+        .handle(
+            "logins.update",
+            serde_json::json!({
+                "url": "https://example.com/", "id": id, "fields": { "title": "New title" },
+            }),
+        )
+        .unwrap();
+    let now = vault.get(id).unwrap();
+    assert_eq!((now.title.as_str(), now.password.as_str()), ("New title", "from phone"));
+}

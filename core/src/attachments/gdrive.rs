@@ -94,6 +94,10 @@ impl<T: Transport> Remote for DriveBlobs<'_, '_, T> {
     }
 }
 
+/// Google Drive as the vault's storage (`LocalFiles::storage`). Another Google account is told by
+/// its missing vault file.
+const STORAGE: &str = "gdrive";
+
 /// The Google Drive sync with the file attachments: pending blobs first, then the vault file
 /// (`crate::gdrive::sync_flow`), then the daily garbage collection.
 pub(crate) async fn sync_flow_with_files<T: Transport>(
@@ -105,10 +109,12 @@ pub(crate) async fn sync_flow_with_files<T: Transport>(
         api,
         vault_id: vault.vault_id(),
     };
-    super::upload_pending(vault, &blobs).await?;
+    let entered = super::entering_storage(vault, &blobs, STORAGE).await;
+    let uploads = super::upload_pending(vault, &blobs).await?;
     let result = crate::gdrive::sync_flow(api, vault, config).await?;
-    super::gc::after_sync(vault, &blobs, crate::now_ms()).await;
-    Ok(result)
+    super::after_sync(vault, &blobs, STORAGE, entered, result.created_remote).await;
+    // The passwords are synced; a file that didn't fit is still to be told.
+    uploads.refused.map_or(Ok(result), Err)
 }
 
 async fn get_flow<T: Transport>(

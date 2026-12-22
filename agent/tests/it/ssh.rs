@@ -301,6 +301,35 @@ fn allow_until_locked_is_per_program_and_ends_at_the_lock() {
     assert!(agent.ssh_grants().is_empty());
 }
 
+/// "Allow until locked" is for the program on this computer. A server the user forwarded the agent
+/// to asks through the same program, and must not sign in elsewhere without the user noticing.
+#[test]
+fn a_forwarded_request_asks_every_time() {
+    let (_dir, ui, agent) = setup();
+    let blob = blob_of(&add_key(&agent, "Ed", SshKeyAlgorithm::Ed25519, true));
+    let host = blob_of(&key_item("Host", SshKeyAlgorithm::Ed25519, true));
+    *ui.decision.lock().unwrap() = Some(SshDecision::AllowProgramUntilLock);
+    let mut local = SshSession::new(client("/usr/bin/ssh"));
+    assert!(sign(&agent, &mut local, &blob, b"one").is_some());
+    assert_eq!(agent.ssh_grants().len(), 1);
+
+    let mut forwarded = SshSession::new(client("/usr/bin/ssh"));
+    let mut bind = vec![proto::EXTENSION];
+    bind.extend(string(proto::SESSION_BIND.as_bytes()));
+    bind.extend(string(&host));
+    bind.extend(string(b"session id"));
+    bind.extend(string(b"server signature"));
+    bind.push(1);
+    assert_eq!(agent.ssh_message(&mut forwarded, &bind), [proto::SUCCESS]);
+    assert!(sign(&agent, &mut forwarded, &blob, b"two").is_some());
+    let asked = ui.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2, "asked despite the grant");
+    assert!(asked[1].forwarded && !asked[1].can_remember);
+    *ui.decision.lock().unwrap() = Some(SshDecision::Deny);
+    assert!(sign(&agent, &mut forwarded, &blob, b"three").is_none());
+    assert_eq!(agent.ssh_grants().len(), 1, "the local program keeps its grant");
+}
+
 #[test]
 fn an_unknown_program_gets_no_standing_grant() {
     let (_dir, ui, agent) = setup();

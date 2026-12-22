@@ -638,6 +638,54 @@ fn items_move_and_copy_between_vaults() {
     assert_eq!(copy.password, "shared-secret-1");
 }
 
+/// The original goes only once the copy is on disk: a move that can't be written to the shared
+/// vault's file leaves the item where it was, on disk too.
+#[test]
+fn a_move_that_cant_be_saved_keeps_the_original() {
+    let t = setup();
+    let path = configs(t.dir.path())[0].path.clone();
+    // A folder where the temporary file goes makes the write fail.
+    let blocker = path.with_extension("vault.tmp");
+    std::fs::create_dir(&blocker).unwrap();
+    assert!(t.agent.transfer_item(&t.home_login.id, &t.eng.1, true).is_err());
+    std::fs::remove_dir(&blocker).unwrap();
+
+    t.agent.save().unwrap();
+    let home = t.agent.vault().unwrap();
+    assert!(home.get(t.home_login.id.clone()).is_some());
+    let file = std::fs::read(t.dir.path().join("pass.vault")).unwrap();
+    let on_disk = Vault::unlock(file, "demo master".into(), "x".into()).unwrap();
+    assert!(on_disk.get(t.home_login.id.clone()).is_some());
+    let eng = t.agent.shared_vault(&t.eng.1).unwrap();
+    assert_eq!(eng.items().len(), 1, "and no second copy stays in the target");
+}
+
+/// The user confirmed a change to a shared vault's login while the vault locked: it is written to
+/// that vault's copy, and shows after the next unlock.
+#[test]
+fn a_late_change_to_a_shared_vault_is_saved() {
+    let t = setup();
+    let eng = t.agent.shared_vault(&t.eng.1).unwrap();
+    t.agent.save_and_lock().unwrap();
+    eng.upsert(login("Late", "bob", "pw", SITE)).unwrap();
+    t.agent.save().unwrap();
+    assert!(t.agent.is_locked());
+
+    t.agent.unlock("demo master").unwrap();
+    let titles = |v: &Vault| {
+        let mut all: Vec<String> = v.items().into_iter().map(|i| i.title).collect();
+        all.sort();
+        all
+    };
+    let open = t.agent.shared_vault(&t.eng.1).unwrap();
+    assert_eq!(titles(&open), ["Deploy (eng)", "Late"]);
+
+    // Unlocked again before the change lands: it goes into the open vault.
+    eng.upsert(login("Later", "bob", "pw", SITE)).unwrap();
+    t.agent.save().unwrap();
+    assert_eq!(titles(&open), ["Deploy (eng)", "Late", "Later"]);
+}
+
 #[test]
 fn passkeys_and_auto_type_span_the_vaults() {
     let t = setup();

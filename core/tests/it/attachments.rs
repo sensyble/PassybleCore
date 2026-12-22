@@ -17,6 +17,8 @@ struct Dav {
     files: BTreeMap<String, Vec<u8>>,
     collections: BTreeSet<String>,
     version: u64,
+    /// Blobs larger than this are refused with 507.
+    max_blob: Option<usize>,
     /// (method, path, status) of every request.
     log: Vec<(String, String, u16)>,
 }
@@ -68,6 +70,9 @@ fn serve(dav: Arc<Mutex<Dav>>) -> String {
                     None => (404, String::new(), Vec::new()),
                 },
                 "PUT" if !d.collections.contains(&parent) => (409, String::new(), Vec::new()),
+                "PUT" if path.contains(".files/") && d.max_blob.is_some_and(|m| body.len() > m) => {
+                    (507, String::new(), Vec::new())
+                }
                 "PUT" => {
                     let exists = d.files.contains_key(&path);
                     let ok = match (header("if-match"), header("if-none-match")) {
@@ -325,4 +330,72 @@ fn a_failed_blob_upload_keeps_the_vault_file_back() {
         "the vault file wasn't touched: {methods:?}"
     );
     assert_eq!(laptop.attachments_pending().len(), 1);
+}
+
+fn with_file(vault: &Arc<Vault>, title: &str, data: &[u8]) -> (String, String) {
+    let item = vault
+        .upsert(Item {
+            title: title.into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let added = vault
+        .attachment_add(item.id.clone(), "f".into(), String::new(), data.to_vec())
+        .unwrap();
+    (item.id, added.attachment.id)
+}
+
+/// The server has no room for a file: the passwords sync anyway and other files go up, the file
+/// waits, and the person is told.
+#[test]
+fn a_file_the_server_has_no_room_for_doesnt_hold_back_the_passwords() {
+    let (dav, config) = setup();
+    dav.lock().unwrap().max_blob = Some(1000);
+    let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+    let (_, big) = with_file(&laptop, "Big", &[7; 5000]);
+    let (_, small) = with_file(&laptop, "Small", b"fits");
+    let err = webdav_sync(laptop.clone(), config.clone()).unwrap_err();
+    assert!(
+        matches!(&err, PassError::Network(m) if core_message_is(m.clone(), "webdav.quota_reached".into())),
+        "{err:?}"
+    );
+    assert_eq!(laptop.attachments_pending(), [big.clone()]);
+    let files = dav.lock().unwrap().files.clone();
+    assert!(files.contains_key(&format!("/dav/ann/home.files/{small}")));
+    let phone = Vault::unlock(webdav_download(config.clone()).unwrap(), "pw".into(), "phone".into())
+        .unwrap();
+    assert_eq!(phone.items().len(), 2, "both items arrived");
+
+    // Room again: it goes up and the sync succeeds.
+    dav.lock().unwrap().max_blob = None;
+    webdav_sync(laptop.clone(), config).unwrap();
+    assert!(laptop.attachments_pending().is_empty());
+    assert!(dav.lock().unwrap().files.contains_key(&format!("/dav/ann/home.files/{big}")));
+}
+
+/// A vault that kept its files in the folder beside it gets a sync account: the files go there
+/// too, or every other device would wait for them forever.
+#[test]
+fn files_follow_the_vault_to_a_new_storage() {
+    let (dav, config) = setup();
+    let laptop = Vault::create_with_kdf("pw", "laptop", fast_kdf()).unwrap();
+    let folder = attachments::MemoryBlobStore::new();
+    laptop.set_attachment_cache(Some(folder.clone()));
+    let (item, id) = with_file(&laptop, "Deed", b"deed");
+    laptop.attachments_upload(folder.clone()).unwrap();
+    assert!(laptop.attachments_pending().is_empty());
+
+    webdav_sync(laptop.clone(), config.clone()).unwrap();
+    let phone = Vault::unlock(webdav_download(config.clone()).unwrap(), "pw".into(), "phone".into())
+        .unwrap();
+    assert_eq!(webdav_file_read(phone, config.clone(), item, id.clone()).unwrap(), b"deed");
+    log(&dav);
+    webdav_sync(laptop.clone(), config.clone()).unwrap();
+    assert_eq!(log(&dav), ["GET 200"], "once is enough");
+
+    // The server was emptied (another account behind the same address): the files go up again
+    // with the vault.
+    dav.lock().unwrap().files.clear();
+    webdav_sync(laptop, config).unwrap();
+    assert!(dav.lock().unwrap().files.contains_key(&format!("/dav/ann/home.files/{id}")));
 }

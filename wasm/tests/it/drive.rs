@@ -19,6 +19,7 @@ struct FakeDrive {
     urls: Vec<String>,
     sent: Vec<u8>,
     expired: bool,
+    full: bool,
 }
 
 impl FakeDrive {
@@ -63,6 +64,12 @@ impl FakeDrive {
         let q: BTreeMap<String, String> = url::form_urlencoded::parse(query.as_bytes())
             .into_owned()
             .collect();
+        if self.full && method != "GET" {
+            return (
+                403,
+                br#"{"error":{"code":403,"errors":[{"reason":"storageQuotaExceeded"}]}}"#.to_vec(),
+            );
+        }
         let ok = |v: Value| (200, v.to_string().into_bytes());
         let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
         match (method, segments.as_slice()) {
@@ -272,6 +279,31 @@ fn two_browsers_share_a_vault_through_drive() {
         "{:?}",
         drive.urls
     );
+}
+
+/// Drive took no upload (full) after another browser's login was merged in: the login is saved and
+/// shown here all the same.
+#[test]
+fn what_a_failed_sync_merged_is_saved() {
+    let mut drive = FakeDrive::default();
+    let chrome = browser("chrome");
+    chrome.create(PASSWORD).unwrap();
+    run(&mut drive, DriveCall::sync(&chrome, TOKEN, "").unwrap());
+    let edge = browser("edge");
+    edge.load(drive.files["f1"].1.clone()).unwrap();
+    edge.unlock(PASSWORD).unwrap();
+    save_login(&edge, "https://gitlab.com/users/sign_in");
+    run(&mut drive, DriveCall::sync(&edge, TOKEN, "").unwrap());
+
+    save_login(&chrome, "https://github.com/login");
+    chrome.take_save();
+    chrome.take_effects();
+    drive.full = true;
+    let (done, _) = run(&mut drive, DriveCall::sync(&chrome, TOKEN, "").unwrap());
+    assert_eq!(done["error"]["code"], "network", "{done}");
+    assert_eq!(titles(&chrome).len(), 2);
+    assert!(chrome.take_save().is_some(), "the merged login is stored");
+    assert!(chrome.take_effects().contains("vault_changed"));
 }
 
 #[test]
