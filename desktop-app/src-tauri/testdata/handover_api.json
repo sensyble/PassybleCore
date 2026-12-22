@@ -1,0 +1,184 @@
+{
+  "about": "Samples of the routes that hand a Team's vault to its owner when the only manager leaves, for the apps' tests (docs/ACCOUNTS.md, section 15.4). Demo data: the blob and the secret open nothing. tests/handover.rs keeps the names and types equal to what the service sends and reads. {vault} is the \"id\" (shv_...), never the \"vault_id\". A refusal has the code in the X-Pass-Error header and in \"error\".",
+  "requests": {
+    "PUT /v1/orgs/{group}/me/handover (allow)": {
+      "choice": "allow",
+      "owner_id": "acc_ana",
+      "replaces": "none.gm_ben.0.acc_ana"
+    },
+    "PUT /v1/orgs/{group}/me/handover (refuse)": { "choice": "refuse" },
+    "PUT /v1/orgs/{group}/vaults/{vault}/handover": {
+      "handover": {
+        "v": 1,
+        "handover_id": "0b9c8f5e-3a52-4d0e-9b7e-0f6f5c1d2a34",
+        "vault_id": "0123456789abcdef0123456789abcdef",
+        "org": "grp_1",
+        "from": "acc_ben",
+        "to": "acc_ana",
+        "to_fingerprint": "1111 2222 3333 4444",
+        "base_digest": "ZGVtby1kaWdlc3Q=",
+        "base_epoch": 3,
+        "key_epoch": 1,
+        "created_at": 1800000000000,
+        "blob": "ZGVtby1ibG9i"
+      },
+      "release_secret": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+    },
+    "PUT /v1/orgs/{group}/vaults/{vault}/managers": { "epoch": 4, "managers": ["acc_ben", "acc_cleo"] },
+    "PUT /v1/orgs/{group}/vaults/{vault}/managers (repair)": {
+      "epoch": 3,
+      "managers": ["acc_ben"],
+      "replaces": 4
+    },
+    "POST /v1/orgs/{group}/handovers/{id}/result": { "result": "ok" },
+    "POST /v1/orgs/{group}/handovers/{id}/result (stale)": { "result": "stale" },
+    "POST /v1/orgs/{group}/handovers/{id}/result (invalid)": { "result": "invalid" },
+    "POST /v1/orgs/{group}/handovers/{id}/result (dismissed, recent sign-in)": { "result": "dismissed" },
+    "POST /v1/orgs/{group}/members/{member_id}/offboard": { "accept_unmanaged": true },
+    "POST /v1/orgs/{group}/leave": {
+      "handovers": ["0b9c8f5e-3a52-4d0e-9b7e-0f6f5c1d2a34"],
+      "accept_unmanaged": false
+    }
+  },
+  "responses": {
+    "GET /v1/orgs/{group}/me/handover": {
+      "state": "allow",
+      "revision": "hcr_demo",
+      "owner": {
+        "account_id": "acc_ana",
+        "email": "ana@example.com",
+        "fingerprint": "1111 2222 3333 4444"
+      },
+      "account_recovery": false,
+      "vaults": [
+        {
+          "id": "shv_1",
+          "vault_id": "0123456789abcdef0123456789abcdef",
+          "label": "Sales logins",
+          "handover": {
+            "id": "0b9c8f5e-3a52-4d0e-9b7e-0f6f5c1d2a34",
+            "base_digest": "ZGVtby1kaWdlc3Q=",
+            "sha256": "a62635a45d01a752510222ed7c21b934096807ac41e2af3284ea67aef9a7d798"
+          }
+        }
+      ]
+    },
+    "GET /v1/orgs/{group}/me/handover (not chosen)": {
+      "state": "not_chosen",
+      "revision": "none.gm_ben.0.acc_ana",
+      "owner": {
+        "account_id": "acc_ana",
+        "email": "ana@example.com",
+        "fingerprint": null
+      },
+      "account_recovery": true,
+      "vaults": [
+        {
+          "id": "shv_1",
+          "vault_id": "0123456789abcdef0123456789abcdef",
+          "label": "Sales logins",
+          "handover": null
+        }
+      ]
+    },
+    "GET /v1/orgs/{group}/me/handover (owner)": {
+      "state": "not_applicable",
+      "revision": null,
+      "owner": {
+        "account_id": "acc_ana",
+        "email": "ana@example.com",
+        "fingerprint": "1111 2222 3333 4444"
+      },
+      "account_recovery": false,
+      "vaults": []
+    },
+    "PUT /v1/orgs/{group}/vaults/{vault}/handover": {
+      "id": "0b9c8f5e-3a52-4d0e-9b7e-0f6f5c1d2a34",
+      "base_digest": "ZGVtby1kaWdlc3Q=",
+      "sha256": "a62635a45d01a752510222ed7c21b934096807ac41e2af3284ea67aef9a7d798"
+    },
+    "PUT /v1/orgs/{group}/vaults/{vault}/managers": { "epoch": 4, "managers": ["acc_ben", "acc_cleo"] },
+    "GET /v1/orgs/{group}/members/{member}/departure": {
+      "vaults": ["Sales logins", "Legal"],
+      "to_owner": ["Sales logins"],
+      "unmanaged": ["Legal"]
+    },
+    "POST /v1/orgs/{group}/members/{member_id}/offboard": {
+      "offboarding": "off_1",
+      "email": "ben@example.com",
+      "rotate": ["shv_1", "shv_2"],
+      "transfers": [["shv_1", "manage"]],
+      "to_owner": ["shv_1"],
+      "unmanaged": ["shv_2"]
+    },
+    "GET /v1/orgs/{group}/handovers": {
+      "handovers": [
+        {
+          "id": "0b9c8f5e-3a52-4d0e-9b7e-0f6f5c1d2a34",
+          "vault": "shv_1",
+          "vault_id": "0123456789abcdef0123456789abcdef",
+          "label": "Sales logins",
+          "vault_path": "/dav/o-demo/v-demo.vault",
+          "from_email": "ben@example.com",
+          "handover": {
+            "v": 1,
+            "handover_id": "0b9c8f5e-3a52-4d0e-9b7e-0f6f5c1d2a34",
+            "vault_id": "0123456789abcdef0123456789abcdef",
+            "org": "grp_1",
+            "from": "acc_ben",
+            "to": "acc_ana",
+            "to_fingerprint": "1111 2222 3333 4444",
+            "base_digest": "ZGVtby1kaWdlc3Q=",
+            "base_epoch": 3,
+            "key_epoch": 1,
+            "created_at": 1800000000000,
+            "blob": "ZGVtby1ibG9i"
+          },
+          "release_secret": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+        }
+      ],
+      "unreadable": [
+        {
+          "id": "7d1e2c44-90ab-4c8e-8f10-2b6a5c3d4e5f",
+          "vault": "shv_2",
+          "vault_id": "fedcba9876543210fedcba9876543210",
+          "label": "Legal",
+          "from_email": "ben@example.com"
+        }
+      ]
+    }
+  },
+  "refusals": {
+    "PUT /v1/orgs/{group}/me/handover": {
+      "owner_changed": 409,
+      "choice_changed": 409,
+      "not_allowed": 403,
+      "not_team": 400,
+      "bad_input": 400
+    },
+    "PUT /v1/orgs/{group}/vaults/{vault}/handover": {
+      "choice_changed": 409,
+      "owner_changed": 409,
+      "bad_state": 409,
+      "fingerprint_mismatch": 409,
+      "keys_missing": 400,
+      "not_allowed": 403,
+      "bad_input": 400
+    },
+    "PUT /v1/orgs/{group}/vaults/{vault}/managers": {
+      "not_allowed": 403,
+      "bad_state": 409,
+      "bad_input": 400
+    },
+    "POST /v1/orgs/{group}/handovers/{id}/result": {
+      "bad_state": 409,
+      "not_found": 404,
+      "reauth_required": 403
+    },
+    "POST /v1/orgs/{group}/leave": {
+      "handover_changed": 409,
+      "vaults_unmanaged": 409
+    },
+    "POST /v1/orgs/{group}/members/{member_id}/offboard": { "transfer_required": 409 }
+  }
+}

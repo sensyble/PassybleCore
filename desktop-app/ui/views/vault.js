@@ -57,6 +57,7 @@ import { escapeCloses, pressCloses } from "./menu-layers-model.js";
 import { MAX_PINS, pinnedFirst, rememberPins, togglePin } from "./pins-model.js";
 import { teamsButtonLabel, TeamsView } from "./teams.js";
 import { openDirectShareDialog, openItemShareDialog } from "./teams-dialogs.js";
+import { sayOnlyManager } from "./teams-handover.js";
 import {
   attentionCount,
   defaultSaveVault,
@@ -517,6 +518,7 @@ export class VaultView {
     if (r) {
       this.reload();
       this.loadTeams();
+      if (r.vault && r.org) sayOnlyManager(r.org, r.vault.id, r.vault.name, () => this.showTeams(`choice:${r.org.id}`));
     }
     return r;
   }

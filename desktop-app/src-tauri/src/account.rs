@@ -667,14 +667,22 @@ pub fn with_api<T>(
     app: &AppHandle,
     f: impl Fn(&AccountApi<'_>, &AccountSettings) -> Result<T, ApiError>,
 ) -> Res<T> {
+    call_api(app, f)?.map_err(|e| e.message())
+}
+
+/// [`with_api`] with the service's refusal kept as it came. The outer error: this app has no session to ask with.
+pub fn call_api<T>(
+    app: &AppHandle,
+    f: impl Fn(&AccountApi<'_>, &AccountSettings) -> Result<T, ApiError>,
+) -> Res<Result<T, ApiError>> {
     let (api, account) = api(app)?;
     match f(&api, &account) {
         Err(e) if e.is_auth() => {
             drop_access_token();
             let (api, account) = api_again(app)?;
-            f(&api, &account).map_err(|e| e.message())
+            Ok(f(&api, &account))
         }
-        other => other.map_err(|e| e.message()),
+        other => Ok(other),
     }
 }
 

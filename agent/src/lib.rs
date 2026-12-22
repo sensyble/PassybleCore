@@ -34,6 +34,7 @@ pub mod timing;
 #[cfg(feature = "gdrive")]
 pub use agent::GDriveTarget;
 pub use agent::{
+    core_error_is,
     Agent, AgentConfig, AgentHost, FileRemote, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
     LockKind, PasswordPolicy, PasswordPolicyMode, PendingOtp, TeamsSummary, Timers, VaultKind,
     VaultRef, WindowMatch, DELETE_UNDO_WINDOW, USE_SAVE_DELAY,

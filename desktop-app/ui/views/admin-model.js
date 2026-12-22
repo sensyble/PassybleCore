@@ -391,7 +391,10 @@ export function offboardSummary(result) {
   return {
     rotated: r.rotated || [],
     change: [...groups.entries()].map(([vault, items]) => ({ vault, items })),
-    transfers: r.transfers || [],
+    // In a Team with handovers the vaults only they managed are named by who has them now.
+    transfers: (r.to_owner || []).length || (r.unmanaged || []).length ? [] : r.transfers || [],
+    toOwner: r.to_owner || [],
+    unmanaged: r.unmanaged || [],
     // What this device couldn't finish: vaults without their new key, vaults another manager has to do, and people
     // whose keys are compared first.
     failed: r.failed || [],
@@ -415,6 +418,8 @@ const EVENTS = {
   org_vault_deleted: "vault.deleted",
   org_access_changed: "vault.access_changed",
   org_vault_rotated: "vault.rotated",
+  org_handover_released: "vault.handed_over",
+  org_vault_unmanaged: "vault.unmanaged",
   org_policy_changed: "policy.changed",
   org_department_created: "department.created",
   org_department_deleted: "department.deleted",
@@ -446,6 +451,8 @@ function eventTitle(event) {
     case "org_vault_renamed": return t("admin.event_vault_renamed");
     case "org_vault_deleted": return t("admin.event_vault_deleted");
     case "org_vault_rotated": return t("admin.event_vault_rotated");
+    case "org_handover_released": return t("admin.event_handed_over");
+    case "org_vault_unmanaged": return t("admin.event_vault_unmanaged");
     case "org_share_created": return t("admin.event_share_created");
     case "org_department_created": return t("admin.event_department_created");
     case "org_department_renamed": return t("admin.event_department_renamed");
@@ -511,6 +518,10 @@ export function activityText(e) {
       return t("admin.act_access_changed", { actor, target });
     case "vault.rotated":
       return t("admin.act_rotated", { target });
+    case "vault.handed_over":
+      return t("admin.act_handed_over", { target });
+    case "vault.unmanaged":
+      return t("admin.act_vault_unmanaged", { target });
     case "policy.changed":
       return t("admin.act_policy_changed", { actor });
     case "department.created":
