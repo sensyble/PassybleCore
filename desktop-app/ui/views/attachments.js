@@ -1,17 +1,25 @@
 // An item's files (attachments.rs), in the item page and in the editor: name, size and Open, Save as,
 // Rename, Remove and Send this file; "Add file" for an item the user can edit. The bytes never pass
 // through the window: Rust picks, encrypts, decrypts to a private temp folder and opens or saves.
-// A file whose encrypted copy hasn't reached this device yet answers `not_available`: the row says
-// "File not available yet" and offers Try again. attachments-model.js holds the pure part.
+// A file another device hasn't uploaded yet answers `not_available`: the row says it waits for that device
+// and offers Try again. Files of this device that couldn't go up say so too (`setFilesWaiting`). attachments-model.js holds the pure part.
 
 import { confirmDialog, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, t, tn, toast } from "../lib.js";
 import { addMessages, addState, attachmentCount, fileIcon, limitsOf, listOf, overWarning, resultState, rowActions, rowSubtitle, sectionShown, stemRange, checkName } from "./attachments-model.js";
+import { waitingFor } from "./sync-model.js";
 import { itemVaultId } from "./teams-model.js";
 import { formDialog, labelled, openSendCreateDialog, openSendLinkDialog } from "./teams-dialogs.js";
 
 // The vault's file usage, kept a little while so moving between items doesn't ask each time.
 const USAGE_MS = 30 * 1000;
 const usageCache = new Map();
+
+// The vaults with files that wait for their upload (sync-model.js `filesWaiting`), from the app's status.
+let waitingFiles = [];
+
+export function setFilesWaiting(list) {
+  waitingFiles = list || [];
+}
 
 function forgetUsage() {
   usageCache.clear();
@@ -131,7 +139,11 @@ export class AttachmentsSection {
     const warn = !this.locked && this.usage && overWarning(this.usage)
       ? h("div", { class: "banner warn attachments-warning", role: "note" }, icon("alert"), h("span", { class: "grow", text: t("attachments.over_warning") }))
       : null;
-    mount(this.body, head, content, full, warn);
+    const wait = this.saved && this.list.length ? waitingFor(waitingFiles, itemVaultId(this.item)) : null;
+    const waiting = wait
+      ? h("p", { class: "note-line attachments-waiting", role: "status" }, icon("clock"), h("div", {}, h("div", { text: wait.title }), h("div", { text: wait.text })))
+      : null;
+    mount(this.body, head, content, full, waiting, warn);
   }
 
   row(a) {
@@ -148,7 +160,7 @@ export class AttachmentsSection {
     let buttons;
     let sub;
     if (state === "unavailable") {
-      sub = h("div", { class: "attachment-missing", role: "status", text: t("attachments.not_available") });
+      sub = h("div", { class: "attachment-waiting", role: "status" }, icon("clock"), h("span", { text: t("attachments.not_available") }));
       buttons = [h("button", {
         class: "btn small",
         type: "button",
@@ -156,6 +168,7 @@ export class AttachmentsSection {
       }, icon("retry"), t("common.try_again"))];
     } else {
       sub = h("div", { class: "faint ellipsis", text: rowSubtitle(a, (ms) => formatDate(ms, { dateStyle: "medium" })) });
+      if (a.waiting) sub = h("div", { class: "attachment-waiting" }, icon("clock"), h("span", { class: "ellipsis", text: `${t("attachments.waiting")} · ${sub.textContent}` }));
       buttons = [
         button("open", "external", t("attachments.open_title", { name }), () => this.run(a, "attachment_open")),
         button("save_as", "download", t("attachments.save_as_title", { name }), () => this.run(a, "attachment_save_as")),
@@ -168,7 +181,7 @@ export class AttachmentsSection {
     if (actions.includes("open") && state !== "unavailable") {
       title.addEventListener("dblclick", () => this.run(a, "attachment_open"));
     }
-    return h("div", { class: `frow attachment-row${busy ? " busy" : ""}`, "data-attachment": a.id },
+    return h("div", { class: `frow attachment-row${busy ? " busy" : ""}${state === "unavailable" ? " waits" : ""}`, "data-attachment": a.id },
       icon(fileIcon(a)),
       h("div", { class: "value" }, title, sub),
       h("div", { class: "actions" }, buttons));
@@ -179,7 +192,7 @@ export class AttachmentsSection {
     this.render();
   }
 
-  /** Open or Save as (`cmd`); "File not available yet" keeps the command for Try again. */
+  /** Open or Save as (`cmd`); a file that isn't here yet keeps the command for Try again. */
   async run(a, cmd) {
     if (this.rows.get(a.id) === "busy") return;
     this.retry.set(a.id, cmd);

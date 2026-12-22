@@ -1,6 +1,6 @@
 // The vault screen's Sync button: the pure part (no DOM, no Tauri).
 
-import { t } from "../i18n.js";
+import { t, tn } from "../i18n.js";
 
 /** Clicks closer together than this count once (a double click is one sync). */
 export const DEBOUNCE_MS = 1500;
@@ -9,14 +9,56 @@ export const DEBOUNCE_MS = 1500;
  * What the button shows. `available`: some open vault has sync set up (else it offers "Set up
  * sync"); `sync`: the sync status (`running`, `last_error`, `last_sync_ms`, `signed_out`,
  * `sign_in_needed`); `ago(ms)`: "just now", "5 min ago" (lib.js agoText).
- * `{ action: "sync" | "setup", busy, warn, title }`.
+ * `waiting`: `filesWaiting`, said in the title, never as a failure. `{ action: "sync" | "setup", busy, warn, title }`.
  */
-export function syncButton(available, sync = {}, ago = () => "") {
+export function syncButton(available, sync = {}, ago = () => "", waiting = []) {
+  const b = syncButtonState(available, sync, ago);
+  const files = b.action === "sync" && !b.busy && !b.warn ? waitingCount(waiting) : 0;
+  return files ? { ...b, title: `${b.title}\n${tn("sync.files_waiting", files)}` } : b;
+}
+
+function syncButtonState(available, sync, ago) {
   if (!available) return { action: "setup", busy: false, warn: false, title: t("local_reminder.set_up_sync") };
   if (sync.running) return { action: "sync", busy: true, warn: false, title: t("settings.syncing") };
   if (sync.last_error) return { action: "sync", busy: false, warn: true, title: t("sync.failed_title", { error: sync.last_error }) };
   if (sync.last_sync_ms) return { action: "sync", busy: false, warn: false, title: t("sync.synced_title", { ago: ago(sync.last_sync_ms) }) };
   return { action: "sync", busy: false, warn: false, title: t("settings.sync_now") };
+}
+
+/** The core's reason, made to follow a colon, as a sentence of its own (with the language's full stop). */
+function sentence(text) {
+  const s = String(text || "").trim();
+  if (!s) return "";
+  return s[0].toLocaleUpperCase() + s.slice(1) + (/[.!?。।]$/.test(s) ? "" : t("sync.files_safe").trim().slice(-1));
+}
+
+/**
+ * Attached files that couldn't go up with their vault, from `status.files_waiting`
+ * (`[{ vault_id, count, bytes, reason, message }]`; absent: none): `[{ vaultId, count, title, text }]`: why the
+ * files wait and what helps (the core's words), or that they follow. `synced`: the last sync worked, so the items
+ * themselves are safe, which `text` says first.
+ */
+export function filesWaiting(list, synced = false) {
+  return (Array.isArray(list) ? list : [])
+    .map((w) => ({ w, count: Number(w && w.count) || 0 }))
+    .filter(({ count }) => count > 0)
+    .map(({ w, count }) => ({
+      vaultId: w.vault_id || null,
+      count,
+      title: tn("sync.files_waiting", count),
+      text: [synced ? t("sync.files_safe") : "", sentence(w.message) || t("sync.files_next")].filter(Boolean).join(" "),
+    }));
+}
+
+/** The entry of `waiting` (`filesWaiting`) for vault `id`; an item says no vault while only one is open. */
+export function waitingFor(waiting, id) {
+  const list = waiting || [];
+  return (id ? list.find((w) => w.vaultId === id) : list.length === 1 ? list[0] : null) || null;
+}
+
+/** The files of all vaults together, or 0. */
+export function waitingCount(waiting) {
+  return (waiting || []).reduce((n, w) => n + w.count, 0);
 }
 
 /** Whether a click at `now` starts a sync: not while one runs, nor right after the last click. */

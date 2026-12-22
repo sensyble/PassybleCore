@@ -99,7 +99,7 @@ export class TeamsView {
     // E-mail addresses by account id, from the Teams' members lists.
     this.names = {};
     this.people = new Map();
-    this.title = h("h2", { class: "grow ellipsis" });
+    this.title = h("h2", { class: "grow ellipsis", tabindex: "-1" });
     this.back = iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.goBack());
     this.refreshBtn = iconButton("sync", t("teams.refresh"), () => this.refresh());
     this.body = h("div", { class: "settings" }, settingsRow("clock", t("common.loading"), {}));
@@ -121,6 +121,16 @@ export class TeamsView {
     this.destroyed = true;
     if (this.admin) this.admin.destroy();
     this.admin = null;
+  }
+
+  /** The page's title: a screen reader says where the user is, and Esc works. */
+  focus() {
+    this.title.focus({ preventScroll: true });
+  }
+
+  /** A section of the open Team's page, picked in the sidebar. */
+  showSection(key) {
+    if (this.admin) this.admin.showSection(key);
   }
 
   async goBack() {
@@ -146,7 +156,10 @@ export class TeamsView {
 
   /** Another page: `live()` answers whether it is still the one shown. */
   turn(page) {
-    if (this.admin) this.admin.destroy();
+    if (this.admin) {
+      this.admin.destroy();
+      if (this.hooks.onSections) this.hooks.onSections(null);
+    }
     this.admin = null;
     this.page = page;
     const seq = ++this.pageSeq;
@@ -258,7 +271,7 @@ export class TeamsView {
     if (org) return this.showOrg(org);
     if (section === "members" || section === "confirm") {
       const managed = orgs.find((o) => isOrgManager(o.role));
-      if (section === "members" && managed) return this.showOrg(managed);
+      if (section === "members" && managed) return this.showOrg(managed, { section });
     }
     const target = this.body.querySelector(`[data-section="${section}"]`);
     if (target) target.scrollIntoView({ block: "start" });
@@ -1161,6 +1174,7 @@ export class TeamsView {
     this.showTitle(org.name);
     const holder = h("div", { class: "settings" });
     mount(this.body, holder);
+    this.focus();
     this.admin = new OrgAdminView(holder, org, {
       me: this.overview && this.overview.account_id,
       onChanged: () => this.afterChange(),
@@ -1169,6 +1183,10 @@ export class TeamsView {
         this.afterChange();
       },
       onOpenItem: (id) => this.hooks.onOpenItem && this.hooks.onOpenItem(id),
+      onSections: (sections, current, { stay = false } = {}) => {
+        if (this.hooks.onSections) this.hooks.onSections(sections, current, org.name);
+        if (!stay) this.pane.scrollTop = 0;
+      },
       onError: (e, retry) => this.failed(e, retry),
     }, options);
   }

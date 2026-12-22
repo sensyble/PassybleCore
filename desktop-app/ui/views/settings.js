@@ -742,6 +742,8 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     this.googleWait = h("div", { class: "set-wait" });
     this.syncRow = settingsRow("sync", t("settings.not_synced_yet"), {});
     this.syncRow.hidden = !(g || ps || s.webdav_url);
+    this.filesRow = h("div", { class: "files-waiting", role: "status" });
+    this.filesWaiting(this.waiting);
     this.backupRow = settingsRow("cloud", t("settings.backup"), {});
     this.backupRow.hidden = this.syncRow.hidden;
     this.syncStatus(s.sync || {});
@@ -756,7 +758,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
 
     // Backed up to Drive but this build has no Google sign-in: Turn off is the only action.
     if (g && !s.google_available) {
-      this.syncRow.hidden = this.backupRow.hidden = true;
+      this.syncRow.hidden = this.filesRow.hidden = this.backupRow.hidden = true;
       return this.sectionOf("sync", settingsGroup(t("settings.sync"), [
         settingsRow("cloudOff", "Google Drive", {
           value: t("common.not_in_this_version"),
@@ -776,6 +778,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         }),
         this.googleWait,
         this.syncRow,
+        this.filesRow,
         this.backupRow,
         ...driveCleanupRows({ vaultName: s.vault_name, onRemoved: () => this.load(), onError: (text) => mount(this.message, h("div", { class: "banner error", text })) }),
         settingsRow("cloudOff", t("settings.turn_off_backup"), { control: rowButton(null, t("twofactor.turn_off_ellipsis"), (e) => this.googleTurnOff(e.currentTarget)) }),
@@ -835,8 +838,20 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       davRow,
       panel,
       this.syncRow,
+      this.filesRow,
       this.backupRow,
     ]));
+  }
+
+  /** Attached files that wait for their upload: a calm row per vault under the sync status. */
+  filesWaiting(waiting) {
+    this.waiting = waiting || [];
+    if (!this.filesRow) return;
+    // Which vault, unless it is the one this page is about.
+    const active = this.hooks.activeVault ? this.hooks.activeVault() : null;
+    const name = (id) => (active && active.id !== id && this.hooks.vaultName ? this.hooks.vaultName(id) : "");
+    this.filesRow.hidden = !this.waiting.length;
+    mount(this.filesRow, this.waiting.map((w) => settingsRow("clock", [w.title, name(w.vaultId)].filter(Boolean).join(" · "), { value: w.text })));
   }
 
   syncStatus(status) {

@@ -13,7 +13,7 @@
 
 import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
-import { listMayAskHello } from "./unlock-model.js";
+import { autoStartFailed, forgetFailedStart, listMayAskHello } from "./unlock-model.js";
 import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS } from "./editor.js";
 import { generatorPanel } from "./generator.js";
 import { openExportDialog } from "./export.js";
@@ -21,7 +21,7 @@ import { HealthView } from "./health.js";
 import { matchesFilter, rowSubtitle, tagTree, unverifiedCopy } from "./items-model.js";
 import { dateExpired, detailRows, isTypedKind, kindLabel, qrPath, typeFilterLabel, typeFilters } from "./item-types-model.js";
 import { TrashView } from "./trash.js";
-import { AttachmentsSection } from "./attachments.js";
+import { AttachmentsSection, setFilesWaiting } from "./attachments.js";
 import { ImportView } from "./import.js";
 import { MergeSheet, openMergePicker } from "./merge.js";
 import {
@@ -44,7 +44,7 @@ import { Rail, railButton } from "./rail.js";
 import { setTitlebarTools } from "../titlebar.js";
 import { hidden as hiddenHere, isMac } from "../platform.js";
 import { commandKeys } from "./app-keys.js";
-import { acceptClick, syncButton, syncToast } from "./sync-model.js";
+import { acceptClick, filesWaiting, syncButton, syncToast, waitingCount } from "./sync-model.js";
 import { LocalReminder } from "./local-reminder.js";
 import { googleSignIn } from "./google.js";
 import { SettingsView } from "./settings.js";
@@ -478,6 +478,7 @@ export class VaultView {
     this.teamsView = new TeamsView(this.pane, {
       onClose: () => this.leave(() => { this.teamsView = null; this.showEmpty(); }),
       onChanged: () => { this.reload(); this.loadTeams(); },
+      onSections: (sections, current, name) => this.teamSections(sections, current, name),
       onOpenItem: (id) => this.showItem(id),
       pins: () => this.pins,
       onPin: (id, pin) => this.setPinned(id, pin),
@@ -487,6 +488,8 @@ export class VaultView {
       },
       onError: (e, retry) => this.failed(e, retry),
     }, { section });
+    // Out of the search box: what is typed next belongs to this page.
+    this.teamsView.focus();
   }
 
   vaultNameOf(item) {
@@ -523,6 +526,8 @@ export class VaultView {
     const locked = softLocked(status);
     this.status = status;
     this.locked = locked;
+    // Open: a vault whose start by itself failed may try again after the next lock.
+    if (!status.locked) for (const v of status.vaults || []) if (v.active) forgetFailedStart(v.id);
     this.lockPill.hidden = !locked;
     this.app.classList.toggle("soft-locked", locked);
     this.lockBtn.title = locked ? t("vault.lock_completely_ellipsis") : withShortcut(t("tray.lock"), "Mod+L");
@@ -540,7 +545,7 @@ export class VaultView {
     // The browser or auto-type is waiting for an unlock: the master password, over the list.
     if (locked && status.unlock_requested && !this.unlockDialog) this.unlock();
     this.syncAvailable = !!(status.sync_configured ?? status.webdav_configured) || !!status.shared_sync;
-    this.renderSyncBtn();
+    this.setWaiting(status.files_waiting);
     this.renderVaultTitle(status);
     this.switchBtn.title = (status.vaults || []).length > 1
       ? t("vault.switch_named", { vault: status.active_vault_name || t("onboarding.vault") })
@@ -825,6 +830,7 @@ export class VaultView {
       const access = await invoke("vault_access", { vaultId: vault.id }).catch(() => null);
       const linked = access && access.kind === "account" ? access : null;
       if (this.destroyed || !this.locked || !listMayAskHello({ status, linked, covered: covered() })) return;
+      if (autoStartFailed(vault.id)) return;
       const granted = await invoke("take_auto_hello");
       if (granted && !this.destroyed && this.locked && !covered()) this.unlock({ hello: true, opened: true });
     } catch {
@@ -923,8 +929,21 @@ export class VaultView {
     this.gearBtn.setAttribute("aria-label", label);
   }
 
+  /** Attached files that couldn't go up (`status.files_waiting`), where the sync state shows and at the files. */
+  setWaiting(list) {
+    this.waitingList = list;
+    this.paintSync();
+  }
+
+  /** After a sync: which files still wait. */
+  async readWaiting() {
+    const seq = this.waitingSeq = (this.waitingSeq || 0) + 1;
+    const status = await invoke("status").catch(() => null);
+    if (status && !this.destroyed && seq === this.waitingSeq) this.setWaiting(status.files_waiting);
+  }
+
   renderSyncBtn() {
-    const b = syncButton(this.syncAvailable, this.syncState || {}, agoText);
+    const b = syncButton(this.syncAvailable, this.syncState || {}, agoText, this.waiting);
     this.syncBtn.title = b.title;
     this.syncBtn.setAttribute("aria-label", b.title);
     this.syncBtn.classList.toggle("busy", b.busy);
@@ -965,11 +984,22 @@ export class VaultView {
 
   syncStatus(status) {
     if (this.settingsView) this.settingsView.syncStatus(status);
+    const ended = !!(this.syncState && this.syncState.running) && !status.running;
     this.syncState = status;
-    if (this.syncBtn) this.renderSyncBtn();
-    const pill = this.syncPill;
+    if (ended) this.readWaiting();
     this.signInNeeded = !!status.sign_in_needed;
     this.signedOut = !!status.signed_out;
+    this.paintSync();
+  }
+
+  /** The Sync button, the pill in the sidebar and the notes about waiting files, from what is known now. */
+  paintSync() {
+    const status = this.syncState || {};
+    this.waiting = filesWaiting(this.waitingList, !!status.last_sync_ms && !status.last_error);
+    setFilesWaiting(this.waiting);
+    if (this.settingsView) this.settingsView.filesWaiting(this.waiting);
+    if (this.syncBtn) this.renderSyncBtn();
+    const pill = this.syncPill;
     if (status.signed_out && !status.running) {
       pill.hidden = false;
       pill.className = "pill warn";
@@ -990,6 +1020,12 @@ export class VaultView {
       pill.className = "pill warn";
       pill.title = t("vault.pill_error_title", { error: status.last_error });
       mount(pill, icon("cloud"), t("vault.pill_error"));
+    } else if (waitingCount(this.waiting)) {
+      const count = waitingCount(this.waiting);
+      pill.hidden = false;
+      pill.className = "pill";
+      pill.title = [tn("sync.files_waiting", count), ...new Set(this.waiting.map((w) => w.text))].join("\n");
+      mount(pill, icon("clock"), tn("sync.files_waiting_short", count));
     } else {
       pill.hidden = true;
     }
@@ -2636,6 +2672,14 @@ export class VaultView {
         this.showDetail(saved);
         this.reload();
       },
+      // The newer version instead of what was typed (the item changed while it was edited).
+      onNewer: (id) => {
+        if (this.editor !== editor) return;
+        this.editor = null;
+        this.mode = "detail";
+        this.select(id);
+        this.reload();
+      },
       onCancel: () => {
         const filesChanged = !!(this.editor && this.editor.filesChanged);
         this.editor = null;
@@ -2780,6 +2824,7 @@ export class VaultView {
     this.currentMode = mode;
     if (this.app) this.app.classList.toggle("settings-open", mode === "settings");
     if (this.settingsNav) this.settingsNav.hidden = mode !== "settings";
+    if (this.settingsNav) this.settingsNav.setAttribute("aria-label", t("settings.sections"));
     this.paintRail();
   }
 
@@ -2793,13 +2838,26 @@ export class VaultView {
         tabindex: on ? "0" : "-1",
         "aria-current": on ? "page" : null,
         dataset: { section: key },
-        on: { click: () => this.settingsView && this.settingsView.showSection(key) },
+        on: { click: () => {
+          const page = this.mode === "teams" ? this.teamsView : this.settingsView;
+          if (page) page.showSection(key);
+        } },
       }, label));
     })));
     if (focused) {
       const button = this.settingsNav.querySelector(".settings-nav-item.current");
       if (button) button.focus({ preventScroll: true });
     }
+  }
+
+  /** A Team's page lists its sections in the sidebar, as Settings does; `sections` null: the item list again. */
+  teamSections(sections, current, name) {
+    if (this.mode !== "teams") return;
+    this.app.classList.toggle("settings-open", !!sections);
+    this.settingsNav.hidden = !sections;
+    if (!sections) return;
+    this.settingsNav.setAttribute("aria-label", name);
+    this.renderSettingsNav(sections, current);
   }
 
   settingsNavKeys(e) {
@@ -2911,6 +2969,7 @@ export class VaultView {
       },
       onSwitchVault: (anchor) => this.openVaultMenu(anchor),
       onSections: (sections, current) => this.renderSettingsNav(sections, current),
+      vaultName: (id) => (((this.status && this.status.vaults) || []).find((v) => v.id === id) || {}).name || "",
       activeVault: () => this.activeVault(),
       onVaultChanged: () => this.onLockChange(),
       onRenamed: () => this.onLockChange(),
@@ -2924,6 +2983,7 @@ export class VaultView {
         this.showEmpty();
       },
     }, options);
+    this.settingsView.filesWaiting(this.waiting);
     this.paintRail();
   }
 
@@ -2971,6 +3031,7 @@ export class VaultView {
     }
     if (this.signedOut) openSignInAgainDialog({ onDone: () => this.reload() });
     else if (this.signInNeeded) this.googleSignInAgain();
+    else if (!(this.syncState || {}).last_error && waitingCount(this.waiting)) this.showSettings({ section: "sync" });
     else this.syncNow();
   }
 

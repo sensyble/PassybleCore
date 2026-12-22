@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { readFileSync } from "node:fs";
 
-import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, hiddenApps, isAppPin, NOTES_MAX, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "../views/editor-model.js";
+import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, hiddenApps, isAppPin, mergeEdit, NOTES_MAX, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "../views/editor-model.js";
 
 const key = (k, extra = {}) => ({ key: k, code: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false, isComposing: false, ...extra });
 const ctrl = (k, extra = {}) => key(k, { ctrlKey: true, ...extra });
@@ -180,4 +180,71 @@ test("the notes counter shows from 90% of the cap, and a note over it can shrink
   assert.deepEqual(notesCounter(20000), { count: 20000, max: 20000, full: true });
   assert.equal(notesMaxLength(0), 20000);
   assert.equal(notesMaxLength(25000), 25000);
+});
+
+const login = (extra = {}) => ({
+  id: "1", kind: "login", title: "GitHub", username: "alex", password: "old", urls: ["https://github.com"], url_rules: [], totp: null, notes: "",
+  favorite: false, passkeys: [{ credential_id: "c1" }], android_apps: [], android_never_show: [], fields: [], tags: ["Work"], ai_access: null, card: null, identity: null,
+  updated_at: 1, attachments: [], ...extra,
+});
+const merge = (fresh, mine, loaded = login()) => mergeEdit({ loaded, fresh, base: loaded, mine: { ...loaded, ...mine } });
+
+test("an item changed meanwhile: both sides' changes stay, and the other side's are listed", () => {
+  const r = merge(login({ updated_at: 2, notes: "from the phone", tags: ["Work", "Shared"] }), { username: "alex2", tags: ["Work", "Mine"] });
+  assert.equal(r.item.username, "alex2");
+  assert.equal(r.item.notes, "from the phone");
+  assert.deepEqual(r.item.tags, ["Work", "Mine", "Shared"]);
+  assert.equal(r.item.updated_at, 2, "on top of the newer version, so the app takes it");
+  assert.deepEqual(r.theirs.map((x) => [x.key, x.both]).sort(), [["notes", false], ["tags", false]]);
+  assert.ok(r.changed);
+});
+
+test("an item changed meanwhile: the same field on both sides keeps the user's and says so", () => {
+  const r = merge(login({ updated_at: 2, password: "theirs" }), { password: "mine" });
+  assert.equal(r.item.password, "mine");
+  assert.deepEqual(r.theirs, [{ key: "password", value: "theirs", both: true }]);
+  assert.deepEqual(merge(login({ updated_at: 2, password: "same" }), { password: "same" }).theirs, [], "changed alike: nothing to ask");
+});
+
+test("an item changed meanwhile: only its files or its version moved, nothing to ask", () => {
+  const r = merge(login({ updated_at: 2, attachments: [{ id: "a" }] }), { username: "alex2" });
+  assert.deepEqual(r.theirs, []);
+  assert.equal(r.item.username, "alex2");
+  assert.deepEqual(r.item.attachments, [{ id: "a" }]);
+  assert.equal(merge(login({ updated_at: 2, notes: "x" }), {}).changed, false);
+});
+
+test("an item changed meanwhile: a passkey added elsewhere is not deleted, one removed here is", () => {
+  const r = merge(login({ updated_at: 2, passkeys: [{ credential_id: "c1" }, { credential_id: "c2" }] }), { passkeys: [] });
+  assert.deepEqual(r.item.passkeys, [{ credential_id: "c2" }]);
+});
+
+test("an item changed meanwhile: websites with their rules and custom fields merge by entry", () => {
+  const loaded = login({ urls: ["https://a.example", "https://b.example"], fields: [{ name: "PIN", value: "1", kind: "hidden" }, { name: "Shop", value: "x", kind: "text" }] });
+  const r = merge({ ...loaded, updated_at: 2, urls: ["https://a.example"], fields: [{ name: "PIN", value: "2", kind: "hidden" }, { name: "Shop", value: "x", kind: "text" }] }, {
+    urls: ["https://a.example", "https://b.example", "https://c.example"],
+    url_rules: [{ url: "https://a.example", rule: "host" }],
+    fields: [{ name: "PIN", value: "1", kind: "hidden" }, { name: "Shop", value: "y", kind: "text" }],
+  }, loaded);
+  assert.deepEqual(r.item.urls, ["https://a.example", "https://c.example"]);
+  assert.deepEqual(r.item.url_rules, [{ url: "https://a.example", rule: "host" }]);
+  assert.deepEqual(r.item.fields.map((f) => f.value), ["2", "y"]);
+  assert.deepEqual(r.theirs.map((x) => x.both), [false, false]);
+});
+
+test("an item changed meanwhile: cards by field, an SSH key's own parts together", () => {
+  const card = login({ kind: "card", card: { number: "4242", pin: "1", expiry_month: 0 } });
+  const c = merge({ ...card, updated_at: 2, card: { number: "4242", pin: "9", expiry_month: 0 } }, { card: { number: "5555", pin: "1", expiry_month: 0 } }, card);
+  assert.deepEqual([c.item.card.number, c.item.card.pin], ["5555", "9"]);
+  const ssh = login({ kind: "ssh_key", ssh_key: { private_key: "A", public_key: "a", fingerprint: "fa", comment: "me", agent: false } });
+  const s = merge({ ...ssh, updated_at: 2, ssh_key: { private_key: "B", public_key: "b", fingerprint: "fb", comment: "laptop", agent: true } }, { ssh_key: { private_key: "C", public_key: "c", fingerprint: "fa", comment: "me", agent: false } }, ssh);
+  assert.deepEqual(s.item.ssh_key, { private_key: "C", public_key: "c", fingerprint: "fa", comment: "laptop", agent: true });
+});
+
+test("the editor asks before it saves over a newer version, and keeps what was typed", () => {
+  const source = readFileSync(new URL("../views/editor.js", import.meta.url), "utf8");
+  const send = source.slice(source.indexOf("  async send(dto) {"), source.indexOf("  async save() {"));
+  assert.match(send, /if \(!dto\.id \|\| !isItemChanged\(e\) \|\| round > 5\) throw e;/);
+  assert.match(send, /if \(choice === "keep"\) throw new Error\(t\("editor\.conflict_unsaved"\)\);/);
+  assert.match(source, /keep\.focus\(\);/);
 });
