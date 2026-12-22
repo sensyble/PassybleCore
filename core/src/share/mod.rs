@@ -134,11 +134,16 @@ pub struct MemberInfo {
     /// In a quantum-resistant vault: listed, but without access until they update Passyble (a
     /// manager upgraded the vault while they used an older version). A manager's app gives it
     /// back on its own once they have published X-Wing keys ([`crate::Vault::pq_maintain`]). Also
-    /// for a member whose X-Wing key isn't signed by them, in a list by a test build of 0.2: they may
-    /// still have access, and lose it with the next change unless a manager's app saw their published
-    /// keys before.
+    /// for a member whose X-Wing key isn't signed by them, in a list by a test build of 0.2:
+    /// [`Self::unsigned_key`].
     #[serde(default)]
     pub waiting: bool,
+    /// Tells the two kinds of `waiting` apart. `true`: this member still opens the vault, but their
+    /// X-Wing key isn't signed by them, so they lose access with the next change of the members or the
+    /// key unless a manager's app sees their published keys first. `false` with `waiting`: no access.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub unsigned_key: bool,
 }
 
 /// A shared vault's members list and this device's place in it.
@@ -265,20 +270,32 @@ pub struct MembersNotice {
     /// Changes that lost and could not be applied again (no longer a manager, or the change no
     /// longer makes sense). The app tells the user.
     pub dropped: Vec<MemberChange>,
-    /// The vault key was rotated because the current list was signed by a manager who left (their
-    /// device made the key it replaces). Save and upload the vault.
+    /// The vault key was rotated because a manager who left still had it (their device made the key it
+    /// replaces). Save and upload the vault.
     pub rotated_after_leave: bool,
+    /// Accounts that could open the vault before and can't now, since one of these changes made a new
+    /// key and nothing shows that the X-Wing key listed for them is theirs (a list by a test build of
+    /// 0.2). They get it back as any waiting member ([`MemberInfo::waiting`]).
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = []))]
+    pub lost_access: Vec<String>,
 }
 
 impl MembersNotice {
     pub(crate) fn is_empty(&self) -> bool {
-        self.reapplied.is_empty() && self.dropped.is_empty() && !self.rotated_after_leave
+        self.reapplied.is_empty()
+            && self.dropped.is_empty()
+            && !self.rotated_after_leave
+            && self.lost_access.is_empty()
     }
 
     pub(crate) fn absorb(&mut self, other: MembersNotice) {
         self.reapplied.extend(other.reapplied);
         self.dropped.extend(other.dropped);
         self.rotated_after_leave |= other.rotated_after_leave;
+        self.lost_access.extend(other.lost_access);
+        self.lost_access.sort();
+        self.lost_access.dedup();
     }
 }
 
