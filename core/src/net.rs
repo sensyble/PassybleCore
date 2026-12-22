@@ -69,9 +69,12 @@ pub(crate) struct Limits {
     pub no_data: Duration,
 }
 
+/// [`Limits::no_data`], for [`transfers`].
+pub const NO_DATA: Duration = Duration::from_secs(60);
+
 const LIMITS: Limits = Limits {
     answer: Duration::from_secs(60),
-    no_data: Duration::from_secs(60),
+    no_data: NO_DATA,
 };
 
 #[cfg(test)]
@@ -103,21 +106,26 @@ pub(crate) fn for_answers(builder: ureq::AgentBuilder) -> ureq::AgentBuilder {
         .timeout(limits().answer)
 }
 
-/// `builder` for files and vaults, up and down: 10 s to connect, then as long as data moves
-/// ([`Limits::no_data`]). A total limit would cut a 10 MB file off on every link below 1.4 Mbit/s.
+/// [`transfers`] with this process' limits.
+pub(crate) fn for_transfers(builder: ureq::AgentBuilder) -> ureq::AgentBuilder {
+    transfers(builder, limits().no_data)
+}
+
+/// `builder` for files and vaults, up and down: 10 s to connect, then as long as data moves: none
+/// for `no_data` ([`NO_DATA`]) ends it. Send with [`send_paced`], read through [`Paced`]. A total limit would cut a 10 MB file off on every link below 1.4 Mbit/s.
 /// No connection is used twice: ureq 2 takes the read and write timeouts off one it keeps, so the
 /// next request on it could wait for ever.
-pub(crate) fn for_transfers(builder: ureq::AgentBuilder) -> ureq::AgentBuilder {
+pub fn transfers(builder: ureq::AgentBuilder, no_data: Duration) -> ureq::AgentBuilder {
     builder
         .timeout_connect(Duration::from_secs(10))
-        .timeout_read(limits().no_data)
-        .timeout_write(limits().no_data)
+        .timeout_read(no_data)
+        .timeout_write(no_data)
         .max_idle_connections(0)
 }
 
 /// The body of a file or vault on its way: ends one that only trickles, slower than
 /// [`Paced::MIN_RATE`] after the first minute (Passyble Server's rule too), so a sync always ends.
-pub(crate) struct Paced<R> {
+pub struct Paced<R> {
     inner: R,
     started: Instant,
     done: u64,
@@ -128,7 +136,7 @@ impl<R> Paced<R> {
     /// Bytes a second.
     const MIN_RATE: u64 = 4 * 1024;
 
-    pub(crate) fn new(inner: R) -> Paced<R> {
+    pub fn new(inner: R) -> Paced<R> {
         Paced {
             inner,
             started: Instant::now(),
@@ -152,9 +160,9 @@ impl<R: std::io::Read> std::io::Read for Paced<R> {
     }
 }
 
-/// Sends `request` (of an agent [`for_transfers`]) with `bytes` as its body.
+/// Sends `request` (of an agent [`transfers`]) with `bytes` as its body.
 #[allow(clippy::result_large_err)] // ureq's error
-pub(crate) fn send_paced(
+pub fn send_paced(
     request: ureq::Request,
     bytes: &[u8],
 ) -> std::result::Result<ureq::Response, ureq::Error> {

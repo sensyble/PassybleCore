@@ -226,18 +226,19 @@ fn publish_keys(app: &AppHandle, agent: &Agent, backend: &Backend) -> Res<String
     }
     let fingerprint = pass_core::public_keys_fingerprint(keys.clone());
     let tag = format!("{}:{}:{fingerprint}", backend.kind(), backend.base());
-    if guard(&PUBLISHED).contains(&tag) {
+    // The fingerprint doesn't cover the quantum-resistant part: `sig2` does.
+    let full = format!("{tag}:{}", keys.sig2.as_deref().unwrap_or_default());
+    if guard(&PUBLISHED).contains(&full) {
         return Ok(fingerprint);
     }
-    match backend {
-        Backend::Server { .. } => {
-            backend.api().put_keys(&keys).map_err(api_err)?;
-        }
+    let classic_there = guard(&PUBLISHED).contains(&tag);
+    let everything = match backend {
+        Backend::Server { .. } => backend.api().publish(&keys, classic_there).map_err(api_err)?,
         Backend::Cloud { .. } => {
-            crate::account::with_api(app, |api, _| api.put_keys(&keys))?;
+            crate::account::with_api(app, |api, _| api.publish(&keys, classic_there))?
         }
-    }
-    guard(&PUBLISHED).insert(tag);
+    };
+    guard(&PUBLISHED).insert(if everything { full } else { tag });
     Ok(fingerprint)
 }
 
@@ -519,9 +520,8 @@ pub fn overview(app: &AppHandle) -> Value {
         .and_then(|(home, b)| home.user_keyset(b.account_id()).ok().flatten().zip(Some(b)))
         .map(|(keyset, b)| {
             let fingerprint = keyset.fingerprint();
-            let published = guard(&PUBLISHED).iter().any(|t| {
-                t.starts_with(&format!("{}:{}:", b.kind(), b.base())) && t.ends_with(&fingerprint)
-            });
+            let tag = format!("{}:{}:{fingerprint}", b.kind(), b.base());
+            let published = guard(&PUBLISHED).iter().any(|t| t.starts_with(&tag));
             json!({ "fingerprint": fingerprint, "published": published })
         });
     let policy = teams::effective_policy(app);
@@ -598,7 +598,7 @@ pub(crate) fn backend_keys(
     if keys.account != account {
         return Err(tr!("errors.teams_bad_keys"));
     }
-    Ok(keys)
+    Ok(crate::known_keys::strongest(keys))
 }
 
 pub(crate) fn agent_of(app: &AppHandle) -> Res<Arc<Agent>> {
@@ -1047,10 +1047,11 @@ pub async fn direct_share_start(
         if let Some(reason) = crate::password_mode::rule(&app).share_refusal(&org) {
             return Err(reason);
         }
-        let keys = crate::account::with_api(&app, |api, _| api.keys_of(&org, &person))?;
+        let mut keys = crate::account::with_api(&app, |api, _| api.keys_of(&org, &person))?;
         keys.keys
             .verify()
             .map_err(|_| tr!("errors.teams_bad_keys"))?;
+        keys.keys = crate::known_keys::strongest(keys.keys);
         let home = agent
             .peek_vault()
             .ok_or_else(|| tr!("errors.teams_unlock_first"))?;
@@ -1194,11 +1195,12 @@ fn create_server_vault(
     let mut to_compare = Vec::new();
     let mut pinned = false;
     for (user, role) in members {
-        let stored = api.user_keys(user).map_err(api_err)?;
+        let mut stored = api.user_keys(user).map_err(api_err)?;
         stored
             .keys
             .verify()
             .map_err(|_| tr!("errors.teams_bad_keys"))?;
+        stored.keys = crate::known_keys::strongest(stored.keys);
         let typed = compared
             .iter()
             .find(|(u, _)| u == user)

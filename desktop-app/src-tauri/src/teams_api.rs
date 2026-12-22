@@ -326,14 +326,60 @@ mod pinned {
     }
 }
 
+/// A request with a bigger body carries a file (one to send is 13 MB of JSON): it may take as long as the link needs.
+#[cfg(feature = "webdav")]
+const FILE_BODY: usize = 64 * 1024;
+
+/// How long requests may take, as in pass-core.
+#[cfg(feature = "webdav")]
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    /// A request with a small body and answer, from start to end.
+    pub answer: Duration,
+    /// A file on its way: this long without any data ends it.
+    pub no_data: Duration,
+}
+
+#[cfg(all(test, feature = "webdav"))]
+thread_local! {
+    static TEST_LIMITS: std::cell::Cell<Option<Limits>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with other limits for the requests this thread makes.
+#[cfg(all(test, feature = "webdav"))]
+pub(crate) fn with_limits<R>(limits: Limits, f: impl FnOnce() -> R) -> R {
+    let before = TEST_LIMITS.replace(Some(limits));
+    let result = f();
+    TEST_LIMITS.set(before);
+    result
+}
+
+#[cfg(feature = "webdav")]
+fn agent_builder(file: bool) -> ureq::AgentBuilder {
+    pass_core::host_lock::slow_work();
+    let limits = Limits {
+        answer: Duration::from_secs(30),
+        no_data: pass_core::NO_DATA,
+    };
+    #[cfg(test)]
+    let limits = TEST_LIMITS.get().unwrap_or(limits);
+    let builder = ureq::AgentBuilder::new()
+        .tls_connector(pass_core::ureq_tls(pass_core::tls_client_config()));
+    if file {
+        pass_core::transfers(builder, limits.no_data)
+    } else {
+        builder
+            .timeout_connect(Duration::from_secs(10))
+            .timeout(limits.answer)
+    }
+}
+
 #[cfg(feature = "webdav")]
 impl Transport for UreqTransport {
     fn send(&self, request: &Request) -> Result<Answer, ApiError> {
         use std::io::Read;
-        let mut builder = ureq::AgentBuilder::new()
-            .tls_connector(pass_core::ureq_tls(pass_core::tls_client_config()))
-            .timeout_connect(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30));
+        let file = request.body.as_ref().is_some_and(|(_, b)| b.len() > FILE_BODY);
+        let mut builder = agent_builder(file);
         let pins: Vec<String> = request
             .pins
             .iter()
@@ -358,7 +404,14 @@ impl Transport for UreqTransport {
             call = call.set(name, value);
         }
         let result = match &request.body {
-            Some((content_type, body)) => call.set("Content-Type", content_type).send_bytes(body),
+            Some((content_type, body)) => {
+                let call = call.set("Content-Type", content_type);
+                if file {
+                    pass_core::send_paced(call, body)
+                } else {
+                    call.send_bytes(body)
+                }
+            }
             None => call.call(),
         };
         let response = match result {
@@ -383,10 +436,14 @@ impl Transport for UreqTransport {
         let status = response.status();
         let error_code = response.header("X-Pass-Error").map(str::to_string);
         let mut body = String::new();
-        let _ = response
+        let read = response
             .into_reader()
             .take(MAX_ANSWER)
             .read_to_string(&mut body);
+        // Half an answer would read as one the app doesn't understand.
+        if let Some(e) = read.err().filter(|e| e.kind() == std::io::ErrorKind::TimedOut) {
+            return Err(ApiError::Network(crate::errors::network(&e.to_string())));
+        }
         Ok(Answer {
             status,
             error_code,
@@ -477,6 +534,38 @@ pub struct StoredKeys {
     pub keys: pass_core::PublicKeys,
     #[serde(default)]
     pub fingerprint: String,
+}
+
+/// Publishes this account's sharing keys with `put`. A service from before 0.2 refuses the quantum-resistant part, so
+/// it gets the classic keys alone, once (`classic_there`: it has them). `Ok(true)`: everything is published; `false`:
+/// ask again later, the service may have been updated by then.
+///
+/// `features` decides only what is sent there. What this app wraps keys with never depends on it: other people's keys
+/// go through [`crate::known_keys::strongest`], this account's own are its own.
+fn publish(
+    keys: &pass_core::PublicKeys,
+    classic_there: bool,
+    features: impl FnOnce() -> Result<Value, ApiError>,
+    put: impl FnOnce(&pass_core::PublicKeys) -> Result<Value, ApiError>,
+) -> Result<bool, ApiError> {
+    if keys.kem_pub.is_some() {
+        let ready = match features() {
+            Ok(f) => f.get("kem_keys").and_then(Value::as_bool) == Some(true),
+            Err(ApiError::Refused { status: 404, .. } | ApiError::Unexpected(_)) => false,
+            Err(e) => return Err(e),
+        };
+        if !ready {
+            if !classic_there {
+                put(&pass_core::PublicKeys {
+                    kem_pub: None,
+                    sig2: None,
+                    ..keys.clone()
+                })?;
+            }
+            return Ok(false);
+        }
+    }
+    put(keys).map(|_| true)
 }
 
 #[derive(Clone)]
@@ -590,8 +679,12 @@ impl<'a> ServerApi<'a> {
         )?)
     }
 
-    /// Publishes this account's keys (`account` must be the server user name).
-    pub fn put_keys(&self, keys: &pass_core::PublicKeys) -> Result<Value, ApiError> {
+    /// [`publish`] for this account (`account` must be the server user name).
+    pub fn publish(&self, keys: &pass_core::PublicKeys, classic_there: bool) -> Result<bool, ApiError> {
+        publish(keys, classic_there, || self.features(), |k| self.put_keys(k))
+    }
+
+    fn put_keys(&self, keys: &pass_core::PublicKeys) -> Result<Value, ApiError> {
         self.call(
             "PUT",
             &format!("/api/v1/users/{}/keys", segment(&self.user)),
@@ -751,7 +844,21 @@ impl<'a> AccountApi<'a> {
         typed(self.call("GET", "/orgs", None)?)
     }
 
-    pub fn put_keys(&self, keys: &pass_core::PublicKeys) -> Result<Value, ApiError> {
+    /// `GET /v1/info` `features` (`kem_keys`), `null` before 0.2.
+    fn features(&self) -> Result<Value, ApiError> {
+        Ok(self
+            .call("GET", "/info", None)?
+            .get("features")
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+
+    /// [`publish`] for this account.
+    pub fn publish(&self, keys: &pass_core::PublicKeys, classic_there: bool) -> Result<bool, ApiError> {
+        publish(keys, classic_there, || self.features(), |k| self.put_keys(k))
+    }
+
+    fn put_keys(&self, keys: &pass_core::PublicKeys) -> Result<Value, ApiError> {
         self.call(
             "PUT",
             "/keys",
@@ -1210,10 +1317,7 @@ impl<'a> AccountApi<'a> {
     fn download(&self, path: &str) -> Result<Vec<u8>, ApiError> {
         use std::io::Read;
         let url = format!("{}/v1{path}", self.base);
-        let response = ureq::AgentBuilder::new()
-            .tls_connector(pass_core::ureq_tls(pass_core::tls_client_config()))
-            .timeout_connect(Duration::from_secs(10))
-            .timeout(Duration::from_secs(120))
+        let response = agent_builder(true)
             .build()
             .get(&url)
             .set("Authorization", &format!("Bearer {}", self.token.as_str()))
@@ -1221,7 +1325,7 @@ impl<'a> AccountApi<'a> {
         match response {
             Ok(r) => {
                 let mut bytes = Vec::new();
-                r.into_reader()
+                pass_core::Paced::new(r.into_reader())
                     .take(64 * 1024 * 1024)
                     .read_to_end(&mut bytes)
                     .map_err(|e| ApiError::Network(crate::errors::network(&e.to_string())))?;
@@ -1665,6 +1769,45 @@ pub(crate) mod tests {
                 .unwrap()
                 .pop()
                 .ok_or_else(|| ApiError::Network("offline".into()))
+        }
+    }
+
+    #[test]
+    fn an_older_service_gets_the_classic_keys_once_and_the_new_part_when_it_is_updated() {
+        let keys = pass_core::UserKeyset::generate("bob").unwrap().public_keys();
+        const OLD: &str = r#"{ "service": "x", "version": "0.1.4" }"#;
+        const NEW: &str = r#"{ "version": "0.2.0", "features": { "kem_keys": true } }"#;
+        let sent = |fake: &Fake| -> Vec<pass_core::PublicKeys> {
+            fake.requests()
+                .iter()
+                .filter_map(|r| r.body.as_ref())
+                .map(|(_, b)| serde_json::from_slice(b).unwrap())
+                .collect()
+        };
+        type Publish = fn(&Fake, &pass_core::PublicKeys, bool) -> Result<bool, ApiError>;
+        let to_server: Publish = |f, k, c| ServerApi::new("https://s", "bob", "t", &[], f).publish(k, c);
+        let to_account: Publish = |f, k, c| AccountApi::new("https://a", "t", f).publish(k, c);
+        for (publish, info) in [(to_server, "https://s/api/v1/info"), (to_account, "https://a/v1/info")] {
+            for (status, old) in [(200, OLD), (200, r#"{ "features": { "roles": true } }"#), (404, "")] {
+                let fake = Fake::with(vec![(status, old), (200, "{}"), (status, old), (200, NEW), (200, "{}")]);
+                assert!(!publish(&fake, &keys, false).unwrap());
+                let classic = sent(&fake);
+                assert_eq!(classic.len(), 1);
+                assert!(classic[0].verify().is_ok() && classic[0].fingerprint() == keys.fingerprint());
+                // An unknown field would be refused.
+                let body = fake.requests()[1].body.clone().unwrap().1;
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert!(body.get("kem_pub").is_none() && body.get("sig2").is_none(), "{body}");
+                assert!(!publish(&fake, &keys, true).unwrap());
+                assert_eq!(sent(&fake).len(), 1, "it has them");
+                assert!(publish(&fake, &keys, true).unwrap());
+                assert_eq!(sent(&fake)[1], keys);
+                assert_eq!(fake.requests()[0].url, info);
+            }
+            // No answer says nothing about the service: neither set is sent.
+            let fake = Fake::with(vec![(503, "")]);
+            assert!(publish(&fake, &keys, false).is_err());
+            assert!(sent(&fake).is_empty());
         }
     }
 
