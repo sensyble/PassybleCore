@@ -18,6 +18,21 @@ export function quickUnlock(vault, linked, status) {
   return v.hello_enabled && v.hello_enrolled && v.hello_ready && hello ? "hello" : null;
 }
 
+// Vaults whose start by itself failed (their kept key stopped working, not a cancelled Windows Hello). They don't start
+// by themselves again until they were opened another way: each try would only fail in front of the user again.
+const failedStarts = new Set();
+
+export const autoStartFailed = (vaultId) => failedStarts.has(vaultId);
+
+export function noteFailedStart(vaultId) {
+  if (vaultId) failedStarts.add(vaultId);
+}
+
+/** `vaultId` is open, however that went: it may start by itself after the next lock. */
+export function forgetFailedStart(vaultId) {
+  failedStarts.delete(vaultId);
+}
+
 /**
  * Whether the locked list may ask the app for its one-time grant after the user opened the window or brought it to
  * the front. `covered`: a dialog or menu is open. An unlock the browser asked for never starts by itself, nor does a

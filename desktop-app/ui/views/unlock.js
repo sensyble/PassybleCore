@@ -17,7 +17,7 @@ import { openRecoveryUnlockDialog } from "./recovery.js";
 import { openForgotDialog, openNewDeviceDialog } from "./account-keys.js";
 import { EMAIL_NEEDED, errorCode, linkedForm, LOCKED, opensWithAccount, PASSWORD_NEEDED, SECRET_KEY_NEEDED } from "./account-keys-model.js";
 import { openLockedUnlockDialog } from "./account-reset.js";
-import { autoHelloMode, quickUnlock } from "./unlock-model.js";
+import { autoHelloMode, autoStartFailed, noteFailedStart, quickUnlock } from "./unlock-model.js";
 import { whereText } from "./vault-where-model.js";
 import { openSupport } from "./support.js";
 import { removeVault } from "./vault-actions.js";
@@ -42,7 +42,7 @@ export class UnlockPanel {
     this.onDone = onDone;
     this.options = options;
     this.busy = false;
-    this.usePassword = !!status.prefer_password;
+    this.usePassword = !!status.prefer_password || autoStartFailed(vault.id);
     // `helloRun` tells the pending Windows Hello answer (`unlock_hello`) apart from one the user called off.
     this.helloUp = false;
     this.helloRun = 0;
@@ -292,7 +292,7 @@ export class UnlockPanel {
     this.emailField.hidden = !linked || helloFirst || !(form.email || this.needEmail);
     this.approveLink.hidden = !linked || !form.secretKey;
     this.forgotText.textContent = linked ? (linked.locked ? t("account_reset.unlock_link") : t("account_keys.forgot_password")) : t("unlock.forgot");
-    mount(this.helloBtn, form && form.remembered ? icon("lockOpen") : icon("hello"), form && form.remembered ? t(this.helloUp ? "unlock.unlocking" : "unlock.unlock") : t("unlock.with_hello"));
+    mount(this.helloBtn, form && form.remembered ? icon("lockOpen") : icon("hello"), form && form.remembered ? t(this.helloUp ? "unlock.unlocking" : autoStartFailed(this.vault.id) ? "common.try_again" : "unlock.unlock") : t("unlock.with_hello"));
   }
 
   autoMode() {
@@ -460,6 +460,7 @@ export class UnlockPanel {
         this.options.onHelloCancelled();
         return;
       }
+      if (!isHelloCancelled(e)) noteFailedStart(this.vault.id);
       this.showError(errorText(e), isHelloCancelled(e));
       this.usePassword = true;
       this.render();

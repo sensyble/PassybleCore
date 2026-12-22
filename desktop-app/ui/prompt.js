@@ -63,12 +63,32 @@ function counter() {
   return h("span", { class: "faint", id: "counter" });
 }
 
+/**
+ * The answers of a request a program makes (terminal, SSH, AI tool): deny, until locked, once. In a row when they fit;
+ * else one under the other, once on top. `untilLock` may be missing.
+ */
+function decisions(deny, untilLock, once) {
+  return h("div", { class: "actions decisions" }, counter(), h("span", { class: "spacer" }), deny, untilLock, once);
+}
+
+/** Call once mounted: a row that wraps becomes a column, in its reading and Tab order too. */
+function stackDecisions() {
+  const el = root.querySelector(".decisions");
+  if (!el || el.classList.contains("stacked")) return;
+  const buttons = [...el.querySelectorAll(".btn")];
+  if (buttons.every((b) => b.offsetTop === buttons[0].offsetTop && b.offsetHeight === buttons[0].offsetHeight)) return;
+  const focused = document.activeElement;
+  el.classList.add("stacked");
+  mount(el, el.querySelector("#counter"), buttons.reverse());
+  if (el.contains(focused)) focused.focus();
+}
+
 function renderCounter() {
   const el = document.getElementById("counter");
   if (el) el.textContent = prompts.length > 1 ? t("prompt.counter", { total: prompts.length }) : "";
 }
 
-/** Fits the window's height to the prompt (480 at most; longer lists scroll). Needs core:window:allow-set-size and allow-center. */
+/** Fits the window's height to the prompt (480 at most, 600 for what a program asks; longer ones scroll). Needs core:window:allow-set-size and allow-center. */
 function fitWindow() {
   const win = window.__TAURI__ && window.__TAURI__.window;
   if (!win || !win.getCurrentWindow || !win.LogicalSize) return;
@@ -77,7 +97,7 @@ function fitWindow() {
     root.style.height = "auto";
     const natural = Math.ceil(root.getBoundingClientRect().height);
     root.style.height = was;
-    const height = Math.max(180, Math.min(480, natural));
+    const height = Math.max(180, Math.min(root.querySelector(".decisions") ? 600 : 480, natural));
     if (Math.abs(height - window.innerHeight) < 2) return;
     // 440 is the window's configured width.
     const current = win.getCurrentWindow();
@@ -102,7 +122,10 @@ function render(prompt) {
     mount(root, h("p", { text: t("prompt.unknown") }));
   }
   renderCounter();
+  stackDecisions();
   fitWindow();
+  // The first prompt can be drawn before the app's font is there: measure again with it.
+  if (document.fonts && document.fonts.status !== "loaded") document.fonts.ready.then(() => { stackDecisions(); fitWindow(); });
 }
 
 function renderCreate(data) {
@@ -486,7 +509,7 @@ function renderAiRun(data) {
       h("span", { class: "label", text: t("prompt.ai_cwd") }),
       h("pre", { class: "ai-command mono selectable", text: data.cwd || "" })),
     h("div", { class: "banner warn", role: "note" }, icon("alert"), h("span", {}, t("prompt.ai_run_warning"))),
-    h("div", { class: "actions" }, counter(), h("span", { class: "spacer" }), deny, untilLock, once),
+    decisions(deny, untilLock, once),
   );
   deny.focus();
 }
@@ -559,7 +582,7 @@ function renderSshSign(data) {
     data.forwarded
       ? h("div", { class: "banner warn", role: "note" }, icon("alert"), h("span", {}, t("prompt.ssh_forwarded")))
       : null,
-    h("div", { class: "actions" }, counter(), h("span", { class: "spacer" }), deny, untilLock, once),
+    decisions(deny, untilLock, once),
   );
   deny.focus();
 }
@@ -600,7 +623,7 @@ function renderCli(data) {
       fact(t("prompt.cli_program"), program),
       fact(t("prompt.cli_terminal"), data.terminal)),
     h("p", { class: "hint" }, t(data.always ? "prompt.cli_add_note" : data.can_remember ? "prompt.cli_note" : "prompt.cli_note_once")),
-    h("div", { class: "actions" }, counter(), h("span", { class: "spacer" }), deny, untilLock, once),
+    decisions(deny, untilLock, once),
   );
   deny.focus();
 }
