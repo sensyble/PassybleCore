@@ -1221,6 +1221,8 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     } else {
       mount(value, t("settings.not_checked"));
     }
+    // Nothing to check against: the download page always has the newest version.
+    if (action === check && !u.managed && u.error && u.error === t("errors.update_no_info")) action = [this.downloadButton(), check];
     mount(row.controlEl, action);
   }
 

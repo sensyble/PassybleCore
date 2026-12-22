@@ -90,6 +90,12 @@ export class AttachmentsSection {
     }
   }
 
+  /** Which files wait for their upload, from the item's current copy: the marks only, the list may be newer here. */
+  markWaiting(fresh) {
+    for (const a of this.list) a.waiting = !!((fresh || []).find((f) => f.id === a.id) || {}).waiting;
+    this.render();
+  }
+
   changed(list) {
     this.list = [...list];
     this.item.attachments = this.list;

@@ -26,6 +26,7 @@ import {
   orgRoleChoices,
   orgVaults,
   PASSWORD_MODES,
+  peopleNames,
   policyChange,
   policyFields,
   policyForm,
@@ -38,7 +39,7 @@ import {
 } from "./admin-model.js";
 import { withFreshSignIn } from "./account-keys.js";
 import { compareFirst, formDialog, labelled, leaveOrg, openConfirmKeysDialog, openNeedsCompareDialog, selectOf } from "./teams-dialogs.js";
-import { durationText, fingerprintText, orgKindLabel, orgRoleLabel, passwordModeLabel, recoveryQuantum, roleLabel, ROLES, strengthName } from "./teams-model.js";
+import { compareList, durationText, fingerprintText, orgKindLabel, orgRoleLabel, passwordModeLabel, recoveryQuantum, roleLabel, ROLES, strengthName } from "./teams-model.js";
 
 function rowButton(label, onClick, cls = "") {
   return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: once(onClick) } }, label);
@@ -327,11 +328,107 @@ export class OrgAdminView {
    * The people an access change left out (`needs_compare`): comparing each one confirms and pins them (`org_confirm`),
    * which gives them their access.
    */
-  needsCompare(list) {
+  needsCompare(list, onCompared = null) {
     if (!list || !list.length) return;
-    const names = {};
-    for (const m of (this.data && this.data.members) || []) names[m.account_id] = m.name || m.email || m.account_id;
-    openNeedsCompareDialog(list, { names, onCompare: (c, fingerprint) => this.confirmKeys(c.account, names[c.account], fingerprint) });
+    const names = peopleNames(this.data);
+    openNeedsCompareDialog(list, {
+      names,
+      onCompare: async (c, fingerprint) => {
+        const r = await this.confirmKeys(c.account, names[c.account], fingerprint);
+        if (onCompared) onCompared(c.account);
+        return r;
+      },
+    });
+  }
+
+  /**
+   * Gives the open vaults their people again as the service has them now (`vault`: only that one): who lost access is
+   * taken out, which makes a new key, and who is missing is added. Resolves whether anything changed.
+   */
+  async applyAgain(vault = "") {
+    const vaults = orgVaults(await invoke("org_overview", { org: this.org.id })).filter((v) => v.access && (!vault || vaultId(v) === vault));
+    let updated = 0;
+    const left = [];
+    let error = null;
+    // One vault that fails doesn't stop the others.
+    for (const v of vaults) {
+      try {
+        const r = await this.send("org_vault_access", { vaultId: vaultId(v), access: v.access });
+        updated += (r && r.vaults_updated) || 0;
+        left.push(...((r && r.needs_compare) || []));
+      } catch (e) {
+        error = error || e;
+      }
+    }
+    this.changed();
+    if (error) throw error;
+    if (!updated && !left.length) toast(t("admin.new_key_nothing"), "", 9000);
+    this.needsCompare(left);
+    return updated > 0;
+  }
+
+  /** What a change to shared vaults couldn't finish (`[{ vault, vault_id, error }]`), each with Try again. */
+  failedRows(failed) {
+    return failed.map((f) => {
+      const row = settingsRow("alert", f.vault, {
+        value: f.error,
+        valueClass: "warn",
+        control: rowButton(t("common.try_again"), async () => {
+          try {
+            if (await this.applyAgain(f.vault_id)) row.replaceWith(settingsRow("check", f.vault, { value: t("common.saved"), valueClass: "ok" }));
+          } catch (e) {
+            this.failed(e);
+          }
+        }),
+      });
+      return row;
+    });
+  }
+
+  /** What an offboarding left: vaults without their new key, vaults for another manager, a successor to compare. */
+  leftToDo(name, s, to = "") {
+    if (!s.failed.length && !s.waiting.length && !s.compare.length) return null;
+    const vaults = s.failed.filter((f) => f.vault_id);
+    // Without a vault: giving the successor their access failed.
+    const successor = s.failed.filter((f) => !f.vault_id).map((f) => ({ ...f, vault: [t("admin.successor"), to].filter(Boolean).join(": ") }));
+    const names = peopleNames(this.data);
+    const people = compareList(s.compare).map((c) => names[c.account] || c.person || c.account);
+    const compared = new Set();
+    const compare = people.length
+      ? settingsRow("shield", t("admin.left_compare", { people: people.join(", ") }), {
+          control: rowButton(t("teams.compare"), () => this.needsCompare(s.compare, (account) => {
+            compared.add(account);
+            if (compared.size >= people.length) compare.replaceWith(settingsRow("check", people.join(", "), { value: t("contacts.verified"), valueClass: "ok" }));
+          }), "tonal"),
+        })
+      : null;
+    return h("div", { class: "col" },
+      h("div", { class: "section-title", text: t("admin.left_title") }),
+      vaults.length ? [h("p", { class: "muted", text: t("admin.left_failed", { person: name }) }), h("div", { class: "set-card" }, this.failedRows(vaults))] : null,
+      successor.length ? h("div", { class: "set-card" }, this.failedRows(successor)) : null,
+      s.waiting.length
+        ? [h("p", { class: "muted", text: t("admin.left_waiting") }), h("div", { class: "set-card" }, s.waiting.map((v) => settingsRow("clock", v, { value: t("admin.new_key_needed") })))]
+        : null,
+      compare ? h("div", { class: "set-card" }, compare) : null);
+  }
+
+  /** A new shared vault exists, but its people couldn't be added. */
+  showVaultLeft(name, failed) {
+    const m = modal({ label: t("admin.vault_created_left", { vault: name }) });
+    const close = h("button", { class: "btn primary", type: "button", text: t("common.done"), on: { click: () => m.close() } });
+    mount(m.box,
+      h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("alert")), h("h2", { class: "grow", text: t("admin.vault_created_left", { vault: name }) })),
+      h("p", { text: t("admin.vault_created_left_text") }),
+      h("div", { class: "set-card" }, this.failedRows(failed)),
+      h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), close));
+    close.focus();
+  }
+
+  /** A shared vault was made: said in a toast, or with what is left to do. */
+  vaultCreated(name, r) {
+    const failed = (r && r.failed) || [];
+    if (failed.length) this.showVaultLeft(name, failed);
+    else toast(t("admin.vault_created", { vault: name }));
   }
 
   changeRole(m) {
@@ -407,10 +504,11 @@ export class OrgAdminView {
     });
     if (!result) return;
     this.changed();
-    this.showOffboardResult(name, result);
+    const to = others.find((x) => x.account_id === successor.value);
+    this.showOffboardResult(name, result, to ? to.name || to.email : "");
   }
 
-  showOffboardResult(name, result) {
+  showOffboardResult(name, result, to = "") {
     const s = offboardSummary(result);
     const m = modal({ label: t("admin.removed_title", { person: name }) });
     const close = h("button", { class: "btn primary", type: "button", text: t("common.done"), on: { click: () => m.close() } });
@@ -419,6 +517,7 @@ export class OrgAdminView {
       s.rotated.length
         ? h("div", { class: "banner ok-banner" }, icon("key"), h("span", { class: "grow", text: tn("admin.rotated", s.rotated.length, { vaults: s.rotated.join(", ") }) }))
         : null,
+      this.leftToDo(name, s, to),
       s.total
         ? h("div", { class: "col" },
             h("div", { class: "section-title", text: tn("admin.change_passwords", s.total) }),
@@ -640,8 +739,11 @@ export class OrgAdminView {
     // Without the list of who has access there is nothing safe to edit: saving would replace it.
     const known = vaults.filter((v) => v.access);
     const rows = vaults.map((v) => settingsRow(v.kind === "direct" ? "user" : "folder", vaultName(v), {
-      value: v.access ? accessSummary(v.access, this.org.kind) : null,
+      value: v.needs_rotation ? t("admin.new_key_needed") : v.access ? accessSummary(v.access, this.org.kind) : null,
+      valueClass: v.needs_rotation ? "warn" : "",
       control: [
+        v.needs_rotation && v.access ? rowButton(t("admin.new_key"), () => this.applyAgain(vaultId(v))
+          .then((done) => { if (done) toast(t("admin.act_rotated", { target: vaultName(v) })); }, (e) => this.failed(e)), "tonal") : null,
         v.access ? rowButton(t("admin.access"), () => this.accessMatrix([v])) : null,
         rowButton(t("common.remove"), async () => {
           const ok = await confirmDialog({ title: t("admin.vault_delete_title", { vault: vaultName(v) }), text: t("admin.vault_delete_text"), confirm: t("common.remove"), danger: true });
@@ -654,7 +756,7 @@ export class OrgAdminView {
       const label = s.label || s.name || String(s);
       rows.push(settingsRow("plus", t("admin.suggested_vault", { vault: label }), {
         value: this.family ? t("admin.suggested_family_sub") : t("admin.suggested_sub"),
-        control: rowButton(t("admin.create"), () => this.run("org_vault_create", { label, access: s.access || s.grants || [{ everyone: true, role: "edit" }] }, () => toast(t("admin.vault_created", { vault: label }))), "tonal"),
+        control: rowButton(t("admin.create"), () => this.run("org_vault_create", { label, access: s.access || s.grants || [{ everyone: true, role: "edit" }] }, (r) => this.vaultCreated(label, r)), "tonal"),
       }));
     }
     if (known.length > 1) {
@@ -734,7 +836,7 @@ export class OrgAdminView {
           throw new Error(t("admin.name_needed"));
         }
         const r = await this.send("org_vault_create", { label: name, access: matrix.read().new });
-        toast(t("admin.vault_created", { vault: name }));
+        this.vaultCreated(name, r);
         this.changed();
         this.needsCompare(r && r.needs_compare);
       },
