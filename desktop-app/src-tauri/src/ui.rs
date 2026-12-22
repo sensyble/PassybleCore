@@ -198,7 +198,22 @@ impl AppUi {
 
     fn hello_vault(&self, state: &AppState) -> Option<VaultEntry> {
         let entry = state.settings().active().cloned()?;
-        (entry.windows_hello && state.hello_available.load(Ordering::Relaxed)).then_some(entry)
+        (entry.windows_hello && self.hello_ready(state)).then_some(entry)
+    }
+
+    /// Whether Windows Hello can be asked for now. `hello_available` is set by a thread at start-up
+    /// (main.rs), whose checks get rare; a request that finds it unset checks for itself, so the first one
+    /// after a start isn't answered as if there were no Windows Hello. Blocks briefly, not for the UI thread.
+    fn hello_ready(&self, state: &AppState) -> bool {
+        if state.hello_available.load(Ordering::Relaxed) {
+            return true;
+        }
+        if !platform::hello_available() {
+            return false;
+        }
+        state.hello_available.store(true, Ordering::Relaxed);
+        let _ = self.app.emit("hello-available", ());
+        true
     }
 
     pub fn main_owner(&self) -> Option<isize> {
@@ -704,7 +719,6 @@ impl AppUi {
     fn passkey_unlock(&self, state: &AppState, agent: &Arc<Agent>, window: Option<isize>) -> bool {
         let started = Instant::now();
         let cancelled = crate::passkey_provider::request_cancelled;
-        self.refresh_hello_available(state);
         let mut route = PasskeyUnlock::Prompt;
         if let Some(entry) = self.hello_vault(state) {
             let readiness = hello::readiness(&entry.id, &entry.hello_policy);
@@ -789,20 +803,6 @@ impl AppUi {
         still_locked_after(end)
     }
 
-    /// `hello_available` is checked on a thread at start-up (main.rs); a request that arrives before
-    /// that checks now, for a vault with Windows Hello turned on.
-    fn refresh_hello_available(&self, state: &AppState) {
-        if state.hello_available.load(Ordering::Relaxed)
-            || !state.settings().active().is_some_and(|e| e.windows_hello)
-        {
-            return;
-        }
-        if platform::hello_available() {
-            state.hello_available.store(true, Ordering::Relaxed);
-            let _ = self.app.emit("hello-available", ());
-        }
-    }
-
     /// [`Ui::verify_user`] with the prompt's line as text (`reason`); also for the app's own fills.
     pub fn verify(&self, reason: &str) -> Verification {
         self.verify_gated(reason, Gated::Other)
@@ -865,20 +865,41 @@ impl AppUi {
     /// policy says, and the grace period doesn't apply. `Refused` when Hello isn't set up or the user
     /// declines; the agent then answers `not_supported` and the extension falls back to the browser.
     fn require_verified(&self, reason: &str) -> Verification {
+        self.verify_for_site(reason, FillGate::take_unlock_credit)
+            .unwrap_or(Verification::Refused)
+    }
+
+    /// [`Ui::prefer_verification`] with the prompt's line as text. A site prefers user verification: asked
+    /// as for a site that demands it (many check the UV flag all the same), but without Windows Hello the
+    /// per-fill policy decides and the site gets its answer without the flag.
+    fn prefer_verified(&self, reason: &str, what: Gated<'_>) -> Verification {
+        self.verify_for_site(reason, |gate, now| {
+            gate.without_prompt_for(now, Duration::ZERO, what) == Some(true)
+        })
+        .unwrap_or_else(|| self.verify_gated(reason, what))
+    }
+
+    /// Windows Hello for a site, unless the unlock this request asked for counts (`by_unlock` takes its
+    /// credit). `None`: there is no Windows Hello to ask.
+    fn verify_for_site(
+        &self,
+        reason: &str,
+        by_unlock: impl Fn(&mut FillGate, Instant) -> bool,
+    ) -> Option<Verification> {
         let state = self.state();
-        if lock(&self.gate).take_unlock_credit(Instant::now()) {
-            pass_agent::timing::mark("verify: required, the unlock counts");
-            return Verification::Verified;
+        if by_unlock(&mut lock(&self.gate), Instant::now()) {
+            pass_agent::timing::mark("verify: for the site, the unlock counts");
+            return Some(Verification::Verified);
         }
-        if !state.hello_available.load(Ordering::Relaxed) {
-            pass_agent::timing::mark("verify: required, no Windows Hello");
-            return Verification::Refused;
+        if !self.hello_ready(&state) {
+            pass_agent::timing::mark("verify: for the site, no Windows Hello");
+            return None;
         }
-        pass_agent::timing::mark("verify: required, hello needed");
+        pass_agent::timing::mark("verify: for the site, hello needed");
         let _counted = self.count_browser_hello();
         let turn = self.verify_turn(Instant::now());
-        if lock(&self.gate).take_unlock_credit(Instant::now()) {
-            return Verification::Verified;
+        if by_unlock(&mut lock(&self.gate), Instant::now()) {
+            return Some(Verification::Verified);
         }
         let vault_name = state
             .settings()
@@ -887,11 +908,11 @@ impl AppUi {
             .unwrap_or_default();
         let verified = turn.is_some() && self.verify_now(&state, &vault_name, reason);
         pass_agent::timing::mark("verify: done");
-        if verified {
+        Some(if verified {
             Verification::Verified
         } else {
             Verification::Refused
-        }
+        })
     }
 }
 
@@ -911,7 +932,7 @@ impl AppUi {
             .active()
             .map(|e| e.name.clone())
             .unwrap_or_default();
-        if state.hello_available.load(Ordering::Relaxed) {
+        if self.hello_ready(&state) {
             return self.hello_prompt(&state, &vault_name, reason);
         }
         let data = |error: Option<&str>| json!({ "vault_name": vault_name, "reason": reason, "state": "password", "error": error });
@@ -1221,6 +1242,11 @@ impl Ui for AppUi {
 
     fn require_verification(&self, reason: &Reason) -> Verification {
         self.require_verified(&reason_text(reason))
+    }
+
+    fn prefer_verification(&self, reason: &Reason, passkey_of: Option<&str>) -> Verification {
+        let what = passkey_of.map_or(Gated::Other, Gated::Passkey);
+        self.prefer_verified(&reason_text(reason), what)
     }
 
     fn confirm_passkey_create(&self, rp_id: &str, user_name: &str) -> Consent {

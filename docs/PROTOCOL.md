@@ -1421,7 +1421,7 @@ only from there). The agent then skips `Ui::confirm_passkey_create` (the desktop
 the passkey with login `itemId`, which must be one of the site's logins (`passkey.create_options`' `candidates`;
 another site's or an unknown item is `url_mismatch`, nothing is saved), or, with `null`, as the window's "Create a
 new login" (the site's login with that username, else a new one). The excluded check, the per-fill check
-(`Ui::verify_user`, `userVerification: "required"`: `Ui::require_verification`) and the UV flag are as without
+(`Ui::verify_user`, or by `userVerification`, see **UV flag**) and the UV flag are as without
 it. Without `consent` (older extensions, the content script not running in that frame) the desktop app asks in its
 window as before. After a save the agent calls `Ui::vault_changed`: open windows reload and the desktop app brings
 the Windows passkey provider's list of passkeys up to date at once, so a passkey saved in the browser is also offered
@@ -1436,7 +1436,11 @@ The RP ID rules of ARCHITECTURE.md §7 apply on top.
 password / Windows Hello unlock this very request asked for), `Allowed` (no per-fill policy, or within its grace
 period) or `Refused` (→ `cancelled`). The authenticator data's UV flag is set only for `Verified`, in `passkey.create`
 (also inside the attestation object) and in `passkey.get`; consent in the dialog alone is user presence (UP).
-Per-fill verification therefore matters to relying parties that require `userVerification: "required"`.
+`userVerification` decides who is asked: `"required"` is `Ui::require_verification` (only `Verified` will do, else
+`not_supported`); `"preferred"`, missing or unknown is `Ui::prefer_verification`; `"discouraged"` is the per-fill check
+alone. The desktop app asks for Windows Hello for `"preferred"` too, whatever the per-fill policy and its grace period
+say, because many sites check the UV flag all the same; the unlock this very request asked for counts instead, and
+without Windows Hello the per-fill check decides (no UV flag).
 
 `passkey.get` params: `{ "origin", "id"?, "credentialId"?, "rpId", "challenge", "allowCredentials": [ { "id" } ], "userVerification", "crossOrigin", "extensions"? }`
 result: `{ "credentialId", "clientDataJSON", "authenticatorData", "signature", "userHandle", "clientExtensionResults" }`
@@ -1453,7 +1457,7 @@ passkey picked there. Otherwise (an older extension, a frame where the content s
 own WebAuthn (a phone, a security key, the browser's passkeys); Cancel is `cancelled` (`NotAllowedError`). Error
 `not_found` when the vault holds no matching passkey (or none on that login). The extension then falls back to the
 browser's native WebAuthn. The per-fill check is `Ui::verify_item` with `ItemSecret::Passkey` and the login of the
-chosen passkey (`userVerification: "required"`: `Ui::require_verification`, as before).
+chosen passkey (`"required"` and `"preferred"`: see **UV flag**).
 
 ### Linked vaults (Teams, Family, direct shares)
 
