@@ -5,9 +5,12 @@
 //! - `PUT` with `If-None-Match: *`. A 412 means the blob is there already (an upload whose answer
 //!   was lost): fine when its ETag is this blob's (Passyble Server sends the first 32 hex digits
 //!   of its SHA-256). `MKCOL` of the collection when the server says it is missing (404 or 409).
+//! - A server without files (Passyble Server before 0.2.0) answers 404, 405 or 501, and may hang up
+//!   on a body it doesn't want, so before the first large blob a `PROPFIND` asks for the
+//!   collection.
 //! - `GET` (404: not there), `DELETE` (404 is fine), `PROPFIND` with `Depth: 1` to list.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::io::Read;
 use std::sync::Arc;
 
@@ -17,10 +20,12 @@ use crate::webdav::{auth, client, Client, WebDavConfig};
 use crate::{PassError, Result};
 
 use super::blob::{self, MAX_BLOB_BYTES};
-use super::{not_available, ready, Remote};
+use super::{not_available, ready, FilesWaitReason, NotStored, Remote};
 
 /// Largest PROPFIND answer read.
 const MAX_LISTING_BYTES: u64 = 16 * 1024 * 1024;
+/// Blobs up to this size are sent without asking for the collection first.
+const SMALL_BLOB: usize = 64 * 1024;
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"#;
 
 /// The blob collection of the vault at `config.url`. The HTTP client is made on first use, so a
@@ -28,6 +33,8 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?><d:propfind
 pub(crate) struct WebDavBlobs {
     config: WebDavConfig,
     client: OnceCell<Client>,
+    /// The collection is known to be there.
+    found: Cell<bool>,
 }
 
 /// `<vault file URL>.files/` (with `id`: `.files/<id>`), query kept.
@@ -88,6 +95,7 @@ impl WebDavBlobs {
         WebDavBlobs {
             config: config.clone(),
             client: OnceCell::new(),
+            found: Cell::new(false),
         }
     }
 
@@ -107,18 +115,57 @@ impl WebDavBlobs {
             .set("Authorization", &auth(&self.config)))
     }
 
-    fn make_collection(&self) -> Result<()> {
+    /// The error for an upload answered with `err`.
+    fn not_stored(&self, err: ureq::Error) -> NotStored {
+        let no_route = matches!(err, ureq::Error::Status(404 | 405 | 501, _));
+        let error = match self.client() {
+            Ok(client) => client.error(&tr!("action.upload"), err),
+            Err(e) => e,
+        };
+        // Not when the server said something of its own (no access to this vault any more).
+        if no_route && super::is_text(&error, &["net.not_found", "net.refused", "net.server_error"])
+        {
+            return NotStored {
+                reason: FilesWaitReason::ServerTooOld,
+                error,
+            };
+        }
+        error.into()
+    }
+
+    /// `missing`: the server just said there is no collection, so "it exists" (405) means the
+    /// server doesn't know collections.
+    fn make_collection(&self, missing: bool) -> std::result::Result<(), NotStored> {
         let url = files_url(&self.config.url, None)?;
         match self.request("MKCOL", &url)?.call() {
             Ok(_) => Ok(()),
             // 405: it exists already.
-            Err(ureq::Error::Status(405, _)) => Ok(()),
-            Err(err) => Err(self.client()?.error(&tr!("action.upload"), err)),
+            Err(ureq::Error::Status(405, _)) if !missing => Ok(()),
+            Err(err) => Err(self.not_stored(err)),
         }
     }
 
-    pub(crate) fn put_now(&self, id: &str, bytes: &[u8]) -> Result<()> {
+    /// Asks for the collection, and makes it if it is missing.
+    fn find_collection(&self) -> std::result::Result<(), NotStored> {
+        let url = files_url(&self.config.url, None)?;
+        let answer = self
+            .request("PROPFIND", &url)?
+            .set("Depth", "1")
+            .set("Content-Type", "application/xml; charset=utf-8")
+            .send_string(PROPFIND_BODY);
+        match answer {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::Status(404 | 409, _)) => self.make_collection(true),
+            Err(err) => Err(self.not_stored(err)),
+        }
+    }
+
+    pub(crate) fn put_now(&self, id: &str, bytes: &[u8]) -> std::result::Result<(), NotStored> {
         let url = files_url(&self.config.url, Some(id))?;
+        if bytes.len() > SMALL_BLOB && !self.found.get() {
+            self.find_collection()?;
+            self.found.set(true);
+        }
         for first in [true, false] {
             let sent = self
                 .request("PUT", &url)?
@@ -126,25 +173,29 @@ impl WebDavBlobs {
                 .set("If-None-Match", "*")
                 .send_bytes(bytes);
             match sent {
-                Ok(_) => return Ok(()),
+                Ok(_) => {
+                    self.found.set(true);
+                    return Ok(());
+                }
                 // There already (an upload whose answer was lost): fine when it is this blob.
                 Err(ureq::Error::Status(412, response)) => {
                     return match response.header("ETag").map(str::to_string) {
                         Some(etag) if !same_blob(&etag, bytes) => {
-                            Err(PassError::Conflict(tr!("webdav.kept_changing")))
+                            Err(PassError::Conflict(tr!("webdav.kept_changing")).into())
                         }
                         _ => Ok(()),
                     };
                 }
                 // No collection yet.
-                Err(ureq::Error::Status(404 | 409, _)) if first => self.make_collection()?,
-                Err(err) => return Err(self.client()?.error(&tr!("action.upload"), err)),
+                Err(ureq::Error::Status(404 | 409, _)) if first => self.make_collection(false)?,
+                Err(err) => return Err(self.not_stored(err)),
             }
         }
         Err(PassError::Network(tr!(
             "webdav.no_parent_folder",
             action = tr!("action.upload")
-        )))
+        ))
+        .into())
     }
 
     pub(crate) fn get_now(&self, id: &str) -> Result<Option<Vec<u8>>> {
@@ -164,7 +215,8 @@ impl WebDavBlobs {
                     })?;
                 Ok(Some(bytes))
             }
-            Err(ureq::Error::Status(404 | 410, _)) => Ok(None),
+            // 405 and 501: a server that holds no files yet.
+            Err(ureq::Error::Status(404 | 405 | 410 | 501, _)) => Ok(None),
             Err(err) => Err(self.client()?.error(&tr!("action.download"), err)),
         }
     }
@@ -206,7 +258,7 @@ impl WebDavBlobs {
 }
 
 impl Remote for WebDavBlobs {
-    async fn put(&self, id: &str, blob: &[u8]) -> Result<()> {
+    async fn put(&self, id: &str, blob: &[u8]) -> std::result::Result<(), NotStored> {
         self.put_now(id, blob)
     }
 

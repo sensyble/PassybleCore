@@ -659,3 +659,99 @@ fn plain_json_exports_and_other_files_go_through_the_archive_import() {
         Err(PassError::InvalidInput(_))
     ));
 }
+
+/// A storage that takes nothing.
+struct Refusing;
+
+impl BlobStore for Refusing {
+    fn put(&self, _: String, _: Vec<u8>) -> BlobResult<()> {
+        Err(BlobStoreError::Unavailable {
+            detail: "no permission".into(),
+        })
+    }
+    fn get(&self, _: String) -> BlobResult<Option<Vec<u8>>> {
+        Ok(None)
+    }
+    fn delete(&self, _: String) -> BlobResult<()> {
+        Ok(())
+    }
+    fn list(&self) -> BlobResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+}
+
+fn with_file(v: &Vault, title: &str) -> (String, String) {
+    let item = note(v, title);
+    let added = v
+        .attachment_add(item.id.clone(), "f".into(), String::new(), title.into())
+        .unwrap();
+    (item.id, added.attachment.id)
+}
+
+#[test]
+fn a_folder_that_takes_no_files_is_no_error_and_says_why() {
+    let v = vault("laptop");
+    assert_eq!(v.attachments_waiting(), None);
+    let (_, id) = with_file(&v, "Deed");
+    let before = v.attachments_waiting().unwrap();
+    assert_eq!((before.files, before.reason), (1, None), "no sync yet");
+    assert_eq!(v.attachments_upload(Arc::new(Refusing)).unwrap(), 0);
+    let waiting = v.attachments_waiting().unwrap();
+    assert_eq!(waiting.reason, Some(FilesWaitReason::Failed));
+    assert!(waiting.message.contains("no permission"), "{waiting:?}");
+    assert_eq!(v.attachments_pending(), [id]);
+    assert_eq!(v.attachments_upload(remote(&store())).unwrap(), 1);
+    assert_eq!(v.attachments_waiting(), None);
+}
+
+/// A vault moves to another folder: its files go there with the same ids, without being attached
+/// again; one this device doesn't have is named, and follows once it is handed over.
+#[test]
+fn files_are_marked_for_upload_again_to_a_new_storage() {
+    let (old, new) = (store(), store());
+    let v = vault("laptop");
+    let (first, a) = with_file(&v, "A");
+    let (_, b) = with_file(&v, "B");
+    v.attachments_upload(remote(&old)).unwrap();
+    v.attachments_synced(1_000 * DAY);
+    let phone = other_device(&v, "phone");
+    phone.set_attachment_cache(Some(store()));
+    phone.attachment_read(remote(&old), first.clone(), a.clone()).unwrap();
+
+    assert_eq!(phone.attachments_mark_pending(Some(first)).unwrap(), Vec::<String>::new());
+    assert_eq!(phone.attachments_pending(), [a.clone()]);
+    assert_eq!(phone.attachments_mark_pending(None).unwrap(), [b.clone()]);
+    assert_eq!(phone.attachments_pending(), [a.clone()], "nothing it can't send");
+    let blob = old.get(b.clone()).unwrap().unwrap();
+    phone.attachment_stage(b.clone(), blob).unwrap();
+    assert!(phone.attachments_mark_pending(None).unwrap().is_empty());
+    assert_eq!(phone.attachments_upload(remote(&new)).unwrap(), 2);
+    assert_eq!(new.list().unwrap(), old.list().unwrap());
+    // Marked again with everything there: harmless.
+    phone.attachments_mark_pending(None).unwrap();
+    phone.attachments_upload(remote(&new)).unwrap();
+    assert_eq!(phone.attachments_waiting(), None);
+}
+
+/// Files went up, but the vault file that names them never did (the server went away): other
+/// devices see blobs without a reference and delete them after 30 days. They go up again first.
+#[test]
+fn files_go_up_again_when_the_vault_never_followed() {
+    let v = vault("laptop");
+    let (_, id) = with_file(&v, "Will");
+    let folder = store();
+    v.attachments_upload(remote(&folder)).unwrap();
+    assert!(v.attachments_pending().is_empty());
+    let age = |days: i64| {
+        v.files_state(|s| *s.local.sent.get_mut(&id).unwrap() = crate::now_ms() - days * DAY)
+    };
+    age(6);
+    assert_eq!(v.attachments_upload(remote(&folder)).unwrap(), 0);
+    age(8);
+    folder.delete(id.clone()).unwrap();
+    assert_eq!(v.attachments_upload(remote(&folder)).unwrap(), 1);
+    assert_eq!(folder.list().unwrap(), [id]);
+    // Once the vault synced, it is settled.
+    v.attachments_synced(crate::now_ms());
+    assert!(v.files_state(|s| s.local.sent.is_empty()));
+}

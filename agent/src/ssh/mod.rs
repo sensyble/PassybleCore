@@ -78,7 +78,8 @@ pub struct SshSignRequest {
     /// The first approval since the vault was unlocked: the UI confirms the user (Windows Hello,
     /// Touch ID or the master password) after a yes.
     pub verify: bool,
-    /// "Allow this program until locked" can be offered (the program is known).
+    /// "Allow this program until locked" can be offered (the program is known and the request
+    /// isn't a forwarded one).
     pub can_remember: bool,
 }
 
@@ -198,7 +199,11 @@ impl Agent {
         let fingerprint = key.signer.fingerprint().to_string();
         let client = session.client().clone();
         let program_key = client.key();
-        if !self.ssh_granted(&fingerprint, &program_key) {
+        // A request through agent forwarding comes from another computer, whoever runs it: the grant
+        // the user gave the program here never covers it.
+        let forwarded = session.destination().1;
+        let granted = || !forwarded && self.ssh_granted(&fingerprint, &program_key);
+        if !granted() {
             if self.ssh_denied_recently(&program_key) {
                 return None;
             }
@@ -207,7 +212,7 @@ impl Agent {
             // The auto-lock waits for the answer (at most a few minutes).
             let _busy = self.busy();
             // A grant may have come while this request waited for the prompt.
-            if !self.ssh_granted(&fingerprint, &program_key) {
+            if !granted() {
                 let request = self.ssh_request(session, &key, data);
                 let decision = self.ui.confirm_ssh_sign(&request)?;
                 let grant = match decision {
@@ -261,7 +266,7 @@ impl Agent {
             fingerprint: key.signer.fingerprint().to_string(),
             algorithm: key.signer.algorithm().to_string(),
             vault: key.shared_name(),
-            can_remember: !client.key().is_empty(),
+            can_remember: !forwarded && !client.key().is_empty(),
             client,
             host: host_key.as_deref().map(proto::fingerprint),
             host_key_type: host_key

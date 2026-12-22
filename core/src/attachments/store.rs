@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::{PassError, Result};
 
-use super::blob;
+use super::{blob, NotStored};
 
 /// Why a [`BlobStore`] call failed. Its own type (not `PassError`) so the apps' implementations
 /// can throw it.
@@ -146,8 +146,13 @@ impl BlobStore for FolderBlobStore {
         }
         std::fs::create_dir_all(&self.dir).map_err(io_error)?;
         let tmp = self.dir.join(format!(".{id}.{}.tmp", blob::new_id()));
-        std::fs::write(&tmp, &blob).map_err(io_error)?;
-        std::fs::rename(&tmp, &path).map_err(|e| {
+        // On the disk before it has its name: the folder may be the file's only home, and a power
+        // cut must not leave an empty file under it.
+        let written = std::fs::File::create(&tmp).and_then(|mut file| {
+            std::io::Write::write_all(&mut file, &blob)?;
+            file.sync_all()
+        });
+        written.and_then(|()| std::fs::rename(&tmp, &path)).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             io_error(e)
         })
@@ -197,7 +202,7 @@ pub fn folder_blob_store(vault_file: String) -> Arc<dyn BlobStore> {
 /// [`crate::http::Transport`] (the browser extension's exchange).
 #[allow(async_fn_in_trait)]
 pub(crate) trait Remote {
-    async fn put(&self, id: &str, blob: &[u8]) -> Result<()>;
+    async fn put(&self, id: &str, blob: &[u8]) -> std::result::Result<(), NotStored>;
     async fn get(&self, id: &str) -> Result<Option<Vec<u8>>>;
     async fn delete(&self, id: &str) -> Result<()>;
     async fn list(&self) -> Result<Vec<String>>;
@@ -207,8 +212,11 @@ pub(crate) trait Remote {
 pub(crate) struct Blocking<'a>(pub &'a dyn BlobStore);
 
 impl Remote for Blocking<'_> {
-    async fn put(&self, id: &str, blob: &[u8]) -> Result<()> {
-        Ok(self.0.put(id.to_string(), blob.to_vec())?)
+    async fn put(&self, id: &str, blob: &[u8]) -> std::result::Result<(), NotStored> {
+        Ok(self
+            .0
+            .put(id.to_string(), blob.to_vec())
+            .map_err(PassError::from)?)
     }
 
     async fn get(&self, id: &str) -> Result<Option<Vec<u8>>> {

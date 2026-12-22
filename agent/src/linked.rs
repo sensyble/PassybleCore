@@ -163,6 +163,8 @@ pub enum PasswordPolicyMode {
 #[derive(Clone)]
 pub(crate) struct OpenShared {
     pub key: String,
+    /// [`Vault::vault_id`], so finding a vault never waits for the lock of another.
+    pub id: String,
     pub kind: VaultKind,
     pub vault: Arc<Vault>,
 }
@@ -200,35 +202,60 @@ impl LinkedState {
         self.configs.iter().find(|c| c.key == key)
     }
 
-    fn vault_ref(&self, open: &OpenShared) -> VaultRef {
-        let config = self.config(&open.key);
-        let vault = &open.vault;
-        VaultRef {
-            id: vault.vault_id(),
-            name: config.map(|c| c.name.clone()).unwrap_or_default(),
-            home: false,
-            kind: open.kind,
-            role: vault.shared_role(),
-            can_edit: config.is_some_and(|c| c.writable) && vault.can_edit(),
-            can_reveal: vault.can_reveal_secrets(),
-        }
+    /// The open shared vaults with their settings, to work on without the state lock (a
+    /// [`VaultRef`] reads the vault, which may be busy merging).
+    fn listed_open(&self) -> Vec<ListedOpen> {
+        self.open
+            .iter()
+            .map(|o| ListedOpen {
+                config: self.config(&o.key).cloned(),
+                open: o.clone(),
+            })
+            .collect()
     }
 
-    /// Drops the open vaults (a lock): with `keep`, their lists are kept for the soft lock.
-    pub(crate) fn lock(&mut self, keep: bool) {
+    /// The open shared vaults and their local copies, for a lock (`retired.rs`).
+    pub(super) fn open_files(&self) -> impl Iterator<Item = super::retired::Retired> + '_ {
+        self.open.iter().filter_map(|o| {
+            let path = self.config(&o.key)?.path.clone();
+            Some(super::retired::Retired::shared(&o.vault, path))
+        })
+    }
+
+    /// Drops the open vaults (a lock); `kept`: their lists, for a soft lock.
+    pub(crate) fn lock(&mut self, kept: Vec<(VaultRef, Arc<Vec<ItemSummary>>)>) {
         self.session.clear();
-        let open = std::mem::take(&mut self.open);
-        self.kept = if keep {
-            open.iter()
-                .map(|o| (self.vault_ref(&o.clone()), Arc::new(o.vault.summaries())))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        self.open.clear();
+        self.kept = kept;
     }
 
     fn set_error(&mut self, key: &str, error: Option<LinkedError>) {
         self.runtime.entry(key.to_string()).or_default().error = error;
+    }
+}
+
+/// An open shared vault and its entry in the list ([`LinkedState::listed_open`]).
+struct ListedOpen {
+    config: Option<LinkedVaultConfig>,
+    open: OpenShared,
+}
+
+impl ListedOpen {
+    fn vault_ref(&self) -> VaultRef {
+        let vault = &self.open.vault;
+        VaultRef {
+            id: self.open.id.clone(),
+            name: self
+                .config
+                .as_ref()
+                .map(|c| c.name.clone())
+                .unwrap_or_default(),
+            home: false,
+            kind: self.open.kind,
+            role: vault.shared_role(),
+            can_edit: self.config.as_ref().is_some_and(|c| c.writable) && vault.can_edit(),
+            can_reveal: vault.can_reveal_secrets(),
+        }
     }
 }
 
@@ -509,6 +536,21 @@ impl Listed {
 }
 
 impl Agent {
+    pub(super) fn shared_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.shared_lock.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The open shared vaults' lists, for a lock.
+    pub(super) fn shared_lists(&self) -> Vec<super::SharedList> {
+        let open = self.state().linked.listed_open();
+        open.into_iter()
+            .map(|o| {
+                let list = Arc::new(o.open.vault.summaries());
+                (o.open.key.clone(), o.vault_ref(), list)
+            })
+            .collect()
+    }
+
     fn home_ref_of(&self, vault: &Vault) -> VaultRef {
         VaultRef {
             id: vault.vault_id(),
@@ -523,21 +565,24 @@ impl Agent {
 
     /// The open vaults, the home vault first; `None` while locked. Not activity.
     pub(crate) fn opened(&self) -> Option<Opened> {
-        let (home, shared) = {
+        let (home, shared, session) = {
             let state = self.state();
             let home = state.vault.clone()?;
-            let mut shared: Vec<(VaultRef, Arc<Vault>)> = state
-                .linked
-                .open
-                .iter()
-                .map(|o| (state.linked.vault_ref(o), o.vault.clone()))
-                .collect();
-            shared.extend(state.linked.session.iter().cloned());
-            (home, shared)
+            (
+                home,
+                state.linked.listed_open(),
+                state.linked.session.clone(),
+            )
         };
-        // Outside the state lock: the app's name for the vault may take its own locks.
+        // Outside the state lock: a ref takes the vault's lock, and the app's name for the vault
+        // may take its own.
         let mut all = vec![(self.home_ref_of(&home), home)];
-        all.extend(shared);
+        all.extend(
+            shared
+                .into_iter()
+                .map(|o| (o.vault_ref(), o.open.vault)),
+        );
+        all.extend(session);
         Some(Opened(all))
     }
 
@@ -548,26 +593,26 @@ impl Agent {
 
     /// Where [`Agent::listed_vaults`] comes from, before the summaries are made.
     pub(crate) fn list_sources(&self) -> Option<ListSources> {
-        let (home, index, shared, kept) = {
+        let (home, index, home_id, shared, session, kept) = {
             let state = self.state();
-            let mut shared: Vec<(VaultRef, Arc<Vault>)> = state
-                .linked
-                .open
-                .iter()
-                .map(|o| (state.linked.vault_ref(o), o.vault.clone()))
-                .collect();
-            shared.extend(state.linked.session.iter().cloned());
             (
                 state.vault.clone(),
                 state.index.clone(),
-                shared,
+                state.linked.home_id.clone(),
+                state.linked.listed_open(),
+                state.linked.session.clone(),
                 state.linked.kept.clone(),
             )
         };
         match home {
             Some(home) => {
                 let mut list = vec![ListSource::Open(self.home_ref_of(&home), home)];
-                list.extend(shared.into_iter().map(|(r, v)| ListSource::Open(r, v)));
+                list.extend(
+                    shared
+                        .into_iter()
+                        .map(|o| ListSource::Open(o.vault_ref(), o.open.vault)),
+                );
+                list.extend(session.into_iter().map(|(r, v)| ListSource::Open(r, v)));
                 Some(ListSources {
                     list,
                     locked: false,
@@ -576,7 +621,7 @@ impl Agent {
             None => {
                 let index = index?;
                 let home = VaultRef {
-                    id: self.state().linked.home_id.clone().unwrap_or_default(),
+                    id: home_id.unwrap_or_default(),
                     name: self.ui.vault_name().unwrap_or_default(),
                     home: true,
                     kind: VaultKind::Personal,
@@ -622,7 +667,7 @@ impl Agent {
         };
         for (path, o) in dropped {
             if o.vault.is_dirty() {
-                let _one = self.shared_lock.lock().unwrap_or_else(|p| p.into_inner());
+                let _one = self.shared_lock();
                 if let Err(e) = self.write_shared(&path, &o.vault) {
                     eprintln!("pass-agent: could not save a shared vault: {e}");
                 }
@@ -642,16 +687,28 @@ impl Agent {
 
     /// Every listed shared vault with what the agent knows of it. Not activity.
     pub fn linked_status(&self) -> Vec<LinkedStatus> {
-        let state = self.state();
-        let linked = &state.linked;
-        linked
-            .configs
+        let (configs, open, runtime, kept) = {
+            let state = self.state();
+            let linked = &state.linked;
+            let kept: Vec<(String, usize)> = linked
+                .kept
+                .iter()
+                .map(|(r, l)| (r.id.clone(), l.len()))
+                .collect();
+            (
+                linked.configs.clone(),
+                linked.listed_open(),
+                linked.runtime.clone(),
+                kept,
+            )
+        };
+        configs
             .iter()
             .map(|c| {
-                let open = linked.open.iter().find(|o| o.key == c.key);
-                let rt = linked.runtime.get(&c.key).cloned().unwrap_or_default();
+                let open = open.iter().find(|o| o.open.key == c.key);
+                let rt = runtime.get(&c.key).cloned().unwrap_or_default();
                 let vault = match open {
-                    Some(o) => Some(linked.vault_ref(o)),
+                    Some(o) => Some(o.vault_ref()),
                     None => rt.vault_id.clone().map(|id| VaultRef {
                         id,
                         name: c.name.clone(),
@@ -663,11 +720,11 @@ impl Agent {
                     }),
                 };
                 let items = match open {
-                    Some(o) => o.vault.item_count(),
+                    Some(o) => o.open.vault.item_count(),
                     None => vault
                         .as_ref()
-                        .and_then(|r| linked.kept.iter().find(|(k, _)| k.id == r.id))
-                        .map(|(_, l)| l.len())
+                        .and_then(|r| kept.iter().find(|(id, _)| *id == r.id))
+                        .map(|(_, len)| *len)
                         .unwrap_or(0),
                 };
                 LinkedStatus {
@@ -695,11 +752,11 @@ impl Agent {
     /// filled and copied into another vault, not changed. Replaces a session vault with the same
     /// id. `InvalidPassword` while locked.
     pub fn add_session_vault(&self, name: &str, vault: Arc<Vault>) -> Result<(), PassError> {
+        let id = vault.vault_id();
         let mut state = self.state();
         if state.vault.is_none() {
             return Err(PassError::InvalidPassword);
         }
-        let id = vault.vault_id();
         let vault_ref = VaultRef {
             id: id.clone(),
             name: name.to_string(),
@@ -752,35 +809,30 @@ impl Agent {
         }
     }
 
-    /// Writes the lists of the open shared vaults for the next start, as the home vault's is
-    /// written (a lock while "Keep list visible when locked" is on). Called with the state lock
-    /// held, before the shared vaults close.
-    pub(super) fn write_shared_kept_lists_locked(&self, state: &super::State) {
-        if !self.keeps_list() || state.kept_paused {
-            return;
-        }
-        let Some(sealer) = self.kept_sealer() else {
-            return;
-        };
-        let saved_at = self.unix_ms();
-        for open in &state.linked.open {
-            let Some(path) = self.shared_kept_path(&open.key) else {
+    /// Writes the lists of the shared vaults a lock closed for the next start, beside the home
+    /// vault's. Call with `kept_lock` held.
+    pub(super) fn write_shared_kept_lists(
+        &self,
+        sealer: &dyn crate::kept_list::Sealer,
+        lists: &[super::SharedList],
+        saved_at: i64,
+    ) {
+        for (key, vault_ref, items) in lists {
+            let Some(path) = self.shared_kept_path(key) else {
                 continue;
             };
-            let vault_ref = state.linked.vault_ref(open);
             let stored = crate::kept_list::StoredRef {
                 kind: kind_name(vault_ref.kind).to_string(),
                 role: vault_ref.role.map(|r| r.as_str().to_string()),
                 can_edit: vault_ref.can_edit,
                 can_reveal: vault_ref.can_reveal,
             };
-            let items = open.vault.summaries();
             if let Err(e) = crate::kept_list::save_shared(
                 &path,
-                sealer.as_ref(),
+                sealer,
                 &vault_ref.id,
                 &stored,
-                &items,
+                items,
                 saved_at,
             ) {
                 eprintln!("pass-agent: could not keep a shared vault's list: {e}");
@@ -901,7 +953,7 @@ impl Agent {
             .linked
             .open
             .iter()
-            .find(|o| o.vault.vault_id() == vault_id)
+            .find(|o| o.id == vault_id)
             .map(|o| o.vault.clone())
     }
 
@@ -932,13 +984,13 @@ impl Agent {
             .linked
             .open
             .iter()
-            .find(|o| o.vault.vault_id() == vault_id)
+            .find(|o| o.id == vault_id)
             .map(|o| o.key.clone())
     }
 
     /// Writes `vault` (a shared vault) to `path`. It stays marked to be saved if the write fails
     /// (or it changed meanwhile), so the next save writes it again.
-    fn write_shared(&self, path: &std::path::Path, vault: &Vault) -> Result<(), PassError> {
+    pub(super) fn write_shared(&self, path: &std::path::Path, vault: &Vault) -> Result<(), PassError> {
         let snapshot = vault.save_snapshot()?;
         self.store
             .write(path, &snapshot.bytes)
@@ -963,7 +1015,7 @@ impl Agent {
                 eprintln!("pass-agent: could not remember a shared vault's members list: {e}");
             }
             if let Some(notice) = o.vault.take_members_notice() {
-                notices.push((o.key.clone(), o.vault.vault_id(), notice));
+                notices.push((o.key.clone(), o.id.clone(), notice));
             }
         }
         if !notices.is_empty() {
@@ -987,11 +1039,14 @@ impl Agent {
     /// shared vault that changed (trust, unconfirmed member changes), so they go into the same
     /// write.
     pub(crate) fn remember_dirty_linked(&self) {
-        let dirty = {
+        let open = {
             let state = self.state();
-            state.vault.is_some() && state.linked.open.iter().any(|o| o.vault.is_dirty())
+            if state.vault.is_none() {
+                return;
+            }
+            state.linked.open.clone()
         };
-        if dirty {
+        if open.iter().any(|o| o.vault.is_dirty()) {
             self.remember_linked();
         }
     }
@@ -1008,14 +1063,17 @@ impl Agent {
                 .linked
                 .open
                 .iter()
-                .filter(|o| o.vault.is_dirty())
                 .filter_map(|o| Some((state.linked.config(&o.key)?.path.clone(), o.clone())))
                 .collect::<Vec<_>>()
         };
+        let open: Vec<_> = open
+            .into_iter()
+            .filter(|(_, o)| o.vault.is_dirty())
+            .collect();
         if open.is_empty() {
             return;
         }
-        let _one = self.shared_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _one = self.shared_lock();
         for (path, o) in open {
             if let Err(e) = self.write_shared(&path, &o.vault) {
                 eprintln!("pass-agent: could not save a shared vault: {e}");
@@ -1058,7 +1116,7 @@ impl Agent {
                 Err(e) => errors.push((config.key.clone(), linked_error(&e))),
             }
         }
-        self.adopt_opened(opened, errors);
+        self.adopt_opened(opened, errors, false);
         self.remember_linked();
         if home.is_dirty() {
             if let Err(e) = self.save() {
@@ -1068,8 +1126,44 @@ impl Agent {
     }
 
     /// Puts freshly opened shared vaults into the open list (unless the home vault was locked
-    /// meanwhile) and records errors.
-    fn adopt_opened(&self, opened: Vec<(String, Arc<Vault>)>, errors: Vec<(String, LinkedError)>) {
+    /// meanwhile) and records errors. Without `replace`, one that is open by now stays: it may hold
+    /// changes the copy just read doesn't have.
+    fn adopt_opened(
+        &self,
+        opened: Vec<(String, Arc<Vault>)>,
+        errors: Vec<(String, LinkedError)>,
+        replace: bool,
+    ) {
+        // What is read from the vaults and given to them, before the state lock.
+        let configs = self.linked_configs();
+        let opened: Vec<(OpenShared, Runtime)> = opened
+            .into_iter()
+            .map(|(key, vault)| {
+                let kind = vault
+                    .shared_info()
+                    .map(|i| VaultKind::from(i.kind))
+                    .unwrap_or(VaultKind::Org);
+                if let Some(config) = configs.iter().find(|c| c.key == key) {
+                    self.attach_file_cache(&vault, &config.path);
+                }
+                let id = vault.vault_id();
+                let rt = Runtime {
+                    vault_id: Some(id.clone()),
+                    kind: Some(kind),
+                    role: vault.shared_role(),
+                    can_reveal: vault.can_reveal_secrets(),
+                    error: None,
+                    last_sync_ms: None,
+                };
+                let open = OpenShared {
+                    key,
+                    id,
+                    kind,
+                    vault,
+                };
+                (open, rt)
+            })
+            .collect();
         let mut state = self.state();
         if state.vault.is_none() {
             return;
@@ -1077,29 +1171,22 @@ impl Agent {
         for (key, error) in errors {
             state.linked.set_error(&key, Some(error));
         }
-        for (key, vault) in opened {
-            if state.linked.config(&key).is_none() {
+        for (new, rt) in opened {
+            let linked = &mut state.linked;
+            if linked.config(&new.key).is_none()
+                || (!replace && linked.open.iter().any(|o| o.key == new.key))
+            {
                 continue;
             }
-            let kind = vault
-                .shared_info()
-                .map(|i| VaultKind::from(i.kind))
-                .unwrap_or(VaultKind::Org);
-            if let Some(config) = state.linked.config(&key) {
-                self.attach_file_cache(&vault, &config.path);
-            }
-            let rt = state.linked.runtime.entry(key.clone()).or_default();
-            rt.vault_id = Some(vault.vault_id());
-            rt.kind = Some(kind);
-            rt.role = vault.shared_role();
-            rt.can_reveal = vault.can_reveal_secrets();
-            rt.error = None;
-            let id = vault.vault_id();
-            state
-                .linked
+            let old = linked.runtime.entry(new.key.clone()).or_default();
+            *old = Runtime {
+                last_sync_ms: old.last_sync_ms,
+                ..rt
+            };
+            linked
                 .open
-                .retain(|o| o.key != key && o.vault.vault_id() != id);
-            state.linked.open.push(OpenShared { key, kind, vault });
+                .retain(|o| o.key != new.key && o.id != new.id);
+            linked.open.push(new);
         }
         let order: Vec<String> = state.linked.configs.iter().map(|c| c.key.clone()).collect();
         state
@@ -1123,7 +1210,7 @@ impl Agent {
             .ok_or_else(|| PassError::NotFound("that shared vault isn't open".into()))?;
         self.remember_linked();
         {
-            let _one = self.shared_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let _one = self.shared_lock();
             self.write_shared(&path, &vault)?;
         }
         self.save()
@@ -1142,7 +1229,7 @@ impl Agent {
             return Err(PassError::InvalidInput("not a shared vault".into()));
         }
         {
-            let _one = self.shared_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let _one = self.shared_lock();
             self.write_shared(&config.path, &vault)?;
         }
         let key = config.key.clone();
@@ -1151,7 +1238,7 @@ impl Agent {
             state.linked.configs.retain(|c| c.key != key);
             state.linked.configs.push(config);
         }
-        self.adopt_opened(vec![(key, vault.clone())], Vec::new());
+        self.adopt_opened(vec![(key, vault.clone())], Vec::new(), true);
         home.remember_trust_of(&vault)?;
         self.save()
     }
@@ -1175,10 +1262,10 @@ impl Agent {
             }
         };
         {
-            let _one = self.shared_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let _one = self.shared_lock();
             self.write_shared(&config.path, &vault)?;
         }
-        self.adopt_opened(vec![(key.to_string(), vault)], Vec::new());
+        self.adopt_opened(vec![(key.to_string(), vault)], Vec::new(), true);
         self.remember_linked();
         self.save()
     }
@@ -1198,7 +1285,7 @@ impl Agent {
                 .cloned()
                 .collect();
             state.linked.open.retain(|o| o.key != key);
-            let mut ids: Vec<String> = gone.iter().map(|o| o.vault.vault_id()).collect();
+            let mut ids: Vec<String> = gone.iter().map(|o| o.id.clone()).collect();
             if let Some(id) = state
                 .linked
                 .runtime
@@ -1212,12 +1299,13 @@ impl Agent {
             (path, gone)
         };
         if let Some(kept) = self.shared_kept_path(key) {
+            let _one = self.kept_lock();
             crate::kept_list::remove(&kept);
         }
         if let Some(path) = path {
             // One write of a local copy at a time: a save that picked this vault up before it
             // was removed must not write the same file (and its temporary file) alongside.
-            let _one = self.shared_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let _one = self.shared_lock();
             if delete_file {
                 let _ = self.store.remove(&path);
             } else if let Some(o) = gone.first() {
@@ -1252,12 +1340,22 @@ impl Agent {
                 "You can use this vault's logins but not change them".into(),
             ));
         }
-        let item = if remove {
-            source.move_item_to(item_id, &target)?
+        let item = source.copy_item_to(item_id, &target)?;
+        // The copy is on disk before the original goes, so whatever stops this in between (a full
+        // disk, a crash) leaves the item in one of the vaults at least.
+        let saved = if target_ref.home {
+            self.save()
         } else {
-            source.copy_item_to(item_id, &target)?
+            self.save_shared(&target_ref.id)
         };
-        self.save()?;
+        if let Err(e) = saved {
+            let _ = target.delete_permanently(item.id.clone());
+            return Err(e);
+        }
+        if remove {
+            source.delete_permanently(item_id.to_string())?;
+            self.save()?;
+        }
         self.ui.vault_changed();
         Ok(item)
     }
@@ -1270,9 +1368,9 @@ impl Agent {
     /// An open shared vault the server takes uploads for has changes it hasn't seen (for the
     /// sync scheduler). `false` while locked.
     pub fn linked_sync_pending(&self) -> bool {
-        let state = self.state();
-        state.linked.open.iter().any(|o| {
-            state.linked.config(&o.key).is_some_and(|c| c.writable) && o.vault.sync_pending()
+        let open = self.state().linked.listed_open();
+        open.iter().any(|o| {
+            o.config.as_ref().is_some_and(|c| c.writable) && o.open.vault.sync_pending()
         })
     }
 
@@ -1386,9 +1484,30 @@ impl Agent {
                 uploaded: false,
                 created_remote: false,
                 remote_bytes: Some(size),
+                files_waiting: None,
             }));
         };
-        let result = if config.writable && vault.can_edit() {
+        let result = self.exchange_shared(config, &vault, webdav);
+        // Kept whatever the exchange answered: it may have merged others' changes before it
+        // failed.
+        self.remember_linked();
+        {
+            let _one = self.shared_lock();
+            if vault.is_dirty() {
+                self.write_shared(&config.path, &vault)?;
+            }
+        }
+        self.save()?;
+        result.map(Some)
+    }
+
+    fn exchange_shared(
+        &self,
+        config: &LinkedVaultConfig,
+        vault: &Arc<Vault>,
+        webdav: pass_core::WebDavConfig,
+    ) -> Result<pass_core::SyncResult, PassError> {
+        if config.writable && vault.can_edit() {
             let mut result = pass_core::webdav_sync(vault.clone(), webdav.clone())?;
             // A lost member change applied again by the merge, or a key replaced after a manager
             // left: upload it now rather than at the next edit.
@@ -1396,27 +1515,20 @@ impl Agent {
                 let again = pass_core::webdav_sync(vault.clone(), webdav)?;
                 result.uploaded |= again.uploaded;
                 result.remote_bytes = again.remote_bytes.or(result.remote_bytes);
+                result.files_waiting = again.files_waiting;
             }
-            result
+            Ok(result)
         } else {
             let bytes = pass_core::webdav_download(webdav)?;
             let size = bytes.len() as u64;
             let stats = vault.merge_remote(bytes)?;
-            pass_core::SyncResult {
+            Ok(pass_core::SyncResult {
                 stats,
                 uploaded: false,
                 created_remote: false,
                 remote_bytes: Some(size),
-            }
-        };
-        self.remember_linked();
-        {
-            let _one = self.shared_lock.lock().unwrap_or_else(|p| p.into_inner());
-            if vault.is_dirty() {
-                self.write_shared(&config.path, &vault)?;
-            }
+                files_waiting: None,
+            })
         }
-        self.save()?;
-        Ok(Some(result))
     }
 }

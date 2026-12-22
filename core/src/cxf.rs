@@ -567,14 +567,27 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
         .filter(|n| !n.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
+    // Websites no field names already (Passyble's own export of a software licence does both).
+    let sites: Vec<String> = urls
+        .iter()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !fields.iter().any(|f| f.value.trim() == u))
+        .collect();
     if units.is_empty() {
-        if notes.is_empty() && fields.is_empty() && files.is_empty() {
+        let bare = notes.is_empty() && fields.is_empty() && files.is_empty();
+        let placed = !sites.is_empty() || !apps.is_empty();
+        if bare && (reported || !placed) {
             if !reported {
                 c.skip(label, tr!("import.skip.empty_entry"));
             }
             return;
         }
-        new_unit(&mut units, ItemKind::Note);
+        if placed {
+            // A login that has only its website so far (with notes, perhaps).
+            login = Some(new_unit(&mut units, ItemKind::Login));
+        } else {
+            new_unit(&mut units, ItemKind::Note);
+        }
     }
     // The scope's websites and apps belong to the login (or to an API credential without one).
     let site_unit = login.or_else(|| {
@@ -590,6 +603,10 @@ fn parse_item(v: &Value, tags_of: &HashMap<String, Vec<String>>, c: &mut Collect
             }
         }
         item.android_apps = apps;
+    } else {
+        for url in sites {
+            push_field(&mut fields, tr!("import.field.website"), url, FieldKind::Url);
+        }
     }
     let first = &mut units[0].item;
     first.notes = notes;
@@ -828,7 +845,7 @@ fn prf_secret_in(cred: &Value) -> Option<zeroize::Zeroizing<[u8; crate::prf::PRF
 /// `crate::ssh` reads PKCS#8 for ed25519 and P-256 and fills the public key, fingerprint and key
 /// type. An RSA PKCS#8 key is first written as OpenSSH text by [`openssh`] (`crate::ssh` has no
 /// RSA PKCS#8 reader), then read by `crate::ssh` like the others.
-fn import_ssh_key(cred: &Value) -> std::result::Result<(SshKeyData, bool), String> {
+pub(crate) fn import_ssh_key(cred: &Value) -> std::result::Result<(SshKeyData, bool), String> {
     let bad = || tr!("import.cxf.skip.ssh_key");
     let der = zeroize::Zeroizing::new(
         b64url_decode(s(cred, "privateKey").to_string())

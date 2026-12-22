@@ -736,6 +736,55 @@ fn onepassword_1pux() {
     assert_eq!(r.skipped.len(), 1, "the archived item");
 }
 
+/// SSH keys of other apps become SSH keys here, and the 1Password kinds without a mapping notes
+/// with every field.
+#[test]
+fn ssh_keys_and_other_kinds_are_not_left_behind() {
+    let key = crate::ssh::ssh_key_generate(crate::ssh::SshKeyAlgorithm::Ed25519, "ann@pc").unwrap();
+    let bitwarden = json!({"encrypted": false, "items": [
+        {"type": 5, "name": "Server", "notes": "prod", "sshKey": {"privateKey": key.private_key.clone(),
+            "publicKey": key.public_key.clone(), "keyFingerprint": key.fingerprint.clone()}},
+        {"type": 5, "name": "Broken", "sshKey": {"privateKey": "nonsense"}},
+    ]});
+    let r = parse_import(bitwarden.to_string().as_bytes(), "bw.json", None).unwrap();
+    let server = find(&r, "Server");
+    assert_eq!(server.kind, ItemKind::SshKey);
+    let got = server.ssh_key.as_ref().unwrap();
+    assert_eq!((&got.fingerprint, &got.public_key), (&key.fingerprint, &key.public_key));
+    assert!(!got.agent, "never offered to SSH clients on its own");
+    assert_eq!(server.notes, "prod");
+    assert_eq!(r.skipped.len(), 1, "the damaged key is reported");
+
+    let onepux = json!({"accounts": [{"attrs": {}, "vaults": [{"attrs": {"name": "Personal"}, "items": [
+        {"uuid": "1", "state": "active", "categoryUuid": "114", "overview": {"title": "Git"},
+         "details": {"sections": [{"fields": [{"title": "private key", "id": "private_key",
+            "value": {"sshKey": {"privateKey": key.private_key.clone(), "metadata": {}}}}]}]}},
+        {"uuid": "2", "state": "active", "categoryUuid": "101", "overview": {"title": "Bank", "url": "https://bank.example"},
+         "details": {"notesPlain": "joint", "sections": [{"fields": [
+            {"title": "IBAN", "id": "iban", "value": {"string": "DE00 1234"}},
+            {"title": "PIN", "id": "telephonePin", "value": {"concealed": "9911"}},
+            {"title": "code", "id": "TOTP_1", "value": {"totp": SECRET}}]}]}},
+        {"uuid": "3", "state": "active", "categoryUuid": "006", "overview": {"title": "Scan"}, "details": {}},
+    ]}]}]});
+    let data = zip(&[("export.data", &onepux.to_string())]);
+    let r = parse_import(&data, "x.1pux", None).unwrap();
+    let git = find(&r, "Git").ssh_key.as_ref().unwrap();
+    assert_eq!(git.fingerprint, key.fingerprint);
+    let bank = find(&r, "Bank");
+    assert_eq!((bank.kind, bank.notes.as_str()), (ItemKind::Note, "joint"));
+    let fields: Vec<_> = bank.fields.iter().map(|f| (f.name.as_str(), f.value.as_str(), f.kind)).collect();
+    assert_eq!(
+        fields,
+        [
+            ("IBAN", "DE00 1234", FieldKind::Text),
+            ("PIN", "9911", FieldKind::Hidden),
+            ("TOTP", SECRET, FieldKind::Hidden),
+            ("Website", "https://bank.example", FieldKind::Url),
+        ]
+    );
+    assert_eq!(r.skipped.len(), 1, "the document");
+}
+
 #[test]
 fn explicit_format_is_respected() {
     let csv = "name,url,username,password\nsite,https://site.test,u,p\n";

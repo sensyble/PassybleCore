@@ -74,6 +74,8 @@ struct Drive {
     undeletable: Vec<String>,
     /// After this many more revision deletes, answer every one with 429 (too many requests).
     deletes_before_busy: Option<u32>,
+    /// Refuse uploads of attached files with this status and reason.
+    refuse_files: Option<(u16, &'static str)>,
 }
 
 impl Drive {
@@ -267,6 +269,13 @@ fn serve(drive: Arc<Mutex<Drive>>) -> String {
                 (401, String::new(), br#"{"error":{"code":401,"message":"Invalid Credentials","errors":[{"reason":"authError"}]}}"#.to_vec())
             } else if pin && d.refuse_pins {
                 (403, String::new(), br#"{"error":{"code":403,"message":"The maximum number of revisions that can be kept forever was reached.","errors":[{"reason":"revisionsKeepForeverLimit"}]}}"#.to_vec())
+            } else if let Some((status, reason)) = d.refuse_files.filter(|_| {
+                method == "POST"
+                    && path.starts_with("/upload/")
+                    && String::from_utf8_lossy(&body).contains(".file-")
+            }) {
+                let error = json!({ "error": { "code": status, "message": "no", "errors": [{ "reason": reason }] } });
+                (status, String::new(), error.to_string().into_bytes())
             } else if d.scope_denied {
                 (403, String::new(), br#"{"error":{"code":403,"message":"Request had insufficient authentication scopes.","errors":[{"reason":"insufficientPermissions"}],"status":"PERMISSION_DENIED"}}"#.to_vec())
             } else {

@@ -58,7 +58,7 @@ pub(super) struct EditRef {
 }
 
 /// The editable fields. Missing ones are left as they are; `totp: null` or `""` removes 2FA.
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Fields {
     title: Option<String>,
@@ -538,13 +538,15 @@ impl Agent {
         self.unlocked()?;
         self.edit_rate()?;
         let (vault_ref, vault, mut item) = self.editable_item(&p.url, &p.id)?;
-        p.fields.apply(&mut item)?;
+        p.fields.clone().apply(&mut item)?;
         self.verified_edit(
             &item.id,
             Reason::SaveChanges {
                 title: item.title.clone(),
             },
         )?;
+        let mut item = current_item(&vault, &item.id)?;
+        p.fields.apply(&mut item)?;
         let saved = vault.upsert(item)?;
         self.edited()?;
         Ok(with_vault(summary(&saved), &vault_ref))
@@ -693,6 +695,7 @@ impl Agent {
                 title: item.title.clone(),
             },
         )?;
+        let item = current_item(&vault, &item.id)?;
         vault.delete(item.id.clone())?;
         self.remember_deleted(&vault.vault_id(), &site(&page), item);
         self.edited()?;
@@ -735,14 +738,15 @@ impl Agent {
             page(url)?;
             return Ok(totp_info(&value, self.now_secs()).unwrap_or_else(|| json!({})));
         };
-        let (vault_ref, vault, mut item) = self.editable_item(url, id)?;
-        item.totp = value;
+        let (vault_ref, vault, item) = self.editable_item(url, id)?;
         self.verified_edit(
             &item.id,
             Reason::ChangeCode {
                 title: item.title.clone(),
             },
         )?;
+        let mut item = current_item(&vault, &item.id)?;
+        item.totp = value;
         let saved = vault.upsert(item)?;
         self.edited()?;
         let mut result = with_vault(summary(&saved), &vault_ref);
@@ -807,6 +811,16 @@ impl Agent {
         }
         Ok(json!({ "shown": true }))
     }
+}
+
+/// Live item `id` as it is now. Read again once the user has confirmed a change: another device or
+/// a window may have changed the item while they were asked, and only the fields being edited may
+/// be written over that.
+fn current_item(vault: &pass_core::Vault, id: &str) -> Result<Item, RpcError> {
+    vault
+        .get(id.to_string())
+        .filter(|i| !i.is_trashed())
+        .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such item"))
 }
 
 /// An answer about one login with its vault (`vault`).

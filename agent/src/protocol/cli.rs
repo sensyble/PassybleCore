@@ -191,6 +191,20 @@ struct Found {
     vault: CliVault,
 }
 
+/// The items of `vaults` that `keep` picks, vault by vault.
+fn found_in(vaults: &[CliVault], keep: impl Fn(&Item) -> bool) -> Vec<Found> {
+    vaults
+        .iter()
+        .flat_map(|v| {
+            let items = v.vault.usable_items_where(&keep);
+            items.into_iter().map(move |item| Found {
+                item,
+                vault: v.clone(),
+            })
+        })
+        .collect()
+}
+
 fn check_ref(what: &str, value: &str) -> Result<(), CliError> {
     if value.trim().is_empty() {
         return Err(invalid(format!("{what} is empty")));
@@ -463,21 +477,12 @@ impl Agent {
     fn cli_find(&self, vaults: &[CliVault], reference: &str) -> Result<Found, CliError> {
         check_ref("The item", reference)?;
         let reference = reference.trim();
-        let all = || {
-            vaults.iter().flat_map(|v| {
-                v.vault.usable_items().into_iter().map(move |item| Found {
-                    item,
-                    vault: v.clone(),
-                })
-            })
-        };
-        if let Some(found) = all().find(|f| f.item.id == reference) {
-            return Ok(found);
+        let mut by_id = found_in(vaults, |i| i.id == reference);
+        if !by_id.is_empty() {
+            return Ok(by_id.remove(0));
         }
         let wanted = reference.to_lowercase();
-        let mut same: Vec<Found> = all()
-            .filter(|f| f.item.title.trim().to_lowercase() == wanted)
-            .collect();
+        let mut same = found_in(vaults, |i| i.title.trim().to_lowercase() == wanted);
         match same.len() {
             0 => Err(CliError::new(
                 ErrorCode::NotFound,
@@ -531,17 +536,12 @@ impl Agent {
         };
         self.cli_approve(caller, CliAction::List, None, false)?;
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        let items: Vec<Value> = vaults
-            .iter()
-            .flat_map(|v| {
-                v.vault.usable_items().into_iter().map(move |item| Found {
-                    item,
-                    vault: v.clone(),
-                })
-            })
-            .filter(|f| kind.is_none_or(|k| f.item.kind == k) && matches(&f.item, &words))
-            .map(|f| summary(&f))
-            .collect();
+        let items: Vec<Value> = found_in(&vaults, |i| {
+            kind.is_none_or(|k| i.kind == k) && matches(i, &words)
+        })
+        .iter()
+        .map(summary)
+        .collect();
         Ok(json!({ "items": items }))
     }
 

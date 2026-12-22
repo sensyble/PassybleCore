@@ -540,7 +540,7 @@ categories as tags**, 2FA secrets, passkeys. Per source:
 
 * *Bitwarden JSON*: logins, notes, cards (brand, number, expiry, code), identities (name, contact, address, company; the
   user name, social security, passport and licence numbers become custom fields, the last three hidden), custom fields
-  (type hidden → hidden), passkeys; folders and collections become tags. Trash and SSH keys are skipped.
+  (type hidden → hidden), passkeys; folders and collections become tags; SSH keys. Trash is skipped.
 * *Bitwarden CSV*: folder (or collections) becomes a tag, the `fields` column custom fields (all plain text: the CSV
   doesn't mark hidden ones); only login and note rows: card, identity and other rows are skipped as "<type> items
   aren't supported".
@@ -548,7 +548,9 @@ categories as tags**, 2FA secrets, passkeys. Per source:
   and extra sections as custom fields), custom fields (hidden and 2FA-type extra fields hidden); with more than one
   vault each item is tagged with its vault's name. Aliases and trashed items are skipped.
 * *1Password 1PUX*: logins, passwords, notes, cards, identities, concealed fields as hidden custom fields, the item's
-  tags (plus the vault name when the export has several vaults); archived and trashed items and other categories are skipped.
+  tags (plus the vault name when the export has several vaults); SSH keys;
+  every other category (bank accounts, passports, servers, ...) as a note with all its fields. Archived and trashed
+  items and documents are skipped.
 * *KeePassXC CSV*: the group path becomes a nested tag (the `Root/` prefix dropped); the recycle bin is skipped.
 * *KeePass `.kdbx`*: title, user name, password, URL (plus KeePassXC's `KP2A_URL*` extra URLs), notes, TOTP (KeePassXC's
   `otp` URI, KeePass 2.47+'s `TimeOtp-*` fields, the older `TOTP Seed` / `TOTP Settings`; Steam codes are reported as
@@ -564,7 +566,7 @@ categories as tags**, 2FA secrets, passkeys. Per source:
   exports, so as before.
 * *Passyble JSON* (`PassybleJson`, below): everything it holds, nothing skipped except items that were in the trash.
 
-Still skipped (and listed): Bitwarden CSV cards and identities, aliases, HOTP and Steam codes, SSH keys and items in the
+Still skipped (and listed): Bitwarden CSV cards and identities, aliases, HOTP and Steam codes, damaged or passphrase-protected SSH keys and items in the
 source's trash or archive. Matching against the vault: a **card** matches a vault card with the same number (cards without
 a number match by title); an **identity** matches by title, full name and e-mail; both merge by filling fields the vault's
 item leaves empty (`merge::absorb_details`; tags and custom fields with a different name or value are added), and a
@@ -1022,6 +1024,18 @@ a sync client put in place meanwhile makes the save merge it and try again (up t
 stays in memory for the next save, and locking keeps it beside the file as `<name>-unsaved-<ms>.vault`). The
 stamp of the file as written is taken before the rename, and an unlock keeps the stamp from before it read
 the file, so a copy that lands right after either is merged, never taken for the agent's own.
+
+**Attached files** (`Core/core/src/attachments/`) are encrypted blobs beside the vault file (`<vault file>.files/<id>`;
+in Drive `pass-<vault id>.file-<id>`). A sync sends the waiting blobs first, then the vault file, so another device
+rarely sees a reference before its blob; when it does, the file shows as not available yet. A blob that can't go up
+never stops the vault file: it stays pending in the local vault file, is tried at the next sync, and
+`SyncResult.files_waiting` (`Vault::attachments_waiting`, `Agent::files_waiting`, `sync.now`) says how many wait and
+why: the server is too old for files (404, 405 or 501; asked again after an hour), the storage is full (507, Drive's
+quota), the file is too large (413), offline, not on this device, or the storage's own answer. An error the vault file
+runs into as well (signed out, offline) is the sync's error, as before. Blobs go up smallest first; the first answer
+about the storage itself stops the rest. A blob sent while the vault file doesn't follow for 7 days is sent again, since
+other devices delete blobs they see unreferenced for 30. A vault that syncs with another address than before sends the
+files that address lacks; `Vault::attachments_mark_pending` does the same by hand (a folder).
 
 ### Google Drive (`Core/core/src/gdrive.rs`, docs/GOOGLE_DRIVE.md)
 

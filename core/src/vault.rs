@@ -121,7 +121,7 @@ pub struct MergeStats {
 
 /// What one sync (WebDAV, Passyble Server, Google Drive) did.
 #[cfg(feature = "sync-core")]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SyncResult {
     /// What the remote copy changed locally.
@@ -133,6 +133,10 @@ pub struct SyncResult {
     /// Size in bytes of the remote copy after this sync, when known without an extra request.
     #[cfg_attr(feature = "uniffi", uniffi(default = None))]
     pub remote_bytes: Option<u64>,
+    /// Attached files that didn't go up with this sync, and why. The vault itself synced; they
+    /// are tried again at the next sync. `None`: nothing waits.
+    #[cfg_attr(feature = "uniffi", uniffi(default = None))]
+    pub files_waiting: Option<crate::attachments::FilesWaiting>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3450,6 +3454,21 @@ impl Vault {
     /// When the recovery code was made (Unix ms); `None` without one.
     pub fn recovery_code_created_at(&self) -> Option<i64> {
         self.lock().recovery.as_ref().map(|r| r.created_at)
+    }
+}
+
+impl Vault {
+    /// The [`Vault::usable_items`] that `keep` picks. Only those are copied, so a lookup in a
+    /// large vault doesn't copy every secret in it. `keep` must not call back into the vault.
+    pub fn usable_items_where(&self, keep: impl Fn(&Item) -> bool) -> Vec<Item> {
+        let mut items: Vec<Item> = self
+            .lock()
+            .usable_items()
+            .filter(|i| keep(i))
+            .cloned()
+            .collect();
+        items.sort_by_cached_key(|i| i.title.to_lowercase());
+        items
     }
 }
 

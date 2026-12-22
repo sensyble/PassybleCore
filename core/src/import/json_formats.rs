@@ -12,7 +12,7 @@ use super::{
     Collector, Draft, ImportFormat,
 };
 use crate::i18n::tr;
-use crate::model::{CardData, FieldKind, IdentityData, ItemKind, Passkey};
+use crate::model::{CardData, FieldKind, IdentityData, Item, ItemKind, Passkey, SshKeyData};
 use crate::Result;
 
 pub(crate) fn detect(v: &Value) -> Option<ImportFormat> {
@@ -96,6 +96,49 @@ fn truthy(v: Option<&Value>) -> Option<bool> {
     }
 }
 
+/// A private key as another app exports it: OpenSSH, SEC1 or PKCS#8 text. The error is for the user.
+fn ssh_key(text: &str) -> std::result::Result<SshKeyData, String> {
+    let error = match crate::ssh::ssh_key_data_from_private(text, None) {
+        Ok(data) => return Ok(data),
+        Err(e) => e,
+    };
+    // An RSA key as PKCS#8 (1Password): only the CXF import reads that.
+    let der = text
+        .split_once("-----BEGIN PRIVATE KEY-----")
+        .and_then(|(_, rest)| rest.split_once("-----END PRIVATE KEY-----"))
+        .map(|(body, _)| body.split_whitespace().collect::<String>())
+        .and_then(|body| crate::encoding::b64_decode(&body).ok());
+    if let Some(der) = der {
+        let cred = serde_json::json!({ "privateKey": crate::encoding::b64url_encode(der) });
+        return crate::cxf::import_ssh_key(&cred).map(|(data, _)| data);
+    }
+    Err(match error {
+        crate::ssh::SshKeyError::Invalid { .. } => tr!("import.cxf.skip.ssh_key"),
+        e => e.to_string(),
+    })
+}
+
+/// Adds `d` as an SSH key.
+fn add_ssh_key(d: Draft, key: SshKeyData, c: &mut Collector) {
+    let title = match (d.title.trim(), key.comment.trim()) {
+        ("", "") => tr!("kind.ssh_key"),
+        ("", comment) => comment.to_string(),
+        (title, _) => title.to_string(),
+    };
+    c.push_item(Item {
+        kind: ItemKind::SshKey,
+        title,
+        notes: d.notes.trim().to_string(),
+        fields: d.fields.into_iter().filter(|f| !f.value.trim().is_empty()).collect(),
+        tags: crate::model::normalize_tags(&d.tags),
+        favorite: d.favorite,
+        created_at: d.created_at.max(0),
+        updated_at: d.updated_at.max(0),
+        ssh_key: Some(key),
+        ..Default::default()
+    });
+}
+
 // ---- Bitwarden ------------------------------------------------------------------------------
 
 fn parse_bitwarden(v: &Value, c: &mut Collector) -> Result<()> {
@@ -142,6 +185,7 @@ fn parse_bitwarden(v: &Value, c: &mut Collector) -> Result<()> {
                 d.tags.push(name.clone());
             }
         }
+        let mut ssh = None;
         match i64_of(it, "type") {
             1 => {}
             2 => d.kind = ItemKind::Note,
@@ -199,8 +243,14 @@ fn parse_bitwarden(v: &Value, c: &mut Collector) -> Result<()> {
                 );
             }
             5 => {
-                c.skip(label, tr!("import.skip.ssh_keys"));
-                continue;
+                let key = it.get("sshKey").map_or("", |k| s(k, "privateKey"));
+                match ssh_key(key) {
+                    Ok(data) => ssh = Some(data),
+                    Err(reason) => {
+                        c.skip(label, reason);
+                        continue;
+                    }
+                }
             }
             other => {
                 c.skip(label, tr!("import.skip.unknown_type", kind = other));
@@ -236,7 +286,10 @@ fn parse_bitwarden(v: &Value, c: &mut Collector) -> Result<()> {
                 }
             }
         }
-        c.add(d);
+        match ssh {
+            Some(key) => add_ssh_key(d, key, c),
+            None => c.add(d),
+        }
     }
     Ok(())
 }
@@ -506,28 +559,6 @@ fn proton_identity(content: &Value, d: &mut Draft) {
 
 // ---- 1Password (1PUX) -----------------------------------------------------------------------
 
-/// Why a 1Password item of an unsupported category is skipped ("passports aren't supported").
-fn onepassword_unsupported(uuid: &str) -> String {
-    match uuid {
-        "002" => tr!("import.skip.one_password.payment_cards"),
-        "004" => tr!("import.skip.one_password.identities"),
-        "006" => tr!("import.skip.one_password.documents"),
-        "100" => tr!("import.skip.one_password.software_licenses"),
-        "101" => tr!("import.skip.one_password.bank_accounts"),
-        "102" => tr!("import.skip.one_password.databases"),
-        "103" => tr!("import.skip.one_password.driver_licenses"),
-        "105" => tr!("import.skip.one_password.memberships"),
-        "106" => tr!("import.skip.one_password.passports"),
-        "109" => tr!("import.skip.one_password.wireless_routers"),
-        "110" => tr!("import.skip.one_password.servers"),
-        "111" => tr!("import.skip.one_password.email_accounts"),
-        "112" => tr!("import.skip.one_password.api_credentials"),
-        "114" => tr!("import.skip.ssh_keys"),
-        "115" => tr!("import.skip.one_password.crypto_wallets"),
-        _ => tr!("import.skip.one_password.other"),
-    }
-}
-
 fn parse_1pux(v: &Value, c: &mut Collector) -> Result<()> {
     let accounts = v
         .get("accounts")
@@ -598,7 +629,12 @@ fn parse_1pux_item(it: &Value, vault_tag: Option<&str>, c: &mut Collector) {
             .filter_map(Value::as_str)
             .map(str::to_string),
     );
-    match s(it, "categoryUuid") {
+    let category = s(it, "categoryUuid");
+    let mut ssh = None;
+    // Every other kind (bank account, passport, server, ...) comes in as a note with all its
+    // fields: nothing is left behind.
+    let mut as_note = false;
+    match category {
         "001" => {}
         "005" => d.password = s(details, "password").to_string(),
         "003" => d.kind = ItemKind::Note,
@@ -610,9 +646,14 @@ fn parse_1pux_item(it: &Value, vault_tag: Option<&str>, c: &mut Collector) {
             d.kind = ItemKind::Identity;
             d.identity = Some(IdentityData::default());
         }
-        other => {
-            c.skip(label, onepassword_unsupported(other));
+        // The file itself isn't read from the export.
+        "006" => {
+            c.skip(label, tr!("import.skip.one_password.documents"));
             return;
+        }
+        _ => {
+            d.kind = ItemKind::Note;
+            as_note = true;
         }
     }
     let mut urls: Vec<String> = arr(overview, "urls")
@@ -659,6 +700,7 @@ fn parse_1pux_item(it: &Value, vault_tag: Option<&str>, c: &mut Collector) {
                             d.field(name, t, FieldKind::Hidden);
                         }
                     }
+                    "sshKey" if category == "114" => ssh = Some(ssh_key(s(val, "privateKey"))),
                     "passkey" => {
                         if !passkey_warned {
                             passkey_warned = true;
@@ -680,7 +722,23 @@ fn parse_1pux_item(it: &Value, vault_tag: Option<&str>, c: &mut Collector) {
             }
         }
     }
-    c.add(d);
+    if as_note {
+        for (name, value, kind) in [
+            (tr!("import.field.username"), std::mem::take(&mut d.username), FieldKind::Text),
+            (tr!("import.cxf.field.password"), std::mem::take(&mut d.password), FieldKind::Hidden),
+            ("TOTP".to_string(), std::mem::take(&mut d.totp), FieldKind::Hidden),
+        ] {
+            d.field(&name, &value, kind);
+        }
+        for url in std::mem::take(&mut d.urls) {
+            d.field(&tr!("import.field.website"), &url, FieldKind::Url);
+        }
+    }
+    match ssh {
+        Some(Ok(key)) => add_ssh_key(d, key, c),
+        Some(Err(reason)) => c.skip(label, reason),
+        None => c.add(d),
+    }
 }
 
 /// A field of a 1Password credit card section into `card`; `false` if it isn't one.
