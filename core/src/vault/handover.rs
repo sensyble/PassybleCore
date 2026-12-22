@@ -490,8 +490,14 @@ impl Vault {
         // The handover itself is checked by now: what still fails here is the file's fault.
         // Nobody asks about a finished one, so it opens as any shared vault does.
         let asked = !c.finished;
-        let vault =
-            Self::open_shared_parsed(c.parsed, &c.keyset, Some(&c.trust), device_id, asked)?;
+        let vault = Self::open_shared_parsed(
+            c.parsed,
+            &c.keyset,
+            Some(&c.trust),
+            device_id,
+            asked,
+            Vec::new(),
+        )?;
         // Not more than the file itself showed: the trust above came from its own first check.
         if let Some(shared) = vault.lock().shared.as_mut() {
             shared.anchored = c.anchored;
@@ -559,16 +565,18 @@ impl Vault {
             c.trust.as_ref(),
             device_id,
             true,
+            Vec::new(),
         )?)
     }
 }
 
 /// Opening makes a new key when the signer left. Never hand out a vault still on the old one.
 fn with_new_key(vault: Arc<Vault>) -> Result<Arc<Vault>> {
-    let still_old = vault.lock().shared.as_ref().is_some_and(|s| {
-        s.role() == Some(MemberRole::Manage) && s.members.entry(&s.members.cert.signed_by).is_none()
-    });
-    if still_old {
+    let still_old = |inner: &Inner| {
+        let shared = inner.shared.as_ref();
+        shared.is_some_and(|s| s.needs_new_key(&inner.vault_id))
+    };
+    if still_old(&vault.lock()) {
         return Err(internal());
     }
     Ok(vault)

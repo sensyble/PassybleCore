@@ -795,7 +795,9 @@ enum MemberRole { Manage, Edit, View, Fill }
 enum SharedKind { Org /* department or family vault */, Direct /* "Shared with Bob" */ }
 record MemberInfo { account, role: MemberRole, group: Option<String> /* "via Engineering" */, fingerprint, added_by, added_at,
                     waiting: bool /* no access until a manager's app sees their published X-Wing keys (pq_maintain); also a
-                                     member whose X-Wing key isn't signed by them (file version 4, a 0.2 test build) */ }
+                                     member whose X-Wing key isn't signed by them (file version 4, a 0.2 test build) */,
+                    unsigned_key: bool = false /* with waiting: such a member. Still opens the vault, until the next change of
+                                                  the members or the key. waiting without it: no access */ }
 record SharedInfo { vault_id, kind, org: Option<String>, created_by, created_at, epoch: u64, key_epoch: u64, signed_by,
                     account /* this device's */, role, members: Vec<MemberInfo>,
                     anchored: bool /* false: first use, show the signer */,
@@ -805,7 +807,8 @@ record QuantumStatus { quantum_resistant: bool, behind: Vec<String>, can_upgrade
 enum MemberChange { Add { keys: PublicKeys, role, group: Option<String> }, SetRole { account, role },
                     SetGroup { account, group }, ReplaceKeys { keys } /* rotates */, Remove { account } /* rotates */ }
 record GroupMember { keys: PublicKeys, role: MemberRole }
-record MembersNotice { reapplied: Vec<MemberChange>, dropped: Vec<MemberChange>, rotated_after_leave: bool }
+record MembersNotice { reapplied: Vec<MemberChange>, dropped: Vec<MemberChange>, rotated_after_leave: bool,
+                       lost_access: Vec<String> = [] /* accounts that can't open the vault since that new key; waiting now */ }
 
 // Home vault (a personal vault): the keyset and the trust records, as vault settings.
 fn Vault::ensure_user_keyset(account: &str) -> Result<UserKeyset>      // made (or the keys of another id reused); save after
@@ -843,7 +846,7 @@ fn Vault::sync_group(group: &str, members: Vec<GroupMember>, home: &Vault) -> Re
 fn Vault::pq_status(directory: Vec<PublicKeys>) -> Option<QuantumStatus>
 fn Vault::pq_maintain(directory: Vec<PublicKeys>) -> Result<bool>          // a manager, after open and sync; true: save and upload
 fn Vault::pq_upgrade_now(directory: Vec<PublicKeys>) -> Result<SharedInfo>
-fn Vault::take_members_notice() -> Option<MembersNotice>   // after merge_remote / open: lost changes applied again
+fn Vault::take_members_notice() -> Option<MembersNotice>   // after merge_remote / open: lost changes applied again, a new key
 fn Vault::copy_item_to(id: &str, target: &Vault) -> Result<Item>   // new id; history, passkeys, dates kept
 fn Vault::move_item_to(id: &str, target: &Vault) -> Result<Item>   // then deletes the original for good
 

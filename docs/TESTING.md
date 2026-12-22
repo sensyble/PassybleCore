@@ -1771,7 +1771,7 @@ per core than the dev PC** (the upper end of 6 to 10). Phone figures below are P
   Demo vaults of 50, 1 000 and 5 000 items (76 % logins with password history, 10 % with a passkey, notes, cards,
   identities, tags), three shared vaults of 500 items. Memory: a counting allocator in the test build, on only
   while a memory figure is taken (it would slow down the decrypting threads); timings stop before what was made is
-  freed.
+  freed. A shared vault with 1 000 members: `perf_bench_a_thousand_members`.
 - **Extension WebAssembly** (Node): `npm test` in Extension runs `test/perf-wasm.test.js` (2 000 made-up summaries)
   when `src/wasm/` is built. For the 5 000-item vault: write it with
   `PASS_PERF_OUT=<dir> cargo test -p pass-core --profile perf --lib perf_write_wasm_fixture -- --ignored`, then

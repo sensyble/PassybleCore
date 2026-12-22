@@ -1434,7 +1434,7 @@ snake_case strings (`"edit"`, `"org"`).
 | `shared.save()` | | the encrypted file (`Uint8Array`) | Store it and upload it |
 | `shared.changeMembers(json)` | `[{"op": "add", "keys", "role", "group"?}, {"op": "set_role", "account", "role"}, {"op": "set_group", "account", "group"}, {"op": "replace_keys", "keys"}, {"op": "remove", "account"}]` | `SharedInfo` | A manager only |
 | `shared.leave()` | | `{}` | A manager while another remains; upload `save()`, then delete the file |
-| `shared.takeNotice()` | | `MembersNotice` or `null` | Lost member changes applied again or dropped, a key replaced after a manager left |
+| `shared.takeNotice()` | | `MembersNotice` or `null` | Lost member changes applied again or dropped, a key replaced after a manager left, members who lost access by it (`lost_access`) |
 | `shared.pqStatus(json)` | the members' `PublicKeys` from the account service (a JSON array; `[]` for a member who doesn't manage) | `QuantumStatus` or `null` | Whether the vault is quantum-resistant (file version 5) and who holds it back (ARCHITECTURE.md §15.17) |
 | `shared.pqMaintain(json)` | the same | `{"changed"}` | A manager, after every open and merge: upgrades once every member has X-Wing keys, gives waiting members access; upload `save()` when `changed` |
 | `shared.pqUpgradeNow(json)` | the same | `SharedInfo` | A manager's "Upgrade now": members without X-Wing keys lose access until they update; upload `save()` |

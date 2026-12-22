@@ -270,6 +270,16 @@ impl MembersFile {
     }
 }
 
+/// Whether `parent`, with the digest `digest`, is the list right before `child`: `child` names it, and
+/// the numbers and the format fit (formats only go up: a v1 list never follows a v2 one).
+fn follows(child: &CertFile, parent: &CertFile, digest: &str) -> bool {
+    child.prev.as_deref() == Some(digest)
+        && parent.epoch.checked_add(1) == Some(child.epoch)
+        && parent.key_epoch <= child.key_epoch
+        && (parent.epoch == 1) == parent.prev.is_none()
+        && (child.is_pq() || !parent.is_pq())
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -688,13 +698,7 @@ pub(crate) fn verify_members(
         let Ok(d) = digest(parent) else {
             break;
         };
-        // Formats only go up: a v1 list never follows a v2 one.
-        let links = child.prev.as_deref() == Some(d.as_str())
-            && parent.epoch.checked_add(1) == Some(child.epoch)
-            && parent.key_epoch <= child.key_epoch
-            && (parent.epoch == 1) == parent.prev.is_none()
-            && (child.is_pq() || !parent.is_pq());
-        if !links {
+        if !follows(child, parent, &d) {
             break;
         }
         certs.push((parent, d));
@@ -828,6 +832,36 @@ pub(crate) fn takes_over(
     }
     !list_before(vault_id, genesis_digest, m)
         .is_some_and(|c| c.managers.iter().any(|x| x.account == account))
+}
+
+/// Whether somebody who is no longer in `m`, a verified list, signed a list for its vault key: they
+/// left with that list, so their device has the key, and a removal would have replaced it. Usually
+/// that is `m` itself. Or an earlier list, when a manager's device changed the list after the leave
+/// and kept the key, as apps up to 0.1.4 can.
+///
+/// Every list names the one before it by its digest, so the signer of `m`, a manager, vouches for the
+/// certificates looked at here. Whoever only writes the file can leave some out, never put one in. A
+/// new vault key ends it: no list before that one counts any more. The chain keeps [`MAX_CHAIN`]
+/// certificates, so a leave further back isn't found.
+pub(crate) fn key_known_outside(vault_id: &str, genesis_digest: &str, m: &MembersFile) -> bool {
+    let gone = |c: &CertFile| m.entry(&c.signed_by).is_none();
+    let mut child = &m.cert;
+    if gone(child) {
+        return true;
+    }
+    for parent in m.chain.iter().take(MAX_CHAIN) {
+        if parent.key_epoch != child.key_epoch
+            || !cert_digest(vault_id, genesis_digest, parent)
+                .is_ok_and(|d| follows(child, parent, &d))
+        {
+            return false;
+        }
+        if gone(parent) {
+            return true;
+        }
+        child = parent;
+    }
+    false
 }
 
 /// Signs a new list with `keyset` after `prev` (or the vault's first list without one): sorts
