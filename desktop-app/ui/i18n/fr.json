@@ -3030,6 +3030,7 @@
   "errors.teams_bad_email": "Saisissez une adresse e-mail valide.",
   "errors.teams_bad_keys": "Les clés de cette personne ne sont pas valides. Demandez-lui d’ouvrir Passyble et de réessayer.",
   "errors.teams_bad_label": "Choisissez un nom plus court, sans retour à la ligne.",
+  "errors.teams_new_key_not_there": "Le serveur n’a pas encore la nouvelle clé de ce coffre. Vérifiez votre connexion, puis réessayez.",
   "errors.teams_renamed_here_only": "Renommé sur cet appareil uniquement. Les autres voient encore l’ancien nom. {reason}",
   "errors.teams_bad_mode": "Choisissez Déplacer ou Copier.",
   "errors.teams_bad_person": "Saisissez une adresse e-mail ou un compte.",

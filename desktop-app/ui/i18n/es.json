@@ -3028,6 +3028,7 @@
   "errors.teams_bad_email": "Introduce una dirección de correo electrónico válida.",
   "errors.teams_bad_keys": "Las claves de esta persona no son válidas. Pídele que abra Passyble y vuelva a intentarlo.",
   "errors.teams_bad_label": "Elige un nombre más corto y sin saltos de línea.",
+  "errors.teams_new_key_not_there": "El servidor aún no tiene la nueva clave de esta bóveda. Comprueba tu conexión y vuelve a intentarlo.",
   "errors.teams_renamed_here_only": "Solo se cambió el nombre en este dispositivo. Los demás siguen viendo el nombre anterior. {reason}",
   "errors.teams_bad_mode": "Elige mover o copiar.",
   "errors.teams_bad_person": "Introduce una dirección de correo electrónico o una cuenta.",

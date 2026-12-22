@@ -2872,6 +2872,7 @@
   "errors.teams_bad_email": "请输入有效的电子邮件地址。",
   "errors.teams_bad_keys": "此人的密钥无效。请让对方打开 Passyble 后重试。",
   "errors.teams_bad_label": "请选择一个不含换行的较短名称。",
+  "errors.teams_new_key_not_there": "服务器上还没有此密码库的新密钥。请检查网络连接，然后重试。",
   "errors.teams_renamed_here_only": "仅在此设备上重命名。其他人看到的仍是旧名称。{reason}",
   "errors.teams_bad_mode": "请选择移动或复制。",
   "errors.teams_bad_person": "请输入电子邮件地址或账户。",

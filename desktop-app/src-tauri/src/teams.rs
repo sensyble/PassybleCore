@@ -53,6 +53,10 @@ pub struct TeamsSettings {
     /// the device and doesn't ask again, so their names, organisations and holds come from here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_shared: Option<CloudSharedSeen>,
+    /// Keys made here for shared vaults that needed a new one, until the account service was told (vault id, the key's
+    /// number; teams_new_key.rs).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub new_keys: std::collections::BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

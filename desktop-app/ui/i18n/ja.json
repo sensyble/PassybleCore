@@ -2872,6 +2872,7 @@
   "errors.teams_bad_email": "有効なメールアドレスを入力してください。",
   "errors.teams_bad_keys": "この人の鍵が無効です。Passyble を開いてからもう一度試すよう依頼してください。",
   "errors.teams_bad_label": "改行を含まない、もっと短い名前にしてください。",
+  "errors.teams_new_key_not_there": "この保管庫の新しい鍵がまだサーバーに届いていません。接続を確認してから、もう一度お試しください。",
   "errors.teams_renamed_here_only": "このデバイスでのみ名前を変更しました。ほかの人には以前の名前が表示されます。{reason}",
   "errors.teams_bad_mode": "移動かコピーを選択してください。",
   "errors.teams_bad_person": "メールアドレスまたはアカウントを入力してください。",

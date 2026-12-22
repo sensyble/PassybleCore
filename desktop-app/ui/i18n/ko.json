@@ -2872,6 +2872,7 @@
   "errors.teams_bad_email": "올바른 이메일 주소를 입력하세요.",
   "errors.teams_bad_keys": "이 사람의 키가 올바르지 않아요. Passyble을 열고 다시 시도해 달라고 요청하세요.",
   "errors.teams_bad_label": "줄바꿈 없이 더 짧은 이름을 사용하세요.",
+  "errors.teams_new_key_not_there": "서버에 아직 이 보관함의 새 키가 없어요. 연결을 확인한 다음 다시 시도하세요.",
   "errors.teams_renamed_here_only": "이 기기에서만 이름을 바꿨어요. 다른 사람에게는 아직 이전 이름이 보여요. {reason}",
   "errors.teams_bad_mode": "이동 또는 복사를 선택하세요.",
   "errors.teams_bad_person": "이메일 주소나 계정을 입력하세요.",

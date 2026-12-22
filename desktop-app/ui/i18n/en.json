@@ -2944,6 +2944,7 @@
   "errors.teams_bad_email": "Enter a valid e-mail address.",
   "errors.teams_bad_keys": "This person's keys aren't valid. Ask them to open Passyble and try again.",
   "errors.teams_bad_label": "Choose a shorter name without line breaks.",
+  "errors.teams_new_key_not_there": "The server doesn't have this vault's new key yet. Check your connection, then try again.",
   "errors.teams_renamed_here_only": "Renamed on this device only. The others still see the old name. {reason}",
   "errors.teams_bad_mode": "Choose move or copy.",
   "errors.teams_bad_person": "Enter an e-mail address or an account.",

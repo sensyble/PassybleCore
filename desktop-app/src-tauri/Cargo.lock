@@ -4176,6 +4176,7 @@ dependencies = [
  "pass-windows",
  "qrcode",
  "rand 0.8.8",
+ "rfd",
  "ring",
  "rustls",
  "serde",

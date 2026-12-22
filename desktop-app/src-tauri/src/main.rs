@@ -67,6 +67,7 @@ mod teams;
 mod support;
 mod sync_schedule;
 mod teams_admin;
+mod teams_new_key;
 mod teams_pq;
 mod teams_api;
 mod teams_send;

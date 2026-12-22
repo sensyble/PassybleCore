@@ -2951,6 +2951,7 @@
   "errors.teams_bad_email": "Gib eine gültige E-Mail-Adresse ein.",
   "errors.teams_bad_keys": "Die Schlüssel dieser Person sind ungültig. Bitte sie, Passyble zu öffnen und es erneut zu versuchen.",
   "errors.teams_bad_label": "Wähle einen kürzeren Namen ohne Zeilenumbrüche.",
+  "errors.teams_new_key_not_there": "Der Server hat den neuen Schlüssel dieses Tresors noch nicht. Prüfe deine Verbindung und versuche es dann erneut.",
   "errors.teams_renamed_here_only": "Nur auf diesem Gerät umbenannt. Die anderen sehen noch den alten Namen. {reason}",
   "errors.teams_bad_mode": "Wähle Verschieben oder Kopieren.",
   "errors.teams_bad_person": "Gib eine E-Mail-Adresse oder ein Konto ein.",
