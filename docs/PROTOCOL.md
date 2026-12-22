@@ -787,17 +787,21 @@ record PublicKeys { account: String, enc_pub: String /* b64 X25519 */, sig_pub: 
 fn public_keys_verify(keys: PublicKeys) -> Result<()>
 fn public_keys_fingerprint(keys: PublicKeys) -> String
 fn public_keys_has_kem(keys: PublicKeys) -> bool   // verifies and has a kem_pub with a valid sig2: wraps can be quantum-resistant
-// Rust only, for the 0.2 wraps (device approval v2, shared vault v4, emergency v2, org recovery v2):
+// Rust only, for the 0.2 wraps (device approval v2, shared vault v5, emergency v2, org recovery v2):
 // hybrid_seal(&PublicKeys, info, aad, plaintext) -> Result<HybridWrap>   X-Wing when has_kem, else X25519
 // hybrid_open(&UserKeyset, &HybridWrap, info, aad) -> Option<plaintext>; all_have_kem(&[PublicKeys]) -> bool
 // HybridWrap { v: 1, suite: "x25519" | "xwing", enc: b64, ct: b64 }
 enum MemberRole { Manage, Edit, View, Fill }
 enum SharedKind { Org /* department or family vault */, Direct /* "Shared with Bob" */ }
-record MemberInfo { account, role: MemberRole, group: Option<String> /* "via Engineering" */, fingerprint, added_by, added_at }
+record MemberInfo { account, role: MemberRole, group: Option<String> /* "via Engineering" */, fingerprint, added_by, added_at,
+                    waiting: bool /* no access until a manager's app sees their published X-Wing keys (pq_maintain); also a
+                                     member whose X-Wing key isn't signed by them (file version 4, a 0.2 test build) */ }
 record SharedInfo { vault_id, kind, org: Option<String>, created_by, created_at, epoch: u64, key_epoch: u64, signed_by,
                     account /* this device's */, role, members: Vec<MemberInfo>,
                     anchored: bool /* false: first use, show the signer */,
-                    signer_fingerprint: Option<String> /* of signed_by; None when they left the list */ }
+                    signer_fingerprint: Option<String> /* of signed_by; None when they left the list */,
+                    quantum_resistant: bool /* file version 5 (or 4): X-Wing wraps only, ARCHITECTURE.md §15.17 */ }
+record QuantumStatus { quantum_resistant: bool, behind: Vec<String>, can_upgrade: bool, can_grant: bool }
 enum MemberChange { Add { keys: PublicKeys, role, group: Option<String> }, SetRole { account, role },
                     SetGroup { account, group }, ReplaceKeys { keys } /* rotates */, Remove { account } /* rotates */ }
 record GroupMember { keys: PublicKeys, role: MemberRole }
@@ -835,9 +839,22 @@ fn Vault::remove_member(account: &str) -> Result<SharedInfo>              // rot
 fn Vault::leave_shared() -> Result<()>       // a manager while another remains; upload, then delete the copy
 fn Vault::rotate_shared_key() -> Result<SharedInfo>
 fn Vault::sync_group(group: &str, members: Vec<GroupMember>, home: &Vault) -> Result<Option<SharedInfo>>
+// directory: the members' PublicKeys from the backend, as they are; a kem_pub counts only with its sig2 (the list keeps both)
+fn Vault::pq_status(directory: Vec<PublicKeys>) -> Option<QuantumStatus>
+fn Vault::pq_maintain(directory: Vec<PublicKeys>) -> Result<bool>          // a manager, after open and sync; true: save and upload
+fn Vault::pq_upgrade_now(directory: Vec<PublicKeys>) -> Result<SharedInfo>
 fn Vault::take_members_notice() -> Option<MembersNotice>   // after merge_remote / open: lost changes applied again
 fn Vault::copy_item_to(id: &str, target: &Vault) -> Result<Item>   // new id; history, passkeys, dates kept
 fn Vault::move_item_to(id: &str, target: &Vault) -> Result<Item>   // then deletes the original for good
+
+// A vault whose only manager left its Team, and a list by someone who is gone (HANDOVER-DESIGN.md, sections 5 and 8).
+record MemberPin { account, status: PinStatus }
+record HandoverPreview { from, from_fingerprint: Option<String>, from_status: Option<PinStatus>, members: Vec<MemberInfo>,
+                         not_seen: Vec<String> /* not in the own copy, or with other keys, kem_pub included */,
+                         pins: Vec<MemberPin>, anchored: bool /* false: the vault's history can't be checked fully, say so */,
+                         finished: bool, confirm: String }
+record TakeoverPreview { signed_by, signer_status: PinStatus, members: Vec<MemberInfo>, not_seen: Vec<String>,
+                         pins: Vec<MemberPin>, anchored: bool /* false: signed_by too is only the file's word */, confirm: String }
 
 // Pinned contact keys, in the home vault (ARCHITECTURE.md §15.16). scope: "personal" or "org:<group id>".
 enum PinSource { Compared, KeyMove }

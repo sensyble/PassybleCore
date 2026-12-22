@@ -1,7 +1,7 @@
 //! Shared vaults: the sharing rules and the attacks they stop. Demo accounts and passwords only.
 
 use super::*;
-use crate::share::members::{unwrap_member_key, wrap_member_key_pq, MemberWrap};
+use crate::share::members::{unwrap_member_key, wrap_member_key_pq, KemSig, MemberWrap};
 use crate::share::members::{entries_digest, MembersFile};
 use crate::vault::{key_from_vec, RecordFile, FORMAT, VERSION, VERSION_SHARED, VERSION_SHARED_PQ};
 use crate::{
@@ -258,7 +258,7 @@ fn clients_that_predate_sharing_say_it_needs_a_newer_passyble() {
         Some("vault.unsupported_version")
     );
     // And this reader reports a later version the same way, whatever else that version changed.
-    let later = serde_json::json!({ "format": "pass-vault", "version": 5, "vault_id": "x" });
+    let later = serde_json::json!({ "format": "pass-vault", "version": 6, "vault_id": "x" });
     assert!(is_err_text(
         parse_file(&to_bytes(&later)),
         "vault.unsupported_version"
@@ -470,20 +470,24 @@ fn a_viewer_cannot_forge_a_members_list() {
             e.role = "manage".into();
         }
     }
-    entries.push(MemberFile {
+    let published = dan.public_keys();
+    let mut dans = MemberFile {
         account: "acc_dan".into(),
         role: "edit".into(),
-        enc_pub: b64_encode(dan.enc_pub()),
-        sig_pub: b64_encode(dan.sig_pub()),
-        kem_pub: Some(b64_encode(dan.kem_pub().unwrap().as_slice())),
+        enc_pub: published.enc_pub,
+        sig_pub: published.sig_pub,
+        kem_pub: published.kem_pub,
+        kem_sig: Some(KemSig {
+            created_at: published.created_at,
+            sig2: published.sig2.unwrap(),
+        }),
         group: None,
-        wrapped_key: Some(
-            wrap_member_key_pq(dan.kem_pub().unwrap().as_slice(), &vault_id, "acc_dan", 1, &vk)
-                .unwrap(),
-        ),
+        wrapped_key: None,
         added_by: "acc_victor".into(),
         added_at: 1,
-    });
+    };
+    dans.wrapped_key = Some(wrap_member_key_pq(&dans, &vault_id, 1, &vk).unwrap());
+    entries.push(dans);
     let mut cut = forge(&vault_id, &gd, &t.victor, &current, entries, &vk);
     cut.chain.clear();
     let mut doctored = file.clone();

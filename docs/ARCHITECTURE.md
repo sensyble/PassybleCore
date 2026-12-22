@@ -1385,7 +1385,7 @@ groups belong to the account service and the server; the apps turn their lists i
 
 ### 15.3 File format (version 2)
 
-A shared vault is a vault file with `"version": 2`, or `"version": 4` once it is quantum-resistant (§15.17: the
+A shared vault is a vault file with `"version": 2`, or `"version": 5` once it is quantum-resistant (§15.17: the
 same file with a v2 members list). Items (with item AAD v2 and merge metadata), the settings blob,
 usage blobs, `key_check` and `previous_keys` are exactly those of §1; the header differs:
 
@@ -1556,9 +1556,9 @@ twice (same credential id) and works from both vaults; usage counts stay with th
 
 ### 15.9 Older clients
 
-Version 4 (§15.17) is refused by Passyble up to 0.1.4 the same way ("made by a newer version of Passyble"): their
+Version 5 (§15.17) is refused by Passyble up to 0.1.4 the same way ("made by a newer version of Passyble"): their
 reader accepts versions 1 to 3 only, and their sync stops at that error before any upload, so they never write over
-a version 4 file they can't read.
+a version 5 file they can't read. The test builds of 0.2 that wrote version 4 stop at version 5 in the same place.
 
 Clients that predate sharing read the whole file into their v1 structure before they look at the version, so a
 file without `kdf` and `wrapped_key` would make them say "not a Passyble vault". Version 2 files therefore carry
@@ -1582,7 +1582,8 @@ recovery code ("it opens with your Passyble account").
 | A manager who left keeps reading what is added later (they made the key their leave rotated to) | the next remaining manager replaces the key; a lost leave is applied again | `a_manager_can_leave_and_the_next_manager_replaces_the_key`, `a_lost_leave_is_applied_again` |
 | A first open of a list that can't reach the genesis | `anchored: false` and the signer's fingerprint to compare | `a_list_from_beyond_the_remembered_chain_is_not_trusted_blindly`, `the_signer_and_their_fingerprint_are_shown` |
 | Many random changes and syncs | the same order everywhere | `members_and_items_converge_for_random_histories` |
-| Harvest now, decrypt later: recorded wraps opened by a future quantum computer | version 4: X-Wing wraps only, never next to a classic one (§15.17) | `shared_pq_tests.rs`: `the_vault_upgrades_on_its_own_once_every_member_has_updated`, `version_4_lists_take_x_wing_wraps_only` |
+| Harvest now, decrypt later: recorded wraps opened by a future quantum computer | version 5: X-Wing wraps only, never next to a classic one (§15.17) | `shared_pq_tests.rs`: `the_vault_upgrades_on_its_own_once_every_member_has_updated`, `version_4_lists_take_x_wing_wraps_only` |
+| A manager lists somebody's real, pinned keys with an X-Wing key of their own and leaves, to read what later keys protect | the member's `sig2` in the entry (`kem_sig`, §15.17): a list with a wrong one doesn't verify, and no key is wrapped for a `kem_pub` without one | `kem_sig_tests.rs`: `a_manager_cannot_list_their_own_x_wing_key_for_somebody_else` |
 | The host serves a classic (version 2) copy after the upgrade, or a manager on an older app signs a classic list later | a v2 list beats every v1 list; a trust record that saw one refuses classic copies | `a_classic_copy_is_refused_once_a_quantum_resistant_one_was_seen` |
 
 ### 15.11 Limits
@@ -1802,31 +1803,50 @@ verified, and the record of what was verified lives where the service can't reac
   `pins_follow_the_home_vault_and_refuse_a_wrong_comparison`), `share/org_recovery.rs`
   (`a_planted_recovery_key_is_never_enrolled`, `a_recovery_key_is_wrapped_only_to_verified_admins`).
 
-### 15.17 Quantum-resistant shared vaults (file version 4)
+### 15.17 Quantum-resistant shared vaults (file version 5)
 
 A vault key is only as strong as its weakest wrap, so a shared vault switches to post-quantum wraps all at once:
-file `"version": 4`, a **v2 members list**, X-Wing (ML-KEM-768 + X25519, §15.2) for every wrap and nothing classic
+file `"version": 5`, a **v2 members list**, X-Wing (ML-KEM-768 + X25519, §15.2) for every wrap and nothing classic
 beside it. Personal and linked vaults (versions 1 and 3) don't change.
 
 * **v2 list.** The certificate gains `"v": 2` and is signed under `"pass/members/v2:"` (the same fields as v1);
   `entries_digest` = SHA-256(`"pass/members-entries/v2:"` + JSON(entries)). Each entry adds `kem_pub` (the
-  member's X-Wing public key, 1216 bytes, base64) after `sig_pub`, and its `wrapped_key` is a hybrid wrap
+  member's X-Wing public key, 1216 bytes, base64) and `kem_sig` (below) after `sig_pub`, and its `wrapped_key` is a hybrid wrap
   `{"v": 1, "suite": "xwing", "enc", "ct"}`: HPKE base mode, X-Wing (KEM 0x647A), HKDF-SHA256, ChaCha20-Poly1305,
   `info` = `"pass/member-vk/v2:" + JSON[vault_id, account, key_epoch]`, empty AAD. A member who is **waiting**
-  (below) has neither `kem_pub` nor `wrapped_key`. A v2 list with any other suite, a classic `{enc, ct}` wrap, a
-  broken `kem_pub`, or no manager with a wrap doesn't verify; a v2 member key never opens with X25519.
+  (below) has neither `kem_pub` nor `kem_sig` nor `wrapped_key`. A v2 list with any other suite, a classic `{enc, ct}` wrap, a
+  broken `kem_pub`, a `kem_sig` that doesn't verify, or no manager with a wrap doesn't verify; a v2 member key never
+  opens with X25519.
+* **The member vouches for the X-Wing key.** Fingerprints and pins cover `enc_pub` and `sig_pub` only, so the list alone
+  would leave `kem_pub` to the word of the manager who signed it: they could put in one of their own next to a member's
+  real keys, leave, and still open every later key. So each entry carries what the member published with that key:
+  `"kem_sig": {"created_at", "sig2"}`, with `sig2` of the member's `PublicKeys` (§15.2) and the `created_at` it covers.
+  Together with the entry's `account`, `enc_pub`, `sig_pub` and `kem_pub` that is the whole signed message, so anyone can
+  check it against the pinned `sig_pub`. It is part of `entries_digest`. It is checked whenever a list is verified,
+  whenever an entry is made or its keys are replaced, and again by the one function that makes an X-Wing wrap
+  (`wrap_member_key_pq` takes the entry, not a key). A new `kem_pub` the same `sig_pub` signed is accepted.
+* **Version 4** is the same list without `kem_sig`, as test builds of 0.2 wrote it. It stays readable (all entries without,
+  or the list doesn't verify; the file version must match), but no key is wrapped for a `kem_pub` without a valid
+  `kem_sig`. The next list a manager's device signs is version 5: it takes the signed keys from the published ones
+  `pq_maintain` got, and a member without one waits. To avoid that, the core reports such members as `waiting`
+  (`MemberInfo`, `QuantumStatus::behind`) from the start, although they still have access: the apps then fetch their
+  published keys by themselves, and `pq_maintain` writes the version 5 list, with the same vault key, once it has the
+  keys of everyone who has a wrap. A change before that takes their access until the next `pq_maintain`; the change's
+  `SharedInfo` names them. A manager can't leave a vault whose other managers would all have to wait
+  (`share.last_manager`). The test builds refuse version 5 before they upload anything; with version 4 they would have
+  dropped `kem_sig`, taken the list for a broken one and uploaded their older list over it.
 * **Chains** go from v1 to v2, never back: the chain of a v2 list keeps the v1 certificates before it, and a v1
-  certificate never follows a v2 one. Version 4 must carry a v2 list and version 2 a v1 list (a relabelled file
+  certificate never follows a v2 one. Versions 5 and 4 must carry a v2 list and version 2 a v1 list (a relabelled file
   is "not a Passyble vault").
 * **Which list wins** (§15.4) is now (v2, key epoch, epoch, digest): every v2 list beats every v1 list. The trust
   record's entries carry `"pq": true` for v2 lists (older versions ignore it), `ShareTrust::quantum_resistant_seen`
   says so, and once a user's devices saw one, a v1 copy is refused as a rollback whatever its epochs (the host
   serving an old copy, or a manager on 0.1.4 signing a classic list on a stale copy).
-* **New vaults** are version 4 from the start when the creator's keyset has an X-Wing seed (every 0.2 keyset)
+* **New vaults** are version 5 from the start when the creator's keyset has an X-Wing seed (every 0.2 keyset)
   and so has everyone the app is about to add (`Vault::create_shared_for(.., members)`, `PublicKeys::has_kem`).
   With someone still on an older Passyble among them, the vault starts as version 2 (classic wraps, they are
-  added as before) and the automatic upgrade below makes it version 4 once everyone has updated (owner decision
-  2026-12-21). A vault that is version 4 never goes back. Adding someone to a version 4 vault (`Add`,
+  added as before) and the automatic upgrade below makes it version 5 once everyone has updated (owner decision
+  2026-12-21). A quantum-resistant vault never goes back. Adding someone to one (`Add`,
   `ReplaceKeys`) needs keys with a `kem_pub` signed by `sig2`, else `share.needs_update` ("{account} uses an
   older Passyble. Ask them to update Passyble, then add them again"); `sync_group` leaves such people out until a
   later sync. A version 2 vault adds them with classic wraps, as before.
@@ -1852,11 +1872,11 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
   applied again on top of it by that manager's device (§15.5), except an `Add` or `ReplaceKeys` without X-Wing
   keys, which is dropped and reported (`MembersNotice::dropped`). A change a manager on 0.1.4 made at the same
   time loses too; their device applies it again after they update (their unconfirmed changes are kept), so a
-  removal they made must be repeated from an updated app meanwhile. Merging a version 2 copy into a version 4
-  vault changes nothing (its list loses, its items are on a replaced key); a version 2 copy merging a version 4
+  removal they made must be repeated from an updated app meanwhile. Merging a version 2 copy into a version 5
+  vault changes nothing (its list loses, its items are on a replaced key); a version 2 copy merging a version 5
   one adopts it and re-encrypts its unsynced edits.
-* **Size**: about 3.2 KB more per member (a base64 X-Wing key of 1624 characters and an X-Wing `enc` of 1496 instead
-  of 44): a 50-member vault grows by about 160 KB, a 1000-member one by about 3.2 MB, and sync moves the whole
+* **Size**: about 3.4 KB more per member (a base64 X-Wing key of 1624 characters and an X-Wing `enc` of 1496 instead
+  of 44): a 50-member vault grows by about 170 KB, a 1000-member one by about 3.4 MB, and sync moves the whole
   file. Each certificate in the chain stays small.
 * **Limits.** Copies the host kept from before the upgrade still hold classic wraps of the old keys, so what was
   in the vault then stays as exposed as before; the upgrade protects what is written afterwards. Signatures stay
@@ -1874,7 +1894,8 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
 * Tests: `core/src/vault/shared_pq_tests.rs` (upgrade, automatic trigger, "Upgrade now" with a member on an
   older app and their return, 0.1.4's refusal, rollback and downgrade refusal, X-Wing-only lists, adding people
   with and without X-Wing keys, concurrent upgrades, a member added during the upgrade, re-encryption and
-  earlier keys, size); every other shared vault test runs on version 4.
+  earlier keys, size) and `kem_sig_tests.rs` (a manager's own key in a member's entry, version 4 lists read and repaired,
+  what a test build does with version 5); every other shared vault test runs on version 5.
 
 ## 16. Secure send (`Core/core/src/send.rs`)
 

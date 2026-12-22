@@ -356,9 +356,9 @@ fn passyble_0_1_4_says_a_version_4_vault_needs_a_newer_passyble() {
             Err("vault.unsupported_version")
         );
     }
-    // This version reads both, and reports a later version than 4 the same way.
+    // This version reads both, and reports a later version than 5 the same way.
     assert!(parse_file(&waiting).is_ok() && parse_file(&full).is_ok());
-    let later = serde_json::json!({ "format": "pass-vault", "version": 5, "vault_id": "x" });
+    let later = serde_json::json!({ "format": "pass-vault", "version": 6, "vault_id": "x" });
     assert!(err_is(parse_file(&to_bytes(&later)), "vault.unsupported_version"));
     // A file relabelled to the other shared version is no vault: version 2 with a v2 list (to
     // lure older readers) or version 4 with a v1 list.
