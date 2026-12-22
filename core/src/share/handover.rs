@@ -15,7 +15,7 @@ use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use super::members::{CertFile, MemberFile};
-use super::PublicKeys;
+use super::{MemberInfo, PinStatus, PublicKeys};
 use crate::crypto::{self, Key, KEY_LEN, NONCE_LEN};
 use crate::encoding::{b64_decode, b64_encode};
 use crate::i18n::tr;
@@ -38,9 +38,6 @@ pub enum HandoverDecision {
 
 /// A member's choice for one Team, kept in their home vault. It names one owner with one set of
 /// keys: it says nothing about a later owner, or about the same owner with new keys.
-///
-/// A record with a field or a decision this version doesn't know is read as no choice, so nothing
-/// is ever prepared on a half-understood record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -94,13 +91,27 @@ pub struct VaultHandover {
 
 /// A new handover and its release secret ([`crate::Vault::handover_create`]). Both go to the account
 /// service, which keeps the secret to itself until the member departs.
-#[derive(Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+///
+/// An object and not a record: a Kotlin data class would print the secret in `toString()`. The core's
+/// copy of the secret is wiped when the object is dropped (in Kotlin: `use` or `close`).
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
 pub struct VaultHandoverCreated {
-    pub handover: VaultHandover,
-    /// The release secret, base64 (32 random bytes). Never shown, never logged and not kept on the
-    /// member's device.
-    pub release_secret: String,
+    pub(crate) handover: VaultHandover,
+    pub(crate) release_secret: Zeroizing<String>,
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl VaultHandoverCreated {
+    /// The part that isn't secret.
+    pub fn handover(&self) -> VaultHandover {
+        self.handover.clone()
+    }
+
+    /// The release secret, base64 (32 random bytes): a copy, for the request to the account service
+    /// and nothing else. Never show, log or keep it.
+    pub fn release_secret(&self) -> String {
+        self.release_secret.to_string()
+    }
 }
 
 /// Never the release secret in debug output.
@@ -110,6 +121,29 @@ impl std::fmt::Debug for VaultHandoverCreated {
             .field("handover", &self.handover)
             .finish_non_exhaustive()
     }
+}
+
+/// What the owner is asked about before anything of a handover is used
+/// ([`crate::Vault::handover_preview`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct HandoverPreview {
+    /// The member who prepared it.
+    pub from: String,
+    /// Fingerprint of the keys they signed with, and what the owner's pins say about it. `None` when
+    /// the file's list is already the one from the handover, which no longer has their keys.
+    pub from_fingerprint: Option<String>,
+    pub from_status: Option<PinStatus>,
+    /// Everyone who will have the vault, and its new key, afterwards. The owner is one of them.
+    pub members: Vec<MemberInfo>,
+    /// The accounts in `members`, without the owner's, that the owner's copy of this vault doesn't
+    /// have, or has with other keys. Everyone, if there is no such copy.
+    pub not_seen: Vec<String>,
+    /// One of the owner's devices has already taken the vault over: nothing to ask.
+    pub finished: bool,
+    /// Names exactly this list of members, for [`crate::Vault::open_handover`]. The same handover has
+    /// the same value after a member changed an item, so an answer stays good for a retry.
+    pub confirm: String,
 }
 
 /// What the blob holds: the signed list and the owner's entry. The other entries are the file's own,
@@ -123,6 +157,13 @@ pub(crate) struct HandoverContents {
 /// The vault's list changed since: final, nobody can bring this handover up to date.
 pub(crate) fn stale() -> PassError {
     PassError::Conflict(tr!("share.handover_stale"))
+}
+
+/// The file has another list than the one the handover follows, and nothing proves that it came
+/// after it (an old copy, another branch, a list someone made up); or it isn't the list the owner
+/// was asked about. Never final: the right file may still come.
+pub(crate) fn other_list() -> PassError {
+    PassError::Conflict(tr!("share.handover_other_list"))
 }
 
 /// Altered, damaged, for someone else or without its secret: final.
@@ -181,7 +222,7 @@ pub(crate) fn seal(
     handover.blob = b64_encode(&blob);
     Ok(VaultHandoverCreated {
         handover,
-        release_secret: b64_encode(secret.as_slice()),
+        release_secret: Zeroizing::new(b64_encode(secret.as_slice())),
     })
 }
 

@@ -228,7 +228,9 @@ pub use share::{
 };
 pub use vault::{AdminRecoveryStatus, MAX_PINNED_VAULTS};
 // The sealed handover of a Team's shared vault whose only manager departs.
-pub use share::{HandoverChoice, HandoverDecision, VaultHandover, VaultHandoverCreated};
+pub use share::{
+    HandoverChoice, HandoverDecision, HandoverPreview, VaultHandover, VaultHandoverCreated,
+};
 // Several open vaults at once, secure send and organisation policies.
 pub use multi::{
     multi_default_save_vault, multi_for_android_app, multi_for_url, multi_search,

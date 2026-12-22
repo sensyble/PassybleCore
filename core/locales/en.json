@@ -247,6 +247,7 @@
   "share.handover_to_self": "you own this team, so there is nobody to hand the shared vault over to",
   "share.handover_not_allowed": "you haven't allowed this team owner to get your shared vaults, so nothing was prepared",
   "share.handover_stale": "what was prepared to hand over this shared vault is out of date, so it can't be used",
+  "share.handover_other_list": "this copy of the shared vault doesn't match what was prepared to hand it over, so nothing was changed. Sync and try again",
   "share.handover_invalid": "what was prepared to hand over this shared vault is damaged or meant for someone else, so it can't be used",
   "emergency.view_only": "you can view this vault but not change it",
   "emergency.damaged": "this emergency access is damaged. Ask the owner to set it up again",

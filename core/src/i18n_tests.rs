@@ -33,6 +33,7 @@ pub(crate) const APP_MATCHED_KEYS: &[&str] = &[
     // A sealed handover: only "stale" and "invalid" are final and go to the account service.
     "share.handover_invalid",
     "share.handover_not_allowed",
+    "share.handover_other_list",
     "share.handover_other_manager",
     "share.handover_stale",
     "server.auth_failed",

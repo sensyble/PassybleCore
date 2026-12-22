@@ -227,6 +227,7 @@
   "share.handover_to_self": "Anda pemilik tim ini, jadi tidak ada orang lain untuk menerima brankas bersama ini",
   "share.handover_not_allowed": "Anda belum mengizinkan pemilik tim ini menerima brankas bersama Anda, jadi tidak ada yang disiapkan",
   "share.handover_stale": "yang disiapkan untuk menyerahkan brankas bersama ini sudah usang, jadi tidak dapat digunakan",
+  "share.handover_other_list": "salinan brankas bersama ini tidak cocok dengan yang disiapkan untuk menyerahkannya, jadi tidak ada yang diubah. Sinkronkan lalu coba lagi",
   "share.handover_invalid": "yang disiapkan untuk menyerahkan brankas bersama ini rusak atau ditujukan untuk orang lain, jadi tidak dapat digunakan",
   "emergency.view_only": "Anda dapat melihat brankas ini, tetapi tidak dapat mengubahnya",
   "emergency.damaged": "akses darurat ini rusak. Minta pemiliknya untuk menyiapkannya lagi",

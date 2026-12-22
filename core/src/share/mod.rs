@@ -17,7 +17,9 @@ pub use emergency::{
     emergency_grant_needs_upgrade, emergency_grant_quantum_resistant, EmergencyAccess,
     EmergencyGrant, EmergencyGrantCreated, EMERGENCY_GRANT_V1, EMERGENCY_GRANT_V2,
 };
-pub use handover::{HandoverChoice, HandoverDecision, VaultHandover, VaultHandoverCreated};
+pub use handover::{
+    HandoverChoice, HandoverDecision, HandoverPreview, VaultHandover, VaultHandoverCreated,
+};
 pub use keys::{
     all_have_kem, hybrid_open, hybrid_seal, public_keys_fingerprint, public_keys_has_kem,
     public_keys_verify, HybridWrap, PublicKeys, UserKeyset, WrapSuite,

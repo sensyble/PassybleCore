@@ -3,8 +3,8 @@
 //! accounts and passwords only.
 
 use super::*;
-use crate::share::members::{unwrap_member_key, MemberWrap};
-use crate::share::UserKeyset;
+use crate::share::members::{unwrap_member_key, MemberWrap, MAX_PATH};
+use crate::share::{PinStatus, UserKeyset};
 use crate::vault::{check_key, VaultFile};
 use crate::{Item, KdfParams, MemberChange, SharedKind};
 use serde_json::Value;
@@ -170,7 +170,7 @@ fn team() -> Team {
 }
 
 impl Team {
-    fn create(&self) -> Result<VaultHandoverCreated> {
+    fn create(&self) -> Result<Arc<VaultHandoverCreated>> {
         self.vault
             .handover_create(self.olga.public_keys(), &self.mia_home)
     }
@@ -186,7 +186,49 @@ impl Team {
         secret: &str,
         home: &Vault,
     ) -> Result<Arc<Vault>> {
-        Vault::open_handover(file.to_vec(), h.clone(), secret, home, OLGA, "olga-pc")
+        let asked = home.handover_preview(file.to_vec(), h.clone(), secret.into(), OLGA, None)?;
+        Vault::open_handover(
+            file.to_vec(),
+            h.clone(),
+            secret.into(),
+            home,
+            OLGA,
+            "olga-pc",
+            &asked.confirm,
+        )
+    }
+
+    fn preview(&self, file: &[u8], made: &VaultHandoverCreated) -> Result<HandoverPreview> {
+        self.olga_home.handover_preview(
+            file.to_vec(),
+            made.handover(),
+            made.release_secret(),
+            OLGA,
+            None,
+        )
+    }
+
+    /// What is inside `made`.
+    fn contents(&self, made: &VaultHandoverCreated) -> HandoverContents {
+        handover::open(&made.handover, &made.release_secret).unwrap()
+    }
+
+    fn genesis_digest(&self) -> String {
+        let inner = self.vault.lock();
+        inner.shared.as_ref().unwrap().genesis_digest.clone()
+    }
+
+    /// `n` changes of the list, one after the other.
+    fn change_list(&self, n: usize) {
+        for _ in 0..n {
+            let info = self.vault.shared_info().unwrap();
+            let ed = info.members.iter().find(|m| m.account == ED).unwrap();
+            let role = match ed.role {
+                MemberRole::Edit => MemberRole::View,
+                _ => MemberRole::Edit,
+            };
+            self.vault.set_member_role(ED, role).unwrap();
+        }
     }
 }
 
@@ -393,7 +435,7 @@ fn a_second_device_or_a_repeat_opens_the_finished_vault() {
 // The refusals.
 
 /// `r` failed with `key`, and Mia's vault is as it was.
-fn refused(t: &Team, r: Result<VaultHandoverCreated>, key: &str) -> bool {
+fn refused(t: &Team, r: Result<Arc<VaultHandoverCreated>>, key: &str) -> bool {
     let info = t.vault.shared_info().unwrap();
     err_is(r, key) && info.epoch == 2 && info.key_epoch == 1
 }
@@ -433,13 +475,19 @@ fn nothing_is_made_without_the_members_own_allow() {
             .unwrap();
         assert!(refused(&t, with(&home), not_allowed));
 
+        // Allowed for the same keys under another account id.
+        let mut other_id = choice(HandoverDecision::Allow, &t.olga);
+        other_id.owner = "acc_olga2".into();
+        home.set_handover_choice(ORG, other_id).unwrap();
+        assert!(refused(&t, with(&home), not_allowed));
+
         // Allowed, then refused; and a choice taken away.
         allow(&home, &t.olga);
         assert!(with(&home).is_ok());
         home.set_handover_choice(ORG, choice(HandoverDecision::Refuse, &t.olga))
             .unwrap();
         assert!(refused(&t, with(&home), not_allowed));
-        home.put_setting(&setting_key(CHOICE_SETTING, ORG), None)
+        home.put_setting(&setting_key(ALLOW_SETTING, ORG), None)
             .unwrap();
         assert!(refused(&t, with(&home), not_allowed));
 
@@ -452,8 +500,9 @@ fn nothing_is_made_without_the_members_own_allow() {
 #[test]
 fn a_choice_that_is_not_fully_understood_allows_nothing() {
     let t = team();
-    let good = serde_json::to_value(choice(HandoverDecision::Allow, &t.olga)).unwrap();
-    assert_eq!(good["choice"], "allow");
+    let key = setting_key(ALLOW_SETTING, ORG);
+    let good: Value = serde_json::from_str(&t.mia_home.setting(&key).unwrap()).unwrap();
+    assert_eq!(good["replaces"], serde_json::json!([]));
     let edit = |f: &dyn Fn(&mut Value)| {
         let mut v = good.clone();
         f(&mut v);
@@ -464,9 +513,11 @@ fn a_choice_that_is_not_fully_understood_allows_nothing() {
         "allow".into(),
         "true".into(),
         "{}".into(),
-        edit(&|v| v["choice"] = "Allow".into()),
-        edit(&|v| v["choice"] = "maybe".into()),
-        edit(&|v| v["choice"] = true.into()),
+        edit(&|v| v["choice"] = "allow".into()),
+        edit(&|v| v["replaces"] = true.into()),
+        edit(&|v| {
+            v.as_object_mut().unwrap().remove("replaces");
+        }),
         edit(&|v| v["except"] = serde_json::json!(["vault-1"])),
         edit(&|v| {
             v.as_object_mut().unwrap().remove("owner");
@@ -476,13 +527,27 @@ fn a_choice_that_is_not_fully_understood_allows_nothing() {
         }),
         edit(&|v| v["owner_fingerprint"] = "".into()),
     ] {
-        t.mia_home
-            .put_setting(&setting_key(CHOICE_SETTING, ORG), Some(raw.clone()))
-            .unwrap();
+        t.mia_home.put_setting(&key, Some(raw.clone())).unwrap();
         assert!(
             refused(&t, t.create(), "share.handover_not_allowed"),
             "{raw}"
         );
+    }
+    t.mia_home
+        .put_setting(&key, Some(good.to_string()))
+        .unwrap();
+    assert!(t.create().is_ok());
+    // A refusal counts however little of it is understood, and also when it was removed.
+    for (id, raw) in [("a", Some("?")), ("b", Some("{}")), ("c", None)] {
+        let t = team();
+        let key = format!("{}.{id}", setting_key(REFUSAL_SETTING, ORG));
+        t.mia_home.put_setting(&key, Some("x".into())).unwrap();
+        t.mia_home
+            .put_setting(&key, raw.map(str::to_string))
+            .unwrap();
+        let read = t.mia_home.handover_choice(ORG).unwrap();
+        assert_eq!(read.choice, HandoverDecision::Refuse, "{id}");
+        assert!(refused(&t, t.create(), "share.handover_not_allowed"));
     }
 }
 
@@ -514,10 +579,8 @@ fn the_choice_counts_only_in_the_members_own_home_vault() {
             .set_handover_choice(ORG, choice(HandoverDecision::Allow, &t.olga)),
         "share.keys_in_shared"
     ));
-    let json = serde_json::to_string(&choice(HandoverDecision::Allow, &t.olga)).unwrap();
-    t.vault
-        .put_setting(&setting_key(CHOICE_SETTING, ORG), Some(json))
-        .unwrap();
+    let key = setting_key(ALLOW_SETTING, ORG);
+    t.vault.put_setting(&key, t.mia_home.setting(&key)).unwrap();
     assert!(t.vault.handover_choice(ORG).is_none());
     assert!(refused(
         &t,
@@ -663,10 +726,11 @@ fn it_opens_only_with_its_secret_and_the_owners_keys() {
         Vault::open_handover(
             file.clone(),
             h.clone(),
-            &made.release_secret,
+            made.release_secret(),
             &ed_home,
             ED,
-            "ed"
+            "ed",
+            ""
         ),
         invalid
     ));
@@ -674,10 +738,11 @@ fn it_opens_only_with_its_secret_and_the_owners_keys() {
         Vault::open_handover(
             file.clone(),
             h.clone(),
-            &made.release_secret,
+            made.release_secret(),
             &ed_home,
             OLGA,
-            "e"
+            "e",
+            ""
         ),
         "share.no_keyset"
     ));
@@ -963,7 +1028,7 @@ fn any_later_list_or_key_makes_it_stale() {
         if what != "a second manager" {
             let again = t.create().unwrap();
             assert!(
-                err_is(t.open(&old, &again), "share.members_rollback"),
+                err_is(t.open(&old, &again), "share.handover_other_list"),
                 "{what}"
             );
             assert!(t.open(&new, &again).is_ok(), "{what}");
@@ -985,7 +1050,7 @@ fn any_later_list_or_key_makes_it_stale() {
 #[test]
 fn it_is_current_only_for_its_vault_and_its_member() {
     let t = team();
-    let h = t.create().unwrap().handover;
+    let h = t.create().unwrap().handover();
     assert!(!team().vault.handover_current(h.clone()));
     assert!(!t.mia_home.handover_current(h.clone()));
     let ed = Vault::open_shared(&bytes(&t.vault), &t.ed, None, "ed").unwrap();
@@ -1040,12 +1105,25 @@ fn an_early_use_shows_on_the_members_device() {
     assert_eq!(olga.shared_info().unwrap().key_epoch, 2);
 }
 
-/// The other side of that limit, as for any manager who was removed: a service that kept the file from
-/// before a withdrawal, together with the owner, can continue from the old list, and the other
-/// members' apps follow the longer branch. The members list's order decides that, not the handover;
-/// the honest service serves neither the old file nor a withdrawn handover.
+/// The other side of that limit, as for any manager who was removed: a service that kept the handover
+/// and the file from before a change can offer the pair to the owner's honest app, and the other
+/// members' apps follow that branch. The members list's order decides that, not the handover. Who
+/// would get the new key is in the question the owner's app asks first.
 #[test]
-fn known_limit_the_service_and_the_owner_together_can_branch_from_the_old_list() {
+fn known_limit_an_old_file_with_its_handover_opens_if_the_owner_says_yes() {
+    let t = team();
+    // Mia removes Vic, and the service keeps what was before.
+    let (old, made) = (bytes(&t.vault), t.create().unwrap());
+    t.vault.remove_member(VIC).unwrap();
+    let asked = t.preview(&old, &made).unwrap();
+    assert!(asked.members.iter().any(|m| m.account == VIC));
+    assert_eq!(asked.not_seen, [ED, VIC]);
+    let branch = t.open(&old, &made).unwrap();
+    assert!(Vault::open_shared(&bytes(&branch), &t.vic, None, "vic").is_ok());
+    // Not if one of Olga's devices saw the list without Vic.
+    t.olga_home.remember_trust_of(&t.vault).unwrap();
+    assert!(err_is(t.preview(&old, &made), "share.members_rollback"));
+
     let t = team();
     let old = bytes(&t.vault);
     let made = t.create().unwrap();
@@ -1066,7 +1144,7 @@ fn known_limit_the_service_and_the_owner_together_can_branch_from_the_old_list()
 // The choice.
 
 #[test]
-fn the_later_choice_wins_on_both_devices() {
+fn a_choice_reaches_the_other_device() {
     let t = team();
     let laptop = home_of(&t.mia, &[&t.olga]);
     let phone = Vault::unlock(bytes(&laptop), "demo master".into(), "phone".into()).unwrap();
@@ -1156,10 +1234,553 @@ fn no_secret_shows_in_debug_output_or_errors() {
         texts.push(format!("{e:?} {e}"));
     }
     for text in texts {
-        assert!(!text.contains(&made.release_secret));
+        assert!(!text.contains(made.release_secret.as_str()));
         assert!(!text.contains(&vk));
     }
     // The stored part doesn't carry the secret either, nor the vault key.
     let stored = serde_json::to_string(&made.handover).unwrap();
-    assert!(!stored.contains(&made.release_secret) && !stored.contains(&vk));
+    assert!(!stored.contains(made.release_secret.as_str()) && !stored.contains(&vk));
+}
+
+// Which list the file has.
+
+/// A list `by` signs himself after `epoch - 1` earlier ones that never were, with `chain` behind it.
+fn invented(t: &Team, by: &UserKeyset, epoch: u64, chain: Vec<CertFile>) -> MembersFile {
+    let (vault_id, vk) = {
+        let inner = t.vault.lock();
+        (inner.vault_id.clone(), inner.vk.clone())
+    };
+    let mut before = parsed(&bytes(&t.vault)).members.unwrap();
+    let mut entries = before.entries.clone();
+    for e in &mut entries {
+        e.role = if e.account == by.account() {
+            "manage".into()
+        } else {
+            "edit".into()
+        };
+    }
+    before.cert.epoch = epoch - 1;
+    let digest = t.genesis_digest();
+    let mut list =
+        sign_members(&vault_id, &digest, by, Some(&before), entries, 1, &vk, true).unwrap();
+    list.chain = chain;
+    list
+}
+
+fn with_members(file: &[u8], members: &MembersFile) -> Vec<u8> {
+    let mut v = json(file);
+    v["members"] = serde_json::to_value(members).unwrap();
+    to_bytes(&v)
+}
+
+/// Ed is an editor and has the vault key, and the file's host has the file. Neither may end the
+/// handover for good by making a list up.
+#[test]
+fn an_invented_list_does_not_make_it_stale() {
+    let t = team();
+    let file = bytes(&t.vault);
+    let made = t.create().unwrap();
+    let base = parsed(&file).members.unwrap().cert;
+    let taken = t.contents(&made).cert;
+    // Bare, and with real certificates behind it that it doesn't follow.
+    for chain in [vec![], vec![base.clone()], vec![taken.clone(), base]] {
+        for epoch in [100, 5_000_000] {
+            let fake = with_members(&file, &invented(&t, &t.ed, epoch, chain.clone()));
+            // As a first open it passes, as any list this far on: that is why it proves nothing.
+            assert!(Vault::open_shared(&fake, &t.ed, None, "x").is_ok());
+            assert!(err_is(t.open(&fake, &made), "share.handover_other_list"));
+        }
+    }
+    // The real file still opens.
+    assert!(t.open(&file, &made).is_ok());
+}
+
+#[test]
+fn another_branch_does_not_make_it_stale() {
+    let t = team();
+    let phone = Vault::open_shared(&bytes(&t.vault), &t.mia, None, "phone").unwrap();
+    // Mia's laptop and phone each change the list without the other's change.
+    t.vault.set_member_role(VIC, MemberRole::Edit).unwrap();
+    let made = t.create().unwrap();
+    phone.set_member_role(ED, MemberRole::View).unwrap();
+    let as_new = bytes(&phone);
+    phone.set_member_role(ED, MemberRole::Fill).unwrap();
+    let newer = bytes(&phone);
+    phone.rotate_shared_key().unwrap();
+    for file in [as_new, newer, bytes(&phone)] {
+        assert!(err_is(t.open(&file, &made), "share.handover_other_list"));
+    }
+    assert!(t.open(&bytes(&t.vault), &made).is_ok());
+}
+
+#[test]
+fn certificates_the_list_does_not_follow_say_nothing_about_it() {
+    let t = team();
+    let file = bytes(&t.vault);
+    let made = t.create().unwrap();
+    // The host writes the handover's own certificate into the chain: not taken over yet.
+    let stuffed = |file: &[u8]| {
+        let mut members = parsed(file).members.unwrap();
+        members.chain.push(t.contents(&made).cert);
+        with_members(file, &members)
+    };
+    assert!(!t.preview(&stuffed(&file), &made).unwrap().finished);
+    let olga = t.open(&stuffed(&file), &made).unwrap();
+    assert_eq!(olga.shared_info().unwrap().signed_by, OLGA);
+    // Nor does it hide that the list changed.
+    t.vault.set_member_role(ED, MemberRole::View).unwrap();
+    let r = t.open(&stuffed(&bytes(&t.vault)), &made);
+    assert!(err_is(r, "share.handover_stale"));
+}
+
+/// Damage in the rest of the file is about the download, not about the handover.
+#[test]
+fn a_damaged_file_does_not_make_it_invalid() {
+    let t = team();
+    let file = bytes(&t.vault);
+    let made = t.create().unwrap();
+    let other = json(&bytes(&team().vault));
+    for part in ["key_check", "items"] {
+        let mut v = json(&file);
+        v[part] = other[part].clone();
+        let e = error_of(t.open(&to_bytes(&v), &made));
+        for last in ["share.handover_invalid", "share.handover_stale"] {
+            let is = crate::i18n::core_message_is(e.to_string(), last.to_string());
+            assert!(!is, "{part}: {e}");
+        }
+    }
+    assert!(t.open(&file, &made).is_ok());
+}
+
+#[test]
+fn a_remembered_newer_list_stops_an_old_file() {
+    let t = team_with(true, Some(MemberRole::View));
+    let file = bytes(&t.vault);
+    let made = t.create().unwrap();
+    // Olga's devices saw the list after the next change; the host serves the file from before.
+    t.vault.set_member_role(ED, MemberRole::View).unwrap();
+    Vault::open_shared_with_home(bytes(&t.vault), &t.olga_home, OLGA, "olga").unwrap();
+    assert!(err_is(t.open(&file, &made), "share.members_rollback"));
+    assert!(err_is(
+        t.open(&bytes(&t.vault), &made),
+        "share.handover_stale"
+    ));
+}
+
+#[test]
+fn an_owner_64_changes_behind_opens_it_and_one_further_behind_confirms_first() {
+    for behind in [MAX_CHAIN - 1, MAX_CHAIN, MAX_CHAIN + 1] {
+        let t = team_with(true, Some(MemberRole::View));
+        Vault::open_shared_with_home(bytes(&t.vault), &t.olga_home, OLGA, "olga").unwrap();
+        let id = t.vault.vault_id();
+        let remembered = t.olga_home.stored_share_trust(&id);
+        t.change_list(behind);
+        let made = t.create().unwrap();
+        let file = bytes(&t.vault);
+        if behind <= MAX_CHAIN {
+            let olga = t.open(&file, &made).unwrap();
+            assert!(olga.shared_info().unwrap().anchored);
+        } else {
+            // Not final. As for any member: confirm with the person who signed, then start over.
+            assert!(err_is(t.open(&file, &made), "share.members_unverified"));
+            t.olga_home.forget_share_trust(&id).unwrap();
+            let olga = t.open(&file, &made).unwrap();
+            assert!(!olga.shared_info().unwrap().anchored, "on first use");
+            continue;
+        }
+        assert_eq!(t.olga_home.stored_share_trust(&id), remembered);
+    }
+}
+
+#[test]
+fn stale_is_said_only_as_far_back_as_the_verified_lists_go() {
+    let t = team();
+    let made = t.create().unwrap();
+    // The verified path holds the current list too.
+    t.change_list(MAX_PATH - 1);
+    assert!(err_is(
+        t.open(&bytes(&t.vault), &made),
+        "share.handover_stale"
+    ));
+    t.change_list(1);
+    assert!(err_is(
+        t.open(&bytes(&t.vault), &made),
+        "share.handover_other_list"
+    ));
+}
+
+/// The new list's chain is one certificate shorter at its old end than the file's. Here that end is a
+/// list signed by a manager who left with it, which on its own proves nothing.
+#[test]
+fn a_manager_who_left_long_ago_does_not_spoil_it() {
+    let t = team();
+    let nina = keys("acc_nina");
+    let add = |k: &UserKeyset, role| MemberChange::Add {
+        keys: k.public_keys(),
+        role,
+        group: None,
+    };
+    let people = vec![t.mia.public_keys(), t.ed.public_keys()];
+    let vault =
+        Vault::create_shared_for(&nina, SharedKind::Org, Some(ORG.into()), "nina", people).unwrap();
+    vault
+        .change_members_unchecked(vec![
+            add(&t.mia, MemberRole::Manage),
+            add(&t.ed, MemberRole::Edit),
+        ])
+        .unwrap();
+    vault.leave_shared().unwrap();
+    let left = vault.shared_info().unwrap().epoch;
+    let vault = Vault::open_shared(&bytes(&vault), &t.mia, None, "mia").unwrap();
+    let t = Team { vault, ..t };
+    // The next list's chain ends exactly there.
+    let now = t.vault.shared_info().unwrap().epoch;
+    t.change_list((left + MAX_CHAIN as u64 - 1 - now) as usize);
+    let made = t.create().unwrap();
+    let file = bytes(&t.vault);
+    let base = parsed(&file).members.unwrap();
+    let next = next_list(&made.handover, &t.contents(&made), &base, Some(ORG)).unwrap();
+    assert_eq!(next.chain.last().unwrap().epoch, left);
+    assert!(t.open(&file, &made).is_ok());
+}
+
+/// What a consistent handover says twice has to match, each on its own.
+#[test]
+fn every_fact_of_the_next_list_is_checked() {
+    type Parts = (VaultHandover, HandoverContents, MembersFile);
+    let t = team();
+    let made = t.create().unwrap();
+    let parts = || -> Parts {
+        let base = parsed(&bytes(&t.vault)).members.unwrap();
+        (made.handover(), t.contents(&made), base)
+    };
+    let (h, c, base) = parts();
+    assert!(next_list(&h, &c, &base, Some(ORG)).is_ok());
+    assert!(err_is(
+        next_list(&h, &c, &base, Some("grp_other")).map(drop),
+        "share.handover_invalid"
+    ));
+    let changes: [(&str, fn(&mut Parts)); 12] = [
+        ("sender is receiver", |(h, c, base)| {
+            h.from = h.to.clone();
+            c.cert.signed_by = h.to.clone();
+            base.cert.managers[0].account = h.to.clone();
+        }),
+        ("base epoch", |(h, _, _)| h.base_epoch += 1),
+        ("key epoch", |(h, _, _)| h.key_epoch += 1),
+        ("signed key epoch", |(_, c, _)| c.cert.key_epoch += 1),
+        ("key", |(_, c, _)| c.cert.vk_commitment.push('x')),
+        ("format", |(_, c, _)| c.cert.v = None),
+        ("previous list", |(_, c, _)| c.cert.prev = None),
+        ("signer", |(_, c, _)| c.cert.signed_by = ED.into()),
+        ("second manager before", |(_, _, base)| {
+            let mut ed = base.cert.managers[0].clone();
+            ed.account = ED.into();
+            base.cert.managers.push(ed);
+        }),
+        ("second manager after", |(_, c, _)| {
+            let mut ed = c.cert.managers[0].clone();
+            ed.account = ED.into();
+            c.cert.managers.push(ed);
+        }),
+        ("entry", |(_, c, _)| c.entry.account = ED.into()),
+        ("role", |(_, c, _)| c.entry.role = "edit".into()),
+    ];
+    for (what, change) in changes {
+        let mut p = parts();
+        change(&mut p);
+        let r = next_list(&p.0, &p.1, &p.2, Some(ORG)).map(drop);
+        assert!(r.is_err(), "{what}");
+    }
+}
+
+#[test]
+fn sealing_looks_at_the_managers_and_its_own_signature_again() {
+    // Another manager came in while the choice and the keys were checked.
+    let t = team();
+    t.vault.set_member_role(ED, MemberRole::Manage).unwrap();
+    assert!(err_is(
+        t.vault.seal_handover(&t.olga.public_keys()),
+        "share.handover_other_manager"
+    ));
+    // A signature the other members' apps would refuse never leaves the device.
+    let t = team();
+    t.vault.lock().shared.as_mut().unwrap().keyset = keys(MIA);
+    assert!(err_is(
+        t.vault.seal_handover(&t.olga.public_keys()),
+        "error.internal"
+    ));
+}
+
+#[test]
+fn a_vault_that_got_no_new_key_is_not_handed_out() {
+    let mut t = team_with(false, None);
+    let file = bytes(&t.vault);
+    let base = parsed(&file).members.unwrap();
+    // Vic's listed key is one nothing can be wrapped for, so making a new vault key fails.
+    let mut entries = base.entries.clone();
+    let vic = entries.iter_mut().find(|e| e.account == VIC).unwrap();
+    vic.enc_pub = b64_encode(&[0u8; 32]);
+    let (vault_id, vk) = {
+        let inner = t.vault.lock();
+        (inner.vault_id.clone(), inner.vk.clone())
+    };
+    let digest = t.genesis_digest();
+    let list = sign_members(
+        &vault_id,
+        &digest,
+        &t.mia,
+        Some(&base),
+        entries,
+        1,
+        &vk,
+        false,
+    )
+    .unwrap();
+    let file = with_members(&file, &list);
+    t.vault = Vault::open_shared(&file, &t.mia, None, "mia").unwrap();
+    assert!(t.vault.rotate_shared_key().is_err());
+    let made = t.create().unwrap();
+    assert!(err_is(t.open(&file, &made), "error.internal"));
+}
+
+// The question before it.
+
+#[test]
+fn the_owner_is_told_who_sent_it_and_who_will_have_the_vault() {
+    let t = team_with(true, Some(MemberRole::View));
+    let olga_copy = Vault::open_shared(&bytes(&t.vault), &t.olga, None, "olga").unwrap();
+    // Since Olga's copy: Dan is new and Vic has other keys.
+    let dan = keys("acc_dan");
+    t.vault
+        .change_members_unchecked(vec![
+            MemberChange::Add {
+                keys: dan.public_keys(),
+                role: MemberRole::Edit,
+                group: None,
+            },
+            MemberChange::ReplaceKeys {
+                keys: keys(VIC).public_keys(),
+            },
+        ])
+        .unwrap();
+    let file = bytes(&t.vault);
+    let made = t.create().unwrap();
+    let ask = |copy: Option<&Arc<Vault>>| {
+        t.olga_home
+            .handover_preview(
+                file.clone(),
+                made.handover(),
+                made.release_secret(),
+                OLGA,
+                copy.cloned(),
+            )
+            .unwrap()
+    };
+    let home_before = t.olga_home.lock_fingerprint_for_tests();
+    let asked = ask(Some(&olga_copy));
+    assert_eq!(t.olga_home.lock_fingerprint_for_tests(), home_before);
+    assert_eq!(asked.from, MIA);
+    assert_eq!(asked.from_fingerprint, Some(t.mia.fingerprint()));
+    assert_eq!(asked.from_status, Some(PinStatus::NotPinned));
+    assert!(!asked.finished);
+    let members: Vec<(&str, MemberRole)> = asked
+        .members
+        .iter()
+        .map(|m| (m.account.as_str(), m.role))
+        .collect();
+    assert_eq!(
+        members,
+        [
+            ("acc_dan", MemberRole::Edit),
+            (ED, MemberRole::Edit),
+            (OLGA, MemberRole::Manage),
+            (VIC, MemberRole::View),
+        ]
+    );
+    assert_eq!(asked.not_seen, ["acc_dan", VIC]);
+    // Without a copy, or with one of another vault, nobody was seen.
+    for copy in [None, Some(&team().vault), Some(&t.olga_home)] {
+        assert_eq!(ask(copy).not_seen, ["acc_dan", ED, VIC]);
+    }
+    pin(&t.olga_home, &t.mia);
+    assert_eq!(ask(None).from_status, Some(PinStatus::Pinned));
+    t.olga_home.unpin_contact(MIA, PERSONAL_SCOPE).unwrap();
+    assert!(t
+        .olga_home
+        .stored_share_trust(&t.vault.vault_id())
+        .is_none());
+
+    // What opens is exactly what was shown.
+    let olga = t.open(&file, &made).unwrap();
+    let shown: Vec<&str> = asked.members.iter().map(|m| m.account.as_str()).collect();
+    let info = olga.shared_info().unwrap();
+    let has: Vec<&str> = info.members.iter().map(|m| m.account.as_str()).collect();
+    assert_eq!(has, shown);
+}
+
+#[test]
+fn nothing_opens_without_the_answer_to_that_question() {
+    let t = team();
+    let file = bytes(&t.vault);
+    let made = t.create().unwrap();
+    let open = |file: &[u8], confirmed: &str| {
+        Vault::open_handover(
+            file.to_vec(),
+            made.handover(),
+            made.release_secret(),
+            &t.olga_home,
+            OLGA,
+            "olga-pc",
+            confirmed,
+        )
+    };
+    let asked = t.preview(&file, &made).unwrap();
+    // The answer to another handover's question, or none.
+    t.vault.set_member_role(ED, MemberRole::View).unwrap();
+    let later = t
+        .preview(&bytes(&t.vault), &t.create().unwrap())
+        .unwrap()
+        .confirm;
+    assert_ne!(later, asked.confirm);
+    for wrong in ["", &made.handover.base_digest, &later] {
+        assert!(err_is(open(&file, wrong), "share.handover_other_list"));
+    }
+    // An edit in between doesn't ask again.
+    let ed = Vault::open_shared(&file, &t.ed, None, "ed").unwrap();
+    ed.upsert(login("Printer")).unwrap();
+    let edited = bytes(&ed);
+    assert_eq!(t.preview(&edited, &made).unwrap(), asked);
+    let first = open(&edited, &asked.confirm).unwrap();
+
+    // The host put the list into the file itself: the question is still open.
+    let base = parsed(&file).members.unwrap();
+    let next = next_list(&made.handover, &t.contents(&made), &base, Some(ORG)).unwrap();
+    let early = with_members(&file, &next);
+    let again = t.preview(&early, &made).unwrap();
+    assert_eq!((again.finished, &again.confirm), (false, &asked.confirm));
+    assert_eq!((again.members, again.from_status), (asked.members, None));
+    assert!(err_is(open(&early, ""), "share.handover_other_list"));
+
+    // Once one of Olga's devices took it over there is nothing to ask.
+    let done = t.preview(&bytes(&first), &made).unwrap();
+    assert!(done.finished);
+    assert!(open(&bytes(&first), &done.confirm).is_ok());
+}
+
+// Two devices that didn't know of each other's choice.
+
+/// Mia's home vault on two devices, in step.
+fn two_devices(t: &Team) -> [Arc<Vault>; 2] {
+    let laptop = home_of(&t.mia, &[&t.olga]);
+    let phone = Vault::unlock(bytes(&laptop), "demo master".into(), "phone".into()).unwrap();
+    [laptop, phone]
+}
+
+fn sync(a: &Vault, b: &Vault) {
+    a.merge_remote(bytes(b)).unwrap();
+    b.merge_remote(bytes(a)).unwrap();
+    a.merge_remote(bytes(b)).unwrap();
+}
+
+fn refuse(home: &Vault, owner: &UserKeyset) {
+    home.set_handover_choice(ORG, choice(HandoverDecision::Refuse, owner))
+        .unwrap();
+}
+
+#[test]
+fn a_refusal_wins_over_an_allow_that_did_not_know_of_it() {
+    let t = team();
+    let allowed = |home: &Vault| {
+        let made = t.vault.handover_create(t.olga.public_keys(), home);
+        assert_eq!(
+            made.is_ok(),
+            home.handover_choice(ORG).map(|c| c.choice) == Some(HandoverDecision::Allow)
+        );
+        made.is_ok()
+    };
+    // The phone's clock is an hour ahead, so by the clocks its "allow" is always the later one.
+    let ahead = |v: &Vault| v.lock().last_ts = now_ms() + 3_600_000;
+    for refused_before in [false, true] {
+        let [laptop, phone] = two_devices(&t);
+        if refused_before {
+            refuse(&laptop, &t.olga);
+            sync(&laptop, &phone);
+        }
+        ahead(&phone);
+        allow(&phone, &t.olga);
+        assert!(allowed(&phone));
+        refuse(&laptop, &t.olga);
+        sync(&laptop, &phone);
+        assert!(!allowed(&laptop) && !allowed(&phone));
+        // Now that both know, an "allow" on either counts, and a later refusal again.
+        allow(&laptop, &t.olga);
+        sync(&laptop, &phone);
+        assert!(allowed(&laptop) && allowed(&phone));
+        refuse(&phone, &t.olga);
+        sync(&laptop, &phone);
+        assert!(!allowed(&laptop) && !allowed(&phone));
+    }
+
+    // Two refusals, and an "allow" that knew only one of them.
+    let [laptop, phone] = two_devices(&t);
+    refuse(&laptop, &t.olga);
+    refuse(&phone, &t.olga);
+    ahead(&laptop);
+    allow(&laptop, &t.olga);
+    sync(&laptop, &phone);
+    assert!(!allowed(&laptop) && !allowed(&phone));
+
+    // Two that both allow agree.
+    let [laptop, phone] = two_devices(&t);
+    allow(&laptop, &t.olga);
+    allow(&phone, &t.olga);
+    sync(&laptop, &phone);
+    assert!(allowed(&laptop) && allowed(&phone));
+}
+
+#[test]
+fn an_old_copy_of_the_home_vault_does_not_bring_an_allow_back() {
+    let t = team();
+    let [laptop, phone] = two_devices(&t);
+    allow(&laptop, &t.olga);
+    let backup = bytes(&laptop);
+    refuse(&laptop, &t.olga);
+    sync(&laptop, &phone);
+    let restored = Vault::unlock(backup, "demo master".into(), "restored".into()).unwrap();
+    // On its own it can't know: the service's own record of the refusal is the other lock.
+    assert!(restored.handover_choice(ORG).unwrap().choice == HandoverDecision::Allow);
+    restored.lock().last_ts = now_ms() + 3_600_000;
+    restored.upsert(login("Later")).unwrap();
+    sync(&restored, &phone);
+    for v in [&restored, &phone] {
+        assert_eq!(
+            v.handover_choice(ORG).unwrap().choice,
+            HandoverDecision::Refuse
+        );
+    }
+}
+
+/// An app that knows only "the later version of a setting wins" keeps every refusal too.
+#[test]
+fn refusals_are_settings_of_their_own() {
+    let t = team();
+    let home = home_of(&t.mia, &[]);
+    refuse(&home, &t.olga);
+    refuse(&home, &t.olga);
+    allow(&home, &t.olga);
+    let prefix = setting_key(REFUSAL_SETTING, ORG);
+    let keys = home.setting_keys(&prefix);
+    assert_eq!(keys.len(), 2);
+    for k in &keys {
+        assert_eq!(k.len(), crate::settings::MAX_KEY_LEN);
+        assert!(crate::settings::valid_key(k));
+    }
+    // Another Team's refusals are its own.
+    home.set_handover_choice("grp_other", choice(HandoverDecision::Refuse, &t.olga))
+        .unwrap();
+    assert_eq!(
+        home.handover_choice(ORG).unwrap().choice,
+        HandoverDecision::Allow
+    );
 }
