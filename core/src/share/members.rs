@@ -690,10 +690,25 @@ pub(crate) fn chain_after(prev: &MembersFile) -> Vec<CertFile> {
     chain
 }
 
+/// The certificate of the list before `m`, if the file has it: the one `m` names, not just one the
+/// file's writer put there.
+pub(crate) fn list_before<'a>(
+    vault_id: &str,
+    genesis_digest: &str,
+    m: &'a MembersFile,
+) -> Option<&'a CertFile> {
+    m.chain.first().filter(|c| {
+        cert_digest(vault_id, genesis_digest, c)
+            .is_ok_and(|d| m.cert.prev.as_deref() == Some(d.as_str()))
+    })
+}
+
 /// Whether using `m`, a verified list, would make `account` a manager on the word of someone who is
 /// no longer in it and whom `account` didn't manage the vault with: a sealed handover
-/// ([`crate::Vault::open_handover`]). In an ordinary leave a manager who stays was a manager in the
-/// list before. Without that list in the chain it can't be told, which counts as yes.
+/// ([`crate::Vault::open_handover`]), or one an app up to 0.1.4 wrote when somebody made `account` a
+/// manager and left in one go ([`crate::Vault::open_takeover`]). In an ordinary leave a manager who
+/// stays was a manager in the list before. Without that list in the chain it can't be told, which
+/// counts as yes.
 pub(crate) fn takes_over(
     vault_id: &str,
     genesis_digest: &str,
@@ -706,12 +721,8 @@ pub(crate) fn takes_over(
     if !manages || m.entry(&m.cert.signed_by).is_some() {
         return false;
     }
-    // The certificate the current one names, not just one the file's writer put there.
-    let before = m.chain.first().filter(|c| {
-        cert_digest(vault_id, genesis_digest, c)
-            .is_ok_and(|d| m.cert.prev.as_deref() == Some(d.as_str()))
-    });
-    !before.is_some_and(|c| c.managers.iter().any(|x| x.account == account))
+    !list_before(vault_id, genesis_digest, m)
+        .is_some_and(|c| c.managers.iter().any(|x| x.account == account))
 }
 
 /// Signs a new list with `keyset` after `prev` (or the vault's first list without one): sorts

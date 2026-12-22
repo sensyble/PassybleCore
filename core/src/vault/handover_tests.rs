@@ -3,6 +3,7 @@
 //! accounts and passwords only.
 
 use super::*;
+use crate::share::members::cert_ref;
 use crate::share::members::{unwrap_member_key, MemberWrap, MAX_CHAIN, MAX_PATH};
 use crate::share::{PinStatus, UserKeyset};
 use crate::vault::{check_key, VaultFile};
@@ -1537,9 +1538,8 @@ fn sealing_looks_at_the_managers_and_its_own_signature_again() {
     ));
 }
 
-#[test]
-fn a_vault_that_got_no_new_key_is_not_handed_out() {
-    let mut t = team_with(false, None);
+/// Gives `t` a vault no new key can be made for: its file.
+fn vault_without_a_new_key(t: &mut Team) -> Vec<u8> {
     let file = bytes(&t.vault);
     let base = parsed(&file).members.unwrap();
     // Vic's listed key is one nothing can be wrapped for, so making a new vault key fails.
@@ -1565,11 +1565,24 @@ fn a_vault_that_got_no_new_key_is_not_handed_out() {
     let file = with_members(&file, &list);
     t.vault = Vault::open_shared(&file, &t.mia, None, "mia").unwrap();
     assert!(t.vault.rotate_shared_key().is_err());
+    file
+}
+
+#[test]
+fn a_vault_that_got_no_new_key_is_not_handed_out() {
+    let mut t = team_with(false, None);
+    let file = vault_without_a_new_key(&mut t);
     let made = t.create().unwrap();
     assert!(err_is(t.open(&file, &made), "error.internal"));
 }
 
 // The question before it.
+
+fn pins(pins: &[MemberPin]) -> Vec<(&str, PinStatus)> {
+    pins.iter()
+        .map(|p| (p.account.as_str(), p.status.clone()))
+        .collect()
+}
 
 #[test]
 fn the_owner_is_told_who_sent_it_and_who_will_have_the_vault() {
@@ -1628,6 +1641,30 @@ fn the_owner_is_told_who_sent_it_and_who_will_have_the_vault() {
     for copy in [None, Some(&team().vault), Some(&t.olga_home)] {
         assert_eq!(ask(copy).not_seen, ["acc_dan", ED, VIC]);
     }
+    // Only Olga's own keys count as compared. Vic's are others than the ones she did compare.
+    assert_eq!(
+        pins(&asked.pins),
+        [
+            ("acc_dan", PinStatus::NotPinned),
+            (ED, PinStatus::NotPinned),
+            (OLGA, PinStatus::Pinned),
+            (VIC, PinStatus::NotPinned),
+        ]
+    );
+    pin(&t.olga_home, &t.vic);
+    pin(&t.olga_home, &dan);
+    let changed = PinStatus::Changed {
+        pinned_fingerprint: t.vic.fingerprint(),
+    };
+    assert_eq!(
+        pins(&ask(None).pins),
+        [
+            ("acc_dan", PinStatus::Pinned),
+            (ED, PinStatus::NotPinned),
+            (OLGA, PinStatus::Pinned),
+            (VIC, changed),
+        ]
+    );
     pin(&t.olga_home, &t.mia);
     assert_eq!(ask(None).from_status, Some(PinStatus::Pinned));
     t.olga_home.unpin_contact(MIA, PERSONAL_SCOPE).unwrap();
@@ -1982,4 +2019,246 @@ fn made_up_refusals_neither_fill_the_vault_nor_keep_a_real_one_out() {
     assert_eq!(count(), MAX_OLD_KEY_REFUSALS + 1);
     allow(&laptop, &t.olga);
     assert!(is_allowed(&laptop));
+}
+
+/// Olga took the vault over once, made Ed its manager and stopped managing it. Later Ed seals a handover
+/// to her, and the service puts that list into the file and offers the first handover with it.
+#[test]
+fn a_used_handover_does_not_answer_for_a_later_one() {
+    for (pq, stays) in [(true, true), (true, false), (false, true), (false, false)] {
+        let t = team_with(pq, None);
+        let first = t.create().unwrap();
+        let olga = t.open(&bytes(&t.vault), &first).unwrap();
+        olga.set_member_role(ED, MemberRole::Manage).unwrap();
+        if stays {
+            olga.set_member_role(OLGA, MemberRole::View).unwrap();
+        } else {
+            olga.leave_shared().unwrap();
+        }
+        let ed = Vault::open_shared(&bytes(&olga), &t.ed, None, "ed").unwrap();
+        let file = bytes(&ed);
+        // Without a later handover the first one is simply done.
+        if stays {
+            assert!(t.preview(&file, &first).unwrap().finished);
+            let again = t.open(&file, &first).unwrap();
+            assert_eq!(again.shared_role(), Some(MemberRole::View));
+        }
+
+        let ed_home = home_of(&t.ed, &[&t.olga]);
+        allow(&ed_home, &t.olga);
+        let second = ed.handover_create(t.olga.public_keys(), &ed_home).unwrap();
+        let base = parsed(&file).members.unwrap();
+        let contents = t.contents(&second);
+        let next = next_list(&second.handover, &contents, &base, Some(ORG)).unwrap();
+        let early = with_members(&file, &next);
+
+        let not_confirmed = "share.handover_not_confirmed";
+        assert!(err_is(t.preview(&early, &first), not_confirmed));
+        let confirm = t.preview(&early, &second).unwrap().confirm;
+        assert!(err_is(
+            Vault::open_handover(
+                early.clone(),
+                first.handover(),
+                first.release_secret(),
+                &t.olga_home,
+                OLGA,
+                "olga-pc",
+                &confirm,
+            ),
+            not_confirmed
+        ));
+        // The one that goes with it asks, and then it opens.
+        assert!(!t.preview(&early, &second).unwrap().finished);
+        let taken = t.open(&early, &second).unwrap();
+        let taken_file = bytes(&taken);
+        assert_eq!(taken.shared_role(), Some(MemberRole::Manage));
+        // From then on both are done.
+        for made in [&first, &second] {
+            assert!(t.preview(&taken_file, made).unwrap().finished);
+            assert!(t.open(&taken_file, made).is_ok());
+        }
+    }
+}
+
+// The same question without a handover.
+
+/// `file` with the list in which Mia makes Olga the manager and is gone.
+fn left_in_one_list(t: &Team, file: &[u8]) -> Vec<u8> {
+    let made = t.create().unwrap();
+    let base = parsed(file).members.unwrap();
+    let next = next_list(&made.handover, &t.contents(&made), &base, Some(ORG)).unwrap();
+    with_members(file, &next)
+}
+
+fn ask(t: &Team, file: &[u8]) -> Result<TakeoverPreview> {
+    t.olga_home.takeover_preview(file.to_vec(), OLGA, None)
+}
+
+fn take(t: &Team, file: &[u8], confirmed: &str) -> Result<Arc<Vault>> {
+    Vault::open_takeover(file.to_vec(), &t.olga_home, OLGA, "olga-pc", confirmed)
+}
+
+#[test]
+fn without_a_handover_it_opens_after_the_same_question() {
+    for pq in [true, false] {
+        let t = team_with(pq, Some(MemberRole::View));
+        let file = bytes(&t.vault);
+        let copy = Vault::open_shared_with_home(file.clone(), &t.olga_home, OLGA, "olga").unwrap();
+        let left = left_in_one_list(&t, &file);
+        let id = copy.vault_id();
+        let remembered = t.olga_home.stored_share_trust(&id);
+        let home_before = t.olga_home.lock_fingerprint_for_tests();
+
+        let asked = ask(&t, &left).unwrap();
+        assert_eq!(asked.signed_by, MIA);
+        assert_eq!(asked.signer_status, PinStatus::NotPinned);
+        let members: Vec<(&str, MemberRole)> = asked
+            .members
+            .iter()
+            .map(|m| (m.account.as_str(), m.role))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                (ED, MemberRole::Edit),
+                (OLGA, MemberRole::Manage),
+                (VIC, MemberRole::View),
+            ]
+        );
+        assert_eq!(asked.not_seen, [ED, VIC]);
+        assert_eq!(
+            pins(&asked.pins),
+            [
+                (ED, PinStatus::NotPinned),
+                (OLGA, PinStatus::Pinned),
+                (VIC, PinStatus::NotPinned),
+            ]
+        );
+        let with_copy = t
+            .olga_home
+            .takeover_preview(left.clone(), OLGA, Some(copy.clone()))
+            .unwrap();
+        assert!(with_copy.not_seen.is_empty());
+
+        // Only the answer to this very question.
+        for wrong in ["", "x", &parsed(&left).members.unwrap().cert.prev.unwrap()] {
+            assert!(err_is(take(&t, &left, wrong), "share.takeover_changed"));
+        }
+        assert_eq!(t.olga_home.lock_fingerprint_for_tests(), home_before);
+        assert_eq!(t.olga_home.stored_share_trust(&id), remembered);
+
+        let taken = take(&t, &left, &asked.confirm).unwrap();
+        let info = taken.shared_info().unwrap();
+        assert_eq!(info.role, MemberRole::Manage);
+        assert_eq!(info.signed_by, OLGA);
+        assert_eq!(titles(&taken), ["Router"]);
+        assert!(taken.take_members_notice().unwrap().rotated_after_leave);
+        let after = bytes(&taken);
+        assert!(check_key(&parsed(&after), &t.vault.lock().vk).is_err());
+        // An ordinary vault from then on, and nothing more to ask.
+        assert!(err_is(ask(&t, &after), "share.takeover_not_needed"));
+        assert!(err_is(
+            take(&t, &after, &asked.confirm),
+            "share.takeover_not_needed"
+        ));
+        copy.merge_remote(after.clone()).unwrap();
+        assert!(Vault::open_shared(&after, &t.ed, None, "ed").is_ok());
+        t.olga_home.remember_trust_of(&taken).unwrap();
+        // The old one can't be offered again.
+        assert!(err_is(ask(&t, &left), "share.members_rollback"));
+        assert!(err_is(
+            take(&t, &left, &asked.confirm),
+            "share.members_rollback"
+        ));
+    }
+}
+
+#[test]
+fn who_signed_it_is_compared_with_the_pin() {
+    let t = team();
+    let left = left_in_one_list(&t, &bytes(&t.vault));
+    pin(&t.olga_home, &t.mia);
+    assert_eq!(ask(&t, &left).unwrap().signer_status, PinStatus::Pinned);
+    let other = keys(MIA);
+    pin(&t.olga_home, &other);
+    assert_eq!(
+        ask(&t, &left).unwrap().signer_status,
+        PinStatus::Changed {
+            pinned_fingerprint: other.fingerprint()
+        }
+    );
+}
+
+#[test]
+fn only_a_list_like_that_is_asked_about() {
+    let t = team_with(true, Some(MemberRole::View));
+    let file = bytes(&t.vault);
+    let not_needed = "share.takeover_not_needed";
+    // An ordinary vault, one she isn't in, and an ordinary leave.
+    assert!(err_is(ask(&t, &file), not_needed));
+    assert!(err_is(ask(&t, &bytes(&team().vault)), not_needed));
+    let two = team_with(true, Some(MemberRole::Manage));
+    two.vault.leave_shared().unwrap();
+    assert!(err_is(ask(&two, &bytes(&two.vault)), not_needed));
+    // For Ed the list is an ordinary one.
+    let left = left_in_one_list(&t, &file);
+    let ed_home = home_of(&t.ed, &[]);
+    assert!(err_is(
+        ed_home.takeover_preview(left.clone(), ED, None),
+        not_needed
+    ));
+
+    // Not when the file wouldn't open anyway.
+    let new_keys = home_of(&keys(OLGA), &[]);
+    assert!(err_is(
+        new_keys.takeover_preview(left.clone(), OLGA, None),
+        "share.keys_mismatch"
+    ));
+
+    // A signature that isn't Mia's.
+    let list = parsed(&left).members.unwrap();
+    let mut forged = list.clone();
+    forged.cert.sig = forged.chain[0].sig.clone();
+    assert!(err_is(
+        ask(&t, &with_members(&file, &forged)),
+        "share.members_invalid"
+    ));
+}
+
+/// The list before is where Mia's key is. A device that knows the current list accepts it without that
+/// one, and that is not enough here.
+#[test]
+fn without_the_list_before_nothing_is_asked_or_opened() {
+    let t = team();
+    let file = bytes(&t.vault);
+    let left = left_in_one_list(&t, &file);
+    let confirm = ask(&t, &left).unwrap().confirm;
+    let list = parsed(&left).members.unwrap();
+    let mut bare = list.clone();
+    bare.chain.clear();
+    let bare = with_members(&file, &bare);
+    let (vault_id, genesis) = (t.vault.vault_id(), t.genesis_digest());
+    let knows = ShareTrust {
+        path: vec![cert_ref(&vault_id, &genesis, &list.cert).unwrap()],
+        vault_id,
+        genesis,
+    };
+    for known in [false, true] {
+        if known {
+            t.olga_home.remember_share_trust(&knows).unwrap();
+        }
+        assert!(err_is(ask(&t, &bare), "share.members_invalid"));
+        assert!(err_is(take(&t, &bare, &confirm), "share.members_invalid"));
+    }
+    // It is in the file, but nothing Olga's devices accepted vouches for it.
+    assert!(err_is(ask(&t, &left), "share.members_invalid"));
+}
+
+#[test]
+fn a_takeover_that_got_no_new_key_is_not_handed_out() {
+    let mut t = team_with(false, None);
+    let file = vault_without_a_new_key(&mut t);
+    let left = left_in_one_list(&t, &file);
+    let confirm = ask(&t, &left).unwrap().confirm;
+    assert!(err_is(take(&t, &left, &confirm), "error.internal"));
 }

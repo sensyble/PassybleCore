@@ -39,7 +39,7 @@ pub(super) fn setting_key(prefix: &str, id: &str) -> String {
     format!("{prefix}{}", &hex(&Sha256::digest(id.as_bytes()))[..32])
 }
 
-fn invalid() -> PassError {
+pub(super) fn invalid() -> PassError {
     PassError::Crypto(tr!("share.members_invalid"))
 }
 
@@ -47,9 +47,10 @@ pub(super) fn not_shared() -> PassError {
     PassError::InvalidInput(tr!("share.not_shared"))
 }
 
-/// The list came from a sealed handover this account hasn't said yes to: the app goes to
-/// [`Vault::handover_preview`].
-fn not_confirmed() -> PassError {
+/// Somebody who is no longer in the list made this account a manager, and the user hasn't said yes to
+/// it: the app goes to [`Vault::handover_preview`], or without a handover to
+/// [`Vault::takeover_preview`].
+pub(super) fn not_confirmed() -> PassError {
     PassError::Conflict(tr!("share.handover_not_confirmed"))
 }
 
@@ -595,22 +596,10 @@ impl Inner {
         if !lost.is_empty() {
             let (redo, dropped) = classify_lost(&shared.members, &shared.account, lost);
             notice.dropped = dropped;
-            // This account's own leave comes last, in a list of its own: whoever it made a manager
-            // before is then one in the list before, as in any leave ([`takes_over`]).
-            let me = shared.account.clone();
-            let (leave, rest): (Vec<_>, Vec<_>) = redo
-                .into_iter()
-                .partition(|c| matches!(c, MemberChange::Remove { account } if *account == me));
-            let mut failed = false;
-            for part in [rest, leave] {
-                if part.is_empty() {
-                    continue;
-                }
-                failed = failed || self.change_members(part.clone(), false).is_err();
-                if failed {
-                    notice.dropped.extend(part);
-                } else {
-                    notice.reapplied.extend(part);
+            if !redo.is_empty() {
+                match self.change_members(redo.clone(), false) {
+                    Ok(()) => notice.reapplied = redo,
+                    Err(_) => notice.dropped.extend(redo),
                 }
             }
         }
@@ -636,7 +625,8 @@ impl Inner {
     }
 
     /// Applies `changes` to the members list as a new list signed by this device's keyset,
-    /// with a new vault key when `rotate` or any change needs one.
+    /// with a new vault key when `rotate` or any change needs one. All of them or none. They make two
+    /// lists when this account leaves and makes somebody else a manager in one go.
     fn change_members(&mut self, changes: Vec<MemberChange>, rotate: bool) -> Result<()> {
         self.change_members_pq(changes, rotate, PqPlan::default())
     }
@@ -777,6 +767,22 @@ impl Inner {
         }
         if entries.len() > MAX_MEMBERS {
             return Err(PassError::InvalidInput(tr!("share.too_many_members")));
+        }
+        // A list that names a new manager and no longer its signer is what a handover looks like, and
+        // the new manager's app wouldn't open it without asking ([`takes_over`]). So this account
+        // makes them a manager first and leaves with a list of its own. The whole of it is checked by
+        // now, and nothing has changed yet.
+        let managers = &shared.members.cert.managers;
+        let made_manager = |e: &MemberFile| {
+            e.role() == MemberRole::Manage && !managers.iter().any(|m| m.account == e.account)
+        };
+        if entries.iter().all(|e| e.account != me)
+            && entries.iter().any(made_manager)
+            && requested.iter().any(|c| c.account() != me)
+        {
+            let (mine, others) = requested.into_iter().partition(|c| c.account() == me);
+            self.change_members_pq(others, false, plan)?;
+            return self.change_members_pq(mine, false, PqPlan::default());
         }
         entries.sort_by(|a, b| a.account.cmp(&b.account));
         if !rotate && entries == shared.members.entries {
@@ -1006,7 +1012,8 @@ impl Vault {
     /// members list signed with this device's keyset (managers only). A removal also rotates the
     /// vault key (the old one kept as an earlier key). Save and upload afterwards. `Add` and
     /// `ReplaceKeys` are refused (`InvalidInput`): use [`Vault::change_members_pinned`], which
-    /// checks the keys against the user's pins.
+    /// checks the keys against the user's pins. This account's own leave is a second list if somebody
+    /// else becomes a manager with it. If any change isn't possible, none is made.
     pub fn change_members(&self, changes: Vec<MemberChange>) -> Result<SharedInfo> {
         if changes
             .iter()
@@ -1326,9 +1333,11 @@ impl Vault {
     ///
     /// Errors: `InvalidInput` for a personal vault's file; `Crypto` when the list doesn't verify,
     /// the account isn't a member (or no longer is), or the list has other keys for it;
-    /// `Conflict` for a rollback or another vault under the same id, and for a vault somebody handed
-    /// to this account without the user having confirmed it (`share.handover_not_confirmed`:
-    /// [`Vault::handover_preview`], then [`Vault::open_handover`]).
+    /// `Conflict` for a rollback or another vault under the same id, and for a vault somebody who is
+    /// no longer in it made this account a manager of, without the user having confirmed it
+    /// (`share.handover_not_confirmed`: [`Vault::handover_preview`] and [`Vault::open_handover`] with
+    /// the handover from the account service; [`Vault::takeover_preview`] and
+    /// [`Vault::open_takeover`] if it has none).
     pub fn open_shared(
         file: &[u8],
         keyset: &UserKeyset,
@@ -1338,7 +1347,8 @@ impl Vault {
         Self::open_shared_parsed(parse_file(file)?, keyset, trust, device_id, false)
     }
 
-    /// `confirmed`: the list may come from a handover, since the user said yes to it.
+    /// `confirmed`: the user said yes to this very list, so it may take the vault over
+    /// ([`takes_over`]).
     pub(super) fn open_shared_parsed(
         parsed: VaultFile,
         keyset: &UserKeyset,

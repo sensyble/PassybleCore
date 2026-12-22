@@ -240,6 +240,8 @@
   "share.handover_other_list": "cette copie du coffre partagé ne correspond pas à ce qui a été préparé pour le transmettre, donc rien n’a été modifié. Synchronisez et réessayez",
   "share.handover_not_confirmed": "une personne qui n’est plus dans ce coffre partagé vous en a fait gestionnaire. Vérifiez qui y a accès et confirmez avant de le reprendre",
   "share.handover_overtaken": "la liste des membres de ce coffre partagé a évolué sans ce qui a été préparé pour le transmettre. Synchroniser n’y changera rien",
+  "share.takeover_changed": "la liste des membres de ce coffre partagé a changé depuis que vous l’avez vérifiée, donc rien n’a été modifié. Vérifiez de nouveau qui y a accès",
+  "share.takeover_not_needed": "il n’y a rien à confirmer pour ce coffre partagé. Synchronisez et ouvrez-le comme d’habitude",
   "share.handover_invalid": "ce qui a été préparé pour transmettre ce coffre partagé est endommagé ou destiné à une autre personne et ne peut pas être utilisé",
   "emergency.view_only": "vous pouvez voir ce coffre, mais pas le modifier",
   "emergency.damaged": "cet accès d’urgence est endommagé. Demandez au propriétaire de le configurer de nouveau",
