@@ -448,19 +448,19 @@ fn sync_with_linked(
         agent.forget_kept_list();
     }
     let sign_in_needed = crate::gdrive::sign_in_needed(&lock(&state.settings));
+    // Asked before the status is locked: the agent may be busy with the disk, and the windows read the status.
+    let pending = agent.sync_pending().is_some_and(|(p, _)| p);
+    let mut changed = false;
     let mut status = lock(&state.sync);
     status.running = false;
     status.sign_in_needed = sign_in_needed;
     // Another failure (offline, say) doesn't tell whether the token works again.
     status.signed_out = signed_out || (status.signed_out && result.is_err());
-    status.pending = agent.sync_pending().is_some_and(|(p, _)| p);
+    status.pending = pending;
     let outcome = match result {
         Ok(Some(r)) => {
             status.record_success(now_ms(), r.remote_bytes);
-            let changed = r.stats.added + r.stats.updated + r.stats.deleted > 0;
-            if changed {
-                let _ = app.emit("vault-changed", ());
-            }
+            changed = r.stats.added + r.stats.updated + r.stats.deleted > 0;
             Ok(Some(serde_json::json!({
                 "added": r.stats.added, "updated": r.stats.updated, "deleted": r.stats.deleted,
                 "uploaded": r.uploaded, "created_remote": r.created_remote,
@@ -472,7 +472,12 @@ fn sync_with_linked(
             Err(message)
         }
     };
-    let _ = app.emit("sync-status", status.clone());
+    let now = status.clone();
+    drop(status);
+    if changed {
+        let _ = app.emit("vault-changed", ());
+    }
+    let _ = app.emit("sync-status", now);
     outcome
 }
 

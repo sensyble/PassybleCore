@@ -331,6 +331,13 @@ fn start_ipc(app: AppHandle, agent: Arc<Agent>) {
         });
 }
 
+/// Whether a prompt of `kind` has nothing left to ask once the vault is `locked` or not: "unlock" when it is open
+/// (the user typed the master password in the main window or the browser meanwhile), every other one, which asks to
+/// use or confirm something of the open vault, when it is locked. A yes given after a lock must not count.
+fn outlived(kind: &str, locked: bool) -> bool {
+    (kind == "unlock") != locked
+}
+
 struct Pending {
     payload: Value,
     answer: mpsc::Sender<Value>,
@@ -426,6 +433,20 @@ impl Prompts {
         self.after_change(app);
     }
 
+    /// The vault locked or unlocked, wherever that was done: the prompts this settles close (and count as closed).
+    /// See [`outlived`].
+    pub fn lock_changed(&self, app: &AppHandle, locked: bool) {
+        let closed = {
+            let mut pending = lock(&self.pending);
+            let before = pending.len();
+            pending.retain(|_, p| !outlived(p.payload["kind"].as_str().unwrap_or_default(), locked));
+            before != pending.len()
+        };
+        if closed {
+            self.after_change(app);
+        }
+    }
+
     pub fn list(&self) -> Vec<Value> {
         lock(&self.pending)
             .values()
@@ -436,15 +457,32 @@ impl Prompts {
     fn after_change(&self, app: &AppHandle) {
         crate::webview_memory::wake(app, "prompt");
         let _ = app.emit_to("prompt", "prompts-changed", ());
-        if lock(&self.pending).is_empty() {
-            popups::hide(app, "prompt");
-        }
+        // Decided on the UI thread, where the window is shown too: a prompt that arrives between the check and the
+        // hide would else wait behind a hidden window until it times out.
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let state = handle.state::<Arc<AppState>>();
+            let none_left = lock(&state.prompts.pending).is_empty();
+            if none_left {
+                popups::hide(&handle, "prompt");
+            }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lock_closes_what_asks_for_the_open_vault_and_an_unlock_the_unlock_prompt() {
+        for kind in ["verify", "passkey-create", "passkey-choose", "fill-cross", "ai-run", "ssh-sign", "cli"] {
+            assert!(outlived(kind, true), "{kind}");
+            assert!(!outlived(kind, false), "{kind}");
+        }
+        assert!(outlived("unlock", false));
+        assert!(!outlived("unlock", true));
+    }
 
     #[test]
     fn a_sync_records_the_remote_size() {

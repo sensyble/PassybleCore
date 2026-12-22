@@ -42,6 +42,11 @@ pub fn open_main(app: &AppHandle) {
     // On screen first: an unlock screen that asks in between gets `false` without using the grant,
     // and asks again on `main-opened`.
     show_main(app);
+    grant_auto_hello(app);
+}
+
+/// The user opened the main window, or brought it to the front locked (front.rs).
+pub fn grant_auto_hello(app: &AppHandle) {
     if let Some(state) = app.try_state::<Arc<AppState>>() {
         lock(&state.auto_hello).grant(Instant::now());
     }
@@ -56,7 +61,7 @@ pub fn main_on_screen(app: &AppHandle) -> bool {
 }
 
 /// The unlock screen asks whether it may start Windows Hello by itself: `true` once after the
-/// user opened the window ([`open_main`]) while it is on screen; never for a window nobody opened
+/// user opened the window ([`open_main`]) or brought it to the front (front.rs) while it is on screen; never for a window nobody opened
 /// (a start with Windows, sign-in, resume, a lock).
 #[tauri::command]
 pub fn take_auto_hello(app: AppHandle) -> bool {
@@ -66,11 +71,13 @@ pub fn take_auto_hello(app: AppHandle) -> bool {
 }
 
 pub fn show_main(app: &AppHandle) {
+    crate::front::main_shown();
     set_dock_icon(app, true);
     if let Some(window) = app.get_webview_window("main") {
         let shown = window.clone();
         webview_memory::shown(&window, move || {
             let _step = crate::ui_watchdog::step("show the main window");
+            crate::front::main_shown();
             let _ = shown.unminimize();
             let _ = shown.show();
             let _ = shown.set_focus();
@@ -88,10 +95,12 @@ pub fn hide(app: &AppHandle, label: &str) {
     if label == "main" {
         set_dock_icon(app, false);
     }
+    crate::front::hidden(label);
     if let Some(window) = app.get_webview_window(label) {
         if label == "totp" {
-            // Shown natively without activation; hide it the same way.
-            platform::hide_without_activation(&window);
+            // Shown natively without activation; hide it the same way. On the UI thread, which has the window's
+            // handle: asking for it from a lock would wait for that thread.
+            let _ = app.run_on_main_thread(move || platform::hide_without_activation(&window));
         } else {
             let _ = window.hide();
         }
@@ -154,7 +163,7 @@ pub fn show_quickpick(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("quickpick") {
         let shown = window.clone();
         webview_memory::shown(&window, move || {
-            let _step = crate::ui_watchdog::step("show the prompt window");
+            let _step = crate::ui_watchdog::step("show the login picker");
             let _ = shown.center();
             let _ = shown.show();
             let _ = shown.set_focus();
@@ -299,6 +308,9 @@ mod tests {
             (include_str!("support.rs"), "show-support"),
             (include_str!("ui.rs"), "server-pair-requested"),
             (include_str!("ui.rs"), "show-item"),
+            (include_str!("ui.rs"), "switch-vault"),
+            (include_str!("account.rs"), "show-account"),
+            (include_str!("otpauth.rs"), "otpauth-requested"),
         ] {
             let emit = format!("\"main\", \"{event}\"");
             assert!(file.contains(&emit), "{event}");

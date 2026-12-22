@@ -6,6 +6,8 @@
 //! "Passyble is read-only until you update." A test checks that every registered command is in exactly one of
 //! [`ALLOWED`] and [`BLOCKED`].
 
+use std::sync::Arc;
+
 use tauri::ipc::Invoke;
 use tauri::Wry;
 
@@ -397,6 +399,7 @@ pub fn gate<F>(handler: F) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'stat
 where
     F: Fn(Invoke<Wry>) -> bool + Send + Sync + 'static,
 {
+    let handler = Arc::new(handler);
     move |invoke: Invoke<Wry>| {
         let command = invoke.message.command();
         if refuses(command) && crate::app_versions::blocked() {
@@ -404,7 +407,8 @@ where
             invoke.resolver.reject(refused_text());
             return true;
         }
-        handler(invoke)
+        // Off the UI thread, all but the few that must be there.
+        crate::command_threads::dispatch(&handler, invoke)
     }
 }
 

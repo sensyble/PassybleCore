@@ -803,6 +803,7 @@ fn icloud_drive_dir() -> Option<PathBuf> {
 #[tauri::command]
 pub async fn pick_vault_file(app: AppHandle) -> Res<Option<String>> {
     blocking(move || {
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()
@@ -822,6 +823,7 @@ pub async fn pick_vault_file(app: AppHandle) -> Res<Option<String>> {
 #[tauri::command]
 pub async fn pick_vault_save(app: AppHandle) -> Res<Option<String>> {
     blocking(move || {
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()
@@ -1882,6 +1884,7 @@ pub async fn ssh_key_export(
             .map(|n| n.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect::<String>())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "id_ed25519".to_string());
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()
@@ -2970,18 +2973,23 @@ pub fn totp_popup_copy(state: AppState_<'_>) -> Res<()> {
 #[tauri::command]
 pub fn totp_popup_type(app: AppHandle) -> Res<()> {
     let state = app_state(&app);
-    let popup = guard(&state.totp_popup)
-        .take()
+    let (item_id, target) = guard(&state.totp_popup)
+        .as_ref()
+        .map(|p| (p.item_id.clone(), p.target.clone()))
         .ok_or_else(|| tr!("errors.no_code_to_type"))?;
-    let target = popup.target.ok_or_else(|| tr!("errors.no_window"))?;
-    let code = totp_for(&state, &popup.item_id)?["code"]
+    let target = target.ok_or_else(|| tr!("errors.no_window"))?;
+    let code = totp_for(&state, &item_id)?["code"]
         .as_str()
         .unwrap_or_default()
         .to_string();
+    // Only now: after an error the popup still shows its code and can copy it. Once: a double click types it once.
+    if guard(&state.totp_popup).take().is_none() {
+        return Ok(());
+    }
     popups::hide(&app, "totp");
     thread::spawn(move || {
         if autotype::type_into(&app, &target, &code) {
-            record_use(&app_state(&app), &popup.item_id);
+            record_use(&app_state(&app), &item_id);
         }
     });
     Ok(())
@@ -3014,13 +3022,13 @@ pub fn quickpick_state(state: AppState_<'_>) -> Res<Value> {
 #[tauri::command]
 pub fn quickpick_choose(app: AppHandle, id: String) -> Res<()> {
     let state = app_state(&app);
-    let pick = guard(&state.quickpick)
-        .take()
-        .ok_or_else(|| tr!("errors.nothing_to_type_into"))?;
     let item = state
         .vault()?
         .get(id)
         .ok_or_else(|| tr!("errors.item_not_found"))?;
+    let pick = guard(&state.quickpick)
+        .take()
+        .ok_or_else(|| tr!("errors.nothing_to_type_into"))?;
     popups::hide(&app, "quickpick");
     thread::spawn(move || autotype::type_login(&app, &pick.target, &item));
     Ok(())

@@ -22,6 +22,16 @@ mod stub;
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub use stub::*;
 
+/// What keeps the person away from the desktop (`pass_windows::session`, `pass_macos::session` where there is a watcher).
+#[cfg(not(any(windows, target_os = "macos")))]
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Away {
+    Locked,
+    Disconnected,
+    Asleep,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Target {
     /// The HWND as an integer (HWND itself isn't `Send`).

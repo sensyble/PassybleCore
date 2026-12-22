@@ -178,6 +178,7 @@ pub async fn recovery_code_save(app: AppHandle, code: String) -> Res<Option<Stri
             .active()
             .map(|v| v.name.clone())
             .unwrap_or_default();
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()

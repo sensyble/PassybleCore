@@ -83,6 +83,16 @@ pub fn init(app: &AppHandle) {
     });
 }
 
+/// Writes the cache, not under the lock: the UI thread asks [`blocked`] and must not wait for the disk.
+fn keep(what: &str) {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = lock(&WRITING);
+    let cache = with_state(|s| s.cache.clone());
+    if let Err(e) = cache.save(&cache_path()) {
+        plog!("app versions: couldn't keep {what}: {e}");
+    }
+}
+
 pub fn blocked() -> bool {
     with_state(|s| s.requirement.as_ref().is_some_and(Requirement::is_required))
 }
@@ -166,17 +176,15 @@ pub fn refresh(app: &AppHandle) -> bool {
     let current = current(app);
     let (fresh, was, now) = with_state(|s| {
         let fresh = s.cache.record(body.as_deref(), now_ms());
-        if fresh {
-            if let Err(e) = s.cache.save(&cache_path()) {
-                plog!("app versions: couldn't keep the answer: {e}");
-            }
-        }
         let was = s.requirement.as_ref().is_some_and(Requirement::is_required);
         let requirement = s.cache.requirement(&current, PLATFORM);
         let now = requirement.is_required();
         s.requirement = Some(requirement);
         (fresh, was, now)
     });
+    if fresh {
+        keep("the answer");
+    }
     if was != now {
         plog!(
             "app versions: {}",
@@ -230,15 +238,16 @@ pub fn app_versions_status(app: AppHandle) -> Value {
 /// Closes "Update available" for recommended `version` (it shows again for a higher one).
 #[tauri::command]
 pub fn app_versions_dismiss(app: AppHandle, version: String) -> Value {
-    with_state(|s| {
-        if matches!(&s.requirement, Some(Requirement::Recommended { version: v, .. }) if *v == version)
-        {
+    let dismissed = with_state(|s| {
+        let current = matches!(&s.requirement, Some(Requirement::Recommended { version: v, .. }) if *v == version);
+        if current {
             s.cache.dismissed = Some(version);
-            if let Err(e) = s.cache.save(&cache_path()) {
-                plog!("app versions: couldn't keep the dismissal: {e}");
-            }
         }
+        current
     });
+    if dismissed {
+        keep("the dismissal");
+    }
     let status = status(&app);
     let _ = app.emit("app-versions", status.clone());
     status
@@ -250,7 +259,7 @@ pub fn app_versions_dismiss(app: AppHandle, version: String) -> Value {
 pub async fn app_versions_update(app: AppHandle) -> Result<Value, String> {
     if crate::updates::can_self_update(&app) {
         if !crate::updates::update_found() {
-            let _ = crate::updates::check(&app).await;
+            let _ = crate::updates::check(&app, true).await;
         }
         if crate::updates::update_found() {
             crate::updates::update_install(app).await?;

@@ -789,6 +789,7 @@ pub(crate) fn signed_in_with(app: &AppHandle, ep: &Endpoints, tokens: &Tokens) -
 /// confirm; Sign in runs the sign-in on its own thread, so it works locked too.
 pub fn show_from_extension(app: &AppHandle, sign_in: bool) {
     if !sign_in {
+        crate::webview_memory::wake(app, "main");
         let _ = app.emit_to("main", "show-account", json!({}));
         crate::popups::open_main(app);
         return;

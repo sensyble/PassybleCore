@@ -217,7 +217,14 @@ impl AppUi {
             }
             match answers.try_recv() {
                 Ok(answer) => break Attended::Answer(answer),
-                Err(mpsc::TryRecvError::Disconnected) => break Attended::Closed,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    // This very Hello may have unlocked the vault, which closes the unlock prompt
+                    // (`Prompts::lock_changed`): its answer comes right behind.
+                    match rx.recv_timeout(Duration::from_millis(300)) {
+                        Ok(result) => return Attended::Done(result),
+                        Err(_) => break Attended::Closed,
+                    }
+                }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
             let focus = hello::focus::status(owner).unwrap_or(HelloFocus::Starting);
@@ -335,6 +342,8 @@ impl AppUi {
                     popups::show_prompt(&self.app);
                 }
                 Ok(answer) => return close(answer_outcome(&answer)),
+                // Unlocked in the main window or the browser meanwhile, which closed the prompt.
+                Err(_) if !agent.is_locked() => return close(HelloOutcome::Unlocked),
                 Err(_) => return close(HelloOutcome::Cancelled),
             }
         }
@@ -1277,9 +1286,11 @@ impl Ui for AppUi {
             if unlocked {
                 // The vault view's own "Switch vault": the other vault's unlock over this one,
                 // which stays open until then (vault.js `switchTo`).
+                crate::webview_memory::wake(&app, "main");
                 let _ = app.emit_to("main", "switch-vault", json!({ "id": id }));
                 popups::show_main(&app);
             } else if vaults::activate(&app, &id).is_ok() {
+                crate::webview_memory::wake(&app, "main");
                 let _ = app.emit_to("main", "switch-vault", json!({ "id": id }));
                 popups::open_main(&app);
             }
@@ -1532,9 +1543,11 @@ impl Ui for AppUi {
         // Neither a lock (auto-lock, Win+L, sleep, a full lock) nor an unlock is the user asking
         // for Windows Hello: a window opened earlier doesn't start it on the unlock screen now.
         lock(&state.auto_hello).clear();
+        crate::front::lock_changed(locked);
+        state.prompts.lock_changed(&self.app, locked);
         let _ = self.app.emit("lock-state", payload.clone());
-        // A main window hidden in the tray rests deeper once it has cleared itself.
-        crate::webview_memory::set_locked(&self.app, locked);
+        // Nothing in here waits for the UI thread: a lock (auto-lock, Win+L, sleep) must clear the secrets and
+        // tell the extension also while a window is stuck.
         if let Some(server) = state.server.get() {
             server.notify("lock_state", payload);
         }
@@ -1554,15 +1567,16 @@ impl Ui for AppUi {
             crate::health::on_lock(&self.app);
             // Files opened from the vault go with it.
             crate::attachments::on_lock();
-            popups::hide(&self.app, "totp");
-            popups::hide(&self.app, "quickpick");
-            popups::hide(&self.app, "quickaccess");
-            popups::hide(&self.app, "qrscan");
+            for popup in ["totp", "quickpick", "quickaccess", "qrscan"] {
+                popups::hide(&self.app, popup);
+            }
         } else {
             self.prefer_password.store(false, Ordering::Relaxed);
             state.resolve_unlock_waiters(true);
             state.kick_sync();
         }
+        // A main window hidden in the tray rests deeper once it has cleared itself.
+        crate::webview_memory::set_locked(&self.app, locked);
         crate::tray::update(&self.app, locked, soft);
     }
 }

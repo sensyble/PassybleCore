@@ -11,6 +11,8 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 pub const CLEAR_AFTER: Duration = Duration::from_secs(45);
+const CLEAR_RETRY: Duration = Duration::from_millis(500);
+const CLEAR_TRIES: u32 = 120;
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static LAST: Mutex<Option<(u64, Zeroizing<String>)>> = Mutex::new(None);
@@ -25,11 +27,28 @@ pub fn clear_now() {
     let Some((_, copied)) = last().take() else {
         return;
     };
-    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-        if clipboard.get_text().ok().as_deref() == Some(copied.as_str()) {
-            let _ = clipboard.clear();
+    for _ in 0..5 {
+        if cleared(&copied) {
+            return;
         }
+        thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Clears the clipboard if it still holds `copied`. `false`: another program has it open, so nothing is known yet.
+fn cleared(copied: &str) -> bool {
+    let Ok(mut clipboard) = arboard::Clipboard::new() else {
+        return false;
+    };
+    match clipboard.get_text() {
+        Ok(text) => text != copied || clipboard.clear().is_ok(),
+        Err(e) => holds_no_text(&e),
+    }
+}
+
+/// An error that means the copy is gone (an image, a file, nothing), not that the clipboard can't be read now.
+fn holds_no_text(e: &arboard::Error) -> bool {
+    matches!(e, arboard::Error::ContentNotAvailable | arboard::Error::ConversionFailure)
 }
 
 pub fn copy_secret(text: &str) -> Result<(), String> {
@@ -65,17 +84,31 @@ pub fn copy_secret(text: &str) -> Result<(), String> {
             if GENERATION.load(Ordering::SeqCst) != generation {
                 return;
             }
-            {
-                let mut last = last();
-                if last.as_ref().is_some_and(|(g, _)| *g == generation) {
-                    *last = None;
+            // Another program can have the clipboard open just now (a clipboard manager, a remote desktop): the
+            // secret would stay there for good, so it is tried again, for up to a minute.
+            for _ in 0..CLEAR_TRIES {
+                if cleared(&copied) || GENERATION.load(Ordering::SeqCst) != generation {
+                    break;
                 }
+                thread::sleep(CLEAR_RETRY);
             }
-            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                if clipboard.get_text().ok().as_deref() == Some(copied.as_str()) {
-                    let _ = clipboard.clear();
-                }
+            // Only now: quitting meanwhile still clears it ([`clear_now`]).
+            let mut last = last();
+            if last.as_ref().is_some_and(|(g, _)| *g == generation) {
+                *last = None;
             }
         });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_clipboard_is_tried_again_and_one_without_text_is_not() {
+        assert!(!holds_no_text(&arboard::Error::ClipboardOccupied));
+        assert!(holds_no_text(&arboard::Error::ContentNotAvailable));
+        assert_eq!(CLEAR_RETRY * CLEAR_TRIES, Duration::from_secs(60));
+    }
 }

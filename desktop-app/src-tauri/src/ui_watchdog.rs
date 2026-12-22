@@ -14,6 +14,8 @@ use tauri::AppHandle;
 const EVERY: Duration = Duration::from_secs(2);
 /// Missed checks before the UI thread counts as stuck (about 12 s).
 const STUCK_AFTER: u32 = 6;
+/// A window's command (a save, a lock) that runs longer than this is named in the log.
+const COMMAND_STUCK: Duration = Duration::from_secs(20);
 
 static WAITING: AtomicBool = AtomicBool::new(false);
 static STEP: Mutex<&'static str> = Mutex::new("");
@@ -32,6 +34,11 @@ impl Drop for Step {
     fn drop(&mut self) {
         *STEP.lock().unwrap_or_else(|p| p.into_inner()) = self.0;
     }
+}
+
+/// Names a part of the start-up, which runs on the UI thread before it answers anything; `""` at its end.
+pub fn stage(name: &'static str) {
+    *STEP.lock().unwrap_or_else(|p| p.into_inner()) = name;
 }
 
 fn last_step() -> &'static str {
@@ -83,6 +90,12 @@ pub fn start(app: &AppHandle) {
                         missed * EVERY.as_secs() as u32
                     ),
                     None => {}
+                }
+                if let Some(command) = crate::command_threads::stuck(COMMAND_STUCK) {
+                    crate::applog::plog!(
+                        "commands: {command} has not ended for {} s",
+                        COMMAND_STUCK.as_secs()
+                    );
                 }
                 if answered {
                     WAITING.store(true, Ordering::Relaxed);

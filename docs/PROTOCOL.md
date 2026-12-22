@@ -1131,7 +1131,7 @@ mediation sends only `passkey.find` (names, no prompt) until the user picks a pa
 extension's passkey card, and a page's own `get()` / `create()` only `passkey.find` / `passkey.create_options` until
 the user decides in the extension's card in the page (its "Unlock and sign in" / "Unlock and save" unlocks there,
 Windows Hello or the master password frame, never the desktop app's unlock window). The desktop app's own window starts
-Windows Hello only when the user opened it (Core/desktop-app/README.md, "Windows Hello unlock"); a start with Windows
+Windows Hello only when the user opened it or brought it to the front locked (Core/desktop-app/README.md, "Windows Hello unlock"); a start with Windows
 (`--background`), Windows sign-in and resume from sleep never do.
 
 **Activity.** The auto-lock ("Auto-lock" in the desktop app's settings) runs from the last *use* of the unlocked
@@ -2052,7 +2052,7 @@ Errors use the same codes: `cancelled` (declined, unlock or user verification ca
 
 | command | args | result |
 |---|---|---|
-| `take_auto_hello` | none | `true` once after the user opened the main window (tray, Start menu, a second launch, the start-up window of a start without `--background`, "Open in Passyble"), within 90 s and while the window is on screen (shown, not minimized): the unlock screen may start Windows Hello by itself. `false` for a window nobody opened (a start with Windows), after a lock or unlock, or once the window was hidden. The window hears `main-opened` when the user opens it |
+| `take_auto_hello` | none | `true` once after the user opened the main window (tray, Start menu, a second launch, the start-up window of a start without `--background`, "Open in Passyble") or brought it to the front already locked, within 90 s and while the window is on screen (shown, not minimized): the unlock screen may start Windows Hello by itself. `false` for a window nobody opened (a start with Windows), after a lock or unlock, or once the window was hidden. The window hears `main-opened` when the user opens it or brings it to the front locked |
 | `cancel_hello_unlock` | none | the unlock screen's Windows Hello is called off (typing the master password, "Use master password instead"): `true` if one was pending |
 | `delete_item` | `{ id }` | deletes (tombstones) the item and keeps a copy in memory for 60 s, dropped on lock: `{ undo_secs }` |
 | `restore_item` | `{ id }` | Undo: writes that copy back (a newer version than the deletion, so it returns everywhere after sync); the item DTO. Error after the window |

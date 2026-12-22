@@ -97,24 +97,37 @@ pub fn built(app: &AppHandle) {
 }
 
 /// Resumes a hidden window's webview before an event that fills it is sent; it rests again if it stays hidden.
+/// Never waits for the UI thread.
 pub fn wake(app: &AppHandle, label: &str) {
     let Some(window) = app.get_webview_window(label) else {
         return;
     };
     imp::wake(&window, false, Box::new(|| {}));
-    if !window.is_visible().unwrap_or(false) {
-        rest_later(app, label, SUSPEND_AFTER);
-    }
+    if_hidden(app, window, |app, label| rest_later(app, label, SUSPEND_AFTER));
+}
+
+/// Runs `then` on the UI thread if `window` is hidden. Asking for it elsewhere would wait for the UI thread, and a
+/// lock must go through while that thread is busy or stuck.
+fn if_hidden(
+    app: &AppHandle,
+    window: WebviewWindow,
+    then: impl FnOnce(&AppHandle, &str) + Send + 'static,
+) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !window.is_visible().unwrap_or(true) {
+            then(&handle, window.label());
+        }
+    });
 }
 
 /// The vault locked or unlocked. A main window hidden while it locks is suspended once its page has cleared.
+/// Never waits for the UI thread.
 pub fn set_locked(app: &AppHandle, locked: bool) {
     let was = LOCKED.swap(locked, Ordering::Relaxed);
     if locked && !was {
         if let Some(main) = app.get_webview_window("main") {
-            if !main.is_visible().unwrap_or(true) {
-                rest_later(app, "main", SUSPEND_AFTER);
-            }
+            if_hidden(app, main, |app, label| rest_later(app, label, SUSPEND_AFTER));
         }
     }
 }

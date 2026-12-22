@@ -165,6 +165,7 @@ pub async fn export_vault(
                 return Err(tr!("errors.wrong_master_password"));
             }
         }
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()

@@ -380,7 +380,8 @@ pub fn apply(app: &AppHandle, action: Action, choice: Choice) -> Result<(), Stri
     })
 }
 
-/// Runs `action` on the main thread: anything that may wait (an unlock, the screen capture) runs on its own thread.
+/// Runs `action` on the main thread: anything that may wait (a save, an unlock, the screen capture, the clipboard)
+/// runs on another.
 fn run(app: &AppHandle, action: Action) {
     match action {
         Action::QuickAccess => crate::quick_access::open(app),
@@ -389,7 +390,7 @@ fn run(app: &AppHandle, action: Action) {
         Action::ShowApp => crate::popups::open_main(app),
         Action::Lock => {
             crate::popups::hide(app, "quickaccess");
-            crate::tray::lock_now(app);
+            crate::tray::lock_soon(app);
         }
         Action::SyncNow => crate::tray::sync_now(app),
         Action::GeneratePassword => crate::tray::generate_and_copy(app),

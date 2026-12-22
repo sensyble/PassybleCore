@@ -988,7 +988,11 @@ up, Windows Hello is the default everywhere Passyble needs to be unlocked:
 * **Main window**: the unlock screen shows "Unlock with Windows Hello" with "Use master password instead"
   below it, and starts the Hello prompt by itself for the active vault only when you just opened the window:
   the tray icon or its **Open**, the Start menu or a second launch, the window of a start without
-  `--background` (also right after a restart or an update you chose), **Open in Passyble** from the browser.
+  `--background` (also right after a restart or an update you chose), **Open in Passyble** from the browser; or
+  brought it to the front already locked (Alt+Tab, its taskbar button, a click on it), once each time. Not when the
+  focus only came back: from the lock screen, a user switch or sleep, from the Hello dialog (also cancelled), a file
+  dialog or a popup of Passyble's own, within 3 s of a lock, or because Passyble brought the window up
+  (`src-tauri/src/front.rs`).
   `popups::open_main` gives the window a one-time grant for that (`startup::AutoHello`, good for 90 s, so a
   Hello that reports itself ready only after Windows sign-in still starts), which the unlock screen takes with
   `take_auto_hello` (only while the window is on screen: shown and not minimized). Nothing else starts it: not
@@ -1889,6 +1893,17 @@ Code: `src-tauri/src/support.rs`, `ui/views/support.js` and `support-model.js` (
   addresses, URLs or paths.
 * **Reply polling**: the desktop has no push, so a background poll (first after 2 minutes, then every 15 minutes,
   only while there are tickets to follow) looks for staff replies and shows them in the tray tooltip and as a toast.
+
+## Threads: what may run on the UI thread
+
+Tauri runs a plain `#[tauri::command] fn` on the UI thread, which every window, the tray and the shortcuts need. One
+that waits there (a lock, the disk, another program) freezes all of Passyble, so `src-tauri/src/command_threads.rs`
+gives each plain command a place: `UI_THREAD` (never waits), `ORDERED` (one thread, in the order sent, so a save, a
+delete and the list after them never overlap), `PROMPTS` (a second one, so a prompt answers while a save waits for a
+disk) or `OWN_THREAD`. A test fails for a plain command without a place, and for one in `UI_THREAD` that takes a lock.
+Off the UI thread, never hold a lock while asking a window for something (`is_visible`, `hwnd`, monitors): that waits
+for the UI thread. `ui_watchdog.rs` logs a UI thread that stops answering, the start-up step it was in, and a command
+that has not ended for 20 s.
 
 ## Memory and open speed
 

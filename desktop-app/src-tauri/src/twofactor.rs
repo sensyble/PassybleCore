@@ -237,6 +237,7 @@ mod imp {
         }
         let (_, webdav, _, _) = active_server(app)?;
         let host = webdav.host();
+        let _open = crate::front::own_dialog();
         let mut dialog = app
             .dialog()
             .file()
