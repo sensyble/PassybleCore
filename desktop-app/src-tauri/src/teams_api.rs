@@ -374,6 +374,18 @@ fn agent_builder(file: bool) -> ureq::AgentBuilder {
     }
 }
 
+/// For a vault file, up or down, from a server that shows one of `pins` (none: the public CAs vouch for it).
+#[cfg(feature = "webdav")]
+pub(crate) fn file_agent(pins: &[String]) -> Result<ureq::Agent, ApiError> {
+    let pins: Vec<String> = pins.iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+    let mut builder = agent_builder(true);
+    if !pins.is_empty() {
+        let config = pinned::config(&pins).ok_or_else(|| ApiError::Network(crate::i18n::tr!("errors.teams_tls_setup")))?;
+        builder = builder.tls_connector(pass_core::ureq_tls(config));
+    }
+    Ok(builder.build())
+}
+
 #[cfg(feature = "webdav")]
 impl Transport for UreqTransport {
     fn send(&self, request: &Request) -> Result<Answer, ApiError> {
@@ -536,6 +548,16 @@ pub struct StoredKeys {
     pub fingerprint: String,
 }
 
+/// What a service says about itself (`GET .../info`): its `features`, `null` for one from before them. Anything else with
+/// a 200 (a sign-in page, a proxy's own answer) is no answer of the service, and says nothing about its version.
+fn info_features(info: Value) -> Result<Value, ApiError> {
+    match info.get("features") {
+        Some(f) if f.is_object() => Ok(f.clone()),
+        None if info.get("version").is_some_and(Value::is_string) => Ok(Value::Null),
+        _ => Err(unexpected()),
+    }
+}
+
 /// Publishes this account's sharing keys with `put`. A service from before 0.2 refuses the quantum-resistant part, so
 /// it gets the classic keys alone, once (`classic_there`: it has them). `Ok(true)`: everything is published; `false`:
 /// ask again later, the service may have been updated by then.
@@ -551,7 +573,8 @@ fn publish(
     if keys.kem_pub.is_some() {
         let ready = match features() {
             Ok(f) => f.get("kem_keys").and_then(Value::as_bool) == Some(true),
-            Err(ApiError::Refused { status: 404, .. } | ApiError::Unexpected(_)) => false,
+            // From before `info`. An answer that isn't the service's says nothing: send nothing.
+            Err(ApiError::Refused { status: 404, .. }) => false,
             Err(e) => return Err(e),
         };
         if !ready {
@@ -631,11 +654,7 @@ impl<'a> ServerApi<'a> {
 
     /// `GET /api/v1/info` `features` (`create_vault`, `max_owned_vaults`, ...).
     pub fn features(&self) -> Result<Value, ApiError> {
-        Ok(self
-            .call("GET", "/api/v1/info", None)?
-            .get("features")
-            .cloned()
-            .unwrap_or(Value::Null))
+        info_features(self.call("GET", "/api/v1/info", None)?)
     }
 
     /// A new vault owned by this account, `<user>/<name>`: `kind` `department` or
@@ -775,6 +794,146 @@ pub struct CloudShared {
     pub hold_reason: Option<String>,
 }
 
+/// `GET /orgs/<g>/me/handover`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct MyHandover {
+    /// `not_chosen`, `allow`, `refuse`, or `not_applicable` (the owner, not a Team).
+    pub state: String,
+    #[serde(default)]
+    pub revision: Option<String>,
+    pub owner: HandoverOwner,
+    #[serde(default)]
+    pub account_recovery: bool,
+    pub vaults: Vec<MyHandoverVault>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct HandoverOwner {
+    pub account_id: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct MyHandoverVault {
+    pub id: String,
+    pub vault_id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub handover: Option<Prepared>,
+}
+
+/// A handover as the service keeps it: enough to tell whether it is the one this app made.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Prepared {
+    pub id: String,
+    pub base_digest: String,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Reported {
+    pub epoch: u64,
+    #[serde(default)]
+    pub managers: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Departure {
+    pub vaults: Vec<String>,
+    pub to_owner: Vec<String>,
+    pub unmanaged: Vec<String>,
+}
+
+/// A handover released to this account. The secret opens it: never logged, shown or kept.
+#[derive(Clone)]
+pub struct ReleasedHandover {
+    pub id: String,
+    /// The vault's entry at the service (`shv_...`).
+    pub vault: String,
+    pub vault_id: String,
+    pub label: String,
+    pub vault_path: String,
+    pub from_email: String,
+    pub handover: pass_core::VaultHandover,
+    pub release_secret: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for ReleasedHandover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReleasedHandover")
+            .field("id", &self.id)
+            .field("vault_id", &self.vault_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A handover nobody can open any more: only ending it is left.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct UnreadableHandover {
+    pub id: String,
+    pub vault_id: String,
+    pub label: String,
+    pub from_email: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Released {
+    pub handovers: Vec<ReleasedHandover>,
+    pub unreadable: Vec<UnreadableHandover>,
+}
+
+fn released(answer: Value) -> Result<Released, ApiError> {
+    #[derive(Deserialize)]
+    struct One {
+        id: String,
+        vault: String,
+        vault_id: String,
+        #[serde(default)]
+        label: String,
+        vault_path: String,
+        #[serde(default)]
+        from_email: String,
+        handover: pass_core::VaultHandover,
+        release_secret: String,
+    }
+    let list = |name: &str| answer.get(name).and_then(Value::as_array).cloned();
+    let mut out = Released {
+        handovers: Vec::new(),
+        unreadable: list("unreadable")
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| serde_json::from_value::<UnreadableHandover>(v).ok())
+            .filter(|u| !u.id.is_empty())
+            .collect(),
+    };
+    for v in list("handovers").ok_or_else(unexpected)? {
+        // One this app can't read (from a later version, say) doesn't hide the others, and isn't ended.
+        let Ok(one) = serde_json::from_value::<One>(v) else {
+            crate::applog::plog!("teams: a handover in a form this app doesn't know");
+            continue;
+        };
+        if one.handover.handover_id != one.id || one.handover.vault_id != one.vault_id {
+            continue;
+        }
+        out.handovers.push(ReleasedHandover {
+            id: one.id,
+            vault: one.vault,
+            vault_id: one.vault_id,
+            label: one.label,
+            vault_path: one.vault_path,
+            from_email: one.from_email,
+            handover: one.handover,
+            release_secret: Zeroizing::new(one.release_secret),
+        });
+    }
+    Ok(out)
+}
+
 #[derive(Clone)]
 pub struct AccountApi<'a> {
     base: String,
@@ -846,11 +1005,7 @@ impl<'a> AccountApi<'a> {
 
     /// `GET /v1/info` `features` (`kem_keys`), `null` before 0.2.
     fn features(&self) -> Result<Value, ApiError> {
-        Ok(self
-            .call("GET", "/info", None)?
-            .get("features")
-            .cloned()
-            .unwrap_or(Value::Null))
+        info_features(self.call("GET", "/info", None)?)
     }
 
     /// [`publish`] for this account.
@@ -1103,6 +1258,85 @@ impl<'a> AccountApi<'a> {
         self.call("POST", &format!("{}/leave", Self::org(g)), None)
     }
 
+    /// Leaves with what the member was shown: these handovers go to the owner, and vaults may stay without a manager
+    /// only with `accept_unmanaged`. Otherwise `409 handover_changed` or `409 vaults_unmanaged`, and nothing happened.
+    pub fn leave_org_with(&self, g: &str, handovers: &[String], accept_unmanaged: bool) -> Result<Value, ApiError> {
+        self.call(
+            "POST",
+            &format!("{}/leave", Self::org(g)),
+            Some(json!({ "handovers": handovers, "accept_unmanaged": accept_unmanaged })),
+        )
+    }
+
+    /// The caller's own choice about the vaults only they manage in a Team, and what is prepared.
+    pub fn my_handover(&self, g: &str) -> Result<MyHandover, ApiError> {
+        typed(self.call("GET", &format!("{}/me/handover", Self::org(g)), None)?)
+    }
+
+    /// Allows it: `owner` is who the member was shown, `replaces` the revision they were shown.
+    pub fn handover_allow(&self, g: &str, owner: &str, replaces: Option<&str>) -> Result<MyHandover, ApiError> {
+        typed(self.call(
+            "PUT",
+            &format!("{}/me/handover", Self::org(g)),
+            Some(json!({ "choice": "allow", "owner_id": owner, "replaces": replaces })),
+        )?)
+    }
+
+    /// Refuses it, whatever was chosen before.
+    pub fn handover_refuse(&self, g: &str) -> Result<MyHandover, ApiError> {
+        typed(self.call("PUT", &format!("{}/me/handover", Self::org(g)), Some(json!({ "choice": "refuse" })))?)
+    }
+
+    fn vault_route(g: &str, v: &str, what: &str) -> String {
+        format!("{}/vaults/{}/{what}", Self::org(g), segment(v))
+    }
+
+    pub fn put_handover(&self, g: &str, v: &str, made: &pass_core::VaultHandoverCreated) -> Result<Prepared, ApiError> {
+        typed(self.call(
+            "PUT",
+            &Self::vault_route(g, v, "handover"),
+            Some(json!({ "handover": made.handover(), "release_secret": made.release_secret() })),
+        )?)
+    }
+
+    pub fn delete_handover(&self, g: &str, v: &str) -> Result<Value, ApiError> {
+        self.call("DELETE", &Self::vault_route(g, v, "handover"), None)
+    }
+
+    /// Reports who manages a vault, from its signed list. The answer is what the service has now. `replaces` puts a
+    /// report right that has a higher epoch than the list.
+    pub fn put_managers(&self, g: &str, v: &str, epoch: u64, managers: &[String], replaces: Option<u64>) -> Result<Reported, ApiError> {
+        let mut body = json!({ "epoch": epoch, "managers": managers });
+        if let Some(stored) = replaces {
+            body["replaces"] = json!(stored);
+        }
+        typed(self.call("PUT", &Self::vault_route(g, v, "managers"), Some(body))?)
+    }
+
+    /// The handovers released to the caller, and the ones the service can't read any more.
+    pub fn handovers(&self, g: &str) -> Result<Released, ApiError> {
+        released(self.call("GET", &format!("{}/handovers", Self::org(g)), None)?)
+    }
+
+    /// Ends a released handover: `ok`, `stale`, `invalid`, or `dismissed` (fresh sign-in).
+    pub fn handover_result(&self, g: &str, id: &str, result: &str) -> Result<Value, ApiError> {
+        self.call(
+            "POST",
+            &format!("{}/handovers/{}/result", Self::org(g), segment(id)),
+            Some(json!({ "result": result })),
+        )
+    }
+
+    /// What would happen to a member's vaults on their removal, by name: `{ vaults, to_owner, unmanaged }` (admins,
+    /// fresh sign-in like the removal).
+    pub fn departure(&self, g: &str, member: &str) -> Result<Departure, ApiError> {
+        typed(self.call(
+            "GET",
+            &format!("{}/members/{}/departure", Self::org(g), segment(member)),
+            None,
+        )?)
+    }
+
     /// The caller leaves one shared vault given to them directly (`409 bad_state` through a
     /// department or everyone, `400 no_manager` for the last manager).
     pub fn leave_vault(&self, g: &str, v: &str) -> Result<Value, ApiError> {
@@ -1142,8 +1376,12 @@ impl<'a> AccountApi<'a> {
         g: &str,
         member: &str,
         transfer_to: Option<&str>,
+        accept_unmanaged: bool,
     ) -> Result<Value, ApiError> {
         let mut body = json!({});
+        if accept_unmanaged {
+            body["accept_unmanaged"] = json!(true);
+        }
         if let Some(t) = transfer_to.filter(|t| !t.trim().is_empty()) {
             body["transfer_to"] = json!(t);
         }
@@ -1630,6 +1868,8 @@ pub mod answers {
             "org_department_created" => "department.created",
             "org_department_deleted" => "department.deleted",
             "org_recovery_approved" => "recovery.approved",
+            "org_handover_released" => "vault.handed_over",
+            "org_vault_unmanaged" => "vault.unmanaged",
             other => other,
         }
     }
@@ -1805,9 +2045,12 @@ pub(crate) mod tests {
                 assert_eq!(fake.requests()[0].url, info);
             }
             // No answer says nothing about the service: neither set is sent.
-            let fake = Fake::with(vec![(503, "")]);
-            assert!(publish(&fake, &keys, false).is_err());
-            assert!(sent(&fake).is_empty());
+            const PORTAL: &str = "<html>Sign in to the network</html>";
+            for (status, no_answer) in [(503, ""), (200, PORTAL), (200, ""), (200, "[]"), (200, "\"ok\""), (200, r#"{"ok":true}"#), (200, r#"{"features":1}"#)] {
+                let fake = Fake::with(vec![(status, no_answer), (200, "{}")]);
+                assert!(publish(&fake, &keys, false).is_err(), "{no_answer}");
+                assert!(sent(&fake).is_empty(), "{no_answer}");
+            }
         }
     }
 
@@ -2235,7 +2478,7 @@ pub(crate) mod tests {
         let fake = Fake::with(vec![(204, ""), (200, r#"{"offboarding":"off_1"}"#)]);
         let api = AccountApi::new("https://a", "t", &fake);
         api.set_role("g1", "gm_7", "admin").unwrap();
-        api.offboard("g1", "gm_7", Some("acc_2")).unwrap();
+        api.offboard("g1", "gm_7", Some("acc_2"), false).unwrap();
         let r = fake.requests();
         assert_eq!(r[0].method, "PATCH");
         assert_eq!(r[0].url, "https://a/v1/orgs/g1/members/gm_7");
@@ -2260,7 +2503,7 @@ pub(crate) mod tests {
             api.set_access("g1", "v1", &[json!({ "everyone": true, "role": "view" })]),
             api.set_policies("g1", &json!({ "min_password_score": 3 })),
             api.set_member_password_mode("g1", "gm_1", Some("one_password")),
-            api.offboard("g1", "gm_1", None),
+            api.offboard("g1", "gm_1", None, true),
             api.bulk_invite("g1", "a@example.com", true),
             api.bulk_invite("g1", "a@example.com", false),
             api.invite("g1", "a@example.com", "member", &[], false),

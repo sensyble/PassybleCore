@@ -55,6 +55,7 @@ mod recovery;
 mod screen_qr;
 mod server;
 mod settings;
+mod shared_file;
 mod shortcuts;
 mod setup_guide;
 mod signin;
@@ -70,6 +71,7 @@ mod teams;
 mod support;
 mod sync_schedule;
 mod teams_admin;
+mod teams_handover;
 mod teams_new_key;
 mod teams_pq;
 mod teams_api;
@@ -661,6 +663,14 @@ fn main() {
             teams_vaults::device_approval_answer,
             teams_vaults::device_approval_email,
             teams_admin::org_leave,
+            teams_handover::handover_state,
+            teams_handover::handover_choose,
+            teams_handover::handover_owner_keys,
+            teams_handover::handover_owner_pin,
+            teams_handover::handover_leave,
+            teams_handover::handover_accept,
+            teams_handover::handover_dismiss,
+            teams_handover::org_departure,
             teams_admin::org_transfer_owner,
             teams_admin::org_departments,
             teams_admin::org_department_create,

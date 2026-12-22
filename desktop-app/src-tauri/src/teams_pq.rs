@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tauri::AppHandle;
 
 use crate::commands::{blocking, pass_err};
-use crate::teams_vaults::{agent_of, backend_keys, open_shared, save_and_upload};
+use crate::teams_vaults::{agent_of, listed_keys, open_shared, save_and_upload};
 
 type Res<T> = Result<T, String>;
 
@@ -47,9 +47,11 @@ fn directory(app: &AppHandle, config: &LinkedVaultConfig, vault: &Vault) -> Vec<
     let Some(info) = vault.shared_info() else {
         return Vec::new();
     };
-    accounts_to_check(&info)
+    let to_check = accounts_to_check(&info);
+    info.members
         .iter()
-        .filter_map(|account| backend_keys(app, config, None, account).ok())
+        .filter(|m| to_check.contains(&m.account))
+        .filter_map(|m| listed_keys(app, config, &m.account, &m.fingerprint))
         .collect()
 }
 

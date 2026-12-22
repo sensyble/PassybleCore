@@ -388,6 +388,8 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
             cache().notices.extend(notices);
             // Quantum-resistant shared vaults (version 4) once every member has updated.
             crate::teams_pq::maintain_all(app, agent);
+            // After the last thing that changes a members list by itself: a handover follows one list.
+            crate::teams_handover::run(app, agent);
         }
     }
     let names: Vec<(String, String)> = configs
@@ -534,8 +536,10 @@ pub fn overview(app: &AppHandle) -> Value {
         &crate::password_mode::rule(app),
         direct_org.as_deref(),
     );
+    let handover = crate::teams_handover::overview_json(app);
     let c = cache();
     json!({
+        "handover": handover,
         "visible": overview_visible(app),
         "backend": backend.as_ref().map(|b| b.kind()),
         "account_id": backend.as_ref().map(|b| b.account_id().to_string()),
@@ -599,6 +603,18 @@ pub(crate) fn backend_keys(
         return Err(tr!("errors.teams_bad_keys"));
     }
     Ok(crate::known_keys::strongest(keys))
+}
+
+/// The keys of a member whose fingerprint the vault's signed list has as `listed`. The list vouches for them, so what the
+/// backend leaves out (the person, or the quantum-resistant part) or answers with other keys comes from what this PC has
+/// seen.
+pub(crate) fn listed_keys(
+    app: &AppHandle,
+    config: &LinkedVaultConfig,
+    account: &str,
+    listed: &str,
+) -> Option<pass_core::PublicKeys> {
+    crate::known_keys::listed(account, listed, backend_keys(app, config, None, account).ok())
 }
 
 pub(crate) fn agent_of(app: &AppHandle) -> Res<Arc<Agent>> {
@@ -1125,7 +1141,8 @@ pub async fn direct_share_start(
             .find(|(r, _)| r.id == vault.vault_id())
             .map(|(r, _)| r);
         teams::emit_changed(&app);
-        Ok(json!({ "vault": vault_ref, "waiting_for_confirmation": true }))
+        let org = vault.shared_info().and_then(|i| i.org).and_then(|org| teams::cached_org(&app, &org));
+        Ok(json!({ "vault": vault_ref, "waiting_for_confirmation": true, "org": org }))
     })
     .await
 }

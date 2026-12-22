@@ -297,6 +297,9 @@ pub(crate) fn error_code(e: &PassError) -> &'static str {
             "untrusted"
         }
         PassError::Conflict(_) if is("share.members_rollback") => "rollback",
+        // Somebody who is no longer in the list made this account a manager: the app asks first
+        // (`Vault::handover_preview`, `Vault::takeover_preview`). An open copy stays as it is.
+        PassError::Conflict(_) if is("share.handover_not_confirmed") => "not_confirmed",
         // Passyble Server's shared vault codes (pass-core `SHARED_VAULT_ERRORS`).
         PassError::Network(_) if is("server.read_only_member") => "read_only_member",
         PassError::Network(_) if is("server.subscription_inactive") => "subscription_inactive",
@@ -305,6 +308,11 @@ pub(crate) fn error_code(e: &PassError) -> &'static str {
         PassError::Network(_) | PassError::CertificateChanged(_) => "network",
         _ => "internal",
     }
+}
+
+/// Whether `e` is the core's error `key` (`share.handover_stale`, ...), in any language.
+pub fn core_error_is(e: &PassError, key: &str) -> bool {
+    pass_core::core_message_is(payload(e), key.to_string())
 }
 
 /// The core's own words of an error, without the kind prefix (`crypto failure: `, ...), which

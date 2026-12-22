@@ -1757,3 +1757,9 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 .add-choices .btn.choice { padding: 12px 14px; }
 .add-choices .choice-go { width: 16px; height: 16px; flex: none; color: var(--text-3); }
 .add-choices .btn.choice:hover .choice-go { color: var(--text); }
+
+/* Vaults that change their manager */
+.handover-page { gap: 16px; }
+.handover-members .set-label { flex-wrap: wrap; }
+.chip.danger { background: var(--danger-soft); color: var(--danger); }
+p > .block { display: block; }

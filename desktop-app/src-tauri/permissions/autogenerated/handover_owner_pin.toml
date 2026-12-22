@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-handover-owner-pin"
+description = "Enables the handover_owner_pin command without any pre-configured scope."
+commands.allow = ["handover_owner_pin"]
+
+[[permission]]
+identifier = "deny-handover-owner-pin"
+description = "Denies the handover_owner_pin command without any pre-configured scope."
+commands.deny = ["handover_owner_pin"]

@@ -38,7 +38,9 @@ import {
   validEmail,
 } from "./admin-model.js";
 import { withFreshSignIn } from "./account-keys.js";
-import { compareFirst, formDialog, labelled, leaveOrg, openConfirmKeysDialog, openNeedsCompareDialog, selectOf } from "./teams-dialogs.js";
+import { departureRows, outcomeLines } from "./handover-model.js";
+import { handoverRows, leaveWithVaults, sayOnlyManager } from "./teams-handover.js";
+import { compareFirst, formDialog, labelled, openConfirmKeysDialog, openNeedsCompareDialog, selectOf } from "./teams-dialogs.js";
 import { compareList, durationText, fingerprintText, orgKindLabel, orgRoleLabel, passwordModeLabel, recoveryQuantum, roleLabel, ROLES, strengthName } from "./teams-model.js";
 
 function rowButton(label, onClick, cls = "") {
@@ -238,7 +240,10 @@ export class OrgAdminView {
           })
         : settingsRow("logOut", this.family ? t("teams.leave_family") : t("teams.leave_team"), {
             value: t("teams.leave_org_sub"),
-            control: rowButton(t("teams.leave_org"), () => leaveOrg(this.org, () => { if (this.hooks.onLeft) this.hooks.onLeft(); }).catch((e) => this.failed(e))),
+            control: rowButton(t("teams.leave_org"), () => leaveWithVaults(this.org, {
+              done: () => { if (this.hooks.onLeft) this.hooks.onLeft(); },
+              onChoose: () => { if (this.hooks.onChoose) this.hooks.onChoose(); },
+            }).catch((e) => this.failed(e))),
           }),
     ], { sub: this.family ? t("admin.family_sub") : t("admin.team_sub") });
   }
@@ -429,6 +434,7 @@ export class OrgAdminView {
     const failed = (r && r.failed) || [];
     if (failed.length) this.showVaultLeft(name, failed);
     else toast(t("admin.vault_created", { vault: name }));
+    if (r && r.vault) sayOnlyManager(this.org, r.vault.id, name, () => { if (this.hooks.onChoose) this.hooks.onChoose(); });
   }
 
   changeRole(m) {
@@ -487,7 +493,57 @@ export class OrgAdminView {
     });
   }
 
+  /** In a Team that hands vaults over: what happens to the vaults only this person manages is shown, not chosen. */
+  async offboardTeam(m, departure, changed = false) {
+    const name = m.name || m.email;
+    const owner = this.data.members.find((x) => x.role === "owner") || {};
+    const ownerName = owner.name || owner.email || t("admin.the_owner");
+    const rows = departureRows(departure);
+    let stale = false;
+    const result = await formDialog({
+      title: t("admin.remove_title", { person: name }),
+      iconName: "logOut",
+      danger: true,
+      submit: t("common.remove"),
+      cls: rows.length ? "" : "narrow",
+      body: [
+        changed ? h("div", { class: "banner warn", role: "alert" }, icon("alert"), h("span", { class: "grow", text: t("handover.leave_changed") })) : null,
+        h("p", { text: t("admin.remove_text") }),
+        rows.length ? h("div", { class: "section-title", text: t("handover.vaults_of", { person: name }) }) : null,
+        rows.length ? handoverRows(rows, ownerName, t("handover.stays_note_admin", { person: name })) : null,
+      ],
+      onSubmit: async () => {
+        try {
+          return await this.send("org_offboard", { member: m.member_id, accountId: m.account_id, transferTo: null, acceptUnmanaged: rows.some((r) => !r.goes) });
+        } catch (e) {
+          // Something would stay without a manager that wasn't shown: look again and ask again.
+          if (errorText(e) !== t("errors.teams_transfer_required")) throw e;
+          stale = true;
+          return null;
+        }
+      },
+    });
+    if (stale) return this.offboardTeam(m, await this.send("org_departure", { member: m.member_id }), true);
+    if (!result) return undefined;
+    this.changed();
+    return this.showOffboardResult(name, result, "", ownerName);
+  }
+
   async offboard(m) {
+    if (!this.family) {
+      let departure;
+      try {
+        departure = await this.send("org_departure", { member: m.member_id });
+      } catch (e) {
+        this.failed(e);
+        return;
+      }
+      if (this.destroyed) return;
+      if (departure) {
+        await this.offboardTeam(m, departure).catch((e) => this.failed(e));
+        return;
+      }
+    }
     const others = this.data.members.filter((x) => x.account_id !== m.account_id);
     const successor = selectOf([[null, t("admin.no_successor")], ...others.map((x) => [x.account_id, x.name || x.email])], null);
     const name = m.name || m.email;
@@ -508,8 +564,10 @@ export class OrgAdminView {
     this.showOffboardResult(name, result, to ? to.name || to.email : "");
   }
 
-  showOffboardResult(name, result, to = "") {
+  showOffboardResult(name, result, to = "", owner = "") {
     const s = offboardSummary(result);
+    const outcome = outcomeLines({ owner, to_owner: s.toOwner, unmanaged: s.unmanaged });
+    if (s.toOwner.length) outcome.splice(1, 0, t("handover.outcome_asks", { owner }));
     const m = modal({ label: t("admin.removed_title", { person: name }) });
     const close = h("button", { class: "btn primary", type: "button", text: t("common.done"), on: { click: () => m.close() } });
     mount(m.box,
@@ -517,6 +575,7 @@ export class OrgAdminView {
       s.rotated.length
         ? h("div", { class: "banner ok-banner" }, icon("key"), h("span", { class: "grow", text: tn("admin.rotated", s.rotated.length, { vaults: s.rotated.join(", ") }) }))
         : null,
+      outcome.map((text) => h("p", { text })),
       this.leftToDo(name, s, to),
       s.total
         ? h("div", { class: "col" },

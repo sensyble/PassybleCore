@@ -13,15 +13,16 @@ import { accountRow } from "./account.js";
 import { openLinkDialog, openUnlinkDialog, withAccountKey, withFreshSignIn } from "./account-keys.js";
 import { adminKeyRows, openKeyNotice } from "./account-reset.js";
 import { peopleNames } from "./admin-model.js";
+import { choiceLine, eventText, handoverOf, onlyManager, questionTexts, stuckText, toChoose } from "./handover-model.js";
 import { pinnedFirst } from "./pins-model.js";
 import { OrgAdminView } from "./teams-admin.js";
+import { choicePage, giveUpHandover, leaveWithVaults, openTakeOverDialog, sayOnlyManager } from "./teams-handover.js";
 import {
   compareFirst,
   enrolComparing,
   fingerprintBox,
   formDialog,
   labelled,
-  leaveOrg,
   openDirectShareDialog,
   openEmergencyAcceptDialog,
   openEmergencyAddDialog,
@@ -85,7 +86,7 @@ export class TeamsView {
   /**
    * `hooks`: `onClose()`, `onChanged()`, `onOpenItem(id)`, `onVaultSettings(id)`, `onError(e, retry)`, `pins()` and
    * `onPin(id, pin)`. `options.section`: "shared", "invites", "confirm", "notices", "members", "send", "emergency",
-   * or an org id to open its admin page.
+   * an org id to open its admin page, or "choice:" and one for what happens to its vaults after leaving.
    */
   constructor(pane, hooks, options = {}) {
     this.pane = pane;
@@ -269,6 +270,8 @@ export class TeamsView {
     const orgs = (this.account && this.account.orgs) || [];
     const org = orgs.find((o) => o.id === section);
     if (org) return this.showOrg(org);
+    const choice = orgs.find((o) => `choice:${o.id}` === section);
+    if (choice) return this.showChoice(choice);
     if (section === "members" || section === "confirm") {
       const managed = orgs.find((o) => isOrgManager(o.role));
       if (section === "members" && managed) return this.showOrg(managed, { section });
@@ -330,6 +333,7 @@ export class TeamsView {
           }
         }, "tonal")));
     }
+    rows.push(...this.handoverNotices(o));
     for (const v of (o.vaults || []).filter(needsTrust)) {
       rows.push(this.notice("shieldAlert", t("teams.untrusted_title", { vault: v.name }), t("teams.untrusted_sub"),
         rowButton(t("teams.compare"), async () => {
@@ -350,7 +354,7 @@ export class TeamsView {
           h("span", { class: "set-title", text: t("teams.notice_title", { vault: n.name }) }),
           lines.map((l) => h("span", { class: `set-sub${l.kind === "dropped" ? " warn" : ""}`, text: l.text })))));
     }
-    if ((o.notices || []).length) {
+    if ((o.notices || []).length || handoverOf(o).events.length) {
       rows.push(h("div", { class: "set-row set-actions-row" }, h("span", { class: "spacer" }),
         rowButton(t("teams.notices_dismiss"), async () => {
           try {
@@ -368,6 +372,70 @@ export class TeamsView {
     rows.push(...this.passwordRuleRows(o.password_policy));
     if (!rows.length) return null;
     return this.mark("notices", settingsGroup(t("teams.notices"), rows, { cls: "teams-notices" }));
+  }
+
+  orgName(id) {
+    const org = ((this.account && this.account.orgs) || []).find((o) => o.id === id);
+    return (org && org.name) || "";
+  }
+
+  /** Vaults that change their manager: what the person is asked, what happened, and what still waits. */
+  handoverNotices(o, only = null) {
+    const v = handoverOf(o);
+    const mine = (x) => only === null || only(x);
+    const rows = [];
+    for (const { org, view } of only === null ? toChoose(o) : []) {
+      const team = this.orgName(org);
+      rows.push(this.notice("users", t("handover.banner", { team }), view.new_owner ? t("handover.new_owner", { owner: view.owner, team }) : "",
+        rowButton(t("handover.choose"), () => this.showChoice({ id: org, name: team }), "tonal")));
+    }
+    for (const q of v.questions.filter(mine)) {
+      rows.push(this.notice("shieldAlert", q.label, questionTexts(q).row, rowButton(t("handover.check"), () => this.takeOver(q), "tonal")));
+    }
+    for (const s of v.stuck.filter(mine)) {
+      rows.push(this.notice("clock", s.label, stuckText(s), s.give_up
+        ? rowButton(t("handover.give_up"), () => giveUpHandover(s).then((gone) => { if (gone) this.afterChange(); }).catch((e) => this.failed(e)))
+        : null));
+    }
+    for (const e of v.events.filter(mine)) {
+      rows.push(settingsRow(e.kind === "ended" ? "alert" : "key", e.label, { value: eventText(e), valueClass: e.kind === "ended" ? "warn" : "ok" }));
+    }
+    for (const e of v.early.filter(mine)) {
+      rows.push(this.notice("shieldAlert", e.label, t("handover.early", { vault: e.label, owner: e.owner, team: this.orgName(e.org) }), null));
+    }
+    return rows;
+  }
+
+  async takeOver(q) {
+    const back = this.page === "vault" ? this.vaultRef : null;
+    const taken = await openTakeOverDialog(q, { nameOfTeam: (org) => this.orgName(org) });
+    if (this.destroyed) return;
+    this.afterChange();
+    if (taken && back && this.vaultRef === back) this.showVault(back, { quiet: true });
+  }
+
+  /** "If you leave {team}". */
+  async showChoice(org) {
+    const live = this.turn("choice");
+    this.showTitle(t("handover.page_title", { team: org.name }));
+    mount(this.body, settingsRow("clock", t("common.loading"), {}));
+    this.focus();
+    let view;
+    try {
+      view = await invoke("handover_state", { org: org.id });
+    } catch (e) {
+      if (live()) mount(this.body, retryRow(errorText(e), () => this.showChoice(org)));
+      return;
+    }
+    if (!live()) return;
+    if (!view) {
+      this.showMain();
+      return;
+    }
+    mount(this.body, choicePage(org, view, {
+      failed: (e, { quiet = false } = {}) => { if (!quiet) this.failed(e); },
+      onView: () => this.afterChange(),
+    }));
   }
 
   /** A Team's password rule not met here: "Set a second password" or "Use Passyble password" per vault. */
@@ -628,11 +696,16 @@ export class TeamsView {
 
   orgsGroup(orgs) {
     if (!orgs.length) return null;
-    return this.mark("members", settingsGroup(t("teams.orgs"), orgs.map((org) => {
+    const { orgs: choices } = handoverOf(this.overview);
+    return this.mark("members", settingsGroup(t("teams.orgs"), orgs.flatMap((org) => {
+      const choice = choices[org.id];
+      const choiceRow = choice
+        ? settingsRow("logOut", t("handover.page_title", { team: org.name }), { value: choiceLine(choice), valueClass: choice.unsent ? "warn" : "", onClick: () => this.showChoice(org) })
+        : null;
       const lines = policyLines(org.policy, org.kind);
       const value = [orgKindLabel(org.kind), orgRoleLabel(org.role, org.kind), org.sign_in_ok === false ? t("teams.org_sign_in_needed") : ""].filter(Boolean).join(" · ");
       const info = lines.length ? `${t("teams.org_policies")}\n${lines.map((l) => `• ${l}`).join("\n")}` : null;
-      return isOrgManager(org.role)
+      return [isOrgManager(org.role)
         ? settingsRow(org.kind === "family" ? "heart" : "building", org.name, {
             value: org.kind === "family" ? t("teams.manage_family", { role: value }) : t("teams.manage_team", { role: value }),
             valueClass: org.sign_in_ok === false ? "warn" : "",
@@ -643,8 +716,8 @@ export class TeamsView {
             value,
             valueClass: org.sign_in_ok === false ? "warn" : "",
             info,
-            control: org.role === "owner" ? null : rowButton(t("teams.leave_org"), () => leaveOrg(org, () => this.afterChange()).catch((e) => this.failed(e))),
-          });
+            control: org.role === "owner" ? null : rowButton(t("teams.leave_org"), () => leaveWithVaults(org, { done: () => this.afterChange(), onChoose: () => this.showChoice(org) }).catch((e) => this.failed(e))),
+          }), choiceRow].filter(Boolean);
     })));
   }
 
@@ -750,7 +823,9 @@ export class TeamsView {
   async directShare() {
     const policy = this.overview && this.overview.policy ? this.overview.policy.effective : null;
     const r = await openDirectShareDialog({ policy });
-    if (r) this.afterChange();
+    if (!r) return;
+    this.afterChange();
+    if (r.vault && r.org) sayOnlyManager(r.org, r.vault.id, r.vault.name, () => this.showChoice(r.org));
   }
 
   async showVault(ref, { quiet = false } = {}) {
@@ -771,7 +846,12 @@ export class TeamsView {
       if (!live()) return;
       // Left, deleted or no longer shared: there is nothing to go back to here.
       if (quiet && !listed) this.showMain();
-      else if (!quiet) mount(this.body, retryRow(errorText(e), () => this.showVault(ref)));
+      else {
+        // It opens only after the question: that is here too, not only on the main page.
+        const waiting = this.handoverNotices(this.overview, (x) => x.vault_id === ref.id || (x.key && x.key === row.key));
+        if (waiting.length) mount(this.body, settingsGroup(t("teams.notices"), waiting));
+        else if (!quiet) mount(this.body, retryRow(errorText(e), () => this.showVault(ref)));
+      }
       return;
     }
     if (!live()) return;
@@ -868,7 +948,12 @@ export class TeamsView {
     const ruleRows = ((ov.password_policy && ov.password_policy.blocked_vaults) || []).includes(ref.id)
       ? this.passwordRuleRows(ov.password_policy)
       : [];
-    const noticeRows = [trust, signerChanged, ...ruleRows].filter(Boolean);
+    const about = this.handoverNotices(ov, (x) => x.vault_id === ref.id || (x.key && x.key === row.key));
+    const orphan = handoverOf(ov).unmanaged.includes(ref.id)
+      ? this.notice("alert", t("handover.unmanaged_title"), t("handover.unmanaged"), null)
+      : null;
+    const alone = org ? onlyManager(handoverOf(ov).orgs[org.id], ref.id, name, org.name) : null;
+    const noticeRows = [...about, orphan, trust, signerChanged, ...ruleRows].filter(Boolean);
     mount(this.body,
       noticeRows.length ? settingsGroup(t("teams.notices"), noticeRows) : null,
       settingsGroup(t("teams.this_shared_vault"), [
@@ -877,6 +962,7 @@ export class TeamsView {
           value: [org ? org.name : "", roleLabel(vault.role || row.my_role) ? t("teams.your_role", { role: roleLabel(vault.role || row.my_role) }) : ""].filter(Boolean).join(" · "),
         }),
         settingsRow("sync", t("teams.sync_state"), { value: state.text, valueClass: state.cls }),
+        alone ? settingsRow("logOut", t("handover.page_title", { team: org.name }), { value: alone, onClick: () => this.showChoice(org) }) : null,
         pqRow,
         this.hooks.onPin ? this.pinRow(ref) : null,
         i.signed_by ? settingsRow(signer.state === "changed" ? "shieldAlert" : "shield", t("teams.signed_by", { person: signedBy }), {
@@ -1031,9 +1117,9 @@ export class TeamsView {
       return;
     }
     if (!live()) return;
-    const act = async (cmd, args, done) => {
+    const act = async (cmd, args, done, through = (step) => step()) => {
       try {
-        const r = await invoke(cmd, args);
+        const r = await through(() => invoke(cmd, args));
         if (done) done(r);
         if (this.page === "emergency" && !this.destroyed) this.showEmergency();
       } catch (e) {
@@ -1057,7 +1143,8 @@ export class TeamsView {
       if (st.actions.includes("approve")) {
         controls.push(rowButton(t("emergency.approve"), async () => {
           const ok = await confirmDialog({ title: t("emergency.approve_title", { contact: g.contact }), text: g.access === "full" ? t("emergency.approve_full_text") : t("emergency.approve_view_text"), confirm: t("emergency.approve"), safe: true });
-          if (ok) act("emergency_answer", { grantId: g.grant_id, approve: true }, () => toast(t("emergency.approved")));
+          // The service may want a recent sign-in for this.
+          if (ok) act("emergency_answer", { grantId: g.grant_id, approve: true }, () => toast(t("emergency.approved")), withFreshSignIn);
         }, "tonal"));
       }
       if (st.actions.includes("remove")) {
@@ -1185,6 +1272,7 @@ export class TeamsView {
         this.showMain();
         this.afterChange();
       },
+      onChoose: () => this.showChoice(org),
       onOpenItem: (id) => this.hooks.onOpenItem && this.hooks.onOpenItem(id),
       onSections: (sections, current, { stay = false } = {}) => {
         if (this.hooks.onSections) this.hooks.onSections(sections, current, org.name);

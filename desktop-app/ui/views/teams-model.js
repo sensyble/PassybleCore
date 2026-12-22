@@ -6,6 +6,7 @@
 // "direct", role: "manage" | "edit" | "view" | "fill" | null, can_edit, can_reveal }`, items with `vault_id` and `vault`.
 
 import { formatDate, t, tn } from "../i18n.js";
+import { handoverAttention } from "./handover-model.js";
 
 export const ROLES = ["manage", "edit", "view", "fill"];
 
@@ -153,6 +154,8 @@ export function linkedErrorText(error) {
       return t("teams.error_keys_mismatch");
     case "untrusted":
       return t("teams.error_untrusted");
+    case "not_confirmed":
+      return t("teams.error_not_confirmed");
     case "rollback":
       return t("teams.error_rollback");
     case "read_only_member":
@@ -257,6 +260,7 @@ export function attentionCount(overview) {
     + (n.shared_with_you || []).length
     + (n.removed || []).length
     + (overview.notices || []).length
+    + handoverAttention(overview)
     + (overview.vaults || []).filter(needsTrust).length
     + (overview.vaults || []).filter((v) => !needsTrust(v) && signerState(v).state === "changed").length
     + ((overview.policy && overview.policy.violations) || []).length

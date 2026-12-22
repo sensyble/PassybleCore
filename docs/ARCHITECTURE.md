@@ -1865,16 +1865,47 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
   it manages (the members' keys at most every 15 minutes per vault, only for members not yet ready) and on the
   shared vault page, which shows the status line and "Upgrade now". The WebAssembly module exports `pqStatus`,
   `pqMaintain` and `pqUpgradeNow`; UniFFI exports the three `Vault` methods and `QuantumStatus`.
-* **Servers and what they leave out** (desktop). Publishing asks the service first (`features.kem_keys` of `GET
+* **Servers and what they leave out** (desktop, extension, Android). Publishing asks the service first (`features.kem_keys` of `GET
   /v1/info` or `/api/v1/info`): one from before 0.2 refuses `kem_pub` and `sig2`, so it gets the classic keys alone
-  until it has been updated. That answer decides only what is sent. Other people's keys are remembered on the PC
-  (`known-keys.jsonl`, public keys), and an answer without the `kem_pub` seen before for the same account and
-  fingerprint gets it back (`known_keys.rs`), so a server can't start a new vault without X-Wing or hold an upgrade
-  back for people who have such keys. A key this PC never saw can still be left out.
+  until it has been updated. That answer decides only what is sent, and one that isn't the service's own (a sign-in
+  page with a 200, say) decides nothing: no keys are sent until it answers. Other people's keys are remembered on the
+  device (public keys; the desktop's `known-keys.jsonl`, the extension's `known-keys.js`), and an answer without the
+  `kem_pub` seen before for the same account and fingerprint gets it back (`known_keys.rs`), so a server can't start a
+  new vault without X-Wing or hold an upgrade back for people who have such keys. For the members of an existing vault
+  the signed list has the fingerprint: when the server leaves one out, or gives other keys than the listed ones, the
+  desktop and the extension use the ones seen before for that fingerprint. A key the device never saw can still be left
+  out.
 * Tests: `core/src/vault/shared_pq_tests.rs` (upgrade, automatic trigger, "Upgrade now" with a member on an
   older app and their return, 0.1.4's refusal, rollback and downgrade refusal, X-Wing-only lists, adding people
   with and without X-Wing keys, concurrent upgrades, a member added during the upgrade, re-encryption and
   earlier keys, size); every other shared vault test runs on version 4.
+
+### 15.18 Vaults that go to the Team owner: the app's side
+
+When the only manager of a Team's shared vault leaves or is removed, the vault goes to the Team owner if that member
+allowed it, and to nobody otherwise. The crypto is `core/src/vault/handover.rs`, the service's part is in its own
+`ACCOUNTS.md`. The desktop's part is `desktop-app/src-tauri/src/teams_handover.rs`, run after every Teams refresh, and
+`desktop-app/ui/views/teams-handover.js`.
+
+* **The choice is in two places**, the home vault (synced, encrypted) and the service, and both must say "allow" for the
+  same owner with the same fingerprint before anything is prepared. A refusal in either wins. One made on the web is
+  copied into the home vault once; one made here without a connection counts at once and is sent later. An "allow" names
+  the owner and the revision the person saw; if either changed, the current state is shown and asked again.
+* **Prepared** means: the owner's fingerprint was compared, the vault was synced, the handover was made and the service's
+  copy was read back (id, digest, hash). It is made again when the vault's members list changed. After a refusal every
+  vault that had one gets a new key, also when that has to wait for a connection (`settings.json` keeps the vault's id
+  and key number, no secret).
+* **Leaving** prepares first and then tells the service the handovers by id. Anything else than what the person saw stops
+  it with nothing changed; no answer is settled by the list of Teams.
+* **Taking over** always asks, for a handover (`handover_preview`) and for a list that made this account a manager
+  without one (`takeover_preview`; then the window says only that the person signed the list and is no longer in it).
+  The answer is for one list (`confirm`). Then: open in memory, upload with `If-Match`, keep the local copy and
+  `remember_trust_of`, tell the service. On 412 it starts again from the new file, without merging. The local copy is
+  written after the upload, so that an upload that lost can't be merged by the next sync; a crash in between is found
+  as `finished`.
+* **Results**: only `stale` and `invalid` are reported by the app itself. Everything else is tried again, and only the
+  person gives a handover up (`dismissed`, with a recent sign-in).
+* A service without `features.vault_handover` in the Team's overview is asked nothing, and nothing of this is shown.
 
 ## 16. Secure send (`Core/core/src/send.rs`)
 

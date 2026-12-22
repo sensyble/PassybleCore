@@ -395,6 +395,7 @@ fn apply_access(
             Err(e) => failed = failed.or(Some(e)),
         }
     }
+    crate::teams_handover::keep_soon(app);
     match failed {
         Some(e) => Err(e),
         None => Ok((changed, to_compare)),
@@ -476,6 +477,7 @@ pub async fn org_members(app: AppHandle, org: String) -> Res<Value> {
         let mut answer = with_api(&app, |api, _| api.members(&org))?;
         if let Some(home) = app_state(&app).agent().and_then(|a| a.peek_vault()) {
             mark_pins(&home, &mut answer);
+            crate::teams_handover::learn_names(&app, &answer);
         }
         Ok(answer)
     })
@@ -660,6 +662,7 @@ pub async fn org_offboard(
     member: String,
     account_id: String,
     transfer_to: Option<String>,
+    accept_unmanaged: Option<bool>,
 ) -> Res<Value> {
     blocking(move || {
         let cached = is_admin(&app, &org)?;
@@ -667,7 +670,7 @@ pub async fn org_offboard(
         let agent = agent_of(&app)?;
         let vaults = registry(&app, &org)?;
         let answer = with_api(&app, |api, _| {
-            api.offboard(&org, &member, transfer_to.as_deref())
+            api.offboard(&org, &member, transfer_to.as_deref(), accept_unmanaged == Some(true))
         })?;
         // From here the person is out at the service and this can't be run again: one vault that
         // fails must neither stop the others nor go unseen.
@@ -732,9 +735,16 @@ pub async fn org_offboard(
                 Err(e) => failed.push(not_applied("", &cached.name, &e)),
             }
         }
-        let waiting = still_to_rotate(&answer, &vaults, &done);
+        // What only this person managed isn't waiting for another manager: it has a new one, or none.
+        let to_owner = labels_of(&answer, "to_owner", &vaults);
+        let unmanaged = labels_of(&answer, "unmanaged", &vaults);
+        let mut waiting = still_to_rotate(&answer, &vaults, &done);
+        waiting.retain(|v| !to_owner.contains(v) && !unmanaged.contains(v));
         teams::emit_changed(&app);
+        crate::teams_vaults::refresh_soon(&app);
         Ok(json!({
+            "to_owner": to_owner,
+            "unmanaged": unmanaged,
             "rotated": rotated,
             "failed": failed,
             "waiting": waiting,
@@ -764,6 +774,17 @@ fn wants_rotation(answer: &Value, entry: &Value) -> bool {
         .get("rotate")
         .and_then(Value::as_array)
         .is_some_and(|r| r.iter().any(|x| x.is_string() && x.as_str() == id))
+}
+
+/// The names of the vaults an offboarding's answer lists by id under `name`.
+fn labels_of(answer: &Value, name: &str, vaults: &[Value]) -> Vec<String> {
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let ids = answer.get(name).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    ids.map(|id| {
+        let entry = vaults.iter().find(|v| text(v, "id").as_deref() == Some(id));
+        entry.and_then(|v| text(v, "label")).unwrap_or_else(|| id.to_string())
+    })
+    .collect()
 }
 
 /// The names of the vaults that need a new key after an offboarding and didn't get one from this

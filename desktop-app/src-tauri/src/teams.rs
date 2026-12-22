@@ -57,6 +57,12 @@ pub struct TeamsSettings {
     /// number; teams_new_key.rs).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub new_keys: std::collections::BTreeMap<String, u64>,
+    /// Vaults prepared for the Team owner, and what a refusal still asks for (teams_handover.rs).
+    #[serde(skip_serializing_if = "crate::teams_handover::Kept::is_empty")]
+    pub handover: crate::teams_handover::Kept,
+    /// The e-mail addresses of the people whose keys were compared here (by account id), as they were then.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub known_people: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -774,6 +780,7 @@ pub fn teams_notifications_seen(app: AppHandle) -> Value {
 #[tauri::command]
 pub fn teams_notices_dismiss(app: AppHandle) -> Value {
     cache().notices.clear();
+    crate::teams_handover::clear_events();
     emit_changed(&app);
     json!({})
 }

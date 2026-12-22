@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-handover-owner-keys"
+description = "Enables the handover_owner_keys command without any pre-configured scope."
+commands.allow = ["handover_owner_keys"]
+
+[[permission]]
+identifier = "deny-handover-owner-keys"
+description = "Denies the handover_owner_keys command without any pre-configured scope."
+commands.deny = ["handover_owner_keys"]
