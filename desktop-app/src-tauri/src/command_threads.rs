@@ -413,6 +413,20 @@ mod tests {
         assert!(WAITS.iter().any(|w| lock.contains(w)));
     }
 
+    /// A sync holds the agent's sync lock for as long as the network takes. The windows' vault commands wait for each
+    /// other, so one that syncs would hold up every save, search and prompt behind it: such a command is `async`, or
+    /// kicks the sync thread.
+    #[test]
+    fn no_command_in_a_shared_lane_syncs() {
+        let commands = commands();
+        for name in UI_THREAD.iter().chain(ORDERED).chain(PROMPTS) {
+            let text = commands[*name].as_ref().expect("plain");
+            for sync in [".sync()", ".sync_gdrive(", ".sync_shared(", ".sync_linked(", ".sync_all(", "sync_now(", "::sync_all("] {
+                assert!(!text.contains(sync), "{name} contains `{sync}`");
+            }
+        }
+    }
+
     #[test]
     fn a_save_a_delete_and_a_read_share_one_thread_and_prompts_another() {
         for command in [

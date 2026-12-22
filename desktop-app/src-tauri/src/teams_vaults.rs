@@ -843,7 +843,7 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             }
             None => {}
         }
-        agent.remove_shared(&config.key, true);
+        crate::vault_files::remove_shared(&agent, &config.key);
         teams::emit_changed(&app);
         Ok(json!({}))
     })
@@ -1360,7 +1360,7 @@ pub async fn server_vault_delete(app: AppHandle, vault_id: String) -> Res<Value>
             return Err(tr!("errors.teams_not_allowed"));
         }
         server.api().delete_vault(&config.key).map_err(api_err)?;
-        agent.remove_shared(&config.key, true);
+        crate::vault_files::remove_shared(&agent, &config.key);
         teams::emit_changed(&app);
         Ok(json!({}))
     })

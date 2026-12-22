@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 struct FakeUi {
     copied: Mutex<Vec<String>>,
     shown: Mutex<Vec<String>>,
+    stuck: std::sync::atomic::AtomicBool,
 }
 
 impl Ui for FakeUi {
@@ -46,6 +47,20 @@ impl Ui for FakeUi {
     fn show_server_pairing(&self, _link: &str) -> bool {
         true
     }
+    fn window_stuck(&self) -> bool {
+        self.stuck.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+#[test]
+fn status_says_when_the_windows_hang_and_only_then() {
+    let ui = Arc::new(FakeUi::default());
+    let (_dir, agent) = setup(ui.clone());
+    assert!(call(&agent, "status", json!({}))["result"].get("ui_stuck").is_none());
+    ui.stuck.store(true, std::sync::atomic::Ordering::Relaxed);
+    let status = call(&agent, "status", json!({}));
+    assert_eq!(status["result"]["ui_stuck"], true);
+    assert_eq!(status["result"]["locked"], true);
 }
 
 fn setup(ui: Arc<FakeUi>) -> (tempfile::TempDir, Arc<Agent>) {

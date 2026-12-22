@@ -78,6 +78,7 @@ mod ui;
 mod ui_watchdog;
 mod undo;
 mod updates;
+mod vault_files;
 mod vaults;
 mod webview_memory;
 

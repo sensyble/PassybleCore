@@ -994,7 +994,7 @@ pub async fn org_vault_delete(app: AppHandle, org: String, vault_id: String) -> 
                 .into_iter()
                 .find(|s| s.vault.as_ref().is_some_and(|r| r.id == vault_id))
             {
-                agent.remove_shared(&status.key, true);
+                crate::vault_files::remove_shared(&agent, &status.key);
             }
         }
         teams::emit_changed(&app);

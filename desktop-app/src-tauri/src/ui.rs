@@ -18,7 +18,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use pass_agent::{
@@ -36,7 +36,7 @@ use crate::hello::policy::{FillGate, Gated};
 use crate::i18n::tr;
 use crate::settings::VaultEntry;
 use crate::state::{lock, AppState, TotpPopup};
-use crate::{hello, platform, popups, vaults};
+use crate::{hello, platform, popups, ui_watchdog, vaults};
 
 pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -46,6 +46,30 @@ const CANCEL_SETTLE: Duration = Duration::from_secs(2);
 
 /// How long Windows Hello's dialog may take to show over the browser window before it is cancelled.
 const NO_DIALOG_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long the browser's `unlock.hello` waits for the Windows Hello prompt before it: then the
+/// extension asks for the master password instead.
+const HELLO_TURN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Waits for a turn at Windows Hello (`flow`), at most `limit` and while `given_up` says no.
+fn hello_turn<'a>(
+    flow: &'a Mutex<()>,
+    limit: Duration,
+    given_up: &dyn Fn() -> bool,
+) -> Option<MutexGuard<'a, ()>> {
+    let asked = Instant::now();
+    loop {
+        match flow.try_lock() {
+            Ok(turn) => return Some(turn),
+            Err(TryLockError::Poisoned(turn)) => return Some(turn.into_inner()),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        if given_up() || asked.elapsed() >= limit {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
 
 enum HelloOutcome {
     Unlocked,
@@ -77,7 +101,7 @@ pub struct AppUi {
     /// The owner of the Windows Hello prompt such a request shows now (the key of
     /// `hello::focus::cancel`); `Some(None)` for a prompt without an owner.
     browser_unlock_owner: Mutex<Option<Option<isize>>>,
-    /// The last `unlock.cancel`: every browser `unlock.hello` asked before it gives up.
+    /// The last `unlock.cancel`: every Windows Hello prompt the browser asked for before it gives up.
     unlock_cancelled: Mutex<Option<Instant>>,
 }
 
@@ -115,6 +139,11 @@ impl AppUi {
             browser_unlock_owner: Mutex::new(None),
             unlock_cancelled: Mutex::new(None),
         }
+    }
+
+    /// Counts a verification for the browser as pending, so `unlock.cancel` reaches it.
+    fn count_browser_hello(&self) -> Option<Counted<'_>> {
+        pass_agent::ipc::request_client_pid().map(|_| Counted::new(&self.browser_unlocks))
     }
 
     fn state(&self) -> Arc<AppState> {
@@ -250,9 +279,13 @@ impl AppUi {
     }
 
     fn hello_unlock(&self, state: &AppState, agent: &Arc<Agent>) -> HelloOutcome {
-        let _flow = lock(&self.hello_flow);
+        let turn = hello_turn(&self.hello_flow, PROMPT_TIMEOUT, &ui_watchdog::stuck);
         if !agent.is_locked() {
             return HelloOutcome::Unlocked;
+        }
+        // The prompt window can't open while the UI thread is stuck, and this would wait with it.
+        if turn.is_none() || ui_watchdog::stuck() {
+            return HelloOutcome::Cancelled;
         }
         if lock(&self.hello_cancelled).is_some_and(|t| t.elapsed() < CANCEL_SETTLE) {
             return HelloOutcome::Cancelled;
@@ -353,6 +386,9 @@ impl AppUi {
     /// fill gate's grace period restarted) when verified. If Hello doesn't confirm or the user picks "Use
     /// master password instead", the prompt asks for the password ([`Self::verify_with_password`]).
     fn hello_prompt(&self, state: &AppState, vault_name: &str, reason: &str) -> bool {
+        if ui_watchdog::stuck() {
+            return false;
+        }
         let data = |prompt_state: &str, error: Option<&str>| json!({ "vault_name": vault_name, "reason": reason, "state": prompt_state, "error": error });
         let (id, answers) = state
             .prompts
@@ -521,6 +557,20 @@ impl AppUi {
         end
     }
 
+    /// Whether `unlock.cancel` came after `asked`.
+    fn browser_cancelled(&self, asked: Instant) -> bool {
+        lock(&self.unlock_cancelled).is_some_and(|t| t >= asked)
+    }
+
+    /// A verification's turn at Windows Hello. `None`: called off (`unlock.cancel`, for a request from the
+    /// browser), no turn within [`PROMPT_TIMEOUT`], or the UI thread is stuck while another prompt has it.
+    fn verify_turn(&self, asked: Instant) -> Option<MutexGuard<'_, ()>> {
+        let browser = pass_agent::ipc::request_client_pid().is_some();
+        hello_turn(&self.hello_flow, PROMPT_TIMEOUT, &|| {
+            ui_watchdog::stuck() || (browser && self.browser_cancelled(asked))
+        })
+    }
+
     /// `unlock.hello` from the browser: Hello over the browser window that asked, no Passyble window.
     /// Blocking. `entry` passed the readiness checks.
     fn browser_hello_unlock(
@@ -531,12 +581,23 @@ impl AppUi {
     ) -> UnlockAttempt {
         let asked = Instant::now();
         let _counted = Counted::new(&self.browser_unlocks);
-        let _flow = lock(&self.hello_flow);
-        pass_agent::timing::mark("hello: prompt slot taken");
-        let cancelled = || lock(&self.unlock_cancelled).is_some_and(|t| t >= asked);
+        let cancelled = || self.browser_cancelled(asked);
+        // The prompt before may be one that waits for a stuck UI thread.
+        let turn = hello_turn(&self.hello_flow, HELLO_TURN_TIMEOUT, &|| {
+            cancelled() || ui_watchdog::stuck()
+        });
         if cancelled() {
             return UnlockAttempt::Cancelled;
         }
+        if turn.is_none() && agent.is_locked() {
+            crate::applog::plog!(
+                "Windows Hello: no turn after {} s, another prompt has it{}",
+                asked.elapsed().as_secs(),
+                if ui_watchdog::stuck() { " (window thread stuck)" } else { "" }
+            );
+            return UnlockAttempt::Unavailable(tr!("errors.hello_no_dialog"));
+        }
+        pass_agent::timing::mark("hello: prompt slot taken");
         if !agent.is_locked() {
             // Unlocked by another request while this one waited: the extension retries what the
             // user was doing. That unlock was the other request's check: with a grace period it
@@ -560,7 +621,8 @@ impl AppUi {
         };
         let owner = platform::browser_window(client_pid);
         pass_agent::timing::mark("hello: owner window found");
-        let end = self.over_window(owner, true, &cancelled, run);
+        let given_up = || cancelled() || asked.elapsed() >= PROMPT_TIMEOUT + HELLO_TURN_TIMEOUT;
+        let end = self.over_window(owner, true, &given_up, run);
         if !agent.is_locked() {
             // The unlock already counts as the verification of the fill the extension sends now
             // (`notify_lock_state`); the rest doesn't hold up the answer.
@@ -600,10 +662,7 @@ impl AppUi {
         // Bounded like every other prompt, and called off when the extension's card goes away
         // (unlock.cancel): a Hello finished after the page gave up must not save anything.
         let asked = Instant::now();
-        let given_up = || {
-            asked.elapsed() >= PROMPT_TIMEOUT
-                || lock(&self.unlock_cancelled).is_some_and(|t| t >= asked)
-        };
+        let given_up = || asked.elapsed() >= PROMPT_TIMEOUT || self.browser_cancelled(asked);
         let verified = matches!(
             self.over_window(owner, false, &given_up, run),
             HelloOver::Done(true)
@@ -694,9 +753,15 @@ impl AppUi {
         entry: &VaultEntry,
         window: Option<isize>,
     ) -> PasskeyUnlock {
-        let _flow = lock(&self.hello_flow);
+        let cancelled = crate::passkey_provider::request_cancelled;
+        let turn = hello_turn(&self.hello_flow, PROMPT_TIMEOUT, &|| {
+            cancelled() || ui_watchdog::stuck()
+        });
         if !agent.is_locked() {
             return PasskeyUnlock::Unlocked;
+        }
+        if turn.is_none() {
+            return PasskeyUnlock::Cancelled;
         }
         let run = {
             let agent = agent.clone();
@@ -707,7 +772,7 @@ impl AppUi {
         let end = self.over_window(
             window,
             false,
-            &crate::passkey_provider::request_cancelled,
+            &cancelled,
             run,
         );
         if !agent.is_locked() {
@@ -774,13 +839,14 @@ impl AppUi {
             return outcome;
         }
         pass_agent::timing::mark("verify: hello needed");
-        let _flow = lock(&self.hello_flow);
+        let _counted = self.count_browser_hello();
+        let turn = self.verify_turn(Instant::now());
         // The unlock this request waited for (it holds the prompt slot until it is done), or,
         // within the grace period, another request's verification, may have come meanwhile.
         if let Some(outcome) = skip(&mut lock(&self.gate)) {
             return outcome;
         }
-        let verified = self.verify_now(&state, &entry.name, reason);
+        let verified = turn.is_some() && self.verify_now(&state, &entry.name, reason);
         pass_agent::timing::mark("verify: done");
         if !verified {
             return Verification::Refused;
@@ -806,7 +872,8 @@ impl AppUi {
             return Verification::Refused;
         }
         pass_agent::timing::mark("verify: required, hello needed");
-        let _flow = lock(&self.hello_flow);
+        let _counted = self.count_browser_hello();
+        let turn = self.verify_turn(Instant::now());
         if lock(&self.gate).take_unlock_credit(Instant::now()) {
             return Verification::Verified;
         }
@@ -815,7 +882,7 @@ impl AppUi {
             .active()
             .map(|e| e.name.clone())
             .unwrap_or_default();
-        let verified = self.verify_now(&state, &vault_name, reason);
+        let verified = turn.is_some() && self.verify_now(&state, &vault_name, reason);
         pass_agent::timing::mark("verify: done");
         if verified {
             Verification::Verified
@@ -832,7 +899,10 @@ impl AppUi {
     /// when confirmed. Not shown over the browser: these requests come from the connector.
     fn verify_for_ai(&self, reason: &str) -> bool {
         let state = self.state();
-        let _flow = lock(&self.hello_flow);
+        let turn = hello_turn(&self.hello_flow, PROMPT_TIMEOUT, &ui_watchdog::stuck);
+        if turn.is_none() || ui_watchdog::stuck() {
+            return false;
+        }
         let vault_name = state
             .settings()
             .active()
@@ -999,6 +1069,10 @@ impl Ui for AppUi {
         if let Some(request) = crate::passkey_provider::current_request() {
             return self.passkey_unlock(&state, &agent, request.window);
         }
+        // The other ways need a window. The extension reads `ui_stuck` in `status`.
+        if ui_watchdog::stuck() {
+            return false;
+        }
         match self.hello_unlock(&state, &agent) {
             HelloOutcome::Unlocked => true,
             HelloOutcome::Cancelled => false,
@@ -1088,8 +1162,9 @@ impl Ui for AppUi {
         }
     }
 
-    /// "Use master password instead" in the browser while `unlock.hello` is pending: cancels its Hello
-    /// prompt and any `unlock.hello` waiting for its turn; they answer `cancelled`.
+    /// "Use master password instead" in the browser while `unlock.hello` is pending, or the extension's card
+    /// closed while Windows Hello confirms a request of it: cancels its Hello prompt and any of them waiting
+    /// for its turn; they answer `cancelled`.
     fn cancel_unlock(&self) -> bool {
         if self.browser_unlocks.load(Ordering::SeqCst) == 0 {
             return false;
@@ -1103,6 +1178,10 @@ impl Ui for AppUi {
 
     fn hello_in_browser(&self) -> bool {
         cfg!(windows)
+    }
+
+    fn window_stuck(&self) -> bool {
+        ui_watchdog::stuck()
     }
 
     /// The extension asked for logins: a Google Drive vault checks for other devices' changes if
@@ -1583,9 +1662,39 @@ impl Ui for AppUi {
 
 #[cfg(test)]
 mod tests {
-    use super::{lock_state_payload, passkey_pick, still_locked_after, HelloOver, PasskeyUnlock};
+    use super::{hello_turn, lock_state_payload, passkey_pick, still_locked_after, HelloOver, PasskeyUnlock};
     use pass_agent::PasskeyPick;
     use serde_json::json;
+
+    #[test]
+    fn a_turn_at_windows_hello_never_waits_for_a_prompt_that_hangs() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        let flow = std::sync::Mutex::new(());
+        let long = Duration::from_secs(60);
+        assert!(hello_turn(&flow, long, &|| false).is_some());
+        let hangs = flow.lock().unwrap();
+        // Bounded, and over at once when called off (`unlock.cancel`, or the UI thread is stuck).
+        assert!(hello_turn(&flow, Duration::from_millis(120), &|| false).is_none());
+        let asked = Instant::now();
+        assert!(hello_turn(&flow, long, &|| true).is_none());
+        let cancelled = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                cancelled.store(true, Ordering::Relaxed);
+            });
+            assert!(hello_turn(&flow, long, &|| cancelled.load(Ordering::Relaxed)).is_none());
+        });
+        assert!(asked.elapsed() < Duration::from_secs(20));
+        // The prompt before ends: the next one gets its turn.
+        std::thread::scope(|s| {
+            let next = s.spawn(|| hello_turn(&flow, long, &|| false).is_some());
+            std::thread::sleep(Duration::from_millis(100));
+            drop(hangs);
+            assert!(next.join().unwrap());
+        });
+    }
 
     #[test]
     fn a_passkey_unlock_left_locked_cancels_quietly_or_falls_back() {

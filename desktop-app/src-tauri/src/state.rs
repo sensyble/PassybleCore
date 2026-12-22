@@ -40,6 +40,39 @@ pub struct QuickPick {
     pub item_ids: Vec<String>,
 }
 
+/// Attached files of an open vault (`vault_id`, as on its items) that its storage wouldn't take at
+/// the last sync. `reason`: `server_too_old`, `storage_full`, `too_large`, `offline`,
+/// `not_on_this_device` or `failed`; `message` says it in words.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct FilesWaiting {
+    pub vault_id: String,
+    pub count: u32,
+    pub bytes: u64,
+    pub reason: Option<&'static str>,
+    pub message: String,
+}
+
+impl FilesWaiting {
+    fn of(vault_id: String, waiting: pass_core::attachments::FilesWaiting) -> FilesWaiting {
+        FilesWaiting {
+            vault_id,
+            count: waiting.files,
+            bytes: waiting.bytes,
+            reason: waiting.reason.map(|r| r.as_str()),
+            message: waiting.message,
+        }
+    }
+}
+
+/// Every open vault's [`FilesWaiting`]. Waits for the vaults' locks: not on the UI thread.
+pub fn files_waiting(agent: &Agent) -> Vec<FilesWaiting> {
+    agent
+        .files_waiting()
+        .into_iter()
+        .map(|(vault, waiting)| FilesWaiting::of(vault.id, waiting))
+        .collect()
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct SyncStatus {
     pub last_sync_ms: Option<i64>,
@@ -54,6 +87,8 @@ pub struct SyncStatus {
     /// syncs that learn nothing new (a `304`), never fetched just to show it.
     pub remote_bytes: Option<u64>,
     pub remote_size: Option<String>,
+    /// As the windows were last told; `status` asks again.
+    pub files_waiting: Vec<FilesWaiting>,
 }
 
 impl SyncStatus {
@@ -473,6 +508,25 @@ impl Prompts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_files_reach_the_windows_in_the_agreed_shape() {
+        let waiting = pass_core::attachments::FilesWaiting {
+            files: 2,
+            bytes: 4096,
+            reason: Some(pass_core::attachments::FilesWaitReason::StorageFull),
+            message: "The storage is full.".into(),
+        };
+        assert_eq!(
+            serde_json::to_value([FilesWaiting::of("v1".into(), waiting)]).unwrap(),
+            serde_json::json!([{
+                "vault_id": "v1", "count": 2, "bytes": 4096, "reason": "storage_full",
+                "message": "The storage is full.",
+            }])
+        );
+        let status = serde_json::to_value(SyncStatus::default()).unwrap();
+        assert_eq!(status["files_waiting"], serde_json::json!([]));
+    }
 
     #[test]
     fn a_lock_closes_what_asks_for_the_open_vault_and_an_unlock_the_unlock_prompt() {

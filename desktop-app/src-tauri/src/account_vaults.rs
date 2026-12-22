@@ -141,8 +141,8 @@ fn forget_here(app: &AppHandle, entry: &VaultEntry, delete_file: bool) -> Res<()
         state.reconfigure_agent();
         crate::vaults::after_switch(&state);
     }
-    if delete_file && entry.path.is_file() {
-        let _ = std::fs::remove_file(&entry.path);
+    if delete_file {
+        crate::vault_files::delete_vault(&entry.path);
     }
     let _ = app.emit("vaults-changed", ());
     Ok(())

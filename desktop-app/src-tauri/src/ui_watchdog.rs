@@ -18,6 +18,7 @@ const STUCK_AFTER: u32 = 6;
 const COMMAND_STUCK: Duration = Duration::from_secs(20);
 
 static WAITING: AtomicBool = AtomicBool::new(false);
+static STUCK: AtomicBool = AtomicBool::new(false);
 static STEP: Mutex<&'static str> = Mutex::new("");
 
 /// Names what the UI thread is doing until the returned guard drops; the log shows it if the thread
@@ -45,6 +46,12 @@ fn last_step() -> &'static str {
     *STEP.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// Whether the UI thread has not answered for about 12 s: no window can open or change until it does.
+/// Windows Hello over another program's window, the vault and the browser's requests still work.
+pub fn stuck() -> bool {
+    STUCK.load(Ordering::Relaxed)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
     Stuck,
@@ -66,6 +73,10 @@ impl Beats {
         self.missed = self.missed.saturating_add(1);
         (self.missed == STUCK_AFTER).then_some(Event::Stuck)
     }
+
+    fn stuck(&self) -> bool {
+        self.missed >= STUCK_AFTER
+    }
 }
 
 pub fn start(app: &AppHandle) {
@@ -76,7 +87,9 @@ pub fn start(app: &AppHandle) {
             let mut beats = Beats::default();
             loop {
                 let answered = !WAITING.load(Ordering::Relaxed);
-                match beats.check(answered) {
+                let event = beats.check(answered);
+                STUCK.store(beats.stuck(), Ordering::Relaxed);
+                match event {
                     Some(Event::Stuck) => crate::applog::plog!(
                         "window thread: no answer for {} s (last step: {})",
                         STUCK_AFTER * EVERY.as_secs() as u32,
@@ -125,14 +138,17 @@ mod tests {
         for _ in 1..STUCK_AFTER {
             assert_eq!(beats.check(false), None);
         }
+        assert!(!beats.stuck());
         assert_eq!(beats.check(false), Some(Event::Stuck));
         assert_eq!(beats.check(false), None, "said once");
+        assert!(beats.stuck());
         assert_eq!(
             beats.check(true),
             Some(Event::Answered {
                 missed: STUCK_AFTER + 1
             })
         );
+        assert!(!beats.stuck());
         assert_eq!(beats.check(true), None);
     }
 

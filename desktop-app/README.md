@@ -40,6 +40,7 @@ Core/desktop-app/
     src/ui.rs           `pass_agent::Ui` implementation (blocking prompts, unlock requests)
     src/commands.rs     Tauri commands used by the windows
     src/vaults.rs       vault list: switching the agent between vaults, rename/remove/show in folder
+    src/vault_files.rs  a vault's attached files and unsaved copies follow it to a new place, or go with its local copy
     src/server.rs       Connect to Passyble Server: pairing links, QR codes, connection check, connect
     src/signin.rs       Sign in to Passyble Server (password), change / adopt password, invite and reset links
     src/sizes.rs        file sizes for Settings ("84 KB · 132 items"), one formatter for the vault file and the remote copy
