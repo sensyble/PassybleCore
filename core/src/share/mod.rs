@@ -133,7 +133,10 @@ pub struct MemberInfo {
     pub added_at: i64,
     /// In a quantum-resistant vault: listed, but without access until they update Passyble (a
     /// manager upgraded the vault while they used an older version). A manager's app gives it
-    /// back on its own once they have published X-Wing keys ([`crate::Vault::pq_maintain`]).
+    /// back on its own once they have published X-Wing keys ([`crate::Vault::pq_maintain`]). Also
+    /// for a member whose X-Wing key isn't signed by them, in a list by a test build of 0.2: they may
+    /// still have access, and lose it with the next change unless a manager's app saw their published
+    /// keys before.
     #[serde(default)]
     pub waiting: bool,
 }
@@ -164,7 +167,7 @@ pub struct SharedInfo {
     /// Fingerprint of the signer's keys ([`Self::signed_by`]), to compare with them. `None` when
     /// the signer is no longer in the list; the app then shows the current managers' fingerprints.
     pub signer_fingerprint: Option<String>,
-    /// The vault is quantum-resistant (file version 4): its key is wrapped with X-Wing (ML-KEM-768
+    /// The vault is quantum-resistant (file version 5): its key is wrapped with X-Wing (ML-KEM-768
     /// + X25519) for every member and with nothing else.
     #[serde(default)]
     pub quantum_resistant: bool,
@@ -174,14 +177,14 @@ pub struct SharedInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct QuantumStatus {
-    /// File version 4: every wrap of the vault key is X-Wing.
+    /// File version 5: every wrap of the vault key is X-Wing.
     pub quantum_resistant: bool,
     /// Accounts, sorted. Not yet quantum-resistant: the members without published X-Wing keys
     /// (they use an older Passyble; "N members use an older Passyble"). Quantum-resistant: the
-    /// members waiting for access since an "Upgrade now".
+    /// members waiting for access ([`MemberInfo::waiting`]), this account left out.
     pub behind: Vec<String>,
     /// This device may press "Upgrade now": it manages the vault, has X-Wing keys, and the vault
-    /// is not yet version 4.
+    /// is not yet version 5.
     pub can_upgrade: bool,
     /// Some waiting member has published X-Wing keys: [`crate::Vault::pq_maintain`] gives them
     /// access (a manager's device).
@@ -301,7 +304,7 @@ impl ShareTrust {
         self.path.last().map_or(0, |c| c.key_epoch)
     }
 
-    /// Whether this user's devices have accepted a quantum-resistant list (file version 4) of
+    /// Whether this user's devices have accepted a quantum-resistant list (file version 5) of
     /// the vault: from then on a classic copy is refused as a rollback.
     pub fn quantum_resistant_seen(&self) -> bool {
         self.path.last().is_some_and(|c| c.pq)

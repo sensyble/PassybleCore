@@ -4,9 +4,13 @@
 //! parse, so a list from a later format fails to verify instead of being half understood.
 //!
 //! Two list formats: v1 (file version 2) wraps the vault key with HPKE X25519 for each member;
-//! v2 (file version 4, quantum-resistant) carries each member's X-Wing public key and wraps the
-//! vault key with X-Wing only, signed under `pass/members/v2`. A chain only ever goes from v1 to
-//! v2, never back.
+//! v2 (file version 5, quantum-resistant) carries each member's X-Wing public key with the member's
+//! own signature over it ([`KemSig`]) and wraps the vault key with X-Wing only, signed under
+//! `pass/members/v2`. A chain only ever goes from v1 to v2, never back.
+//!
+//! The first test builds of 0.2 wrote v2 lists without those signatures (file version 4). They stay
+//! readable, but nobody wraps a key for an X-Wing key its member didn't sign: pins and fingerprints
+//! don't cover it, so a manager could have put in one of their own and kept reading after they left.
 
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
@@ -14,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::keys::{
     hybrid_open, key_bytes, unwrap_vault_key, valid_id, verify_signature, wrap_vault_key,
-    HybridWrap, UserKeyset, WrapSuite, WrappedKey, KEY_BYTES,
+    HybridWrap, PublicKeys, UserKeyset, WrapSuite, WrappedKey, KEY_BYTES,
 };
 use super::{xwing, MemberRole};
 use crate::crypto::{Key, KEY_LEN};
@@ -22,7 +26,7 @@ use crate::encoding::{b64_decode, b64_encode};
 use crate::i18n::tr;
 use crate::{PassError, Result};
 
-/// `CertFile::v` of a quantum-resistant list (file version 4).
+/// `CertFile::v` of a quantum-resistant list (file version 5, or 4 from a test build).
 pub(crate) const MEMBERS_V2: u32 = 2;
 /// `MemberWrap::v` of an X-Wing wrap (the [`HybridWrap`] format).
 const MEMBER_WRAP_V: u32 = 1;
@@ -83,6 +87,37 @@ impl MemberWrap {
     }
 }
 
+/// The member's own signature over the X-Wing key in their entry, copied from the keys they published
+/// ([`PublicKeys::sig2`]). It covers the entry's account, `enc_pub`, `sig_pub` and `kem_pub`, and
+/// `created_at`, so whoever pinned `sig_pub` knows whose X-Wing key it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KemSig {
+    /// [`PublicKeys::created_at`]: part of what is signed.
+    pub created_at: i64,
+    pub sig2: String,
+}
+
+/// An X-Wing key together with its owner's signature: the only form in which one gets into a list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SignedKem {
+    pub kem_pub: String,
+    pub sig: KemSig,
+}
+
+impl SignedKem {
+    /// The X-Wing key of `keys`, if they have one and their signing key vouches for it.
+    pub(crate) fn of(keys: &PublicKeys) -> Option<SignedKem> {
+        let kem_pub = keys.verified_kem_pub()?;
+        Some(SignedKem {
+            kem_pub: b64_encode(&kem_pub),
+            sig: KemSig {
+                created_at: keys.created_at,
+                sig2: keys.sig2.clone()?,
+            },
+        })
+    }
+}
+
 /// One member of a list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MemberFile {
@@ -98,6 +133,10 @@ pub(crate) struct MemberFile {
     /// when a manager upgraded the vault, and get a wrap once they publish one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kem_pub: Option<String>,
+    /// The member's signature over `kem_pub`. In a v2 list every `kem_pub` has a valid one, or, in a
+    /// list from a 0.2 test build, none has ([`MembersFile::kem_signed`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kem_sig: Option<KemSig>,
     /// The group (a department) the member was added through, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -117,6 +156,38 @@ impl MemberFile {
     /// In a v2 list: listed, but without a wrap until they publish post-quantum keys.
     pub(crate) fn waiting(&self) -> bool {
         self.wrapped_key.is_none()
+    }
+
+    /// The member's X-Wing key, if the member signed it for exactly this account and these keys.
+    pub(crate) fn signed_kem(&self) -> Option<Vec<u8>> {
+        let sig = self.kem_sig.as_ref()?;
+        PublicKeys {
+            account: self.account.clone(),
+            enc_pub: self.enc_pub.clone(),
+            sig_pub: self.sig_pub.clone(),
+            created_at: sig.created_at,
+            // Not looked at: `sig2` covers all of it.
+            sig: String::new(),
+            kem_pub: self.kem_pub.clone(),
+            sig2: Some(sig.sig2.clone()),
+        }
+        .verified_kem_pub()
+    }
+
+    pub(crate) fn set_kem(&mut self, kem: Option<SignedKem>) {
+        let (kem_pub, sig) = kem.map(|k| (k.kem_pub, k.sig)).unzip();
+        self.kem_pub = kem_pub;
+        self.kem_sig = sig;
+    }
+}
+
+/// Makes everybody without a signed X-Wing key wait for access: no X-Wing key, no wrap. For the
+/// entries of a new v2 list; a manager's [`crate::Vault::pq_maintain`] gives them a wrap again once it
+/// sees the keys they published.
+pub(crate) fn drop_unsigned(entries: &mut [MemberFile]) {
+    for e in entries.iter_mut().filter(|e| e.kem_sig.is_none()) {
+        e.kem_pub = None;
+        e.wrapped_key = None;
     }
 }
 
@@ -187,9 +258,15 @@ impl MembersFile {
         self.entries.iter().find(|e| e.account == account)
     }
 
-    /// A quantum-resistant (v2) list: file version 4.
+    /// A quantum-resistant (v2) list: file version 5, or 4 without [`MembersFile::kem_signed`].
     pub(crate) fn is_pq(&self) -> bool {
         self.cert.is_pq()
+    }
+
+    /// Whether the X-Wing keys of this v2 list carry their members' signatures: all of them, or the
+    /// list doesn't verify. `false`: a list by a 0.2 test build, where nothing shows whose they are.
+    pub(crate) fn kem_signed(&self) -> bool {
+        self.entries.iter().any(|e| e.kem_sig.is_some())
     }
 }
 
@@ -210,7 +287,7 @@ pub(crate) struct CertRef {
 
 impl CertRef {
     /// The order in which concurrent lists win: a quantum-resistant list first (once a vault is
-    /// version 4, no v1 list ever replaces it, whatever its epochs: no downgrade, no rollback to
+    /// version 4 or 5, no v1 list ever replaces it, whatever its epochs: no downgrade, no rollback to
     /// classic wraps), then a later key (a removal is never undone by a concurrent change that
     /// didn't rotate the key), then the later epoch, then the greater digest, so every device
     /// picks the same one.
@@ -313,9 +390,34 @@ fn member_vk_info_v2(vault_id: &str, account: &str, key_epoch: u64) -> Vec<u8> {
     info
 }
 
-/// Wraps `vk` for a member of a v2 list: HPKE base mode with X-Wing (MLKEM768-X25519),
-/// HKDF-SHA256 and ChaCha20-Poly1305 to `kem_pub`, empty AAD.
+/// Wraps `vk` for `member` of a v2 list: HPKE base mode with X-Wing (MLKEM768-X25519),
+/// HKDF-SHA256 and ChaCha20-Poly1305 to `kem_pub`, empty AAD. `Err` unless the member signed that key
+/// ([`MemberFile::signed_kem`]).
 pub(crate) fn wrap_member_key_pq(
+    member: &MemberFile,
+    vault_id: &str,
+    key_epoch: u64,
+    vk: &Key,
+) -> Result<MemberWrap> {
+    let kem_pub = member
+        .signed_kem()
+        .ok_or_else(|| PassError::Crypto(tr!("share.bad_keys")))?;
+    seal_member_key(&kem_pub, vault_id, &member.account, key_epoch, vk)
+}
+
+/// The wrap of [`wrap_member_key_pq`] for any X-Wing key: what a manager's altered app could make.
+#[cfg(test)]
+pub(crate) fn wrap_member_key_unchecked(
+    kem_pub: &[u8],
+    vault_id: &str,
+    account: &str,
+    key_epoch: u64,
+    vk: &Key,
+) -> MemberWrap {
+    seal_member_key(kem_pub, vault_id, account, key_epoch, vk).unwrap()
+}
+
+fn seal_member_key(
     kem_pub: &[u8],
     vault_id: &str,
     account: &str,
@@ -474,13 +576,15 @@ fn signed_by_manager(
 /// Structural checks of the current list: entries sorted by account and unique, ids and keys
 /// well-formed, the digest and the managers matching the certificate, at least one manager. A v1
 /// list has an X25519 wrap for everyone and no X-Wing keys; a v2 list has an X-Wing key and an
-/// X-Wing wrap for every member who isn't waiting, nothing classic, and a manager with a wrap.
+/// X-Wing wrap for every member who isn't waiting, nothing classic, and a manager with a wrap. Its
+/// X-Wing keys are signed by their members, all of them or (a 0.2 test build's list) none.
 fn check_entries(m: &MembersFile) -> Result<()> {
     let entries = &m.entries;
     if entries.is_empty() || entries.len() > MAX_MEMBERS || !m.cert.known_format() {
         return Err(invalid());
     }
     let pq = m.is_pq();
+    let kem_signed = m.kem_signed();
     for w in entries.windows(2) {
         if w[0].account >= w[1].account {
             return Err(invalid());
@@ -496,15 +600,16 @@ fn check_entries(m: &MembersFile) -> Result<()> {
         }
         let _: [u8; KEY_BYTES] = key_bytes(&e.enc_pub).map_err(|_| invalid())?;
         let _: [u8; KEY_BYTES] = key_bytes(&e.sig_pub).map_err(|_| invalid())?;
-        let wrap_ok = match (pq, &e.kem_pub, &e.wrapped_key) {
-            (false, None, Some(w)) => w.is_classic(),
-            (true, Some(kem), Some(w)) => {
+        let wrap_ok = match (pq, &e.kem_pub, &e.kem_sig, &e.wrapped_key) {
+            (false, None, None, Some(w)) => w.is_classic(),
+            (true, Some(_), Some(_), Some(w)) => w.is_xwing() && e.signed_kem().is_some(),
+            (true, Some(kem), None, Some(w)) if !kem_signed => {
                 w.is_xwing()
                     && b64_decode(kem)
                         .ok()
                         .is_some_and(|k| xwing::valid_public_key(&k))
             }
-            (true, None, None) => true,
+            (true, None, None, None) => true,
             _ => false,
         };
         if !wrap_ok {

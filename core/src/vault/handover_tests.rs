@@ -3,6 +3,7 @@
 //! accounts and passwords only.
 
 use super::*;
+use crate::encoding::b64_encode;
 use crate::share::members::cert_ref;
 use crate::share::members::{unwrap_member_key, MemberWrap, MAX_CHAIN, MAX_PATH};
 use crate::share::{PinStatus, UserKeyset};
@@ -2281,4 +2282,147 @@ fn a_takeover_that_got_no_new_key_is_not_handed_out() {
     let left = left_in_one_list(&t, &file);
     let confirm = ask(&t, &left).unwrap().confirm;
     assert!(err_is(take(&t, &left, &confirm), "error.internal"));
+}
+
+// The X-Wing keys in the list, and how far back it can be checked.
+
+/// `file` with Mia's next list, its entries changed by `edit`.
+fn relisted(t: &Team, file: &[u8], edit: impl FnOnce(&mut Vec<MemberFile>)) -> Vec<u8> {
+    let base = parsed(file).members.unwrap();
+    let mut entries = base.entries.clone();
+    edit(&mut entries);
+    let digest = t.genesis_digest();
+    let inner = t.vault.lock();
+    let list = sign_members(
+        &inner.vault_id,
+        &digest,
+        &t.mia,
+        Some(&base),
+        entries,
+        base.cert.key_epoch,
+        &inner.vk,
+        true,
+    )
+    .unwrap();
+    let mut v = json(&with_members(file, &list));
+    v["version"] = Value::from(crate::vault::shared_version(&list));
+    to_bytes(&v)
+}
+
+#[test]
+fn another_x_wing_key_is_shown_as_not_seen() {
+    let mut t = team_with(true, Some(MemberRole::View));
+    let olga = t.olga.clone();
+    let copy_of = |file: &[u8]| Vault::open_shared(file, &olga, None, "olga").unwrap();
+    let not_seen = |t: &Team, copy: &Arc<Vault>| {
+        let file = bytes(&t.vault);
+        let made = t.create().unwrap();
+        let (h, secret, copy) = (made.handover(), made.release_secret(), Some(copy.clone()));
+        let handover = t
+            .olga_home
+            .handover_preview(file.clone(), h, secret, OLGA, copy.clone())
+            .unwrap();
+        let takeover = t
+            .olga_home
+            .takeover_preview(left_in_one_list(t, &file), OLGA, copy)
+            .unwrap();
+        assert_eq!(handover.not_seen, takeover.not_seen);
+        handover.not_seen
+    };
+    let copy = copy_of(&bytes(&t.vault));
+    assert!(not_seen(&t, &copy).is_empty());
+    // Ed's own new X-Wing key: fine, but the owner hears of it.
+    t.ed.add_kem_seed();
+    let keys = t.ed.public_keys();
+    t.vault
+        .change_members_unchecked(vec![MemberChange::ReplaceKeys { keys }])
+        .unwrap();
+    assert_eq!(not_seen(&t, &copy), [ED]);
+    assert!(not_seen(&t, &copy_of(&bytes(&t.vault))).is_empty());
+
+    // Everybody's first one, after an upgrade, is no news; nor is somebody who waits for theirs.
+    let mut t = team_with(false, Some(MemberRole::View));
+    let olga = t.olga.clone();
+    let classic = Vault::open_shared(&bytes(&t.vault), &olga, None, "olga").unwrap();
+    assert!(!classic.shared_info().unwrap().quantum_resistant);
+    t.vault
+        .pq_upgrade_now(vec![t.ed.public_keys(), t.olga.public_keys()])
+        .unwrap();
+    assert!(not_seen(&t, &classic).is_empty());
+    // Unless they didn't sign it.
+    let file = relisted(&t, &bytes(&t.vault), |entries| {
+        for e in entries {
+            e.kem_sig = None;
+        }
+    });
+    t.vault = Vault::open_shared(&file, &t.mia, None, "mia").unwrap();
+    let list = parsed(&file).members.unwrap();
+    let shown = shown_members(
+        &t.olga_home,
+        &list,
+        &t.vault.vault_id(),
+        &t.genesis_digest(),
+        OLGA,
+        Some(classic),
+    );
+    assert_eq!(shown.not_seen, [ED, MIA]);
+}
+
+#[test]
+fn a_test_builds_list_is_handed_over_and_the_owner_sees_who_waits() {
+    for by_handover in [true, false] {
+        let mut t = team();
+        let file = relisted(&t, &bytes(&t.vault), |entries| {
+            for e in entries {
+                e.kem_sig = None;
+            }
+        });
+        assert_eq!(json(&file)["version"], 4);
+        t.vault = Vault::open_shared(&file, &t.mia, None, "mia").unwrap();
+        let waiting = |members: &[MemberInfo]| -> Vec<String> {
+            let waiting = members.iter().filter(|m| m.waiting);
+            waiting.map(|m| m.account.clone()).collect()
+        };
+        let olga = if by_handover {
+            let made = t.create().unwrap();
+            let asked = t.preview(&file, &made).unwrap();
+            assert_eq!(waiting(&asked.members), [ED, VIC]);
+            t.open(&file, &made).unwrap()
+        } else {
+            let mut left = json(&left_in_one_list(&t, &file));
+            left["version"] = Value::from(5);
+            let left = to_bytes(&left);
+            let asked = ask(&t, &left).unwrap();
+            assert_eq!(waiting(&asked.members), [ED, VIC]);
+            take(&t, &left, &asked.confirm).unwrap()
+        };
+        assert_eq!(waiting(&olga.shared_info().unwrap().members), [ED, VIC]);
+        let directory = vec![t.ed.public_keys(), t.vic.public_keys()];
+        assert!(olga.pq_maintain(directory).unwrap());
+        for who in [&t.ed, &t.vic] {
+            assert!(Vault::open_shared(&bytes(&olga), who, None, "x").is_ok());
+        }
+    }
+}
+
+#[test]
+fn a_history_that_cannot_be_checked_fully_is_marked() {
+    for (changes, remembers, anchored) in [
+        (0, false, true),
+        (MAX_CHAIN + 2, false, false),
+        (MAX_CHAIN + 2, true, true),
+    ] {
+        let t = team_with(true, Some(MemberRole::View));
+        t.change_list(changes / 2);
+        if remembers {
+            let file = bytes(&t.vault);
+            Vault::open_shared_with_home(file, &t.olga_home, OLGA, "olga").unwrap();
+        }
+        t.change_list(changes - changes / 2);
+        let file = bytes(&t.vault);
+        let made = t.create().unwrap();
+        assert_eq!(t.preview(&file, &made).unwrap().anchored, anchored);
+        let left = left_in_one_list(&t, &file);
+        assert_eq!(ask(&t, &left).unwrap().anchored, anchored);
+    }
 }

@@ -14,7 +14,7 @@ use super::shared::{
 };
 use super::{decrypt_settings, parse_file, Inner, Key, PassError, Result, Vault, VaultFile};
 use crate::crypto;
-use crate::encoding::{b64_decode, b64_encode, hex};
+use crate::encoding::{b64_decode, hex};
 use crate::i18n::tr;
 use crate::now_ms;
 use crate::share::handover::{
@@ -23,8 +23,9 @@ use crate::share::handover::{
 };
 use crate::share::keys::{fingerprint, key_bytes, valid_id};
 use crate::share::members::{
-    cert_digest, chain_after, list_before, sign_members, takes_over, verify_members,
+    cert_digest, chain_after, drop_unsigned, list_before, sign_members, takes_over, verify_members,
     wrap_member_key_classic, wrap_member_key_pq, CertFile, ManagerFile, MemberFile, MembersFile,
+    SignedKem,
 };
 use crate::share::{
     MemberInfo, MemberPin, MemberRole, PublicKeys, ShareTrust, UserKeyset, PERSONAL_SCOPE,
@@ -150,6 +151,10 @@ fn next_list(
         .filter(|e| e.account != h.from && e.account != h.to)
         .cloned()
         .collect();
+    // As when it was signed ([`Vault::seal_handover`]).
+    if entry.kem_sig.is_some() {
+        drop_unsigned(&mut entries);
+    }
     entries.push(entry.clone());
     entries.sort_by(|a, b| a.account.cmp(&b.account));
     Ok(MembersFile {
@@ -428,6 +433,7 @@ impl Vault {
             members: shown.members,
             not_seen: shown.not_seen,
             pins: shown.pins,
+            anchored: c.anchored,
             finished: c.finished,
             confirm: c.confirm,
         })
@@ -523,6 +529,7 @@ impl Vault {
             members: shown.members,
             not_seen: shown.not_seen,
             pins: shown.pins,
+            anchored: c.anchored,
             confirm: c.confirm,
         })
     }
@@ -586,7 +593,7 @@ fn shown_members(
     copy: Option<Arc<Vault>>,
 ) -> ShownMembers {
     // Who the user's own copy has, with which keys.
-    let seen: Vec<(String, String, String)> = copy
+    let seen: Vec<MemberFile> = copy
         .map(|copy| {
             let inner = copy.lock();
             inner
@@ -594,13 +601,23 @@ fn shown_members(
                 .iter()
                 .filter(|s| inner.vault_id == vault_id && s.genesis_digest == genesis)
                 .flat_map(|s| &s.members.entries)
-                .map(|e| (e.account.clone(), e.enc_pub.clone(), e.sig_pub.clone()))
+                .cloned()
                 .collect()
         })
         .unwrap_or_default();
+    // The first X-Wing key of somebody who had none is no other key, as long as they signed it: that
+    // is what every upgrade to a quantum-resistant vault looks like.
+    let same_kem = |old: &MemberFile, new: &MemberFile| {
+        new.kem_pub.is_none()
+            || new.kem_pub == old.kem_pub
+            || (old.kem_pub.is_none() && new.kem_sig.is_some())
+    };
     let was_seen = |e: &MemberFile| {
-        seen.iter().any(|(account, enc_pub, sig_pub)| {
-            *account == e.account && *enc_pub == e.enc_pub && *sig_pub == e.sig_pub
+        seen.iter().any(|old| {
+            old.account == e.account
+                && old.enc_pub == e.enc_pub
+                && old.sig_pub == e.sig_pub
+                && same_kem(old, e)
         })
     };
     let pin = |e: &MemberFile| MemberPin {
@@ -608,7 +625,7 @@ fn shown_members(
         status: home.status_of(&e.account, PERSONAL_SCOPE, &e.enc_pub, &e.sig_pub),
     };
     ShownMembers {
-        members: member_infos(list),
+        members: member_infos(list, account),
         not_seen: list
             .entries
             .iter()
@@ -630,6 +647,8 @@ struct CheckedTakeover {
     genesis: String,
     /// Who signed the list, as the list before it has them.
     signer: ManagerFile,
+    /// See [`TakeoverPreview::anchored`].
+    anchored: bool,
     /// See [`TakeoverPreview::confirm`].
     confirm: String,
 }
@@ -663,6 +682,7 @@ fn check_takeover(file: &[u8], home: &Vault, account: &str) -> Result<CheckedTak
     // Nothing to ask about a file that doesn't open.
     open_own_key(vault_id, members, &keyset)?;
     Ok(CheckedTakeover {
+        anchored: verified.anchored,
         confirm: verified.current.digest,
         parsed,
         keyset,
@@ -684,40 +704,42 @@ impl Vault {
         // The owner's entry is always made from the keys just checked, with a fresh wrap, whatever
         // the list has for them. It belongs to no group, or a department's sync could demote the only
         // manager later.
-        let (kem_pub, wrapped_key) = if base.is_pq() {
-            let kem = owner.verified_kem_pub().ok_or_else(|| {
-                PassError::InvalidInput(tr!("share.needs_update", account = owner.account.clone()))
-            })?;
-            let wrap = wrap_member_key_pq(&kem, vault_id, &owner.account, key_epoch, &inner.vk)?;
-            (Some(b64_encode(&kem)), wrap)
-        } else {
-            let enc_pub = key_bytes(&owner.enc_pub)?;
-            let wrap =
-                wrap_member_key_classic(&enc_pub, vault_id, &owner.account, key_epoch, &inner.vk)?;
-            (None, wrap)
-        };
         let now = now_ms();
         let (added_by, added_at) = base
             .entry(&owner.account)
             .map_or_else(|| (me.clone(), now), |e| (e.added_by.clone(), e.added_at));
-        let entry = MemberFile {
+        let mut entry = MemberFile {
             account: owner.account.clone(),
             role: MemberRole::Manage.as_str().into(),
             enc_pub: owner.enc_pub.clone(),
             sig_pub: owner.sig_pub.clone(),
-            kem_pub,
+            kem_pub: None,
+            kem_sig: None,
             group: None,
-            wrapped_key: Some(wrapped_key),
+            wrapped_key: None,
             added_by,
             added_at,
         };
-        let entries: Vec<MemberFile> = base
+        let mut entries: Vec<MemberFile> = base
             .entries
             .iter()
             .filter(|e| e.account != me && e.account != owner.account)
             .cloned()
-            .chain(std::iter::once(entry.clone()))
             .collect();
+        entry.wrapped_key = Some(if base.is_pq() {
+            let kem = SignedKem::of(owner).ok_or_else(|| {
+                PassError::InvalidInput(tr!("share.needs_update", account = owner.account.clone()))
+            })?;
+            entry.set_kem(Some(kem));
+            // Those a 0.2 test build listed without their signature wait until the owner's app has
+            // seen their published keys; the preview says so.
+            drop_unsigned(&mut entries);
+            wrap_member_key_pq(&entry, vault_id, key_epoch, &inner.vk)?
+        } else {
+            let enc_pub = key_bytes(&owner.enc_pub)?;
+            wrap_member_key_classic(&enc_pub, vault_id, &owner.account, key_epoch, &inner.vk)?
+        });
+        entries.push(entry.clone());
         let signed = sign_members(
             vault_id,
             &shared.genesis_digest,
