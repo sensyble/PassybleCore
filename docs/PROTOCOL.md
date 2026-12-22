@@ -2080,7 +2080,8 @@ Each `status.vaults` entry also has `vault_id`: the vault id inside the file, re
 with its master password in this run, not dismissed), `last_server_url` / `last_server_user` /
 `last_server_pins` (the last Passyble Server sign-in, to prefill the form), `sync` (as in `sync-status`) and
 `files_waiting`: `[{ vault_id, count, bytes, reason, message }]`, the open vaults (`vault_id`: the id inside the file, as
-on items and `status.vaults`) with attached files their storage wouldn't take at the last sync, `[]` for none.
+on items and `status.vaults`) with attached files their storage wouldn't take at the last sync, absent for none
+(`sync-status` has `[]` then). Those files have `waiting: true` in an item's `attachments`.
 `reason`: `server_too_old`, `storage_full`, `too_large`, `offline`, `not_on_this_device` or `failed`; `message`: the same
 in words. The passwords synced. `sync-status` is sent when it changes.
 Errors from every command are plain sentences with what to do next (`Core/desktop-app/src-tauri/src/errors.rs`):

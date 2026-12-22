@@ -44,6 +44,29 @@ pub struct FileInfo {
     pub mime: String,
     pub size: u64,
     pub created_at: i64,
+    /// The vault's storage wouldn't take it at the last sync, so other devices can't open it yet
+    /// (`status.files_waiting` says why). Absent when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
+}
+
+/// `list` as the files of an item in `vault`, with the ones that wait marked.
+pub(crate) fn infos_in(vault: &Vault, list: &[AttachmentRef]) -> Vec<FileInfo> {
+    let mut infos = infos(list);
+    mark_waiting(vault, &mut infos);
+    infos
+}
+
+pub(crate) fn mark_waiting(vault: &Vault, infos: &mut [FileInfo]) {
+    // A file just added goes up within seconds: it waits once a sync couldn't send it.
+    let refused = |v: &Vault| v.attachments_waiting().is_some_and(|w| w.reason.is_some());
+    if infos.is_empty() || !refused(vault) {
+        return;
+    }
+    let pending = vault.attachments_pending();
+    for info in infos {
+        info.waiting = pending.contains(&info.id);
+    }
 }
 
 pub(crate) fn infos(list: &[AttachmentRef]) -> Vec<FileInfo> {
@@ -54,6 +77,7 @@ pub(crate) fn infos(list: &[AttachmentRef]) -> Vec<FileInfo> {
             mime: a.mime.clone(),
             size: a.size,
             created_at: a.created_at,
+            waiting: false,
         })
         .collect()
 }
@@ -427,7 +451,7 @@ pub async fn attachment_add(app: AppHandle, id: String) -> Res<Option<Value>> {
         }
         let item = vault.get(id).ok_or_else(|| tr!("errors.item_not_found"))?;
         Ok(Some(json!({
-            "attachments": infos(&item.attachments),
+            "attachments": infos_in(&vault, &item.attachments),
             "added": added.added,
             "too_large": added.too_large,
             "too_many": added.too_many,
@@ -514,7 +538,7 @@ pub async fn attachment_rename(
             .attachment_rename(id, attachment, name.trim().to_string())
             .map_err(pass_err)?;
         saved(&app)?;
-        Ok(json!({ "attachments": infos(&item.attachments) }))
+        Ok(json!({ "attachments": infos_in(&vault, &item.attachments) }))
     })
     .await
 }
@@ -527,7 +551,7 @@ pub async fn attachment_remove(app: AppHandle, id: String, attachment: String) -
         file_of(&item, &attachment)?;
         let item = vault.attachment_remove(id, attachment).map_err(pass_err)?;
         saved(&app)?;
-        Ok(json!({ "attachments": infos(&item.attachments) }))
+        Ok(json!({ "attachments": infos_in(&vault, &item.attachments) }))
     })
     .await
 }
@@ -678,6 +702,19 @@ mod tests {
                 .unwrap(),
             b"demo"
         );
+        // Its storage can't be written to: a sync marks it, and says so for the vault.
+        assert!(!infos_in(&vault, &item.attachments)[0].waiting, "goes up at the next sync");
+        let blocked = dir.join("blocked.vault");
+        std::fs::write(dir.join("blocked.vault.files"), b"in the way").unwrap();
+        let store = pass_core::attachments::folder_blob_store(blocked.display().to_string());
+        let _ = vault.attachments_upload(store);
+        let marked = infos_in(&vault, &item.attachments);
+        assert!(marked[0].waiting);
+        assert!(serde_json::to_string(&marked).unwrap().contains("\"waiting\":true"));
+        let store = pass_core::attachments::folder_blob_store(small.display().to_string());
+        vault.attachments_upload(store).unwrap();
+        let sent = serde_json::to_string(&infos_in(&vault, &item.attachments)).unwrap();
+        assert!(!sent.contains("waiting"));
         // The 50th file goes in, the next ones are over the count.
         let paths: Vec<PathBuf> = std::iter::repeat_n(small, MAX_ITEM_FILES).collect();
         let added = add_paths(&vault, &item.id, &paths);

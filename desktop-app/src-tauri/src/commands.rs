@@ -508,6 +508,11 @@ impl ItemDto {
         self
     }
 
+    fn with_waiting_files(mut self, vault: &pass_core::Vault) -> Self {
+        crate::attachments::mark_waiting(vault, &mut self.attachments);
+        self
+    }
+
     fn locked(s: &pass_core::ItemSummary) -> Self {
         Self {
             id: s.id.clone(),
@@ -728,9 +733,10 @@ pub fn status(state: AppState_<'_>) -> Value {
     // recursion limit.
     out["setup_progress"] = json!(settings.setup);
     // Attached files their storage wouldn't take, and why; the passwords synced.
-    out["files_waiting"] = json!(agent
-        .map(|a| crate::state::files_waiting(&a))
-        .unwrap_or_default());
+    let waiting = agent.map(|a| crate::state::files_waiting(&a)).unwrap_or_default();
+    if !waiting.is_empty() {
+        out["files_waiting"] = json!(waiting);
+    }
     out
 }
 
@@ -1384,7 +1390,7 @@ pub fn get_item(state: AppState_<'_>, id: String, quiet: Option<bool>) -> Res<It
     let found = match &listing {
         Listing::Unlocked(vaults) => vaults.iter().find_map(|(r, v)| {
             v.get(id.clone())
-                .map(|i| (r.clone(), ItemDto::from(i).with_quarantine(v)))
+                .map(|i| (r.clone(), ItemDto::from(i).with_quarantine(v).with_waiting_files(v)))
         }),
         Listing::Locked(_) => listing.summary(&id).map(|(r, s)| (r, ItemDto::locked(&s))),
     };
@@ -1404,7 +1410,7 @@ pub fn get_item_for_edit(state: AppState_<'_>, id: String) -> Res<ItemDto> {
     revealable(&vault_ref)?;
     vault
         .get(id)
-        .map(|i| ItemDto::for_edit(i).in_vault(Some(&vault_ref)))
+        .map(|i| ItemDto::for_edit(i).with_waiting_files(&vault).in_vault(Some(&vault_ref)))
         .ok_or_else(|| tr!("errors.item_not_found"))
 }
 
@@ -1680,7 +1686,7 @@ pub fn save_item(state: AppState_<'_>, item: ItemDto) -> Res<ItemDto> {
     let agent = state.require_agent()?;
     agent.save().map_err(pass_err)?;
     let several = agent.open_vaults().len() > 1;
-    Ok(ItemDto::from(saved).in_vault(several.then_some(&vault_ref)))
+    Ok(ItemDto::from(saved).with_waiting_files(&vault).in_vault(several.then_some(&vault_ref)))
 }
 
 /// `target` (the vault's item, or a new one) with the window's copy `item` applied. Everything the
