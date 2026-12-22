@@ -19,7 +19,7 @@ use crate::share::keys::{fingerprint, key_bytes, valid_id, PublicKeys, UserKeyse
 use crate::share::members::{
     self, cert_ref, sign_genesis, sign_members, unwrap_member_key, verify_genesis, verify_members,
     wrap_member_key_classic, wrap_member_key_pq, CertRef, GenesisFile, MemberFile, MembersFile,
-    Rejected, MAX_MEMBERS,
+    Rejected, Verified, MAX_MEMBERS,
 };
 use crate::share::contacts::PERSONAL_SCOPE;
 use crate::share::{
@@ -35,7 +35,7 @@ pub(super) const KEYSET_SETTING: &str = crate::share::keys::KEYSET_SETTING_PREFI
 /// Prefix of the home vault setting that holds a [`ShareTrust`]; the rest is a hash of the vault id.
 const TRUST_SETTING: &str = "share.trust.v1.";
 
-fn setting_key(prefix: &str, id: &str) -> String {
+pub(super) fn setting_key(prefix: &str, id: &str) -> String {
     format!("{prefix}{}", &hex(&Sha256::digest(id.as_bytes()))[..32])
 }
 
@@ -43,7 +43,7 @@ fn invalid() -> PassError {
     PassError::Crypto(tr!("share.members_invalid"))
 }
 
-fn not_shared() -> PassError {
+pub(super) fn not_shared() -> PassError {
     PassError::InvalidInput(tr!("share.not_shared"))
 }
 
@@ -96,7 +96,7 @@ impl SharedState {
         }
     }
 
-    fn role(&self) -> Option<MemberRole> {
+    pub(super) fn role(&self) -> Option<MemberRole> {
         self.members.entry(&self.account).map(MemberFile::role)
     }
 
@@ -317,6 +317,40 @@ fn rejection(r: Rejected, theirs: &MembersFile, trusted: &[CertRef]) -> PassErro
             }
         }
     }
+}
+
+/// Checks the members list of a file against what this user's devices remember (`trust`): the
+/// genesis, every signature back to a list accepted before, and that it is no rollback. The digest
+/// of the genesis and the verified list. It doesn't need this account to be in the list.
+pub(super) fn verify_file_list(
+    vault_id: &str,
+    genesis: &GenesisFile,
+    members: &MembersFile,
+    trust: Option<&ShareTrust>,
+) -> Result<(String, Verified)> {
+    let genesis_digest = verify_genesis(vault_id, genesis)?;
+    let trusted: &[CertRef] = match trust {
+        Some(t) => {
+            if t.vault_id != vault_id {
+                return Err(PassError::InvalidInput(tr!("share.bad_trust")));
+            }
+            if t.genesis != genesis_digest {
+                return Err(PassError::Conflict(tr!("share.genesis_changed")));
+            }
+            &t.path
+        }
+        None => &[],
+    };
+    let verified = verify_members(vault_id, genesis, &genesis_digest, members, trusted)
+        .map_err(|r| rejection(r, members, trusted))?;
+    if let Some(last) = trusted.last() {
+        // A classic list after a quantum-resistant one was seen is a rollback too, however
+        // its epochs compare ([`CertRef::order`] puts every v2 list after every v1 list).
+        if verified.current.order() < last.order() || (last.pq && !members.is_pq()) {
+            return Err(PassError::Conflict(tr!("share.members_rollback")));
+        }
+    }
+    Ok((genesis_digest, verified))
 }
 
 /// What [`Inner::change_members_pq`] does about the list's format.
@@ -1277,7 +1311,7 @@ impl Vault {
         Self::open_shared_parsed(parse_file(file)?, keyset, trust, device_id)
     }
 
-    fn open_shared_parsed(
+    pub(super) fn open_shared_parsed(
         parsed: VaultFile,
         keyset: &UserKeyset,
         trust: Option<&ShareTrust>,
@@ -1288,28 +1322,7 @@ impl Vault {
             return Err(not_shared());
         };
         let vault_id = parsed.vault_id.clone();
-        let genesis_digest = verify_genesis(&vault_id, &genesis)?;
-        let trusted: &[CertRef] = match trust {
-            Some(t) => {
-                if t.vault_id != vault_id {
-                    return Err(PassError::InvalidInput(tr!("share.bad_trust")));
-                }
-                if t.genesis != genesis_digest {
-                    return Err(PassError::Conflict(tr!("share.genesis_changed")));
-                }
-                &t.path
-            }
-            None => &[],
-        };
-        let verified = verify_members(&vault_id, &genesis, &genesis_digest, &members, trusted)
-            .map_err(|r| rejection(r, &members, trusted))?;
-        if let Some(last) = trusted.last() {
-            // A classic list after a quantum-resistant one was seen is a rollback too, however
-            // its epochs compare ([`CertRef::order`] puts every v2 list after every v1 list).
-            if verified.current.order() < last.order() || (last.pq && !members.is_pq()) {
-                return Err(PassError::Conflict(tr!("share.members_rollback")));
-            }
-        }
+        let (genesis_digest, verified) = verify_file_list(&vault_id, &genesis, &members, trust)?;
         let vk = open_own_key(&vault_id, &members, keyset)?;
         let shared = SharedState::new(
             keyset,

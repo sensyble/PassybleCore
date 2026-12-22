@@ -3,6 +3,7 @@
 mod account_vaults;
 #[cfg(feature = "webdav")]
 mod attachments;
+mod handover;
 mod items;
 mod merge_safety;
 mod no_plaintext;
