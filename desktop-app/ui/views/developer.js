@@ -28,14 +28,16 @@ export class DeveloperPage {
         .then((u) => { this.unlistenCli = u; })
         .catch(() => {});
     }
+    const seq = this.loadSeq = (this.loadSeq || 0) + 1;
     let s = state;
     let c = null;
     try {
       [s, c] = await Promise.all([s ? Promise.resolve(s) : invoke("ssh_agent_state"), invoke("cli_tool_state").catch(() => null)]);
     } catch (e) {
-      mount(this.el, h("div", { class: "banner error", text: errorText(e) }));
+      if (seq === this.loadSeq) mount(this.el, h("div", { class: "banner error", text: errorText(e) }));
       return;
     }
+    if (seq !== this.loadSeq) return;
     mount(
       this.el,
       this.agentGroup(s),
@@ -48,7 +50,11 @@ export class DeveloperPage {
   }
 
   act(command, args) {
-    return invoke(command, args).then((s) => this.load(s)).catch((e) => toast(errorText(e), "error"));
+    return invoke(command, args).then((s) => this.load(s)).catch((e) => {
+      toast(errorText(e), "error");
+      // The switch shows what is really on.
+      return this.load();
+    });
   }
 
   agentGroup(s) {

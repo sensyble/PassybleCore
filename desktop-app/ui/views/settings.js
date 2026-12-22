@@ -56,6 +56,12 @@ function statusChip(ok, label, title) {
   return h("span", { class: "status-chip", title: title || null }, h("span", { class: `status-dot ${ok ? "ok" : "bad"}` }), label);
 }
 
+/** A browser the extension helper is set up for, or not: not an error (the PC may not have that browser), so an empty ring. */
+function browserChip(ok, label) {
+  return h("span", { class: "status-chip" }, h("span", { class: `status-dot ${ok ? "ok" : "off"}` }), label,
+    h("span", { class: "visually-hidden", text: ok ? `: ${t("settings.browser_ready")}` : `: ${t("settings.browser_not_ready")}` }));
+}
+
 const select = (id, options, value) => {
   const el = h("select", { class: "input", id }, options.map(([v, text]) => h("option", { value: String(v), text })));
   el.value = String(value);
@@ -66,6 +72,10 @@ const bytes = (n) => (n >= 1048576
   ? t("common.size_mb", { size: formatNumber(n / 1048576, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })
   : t("common.size_kb", { size: formatNumber(Math.max(1, Math.round(n / 1024))) }));
 const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
+
+/** What "Save settings" sends (this class's fields): kept when the page is drawn again before a save. */
+const SAVED_FIELDS = ["vaultName", "autoLock", "hello", "helloInterval", "helloEachFill", "helloGrace", "davUrl", "davUser", "davPass",
+  "startMin", "startWithWindows", "autoUpdate", "passkeyProvider", "siteIcons", "keepList", "extIds", "language"];
 
 export class SettingsView {
   /** `options.page`: page to open; `options.section`: main-page group to scroll to. */
@@ -78,27 +88,48 @@ export class SettingsView {
     this.load();
   }
 
+  /** Settings is open already: shows the page or section asked for. Edits stay. */
+  go({ page = null, section = null } = {}) {
+    if (!this.pages) {
+      // Still loading: the first drawing opens it.
+      this.page = page || "main";
+      this.section = section;
+    } else if (section) this.showSection(section);
+    else this.showPage(page || "main");
+  }
+
   async load() {
+    const seq = this.loadSeq = (this.loadSeq || 0) + 1;
+    let loaded;
     try {
       // An older backend has no policy; the platform decides what this OS leaves out (linux-hidden.js).
-      [this.s, this.update, this.policy, this.platform] = await Promise.all([
+      loaded = await Promise.all([
         invoke("get_settings"),
         invoke("update_status").catch(() => null),
         invoke("policy_status").catch(() => null),
         platformReady(),
       ]);
     } catch (e) {
+      if (this.destroyed || seq !== this.loadSeq) return;
       mount(this.pane, h("div", { class: "pane-inner" }, h("div", { class: "banner error row" },
         h("span", { class: "grow", text: errorText(e) }),
         h("button", { class: "btn small", type: "button", text: t("support.report"), on: { click: () => reportProblem(errorText(e)) } }))));
       return;
     }
+    // The user left Settings, or a newer load is on its way.
+    if (this.destroyed || seq !== this.loadSeq) return;
+    [this.s, this.update, this.policy, this.platform] = loaded;
     this.render();
   }
 
+  /** Draws the page from `this.s`; changes not saved yet are put back into the new fields. */
   render() {
+    if (this.destroyed) return;
+    const edits = this.unsavedEdits();
+    const path = this.dirty ? this.pendingVaultPath : null;
     this.pendingVaultPath = null;
     this.dirty = false;
+    this.touchedFields = new Set();
     this.message = h("div", { class: "col" });
     this.title = h("h2", { class: "grow ellipsis" });
     this.back = iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.showPage("main"));
@@ -153,12 +184,17 @@ export class SettingsView {
       if (text && !head.nextElementSibling.classList.contains("set-intro")) head.after(h("p", { class: "set-intro", text }));
     }
     // Save settings looks quiet until something changed.
-    const saveBtn = h("button", { class: "btn primary is-clean", type: "button", title: t("settings.no_changes"), text: t("settings.save"), on: { click: () => this.save() } });
+    const saveBtn = this.saveBtn = h("button", { class: "btn primary is-clean", type: "button", title: t("settings.no_changes"), text: t("settings.save"), on: { click: () => this.save() } });
     const live = () => { saveBtn.classList.remove("is-clean"); saveBtn.removeAttribute("title"); };
-    const touched = () => { this.dirty = true; live(); };
+    const touched = (e) => {
+      this.dirty = true;
+      if (e) this.touchedFields.add(e.target);
+      live();
+    };
+    this.touched = touched;
     this.pages.main.addEventListener("input", touched);
     this.pages.main.addEventListener("change", touched);
-    for (const ev of ["input", "change"]) this.pages.security.addEventListener(ev, live);
+    for (const ev of ["input", "change"]) this.pages.security.addEventListener(ev, touched);
     this.closeBtn = h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => this.hooks.onClose() } });
     this.actions = h("div", { class: "row sticky-actions" }, h("span", { class: "spacer" }), this.closeBtn, saveBtn);
     const inner = h("div", { class: "pane-inner settings-view" },
@@ -167,10 +203,10 @@ export class SettingsView {
       Object.values(this.pages),
       this.actions);
     inner.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && this.page !== "main" && !e.defaultPrevented) {
-        e.preventDefault();
-        this.showPage("main");
-      }
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".modal-backdrop, .menu")) return;
+      e.preventDefault();
+      if (this.page !== "main") this.showPage("main");
+      else this.hooks.onClose();
     });
     mount(this.pane, inner);
     this.renderUpdate();
@@ -180,11 +216,34 @@ export class SettingsView {
     }));
     this.showSection(this.section, { quiet: true });
     this.showPage(this.pages[this.page] ? this.page : "main");
+    this.restoreEdits(edits, path);
   }
 
-  /** False (after asking) when the main page has edits that "Save settings" has not applied yet. */
-  confirmLeave() {
-    return !this.dirty || confirm(t("editor.discard"));
+  /** The fields changed since the last save: `[name, value]`, the name as in this class. */
+  unsavedEdits() {
+    if (!this.dirty || !this.touchedFields) return [];
+    return SAVED_FIELDS
+      .filter((name) => this[name] && this.touchedFields.has(this[name]))
+      .map((name) => [name, this[name].type === "checkbox" ? this[name].checked : this[name].value]);
+  }
+
+  restoreEdits(edits, path) {
+    for (const [name, value] of edits) {
+      const field = this[name];
+      if (!field || field.disabled) continue;
+      if (field.type === "checkbox") field.checked = value;
+      else field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    if (path) this.showPendingPath(path);
+  }
+
+  /** A new place for the vault file, applied by "Save settings". */
+  showPendingPath(path) {
+    this.pendingVaultPath = path;
+    this.touched();
+    this.fileValue.textContent = t("settings.after_saving", { path });
+    this.fileValue.title = path;
   }
 
   scrollTo(section) {
@@ -248,12 +307,7 @@ export class SettingsView {
     this.vaultName = h("input", { class: "input", id: "s-vname", value: s.vault_name, maxlength: "80", spellcheck: "false", autocomplete: "off" });
     const pick = (cmd) => async () => {
       const p = await invoke(cmd).catch(() => null);
-      if (p) {
-        this.pendingVaultPath = p;
-        this.dirty = true;
-        fileRow.valueEl.textContent = t("settings.after_saving", { path: p });
-        fileRow.valueEl.title = p;
-      }
+      if (p && !this.destroyed) this.showPendingPath(p);
     };
     const fileRow = settingsRow("folder", t("settings.file"), {
       value: s.vault_path,
@@ -264,6 +318,7 @@ ${t("settings.vault_file_info")}`,
       control: [rowButton("folder", t("settings.move"), pick("pick_vault_save")), rowButton("search", t("settings.locate"), pick("pick_vault_file"))],
     });
     fileRow.valueEl.classList.add("selectable");
+    this.fileValue = fileRow.valueEl;
     // Size on disk and item count on a second line of the File row (count unknown while fully locked).
     const sizeText = s.vault_file_text ? (s.vault_file_text.match(/\(([^()]+)\)\s*$/) || [null, s.vault_file_text])[1] : t("settings.not_found");
     fileRow.querySelector(".set-text").append(h("span", { class: "set-sub set-size", text: sizeText }));
@@ -421,7 +476,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         this.eachFillRow.classList.toggle("set-row-off", !on);
       }
       if (this.actions) this.syncActions();
-      this.moreSecurityRow.valueEl.textContent = on && this.helloEachFill.checked ? t("settings.confirm_each_fill") : "";
+      this.moreSecurityRow.valueEl.textContent = on && this.helloEachFill.checked ? t("settings.confirm_each_fill") : t("settings.more_security_value");
     };
     this.syncHello = sync;
     this.hello.addEventListener("change", sync);
@@ -538,7 +593,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         ? settingsRow("globe", t("settings.extension"), { value: nh.error || t("settings.extension_unsupported") })
         : settingsRow("globe", t("settings.extension"), {
             value: nh.host_exists
-              ? h("span", { class: "status-chips" }, statusChip(nh.chrome, "Chrome"), statusChip(nh.edge, "Edge"), statusChip(nh.brave, "Brave"), statusChip(nh.opera || nh.opera_gx, "Opera"), statusChip(nh.firefox, "Firefox"))
+              ? h("span", { class: "status-chips" }, browserChip(nh.chrome, "Chrome"), browserChip(nh.edge, "Edge"), browserChip(nh.brave, "Brave"), browserChip(nh.opera || nh.opera_gx, "Opera"), browserChip(nh.firefox, "Firefox"))
               : t("settings.helper_missing"),
             valueClass: nh.host_exists ? "" : "warn",
             control: rowButton("play", t("extsetup.set_up"), () => openExtensionGuide()),
@@ -610,8 +665,8 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       "aria-label": t("shortcuts.record_for", { action: label }),
     });
     const normal = action.default ? t("shortcuts.default", { keys: keyLabel(action.default) }) : t("shortcuts.no_default");
-    const clear = h("button", { class: "btn small", type: "button", text: t("shortcuts.clear"), disabled: !action.keys, on: { click: () => this.changeShortcut({ action: action.id, clear: true }, problem) } });
-    const reset = h("button", { class: "btn small", type: "button", text: t("shortcuts.reset"), title: normal, disabled: !canReset(action), on: { click: () => this.changeShortcut({ action: action.id, reset: true }, problem) } });
+    const clear = h("button", { class: "btn small", type: "button", text: t("shortcuts.clear"), hidden: !action.keys, on: { click: () => this.changeShortcut({ action: action.id, clear: true }, problem) } });
+    const reset = h("button", { class: "btn small", type: "button", text: t("shortcuts.reset"), title: normal, hidden: !canReset(action), on: { click: () => this.changeShortcut({ action: action.id, reset: true }, problem) } });
     const row = settingsRow(icons[action.id] || "keyboard", label, {
       value: action.error || normal,
       valueClass: action.error ? "warn" : "",
@@ -989,11 +1044,10 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
   helpPage() {
     const s = this.s;
     const showAgain = rowButton(null, t("help.show_again"), async () => {
-      // The checklist is on the empty pane: leaving Settings drops unsaved edits of the main page.
-      if (!this.confirmLeave()) return;
       try {
         await invoke("get_started_show", { show: true });
-        if (this.hooks.onGetStarted) this.hooks.onGetStarted();
+        // The checklist is on the empty pane: leaving Settings asks about unsaved changes.
+        if (this.hooks.onGetStarted) this.hooks.leave(() => this.hooks.onGetStarted());
       } catch (e) {
         toast(errorText(e), "error");
       }
@@ -1232,6 +1286,18 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
   }
 
   async save() {
+    if (this.saving) return;
+    this.saving = true;
+    this.saveBtn.disabled = true;
+    try {
+      await this.saveNow();
+    } finally {
+      this.saving = false;
+      this.saveBtn.disabled = false;
+    }
+  }
+
+  async saveNow() {
     const renamed = this.vaultName.value.trim() !== this.s.vault_name;
     // A Google Drive vault, or a build without WebDAV, has no WebDAV fields on screen: leave the account alone.
     const noDav = !!this.s.google_drive || !this.davUrl;
@@ -1267,10 +1333,14 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       }
     }
     if (this.pendingVaultPath) update.vault_path = this.pendingVaultPath;
+    // What is changed while this saves stays unsaved.
+    this.dirty = false;
+    this.touchedFields = new Set();
     try {
       const result = await invoke("set_settings", { update });
       if (this.davPass) this.davPass.value = "";
       this.s = await invoke("get_settings");
+      if (!this.dirty) this.pendingVaultPath = null;
       this.render();
       const notes = (result.notes || []).map((n) => h("div", { class: "banner", text: n }));
       mount(this.message, notes);
@@ -1280,6 +1350,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       // unlock screen: show the notes as toasts so they aren't lost.
       if (result.locked) (result.notes || []).forEach((n) => toast(n, "", 9000));
     } catch (e) {
+      this.dirty = true;
       if (languageChanged) {
         try {
           sessionStorage.removeItem(REOPEN_SETTINGS);

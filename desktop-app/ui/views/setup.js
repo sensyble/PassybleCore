@@ -265,6 +265,8 @@ class SetupWizard {
   render_browser() {
     const rows = h("div", { class: "setup-list" });
     const note = h("div", { class: "col" });
+    // "Then click the Passyble icon": only once there is a browser to add it to.
+    const hint = h("span", { text: `${t("setup.browser_hint")} `, hidden: true });
     let info = null;
     let connected = null;
     const store = (b) => invoke("extension_open_store", { browser: b.id }).catch((e) => toast(errorText(e), "error"));
@@ -280,6 +282,7 @@ class SetupWizard {
           : b === add ? null
             : h("button", { class: "btn small", type: "button", text: t("setup.browser_add_short"), "aria-label": t("setup.browser_add", { browser: b.name }), on: { click: () => store(b) } }))));
       this.setAction(add ? { text: t("setup.browser_add", { browser: add.name }), run: () => store(add) } : null);
+      hint.hidden = !(info.browsers || []).some((b) => b.installed);
       const other = connected && !shown.some(here);
       mount(note,
         info.host_exists === false ? h("div", { class: "banner warn", text: t("settings.helper_missing") }) : null,
@@ -304,7 +307,7 @@ class SetupWizard {
       this.head(t("start.browser"), t("start.browser_text")),
       rows,
       note,
-      h("p", { class: "muted small" }, t("setup.browser_hint"), " ",
+      h("p", { class: "muted small" }, hint,
         h("button", { class: "link", type: "button", text: t("setup.browser_by_hand"), on: { click: () => openExtensionGuide({ onClose: () => this.step === "browser" && this.go("browser") }) } })),
     ];
   }

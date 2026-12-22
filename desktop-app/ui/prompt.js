@@ -14,12 +14,19 @@ const root = document.getElementById("root");
 let prompts = [];
 let current = null;
 
+let refreshSeq = 0;
+
 async function refresh() {
+  // Answers can arrive out of order: an old list must not bring back a prompt that was just answered.
+  const seq = ++refreshSeq;
+  let list;
   try {
-    prompts = await invoke("pending_prompts");
+    list = await invoke("pending_prompts");
   } catch (e) {
-    prompts = [];
+    list = [];
   }
+  if (seq !== refreshSeq) return;
+  prompts = list;
   const next = prompts[0] || null;
   if (!next) {
     current = null;
@@ -39,6 +46,7 @@ function answer(value) {
   if (!current) return;
   const id = current.request_id;
   current = null;
+  refreshSeq += 1;
   invoke("answer_prompt", { requestId: id, answer: value }).catch(() => {}).finally(refresh);
 }
 

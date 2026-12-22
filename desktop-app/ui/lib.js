@@ -583,7 +583,7 @@ export function modal({ label, cls = "", onClose = null, escape = true } = {}) {
 }
 
 /** "Are you sure?" for what can't be undone. Resolves `true` to go ahead. */
-export function confirmDialog({ title, text, confirm = t("common.ok"), iconName = "alert", danger = false }) {
+export function confirmDialog({ title, text = null, confirm = t("common.ok"), cancel = t("common.cancel"), iconName = "alert", danger = false }) {
   return new Promise((resolve) => {
     let answer = false;
     const m = modal({ label: title, cls: "narrow", onClose: () => resolve(answer) });
@@ -597,9 +597,24 @@ export function confirmDialog({ title, text, confirm = t("common.ok"), iconName 
       typeof text === "string" ? h("p", { text }) : text,
       h("div", { class: "row modal-actions" },
         h("span", { class: "spacer" }),
-        h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }),
+        h("button", { class: "btn", type: "button", text: cancel, on: { click: () => m.close() } }),
         go));
     go.focus();
+  });
+}
+
+/**
+ * "Discard your changes?" Resolves `true` to discard. Never `window.confirm`: in the app Tauri's dialog
+ * plugin replaces it with one that answers with a promise, so `!confirm(...)` never stopped anything.
+ */
+export function confirmDiscard() {
+  return confirmDialog({
+    title: t("editor.discard"),
+    text: t("editor.discard_text"),
+    confirm: t("editor.discard_confirm"),
+    cancel: t("editor.keep_editing"),
+    iconName: "trash",
+    danger: true,
   });
 }
 

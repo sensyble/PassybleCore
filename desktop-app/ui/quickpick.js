@@ -11,6 +11,8 @@ let state = null;
 let items = [];
 let selected = 0;
 let searchSeq = 0;
+// The search on its way (null when the list matches what is typed).
+let searching = null;
 
 /** The "Generate new password" row, after the logins. */
 const GENERATE = { action: "generate" };
@@ -104,7 +106,12 @@ function renderList() {
   if (el) el.scrollIntoView({ block: "nearest" });
 }
 
-async function runSearch() {
+function runSearch() {
+  const run = search().finally(() => { if (searching === run) searching = null; });
+  searching = run;
+}
+
+async function search() {
   const seq = ++searchSeq;
   const query = input.value.trim();
   let result;
@@ -131,7 +138,11 @@ function choose(i) {
 }
 
 async function load() {
-  state = await invoke("quickpick_state").catch(() => null);
+  // For another window: a search typed for the last one must not fill this list.
+  const seq = ++searchSeq;
+  const next = await invoke("quickpick_state").catch(() => null);
+  if (seq !== searchSeq) return;
+  state = next;
   input.value = "";
   if (state) {
     header.textContent = t("quickpick.type_into", { window: state.window_title || t("quickpick.untitled_window") });
@@ -140,7 +151,7 @@ async function load() {
       foot,
       h("span", {}, tx("quickpick.key_type", { key: h("kbd", { text: t("keys.enter") }) })),
       h("span", {}, tx("quickpick.key_close", { key: h("kbd", { text: t("keys.esc") }) })),
-      state.pin ? h("span", { class: "ellipsis grow" }, tx("quickpick.tip", { app: h("span", {}, state.app ? `${state.app} ` : null, h("code", { class: "selectable", text: state.pin })) })) : null,
+      state.pin ? h("span", { class: "foot-tip" }, tx("quickpick.tip", { app: h("span", {}, state.app ? `${state.app} ` : null, h("code", { class: "selectable", text: state.pin })) })) : null,
     );
   }
   items = state ? state.matches.filter((i) => i.kind === "login") : [];
@@ -153,7 +164,12 @@ input.addEventListener("input", runSearch);
 input.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown") { e.preventDefault(); selected += 1; renderList(); }
   else if (e.key === "ArrowUp") { e.preventDefault(); selected -= 1; renderList(); }
-  else if (e.key === "Enter") { e.preventDefault(); choose(selected); }
+  else if (e.key === "Enter") {
+    e.preventDefault();
+    // Not a row from before the last letters typed: its password would go into the window.
+    if (searching) searching.then(() => { if (!searching) choose(selected); });
+    else choose(selected);
+  }
 });
 window.addEventListener("blur", () => {
   setTimeout(() => { if (!document.hasFocus()) invoke("hide_window"); }, 150);
