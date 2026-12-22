@@ -476,7 +476,7 @@ export class VaultView {
     this.leavePane();
     this.mode = "teams";
     this.teamsView = new TeamsView(this.pane, {
-      onClose: () => { this.teamsView = null; this.showEmpty(); },
+      onClose: () => this.leave(() => { this.teamsView = null; this.showEmpty(); }),
       onChanged: () => { this.reload(); this.loadTeams(); },
       onOpenItem: (id) => this.showItem(id),
       pins: () => this.pins,
@@ -1348,10 +1348,11 @@ export class VaultView {
     return true;
   }
 
-  /** Whether the editor or Settings has changes that aren't saved. */
+  /** Whether the editor, Settings or a Team's policies have changes that aren't saved. */
   unsaved() {
     return (this.mode === "edit" && !!this.editor && this.editor.dirty)
-      || (this.mode === "settings" && !!this.settingsView && this.settingsView.dirty);
+      || (this.mode === "settings" && !!this.settingsView && this.settingsView.unsaved())
+      || (this.mode === "teams" && !!this.teamsView && this.teamsView.unsaved());
   }
 
   /** Runs `go` at once, or, with unsaved changes, only after the user chose to discard them. */

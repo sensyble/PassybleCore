@@ -26,7 +26,7 @@ async function deleteOldVersions({ onError = null } = {}) {
 }
 
 function confirmOldVersions({ title = t("google.old_versions_title"), text = t("google.old_versions_body"), confirm = t("google.old_versions_delete") } = {}) {
-  return confirmDialog({ title, text, confirm, iconName: "history" });
+  return confirmDialog({ title, text, confirm, iconName: "history", danger: true });
 }
 
 /** Right after a password change of a Drive-synced vault: one tap deletes the old versions (they still open with the old password). */

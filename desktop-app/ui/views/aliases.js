@@ -2,7 +2,7 @@
 // addressing), catch-all domain and e-mail alias services. Kept encrypted in the vault and applied at
 // once. The window never gets a saved token back, only whether there is one.
 
-import { errorText, h, icon, infoTip, invoke, isLockedError, modal, mount, passwordField, settingsGroup, settingsRow, t, toast } from "../lib.js";
+import { confirmDialog, errorText, h, icon, infoTip, invoke, isLockedError, modal, mount, passwordField, settingsGroup, settingsRow, t, toast } from "../lib.js";
 import { aliasConfig, generatorSummary, serviceState } from "./generator-model.js";
 
 const HELP = {
@@ -27,17 +27,32 @@ function rowButton(iconName, label, onClick, cls = "") {
 }
 
 export class GeneratorSettings {
-  constructor({ onChanged = null, onClose = null } = {}) {
+  /** `typed`: addresses typed on this page before and not saved (`typed()`). */
+  constructor({ onChanged = null, onClose = null, typed = null } = {}) {
     this.onChanged = onChanged;
     this.onClose = onClose;
+    this.kept = typed;
     this.el = h("div", { class: "col" });
   }
 
+  /** The address and domain in the fields while they differ from the saved ones, else null. */
+  typed() {
+    if (!this.inputs) return this.kept;
+    const { address, domain } = this.inputs;
+    return address.value !== (this.s.address || "") || domain.value !== (this.s.domain || "") ? { address: address.value, domain: domain.value } : null;
+  }
+
   async load() {
+    this.kept = this.typed();
+    this.inputs = null;
+    const seq = this.loadSeq = (this.loadSeq || 0) + 1;
     mount(this.el, h("div", { class: "hint", text: t("common.working") }));
     try {
-      this.s = await invoke("generator_settings");
+      const s = await invoke("generator_settings");
+      if (seq !== this.loadSeq) return;
+      this.s = s;
     } catch (e) {
+      if (seq !== this.loadSeq) return;
       mount(this.el, h("div", { class: "banner", text: isLockedError(e) ? t("settings.generator_locked") : errorText(e) }));
       return;
     }
@@ -47,20 +62,24 @@ export class GeneratorSettings {
 
   render() {
     const s = this.s;
-    const address = h("input", { class: "input", type: "email", value: s.address, spellcheck: "false", autocomplete: "off", placeholder: "alex@example.com", "aria-label": t("settings.generator_address") });
-    const domain = h("input", { class: "input", value: s.domain, spellcheck: "false", autocomplete: "off", placeholder: "mydomain.com", "aria-label": t("settings.generator_domain") });
+    const kept = this.kept;
+    this.kept = null;
+    const address = h("input", { class: "input", type: "email", value: kept ? kept.address : s.address || "", spellcheck: "false", autocomplete: "off", placeholder: "alex@example.com", "aria-label": t("settings.generator_address") });
+    const domain = h("input", { class: "input", value: kept ? kept.domain : s.domain || "", spellcheck: "false", autocomplete: "off", placeholder: "mydomain.com", "aria-label": t("settings.generator_domain") });
+    this.inputs = { address, domain };
     const error = h("div", { class: "error-text", role: "alert" });
     // Save addresses: disabled until an address changed (Settings' footer: Close, then Save).
     const save = h("button", {
       class: "btn primary",
       type: "button",
-      disabled: true,
+      disabled: !kept,
       on: {
         click: async () => {
           error.textContent = "";
           save.disabled = true;
           try {
             await invoke("set_email_generator", { address: address.value, domain: domain.value });
+            this.inputs = null;
             toast(t("settings.generator_saved"));
             await this.load();
           } catch (e) {
@@ -90,7 +109,7 @@ export class GeneratorSettings {
     const aliasGroup = settingsGroup(t("settings.alias_services"), rows, { info: t("settings.alias_services_info"), sub: t("settings.alias_privacy") });
 
     // Save addresses sits at the foot of the page like Settings' own Save bar.
-    for (const input of [address, domain]) input.addEventListener("input", () => { save.disabled = false; });
+    for (const input of [address, domain]) input.addEventListener("input", () => { save.disabled = !this.typed(); });
     mount(this.el, emailGroup, aliasGroup, h("div", { class: "row sticky-actions gen-save" }, error, h("span", { class: "spacer" }),
       this.onClose ? h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => this.onClose() } }) : null,
       save));
@@ -144,6 +163,14 @@ export class GeneratorSettings {
           type: "button",
           on: {
             click: () => busy(remove, async () => {
+              const ok = await confirmDialog({
+                title: t("settings.alias_remove_title", { service: service.name }),
+                text: t("settings.alias_remove_text", { service: service.name }),
+                confirm: t("settings.alias_remove"),
+                iconName: "trash",
+                danger: true,
+              });
+              if (!ok) return;
               await invoke("remove_alias_service", { serviceId: service.id });
               m.close();
               await this.load();

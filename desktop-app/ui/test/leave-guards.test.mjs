@@ -74,10 +74,13 @@ test("one question at a time, and Settings' changes count too", async () => {
   assert.equal(asked.length, 1);
   resolve(false);
   await first;
-  Object.assign(view, { mode: "settings", editor: null, settingsView: { dirty: true } });
+  Object.assign(view, { mode: "settings", editor: null, settingsView: { dirty: true, unsaved() { return this.dirty; } } });
   assert.equal(view.unsaved(), true);
   view.settingsView.dirty = false;
   assert.equal(view.unsaved(), false);
+  // A Team's policies picked and not saved.
+  Object.assign(view, { mode: "teams", settingsView: null, teamsView: { unsaved: () => true } });
+  assert.equal(view.unsaved(), true);
 });
 
 test("every way out of the editor and Settings goes through the question", () => {

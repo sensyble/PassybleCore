@@ -562,8 +562,11 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--scrim); }
 .modal { width: 580px; max-width: 100%; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 24px 28px; background: var(--surface-raised); border-radius: var(--r-dialog); box-shadow: var(--shadow); }
 .modal.narrow { width: 460px; }
+.modal:focus { outline: none; }
 .modal h2 { font-size: 20px; line-height: 1.2; letter-spacing: -0.02em; }
 .modal .modal-actions, .modal form > .row:last-child { position: sticky; bottom: -24px; margin-bottom: -24px; padding: var(--sp-3) 0 24px; background: var(--surface-raised); z-index: 1; }
+/* A bar with more under it (a link, a second form) doesn't stick: it would cover that. */
+.modal .modal-actions:not(:last-child), .modal form:not(:last-child) > .row:last-child { position: static; margin-bottom: 0; padding-bottom: 0; }
 .server-info { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; padding: 12px 14px; font-size: 13px; background: var(--fill-hover); border-radius: var(--radius-lg); }
 .server-info .k { color: var(--text-2); }
 .server-info .v { min-width: 0; word-break: break-all; user-select: text; }
@@ -782,7 +785,7 @@ label.set-row, .set-row.set-toggle { cursor: default; }
 .set-card > details.more > .col { margin-top: var(--sp-2); }
 .set-wait:empty { display: none; }
 .set-wait { padding: 0 16px var(--sp-3); }
-.set-label .chip { flex: none; padding: 0 8px; font-size: 11px; line-height: 18px; font-weight: 500; }
+.set-label .chip { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; font-size: 11px; line-height: 18px; font-weight: 500; }
 .chip.warn { color: var(--text); border-color: transparent; }
 .sticky-actions { position: sticky; bottom: 0; z-index: 5; margin: auto -32px -48px; padding: 16px 32px; background: var(--bg); box-shadow: 0 -1px 0 var(--border); }
 .btn.primary.is-clean { opacity: 0.4; }
@@ -1071,6 +1074,7 @@ svg.qr { display: block; width: 184px; height: 184px; }
 :root:not(:lang(en)) .frow .label { width: 136px; }
 :root:not(:lang(en)) details.history .frow .label { width: 150px; }
 .set-label > label, .set-title { white-space: normal; overflow-wrap: anywhere; }
+.set-title:has(> .chip) { flex-wrap: wrap; }
 .set-control { flex-wrap: wrap; }
 .modal .modal-actions, .modal form > .row:last-child, .sticky-actions, .prompt .actions { flex-wrap: wrap; }
 .btn { max-width: 100%; }
@@ -1366,6 +1370,12 @@ body.has-version-bar #root { height: calc(100% - 44px); }
 .locked-cap.fill-cap { cursor: default; }
 .set-row.set-subhead { min-height: 36px; padding-top: 12px; padding-bottom: 2px; font-weight: 600; color: var(--text-2); }
 .set-row.set-actions-row { min-height: 44px; }
+/* Several buttons in a narrow window go under the text instead of squeezing it to a few letters a line. */
+.teams-view .set-row:not(.set-link) { flex-wrap: wrap; }
+.teams-view .set-row:not(.set-link) > .set-text { flex: 1 1 150px; }
+.teams-view .set-row:not(.set-link) > .set-control { max-width: calc(100% - 34px); margin-inline-start: auto; }
+.teams-view #tv-label { width: 160px; }
+.row.wrap:has(> .spacer:first-child) { justify-content: flex-end; }
 .teams-notice .set-text { white-space: normal; }
 .teams-notice .set-sub { white-space: normal; }
 .set-row.fp-row .set-sub { font-family: var(--mono); letter-spacing: 0.04em; }

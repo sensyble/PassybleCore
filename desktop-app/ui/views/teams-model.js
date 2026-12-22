@@ -229,20 +229,20 @@ export function notificationGroups(n) {
   return groups.filter((g) => g.items.length > 0);
 }
 
-export function notificationText(kind, entry, when = (ms) => formatDate(ms)) {
+export function notificationText(kind, entry, when = (ms) => formatDate(ms), nameOf = (account) => account) {
   const at = (ms) => (ms ? when(ms) : "");
   switch (kind) {
     case "confirm":
-      return { title: t("teams.notif_confirm_line", { account: entry.account, vault: entry.vault_name }), sub: at(entry.since) };
+      return { title: t("teams.notif_confirm_line", { account: nameOf(entry.account), vault: entry.vault_name }), sub: at(entry.since) };
     case "shared":
       return {
-        title: t("teams.notif_shared_line", { name: entry.name, by: entry.by }),
+        title: t("teams.notif_shared_line", { name: entry.name, by: nameOf(entry.by) }),
         sub: [roleLabel(entry.role), at(entry.at)].filter(Boolean).join(" · "),
       };
     case "waiting":
       return { title: t("teams.notif_waiting_line", { name: entry.name }), sub: at(entry.since) };
     case "removed":
-      return { title: t("teams.notif_removed_line", { name: entry.name, by: entry.by }), sub: at(entry.at) };
+      return { title: t("teams.notif_removed_line", { name: entry.name, by: nameOf(entry.by) }), sub: at(entry.at) };
     default:
       return { title: "", sub: "" };
   }
@@ -548,4 +548,27 @@ export function recoveryQuantum(s) {
 export function recoveryMemberQuantum(r) {
   if (!r || !r.enrolled || !r.quantum) return "";
   return r.upgrade_pending ? t("recoveryadmin.quantum_pending") : t("quantum.resistant");
+}
+
+const REQUEST_DAYS = 30;
+const requestKey = (kind, who) => `pass.recovery-request.${kind}.${who}`;
+
+/** The admin recovery request `who` sent and still waits for, also after a restart; null when there is none. */
+export function savedRequest(kind, who, storage = globalThis.localStorage, now = Date.now()) {
+  try {
+    const r = JSON.parse(storage.getItem(requestKey(kind, who)) || "null");
+    return r && r.requestId && now - r.at < REQUEST_DAYS * 86400000 ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps `request` (ids and the comparison code, nothing secret) until it is done; null forgets it. */
+export function saveRequest(kind, who, request, storage = globalThis.localStorage, now = Date.now()) {
+  try {
+    if (request) storage.setItem(requestKey(kind, who), JSON.stringify({ ...request, at: now }));
+    else storage.removeItem(requestKey(kind, who));
+  } catch {
+    // No storage: the request lives as long as the window.
+  }
 }

@@ -217,8 +217,16 @@ export class SettingsView {
       label: group.querySelector(".set-head > span").textContent.trim(),
     }));
     this.showSection(this.section, { quiet: true });
-    this.showPage(this.pages[this.page] ? this.page : "main");
+    // The pages were just made, so none is open yet: a page with content of its own loads it now.
+    const page = this.pages[this.page] ? this.page : "main";
+    this.page = null;
+    this.showPage(page);
     this.restoreEdits(edits, path);
+  }
+
+  /** Whether a page holds something typed and not saved. */
+  unsaved() {
+    return this.dirty || !!(this.generator && this.generator.typed());
   }
 
   /** The fields changed since the last save: `[name, value]`, the name as in this class. */
@@ -297,7 +305,7 @@ export class SettingsView {
     if (this.hooks.onSections && this.sections) this.hooks.onSections(this.sections, owner ? owner.dataset.section : this.sectionKey);
     this.pane.scrollTop = 0;
     if (page !== "main") this.back.focus();
-    else if (from !== "main") {
+    else if (from && from !== "main") {
       const row = this.pane.querySelector(`[data-page="${from}"]`);
       if (row) row.focus();
     }
@@ -911,6 +919,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
 
   generatorPage() {
     this.generator = new GeneratorSettings({
+      typed: this.generator ? this.generator.typed() : null,
       onClose: () => this.hooks.onClose(),
       onChanged: (summary) => {
         if (this.generatorRow) this.generatorRow.valueEl.textContent = summary;

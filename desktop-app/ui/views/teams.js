@@ -8,10 +8,11 @@
 // Every action is a Tauri command; a failure shows as a toast (a "locked" answer unlocks first
 // through `hooks.onError`). `teams-changed` (main.js → vault.js `teamsChanged`) reloads the page.
 
-import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, iconButton, invoke, mount, settingsGroup, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, icon, iconButton, invoke, mount, once, settingsGroup, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 import { accountRow } from "./account.js";
 import { openLinkDialog, openUnlinkDialog, withAccountKey, withFreshSignIn } from "./account-keys.js";
 import { adminKeyRows, openKeyNotice } from "./account-reset.js";
+import { peopleNames } from "./admin-model.js";
 import { pinnedFirst } from "./pins-model.js";
 import { OrgAdminView } from "./teams-admin.js";
 import {
@@ -58,12 +59,20 @@ import {
 } from "./teams-model.js";
 import { quantumLine, upgradeConfirm } from "./teams-pq-model.js";
 
+// How long a shared vault's page waits for the e-mail addresses before it shows what it has.
+const NAMES_WAIT_MS = 1500;
+
 const openedEmergency = new Map();
 
 const ago = (ms) => agoText(ms);
 
 function rowButton(label, onClick, cls = "") {
-  return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: onClick } }, label);
+  return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: once(onClick) } }, label);
+}
+
+/** A page's part that didn't load: why, and a way to load it. */
+function retryRow(text, retry) {
+  return settingsRow("alert", text, { valueClass: "warn", control: rowButton(t("common.try_again"), retry) });
 }
 
 function vaultIcon(v, orgs) {
@@ -86,6 +95,10 @@ export class TeamsView {
     this.destroyed = false;
     this.overview = null;
     this.account = null;
+    this.pageSeq = 0;
+    // E-mail addresses by account id, from the Teams' members lists.
+    this.names = {};
+    this.people = new Map();
     this.title = h("h2", { class: "grow ellipsis" });
     this.back = iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.goBack());
     this.refreshBtn = iconButton("sync", t("teams.refresh"), () => this.refresh());
@@ -110,9 +123,58 @@ export class TeamsView {
     this.admin = null;
   }
 
-  goBack() {
-    if (this.page === "main") this.hooks.onClose();
-    else this.showMain();
+  async goBack() {
+    if (this.page === "main") {
+      this.hooks.onClose();
+      return;
+    }
+    if (this.unsaved()) {
+      const seq = this.pageSeq;
+      if (this.asking) return;
+      this.asking = true;
+      const discard = await confirmDiscard();
+      this.asking = false;
+      if (!discard || this.destroyed || seq !== this.pageSeq) return;
+    }
+    this.showMain();
+  }
+
+  /** Whether a Team's policies were changed and not saved. */
+  unsaved() {
+    return !!this.admin && this.admin.unsaved();
+  }
+
+  /** Another page: `live()` answers whether it is still the one shown. */
+  turn(page) {
+    if (this.admin) this.admin.destroy();
+    this.admin = null;
+    this.page = page;
+    const seq = ++this.pageSeq;
+    return () => !this.destroyed && seq === this.pageSeq;
+  }
+
+  nameOf(account) {
+    const own = this.account && this.account.account;
+    return this.names[account] || (own && own.id === account && own.email) || account;
+  }
+
+  /** The members of `org` by name, asked once while the page is open. */
+  loadPeople(org) {
+    if (!org) return Promise.resolve();
+    if (!this.people.has(org)) {
+      this.people.set(org, invoke("org_members", { org })
+        .then((r) => { Object.assign(this.names, peopleNames(r)); })
+        .catch(() => { this.people.delete(org); }));
+    }
+    return this.people.get(org);
+  }
+
+  /** Runs `then` once names came that weren't there before. */
+  whenNamed(orgs, then) {
+    const before = Object.keys(this.names).length;
+    Promise.all([...new Set(orgs)].map((org) => this.loadPeople(org))).then(() => {
+      if (!this.destroyed && Object.keys(this.names).length > before) then();
+    });
   }
 
   showTitle(text = t("teams.title")) {
@@ -125,18 +187,25 @@ export class TeamsView {
 
   async load({ quiet = false } = {}) {
     const seq = this.loadSeq = (this.loadSeq || 0) + 1;
+    let account = null;
     try {
-      const [overview, account] = await Promise.all([invoke("teams_overview"), invoke("account_status").catch(() => null)]);
+      let overview;
+      [overview, account] = await Promise.all([invoke("teams_overview"), invoke("account_status").catch(() => null)]);
       if (this.destroyed || seq !== this.loadSeq) return;
       this.overview = overview;
       this.account = account;
     } catch (e) {
       if (this.destroyed || seq !== this.loadSeq) return;
-      if (!quiet) mount(this.body, h("div", { class: "banner error", text: errorText(e) }));
+      if (!quiet || !this.overview) mount(this.body, retryRow(errorText(e), () => this.load()));
       return;
     }
-    if (this.page === "main") this.renderMain();
+    // Not in that Team any more: its page has nothing to manage.
+    const gone = this.page === "org" && account && account.signed_in && !(account.orgs || []).some((o) => o.id === this.orgId);
+    if (gone) this.showMain();
+    else if (this.page === "main") this.renderMain();
     else if (this.page === "vault" && this.vaultRef) this.showVault(this.vaultRef, { quiet: true });
+    const asks = [...(overviewVaultsToName(this.overview)), ...(((this.overview || {}).notifications || {}).confirm || []).map((x) => x.org)];
+    if (asks.length) this.whenNamed(asks.filter(Boolean), () => { if (this.page === "main") this.renderMain(); });
     if (this.section) {
       const section = this.section;
       this.section = null;
@@ -197,9 +266,7 @@ export class TeamsView {
   }
 
   showMain() {
-    if (this.admin) this.admin.destroy();
-    this.admin = null;
-    this.page = "main";
+    this.turn("main");
     this.vaultRef = null;
     this.showTitle();
     this.renderMain();
@@ -253,13 +320,13 @@ export class TeamsView {
     for (const v of (o.vaults || []).filter(needsTrust)) {
       rows.push(this.notice("shieldAlert", t("teams.untrusted_title", { vault: v.name }), t("teams.untrusted_sub"),
         rowButton(t("teams.compare"), async () => {
-          if (await openTrustDialog(this.vaultOf(v))) this.afterChange();
+          if (await openTrustDialog(this.vaultOf(v), null, (id) => this.nameOf(id))) this.afterChange();
         }, "tonal")));
     }
     // The manager who signed a vault's members list has other keys than the ones compared.
     for (const v of (o.vaults || []).filter((x) => !needsTrust(x) && signerState(x).state === "changed")) {
-      rows.push(this.notice("shieldAlert", t("contacts.signer_changed_title", { person: v.signer || "" }),
-        t("contacts.signer_changed_sub", { vault: v.name, person: v.signer || "" }),
+      rows.push(this.notice("shieldAlert", t("contacts.signer_changed_title", { person: this.nameOf(v.signer) || "" }),
+        t("contacts.signer_changed_sub", { vault: v.name, person: this.nameOf(v.signer) || "" }),
         rowButton(t("teams.compare"), () => this.pinSigner(this.vaultOf(v), { signed_by: v.signer, signer_fingerprint: v.signer_fingerprint }, true), "tonal")));
     }
     for (const n of o.notices || []) {
@@ -410,7 +477,7 @@ export class TeamsView {
     for (const g of groups) {
       rows.push(h("div", { class: "set-row set-subhead", role: "heading", "aria-level": "4" }, icon("bell", "set-ico"), h("span", { class: "set-title", text: g.title })));
       for (const entry of g.items) {
-        const text = notificationText(g.kind, entry, (ms) => agoText(ms));
+        const text = notificationText(g.kind, entry, (ms) => agoText(ms), (id) => this.nameOf(id));
         let control = null;
         if (g.kind === "confirm") {
           const org = orgs.find((x) => x.id === entry.org);
@@ -584,20 +651,20 @@ export class TeamsView {
     const keyRows = await adminKeyRows(card, { reload: () => this.load({ quiet: true }), failed: (e) => this.failed(e) });
     if (keyRows || this.destroyed) return;
     if (!((this.account && this.account.orgs) || []).some((o) => o.kind === "team")) return;
-    let list;
+    let status;
     try {
-      list = await invoke("admin_recovery_status");
+      status = await invoke("admin_recovery_status");
     } catch {
       return;
     }
     if (this.destroyed || !card.isConnected) return;
     const orgs = (this.account && this.account.orgs) || [];
-    for (const r of (list || []).filter((x) => x.available || x.enrolled)) {
+    for (const r of ((status && status.orgs) || []).filter((x) => x.available || x.enrolled)) {
       const org = orgs.find((o) => o.id === r.org);
       const name = (org && org.name) || r.org;
       const btn = rowButton(r.enrolled ? t("recoveryadmin.withdraw") : t("recoveryadmin.enrol"), async () => {
         if (r.enrolled) {
-          const ok = await confirmDialog({ title: t("recoveryadmin.withdraw_title", { org: name }), text: t("recoveryadmin.withdraw_text"), confirm: t("recoveryadmin.withdraw") });
+          const ok = await confirmDialog({ title: t("recoveryadmin.withdraw_title", { org: name }), text: t("recoveryadmin.withdraw_text"), confirm: t("recoveryadmin.withdraw"), safe: true });
           if (!ok) return;
         } else {
           const ok = await confirmDialog({ title: t("recoveryadmin.enrol_title", { org: name }), text: t("recoveryadmin.enrol_text", { org: name }), confirm: t("recoveryadmin.enrol"), iconName: "lifeBuoy" });
@@ -647,10 +714,9 @@ export class TeamsView {
     formDialog({
       title: t("teams.your_fingerprint"),
       iconName: "shield",
-      submit: t("common.done"),
-      cancel: t("common.close"),
+      submit: null,
+      cancel: t("common.done"),
       body: [h("p", { class: "muted", text: t("teams.your_fingerprint_info") }), fingerprintBox(t("teams.your_fingerprint"), fp)],
-      onSubmit: () => true,
     });
   }
 
@@ -675,22 +741,27 @@ export class TeamsView {
   }
 
   async showVault(ref, { quiet = false } = {}) {
-    if (this.admin) this.admin.destroy();
-    this.admin = null;
-    this.page = "vault";
+    const live = this.turn("vault");
     this.vaultRef = ref;
     this.showTitle(ref.name || t("teams.shared_vault"));
     if (!quiet) mount(this.body, settingsRow("clock", t("common.loading"), {}));
+    // The newest row: the one it was opened from is as old as that click.
+    const listed = ((this.overview && this.overview.vaults) || []).find((v) => this.vaultOf(v).id === ref.id);
+    const row = listed || ref.row || {};
     let info;
     try {
+      const names = this.loadPeople(row.org).then(() => true);
       info = await invoke("shared_vault_info", { vaultId: ref.id });
+      const named = await Promise.race([names, new Promise((go) => { setTimeout(() => go(false), quiet ? 0 : NAMES_WAIT_MS); })]);
+      if (!named) names.then(() => { if (live()) this.showVault(ref, { quiet: true }); });
     } catch (e) {
-      if (this.destroyed || this.page !== "vault") return;
-      mount(this.body, h("div", { class: "banner error", text: errorText(e) }));
+      if (!live()) return;
+      // Left, deleted or no longer shared: there is nothing to go back to here.
+      if (quiet && !listed) this.showMain();
+      else if (!quiet) mount(this.body, retryRow(errorText(e), () => this.showVault(ref)));
       return;
     }
-    if (this.destroyed || this.page !== "vault" || this.vaultRef !== ref) return;
-    const row = ref.row || ((this.overview && this.overview.vaults) || []).find((v) => (v.vault && v.vault.id) === ref.id) || {};
+    if (!live()) return;
     const vault = info.vault || {};
     const name = vault.name || ref.name;
     this.showTitle(name);
@@ -698,7 +769,10 @@ export class TeamsView {
     const org = orgs.find((o) => o.id === row.org);
     const state = linkedState(row, ago);
 
-    const label = h("input", { class: "input", value: name, maxlength: "80", spellcheck: "false", autocomplete: "off" });
+    // A new name being typed stays when the page is drawn again.
+    const old = quiet && this.labelInput && this.labelInput.isConnected && this.labelInput.dataset.name !== this.labelInput.value ? this.labelInput : null;
+    const typing = !!old && document.activeElement === old;
+    const label = h("input", { class: "input", value: old ? old.value : name, maxlength: "80", spellcheck: "false", autocomplete: "off" });
     const rename = rowButton(t("teams.rename"), async () => {
       const text = label.value.trim();
       if (!text || text === name) return;
@@ -707,6 +781,7 @@ export class TeamsView {
         await invoke("shared_vault_rename", { vaultId: ref.id, label: text });
         toast(t("teams.renamed"));
         ref.name = text;
+        label.dataset.name = label.value;
         this.afterChange();
         this.showVault(ref, { quiet: true });
       } catch (e) {
@@ -716,25 +791,29 @@ export class TeamsView {
     });
     label.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); rename.click(); } });
     label.id = "tv-label";
+    label.dataset.name = name;
+    this.labelInput = label;
 
     const i = info.info || {};
     const members = i.members || [];
     const memberRows = members.map((m) => settingsRow(m.group ? "users" : "user", [
-      h("span", { class: "ellipsis", text: m.account }),
+      h("span", { class: "ellipsis", text: this.nameOf(m.account) }),
       m.account === (this.overview && this.overview.account_id) ? h("span", { class: "chip", text: t("teams.you") }) : null,
       m.waiting ? h("span", { class: "chip warn", text: t("teams.pq_member_waiting") }) : null,
     ], {
-      value: [roleLabel(m.role), m.group ? t("teams.via_group", { group: m.group }) : "", m.added_by ? t("teams.added_by", { person: m.added_by }) : ""].filter(Boolean).join(" · "),
+      value: [roleLabel(m.role), m.group ? t("teams.via_group", { group: m.group }) : "", m.added_by ? t("teams.added_by", { person: this.nameOf(m.added_by) }) : ""].filter(Boolean).join(" · "),
       valueTitle: m.added_at ? formatDateTime(m.added_at) : null,
       info: m.fingerprint ? t("teams.member_fingerprint", { fingerprint: fingerprintText(m.fingerprint) }) : null,
     }));
-    const pending = (info.pending || []).map((p) => settingsRow("clock", p.account, {
-      value: [p.reason || t("teams.pending_confirmation"), p.since ? agoText(p.since) : ""].filter(Boolean).join(" · "),
+    const pending = (info.pending || []).map((p) => settingsRow("clock", this.nameOf(p.account), {
+      value: [p.reason || "", p.since ? agoText(p.since) : ""].filter(Boolean).join(" · "),
       valueClass: "warn",
     }));
 
     const signer = signerState(info);
     // Quantum resistance: the status line, and "Upgrade now" for a manager while members are behind.
+    if (info.pq && info.pq.behind) info.pq.behind = info.pq.behind.map((x) => (typeof x === "string" ? this.nameOf(x) : x));
+    const signedBy = this.nameOf(i.signed_by);
     const pq = quantumLine(info.pq);
     const pqRow = pq
       ? settingsRow(pq.icon, pq.label, {
@@ -745,8 +824,8 @@ export class TeamsView {
         })
       : null;
     const signerChanged = signer.state === "changed" && !(needsTrust(row) || i.anchored === false)
-      ? settingsRow("shieldAlert", t("contacts.signer_changed_title", { person: i.signed_by || "" }), {
-          value: t("contacts.signer_changed_sub", { vault: name, person: i.signed_by || "" }),
+      ? settingsRow("shieldAlert", t("contacts.signer_changed_title", { person: signedBy || "" }), {
+          value: t("contacts.signer_changed_sub", { vault: name, person: signedBy || "" }),
           valueClass: "warn danger",
           control: rowButton(t("teams.compare"), () => this.pinSigner(ref, i, true), "tonal"),
         })
@@ -756,7 +835,7 @@ export class TeamsView {
           value: t("teams.untrusted_sub"),
           valueClass: "warn",
           control: rowButton(t("teams.compare"), async () => {
-            if (await openTrustDialog(ref, info)) {
+            if (await openTrustDialog(ref, info, (id) => this.nameOf(id))) {
               this.afterChange();
               this.showVault(ref, { quiet: true });
             }
@@ -784,7 +863,7 @@ export class TeamsView {
         settingsRow("sync", t("teams.sync_state"), { value: state.text, valueClass: state.cls }),
         pqRow,
         this.hooks.onPin ? this.pinRow(ref) : null,
-        i.signed_by ? settingsRow(signer.state === "changed" ? "shieldAlert" : "shield", t("teams.signed_by", { person: i.signed_by }), {
+        i.signed_by ? settingsRow(signer.state === "changed" ? "shieldAlert" : "shield", t("teams.signed_by", { person: signedBy }), {
           value: [i.signer_fingerprint ? fingerprintText(i.signer_fingerprint) : "", signer.text].filter(Boolean).join(" · ") || null,
           valueClass: signer.cls,
           cls: "fp-row",
@@ -797,8 +876,9 @@ export class TeamsView {
       settingsGroup(t("teams.who_has_access"), memberRows.length ? memberRows : [settingsRow("users", t("teams.no_members"), {})], {
         sub: info.can_manage ? t("teams.access_manage_sub") : t("teams.access_sub"),
       }),
-      pending.length ? settingsGroup(t("teams.waiting_confirmation"), pending) : null,
+      pending.length ? settingsGroup(t("teams.pending_confirmation"), pending) : null,
       h("div", { class: "row" }, h("span", { class: "spacer" }), leave));
+    if (typing) label.focus({ preventScroll: true });
   }
 
   /**
@@ -807,7 +887,7 @@ export class TeamsView {
    */
   async pinSigner(ref, i, changed) {
     if (!i || !i.signer_fingerprint) return;
-    const person = i.signed_by || t("teams.trust_manager");
+    const person = this.nameOf(i.signed_by) || t("teams.trust_manager");
     try {
       const r = await openConfirmKeysDialog({ account: person, name: person, fingerprint: i.signer_fingerprint, changed },
         (fingerprint) => invoke("shared_signer_pin", { vaultId: ref.id, fingerprint }));
@@ -876,19 +956,17 @@ export class TeamsView {
   }
 
   async showSend() {
-    if (this.admin) this.admin.destroy();
-    this.admin = null;
-    this.page = "send";
+    const live = this.turn("send");
     this.showTitle(t("send.title"));
     mount(this.body, settingsRow("clock", t("common.loading"), {}));
     let sends;
     try {
       sends = await invoke("send_list");
     } catch (e) {
-      if (!this.destroyed && this.page === "send") mount(this.body, h("div", { class: "banner error", text: errorText(e) }));
+      if (live()) mount(this.body, retryRow(errorText(e), () => this.showSend()));
       return;
     }
-    if (this.destroyed || this.page !== "send") return;
+    if (!live()) return;
     const create = h("button", {
       class: "btn primary",
       type: "button",
@@ -926,24 +1004,22 @@ export class TeamsView {
   }
 
   async showEmergency() {
-    if (this.admin) this.admin.destroy();
-    this.admin = null;
-    this.page = "emergency";
+    const live = this.turn("emergency");
     this.showTitle(t("emergency.title"));
     mount(this.body, settingsRow("clock", t("common.loading"), {}));
     let s;
     try {
       s = await invoke("emergency_status");
     } catch (e) {
-      if (!this.destroyed && this.page === "emergency") mount(this.body, h("div", { class: "banner error", text: errorText(e) }));
+      if (live()) mount(this.body, retryRow(errorText(e), () => this.showEmergency()));
       return;
     }
-    if (this.destroyed || this.page !== "emergency") return;
+    if (!live()) return;
     const act = async (cmd, args, done) => {
       try {
         const r = await invoke(cmd, args);
         if (done) done(r);
-        this.showEmergency();
+        if (this.page === "emergency" && !this.destroyed) this.showEmergency();
       } catch (e) {
         this.failed(e);
       }
@@ -964,7 +1040,7 @@ export class TeamsView {
       if (st.actions.includes("refuse")) controls.push(rowButton(t("emergency.refuse"), () => act("emergency_answer", { grantId: g.grant_id, approve: false }, () => toast(t("emergency.refused")))));
       if (st.actions.includes("approve")) {
         controls.push(rowButton(t("emergency.approve"), async () => {
-          const ok = await confirmDialog({ title: t("emergency.approve_title", { contact: g.contact }), text: g.access === "full" ? t("emergency.approve_full_text") : t("emergency.approve_view_text"), confirm: t("emergency.approve") });
+          const ok = await confirmDialog({ title: t("emergency.approve_title", { contact: g.contact }), text: g.access === "full" ? t("emergency.approve_full_text") : t("emergency.approve_view_text"), confirm: t("emergency.approve"), safe: true });
           if (ok) act("emergency_answer", { grantId: g.grant_id, approve: true }, () => toast(t("emergency.approved")));
         }, "tonal"));
       }
@@ -1027,6 +1103,8 @@ export class TeamsView {
             try {
               for (const vaultId of ids) {
                 const r = await withAccountKey((password) => invoke("emergency_keep", { vaultId, password }));
+                // The password prompt was cancelled: not asked again for the next vault.
+                if (r === null) break;
                 if (r && r.kept) toast(t("emergency.kept", { owner: g.owner }));
               }
               if (this.hooks.onChanged) this.hooks.onChanged();
@@ -1078,18 +1156,27 @@ export class TeamsView {
   }
 
   showOrg(org, options = {}) {
-    if (this.admin) this.admin.destroy();
-    this.page = "org";
+    this.turn("org");
+    this.orgId = org.id;
     this.showTitle(org.name);
-    const holder = h("div", { class: "col" });
+    const holder = h("div", { class: "settings" });
     mount(this.body, holder);
     this.admin = new OrgAdminView(holder, org, {
       me: this.overview && this.overview.account_id,
       onChanged: () => this.afterChange(),
+      onLeft: () => {
+        this.showMain();
+        this.afterChange();
+      },
       onOpenItem: (id) => this.hooks.onOpenItem && this.hooks.onOpenItem(id),
       onError: (e, retry) => this.failed(e, retry),
     }, options);
   }
+}
+
+/** The Teams of the vaults whose notice names a manager. */
+function overviewVaultsToName(overview) {
+  return ((overview && overview.vaults) || []).filter((v) => needsTrust(v) || signerState(v).state === "changed").map((v) => v.org);
 }
 
 export function teamsButtonLabel(count) {
