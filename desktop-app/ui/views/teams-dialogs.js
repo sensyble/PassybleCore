@@ -161,7 +161,7 @@ function changedBanner(name) {
 /**
  * Confirm this person's keys: the fingerprint received next to what they read out (typed or pasted), group by group.
  * Confirm needs a match, or "We compared it" ticked. `person.changed`: other keys than compared before (loud warning
- * first). Resolves the result of `onConfirm(fingerprint)`, or null.
+ * first), `person.effect`: what confirming gives them. Resolves the result of `onConfirm(fingerprint)`, or null.
  */
 export function openConfirmKeysDialog(person, onConfirm) {
   const typed = h("input", { class: "input mono", spellcheck: "false", autocomplete: "off", placeholder: t("teams.confirm_typed_placeholder") });
@@ -195,6 +195,7 @@ export function openConfirmKeysDialog(person, onConfirm) {
     body: [
       person.changed ? changedBanner(name) : null,
       person.intro ? h("p", { class: "muted", text: person.intro }) : null,
+      person.effect ? h("p", { text: person.effect }) : null,
       h("p", {}, tx("teams.confirm_text", { person: h("strong", { class: "selectable", text: name }) })),
       grid,
       labelled(t("teams.confirm_typed"), typed),

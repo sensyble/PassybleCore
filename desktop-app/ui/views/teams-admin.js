@@ -1,7 +1,8 @@
 // The admin screen of a Team and the family manager screen of a Family: seats and billing (on the website, no prices in
 // the app), members (roles, key confirmation by comparing fingerprints, departments, offboarding), invitations (one,
 // or a CSV with a preview), departments (Teams), shared vaults and the access matrix, policies, admin recovery
-// approvals (Teams) and the activity log. Logic in admin-model.js.
+// approvals (Teams) and the activity log. One section at a time, listed in the sidebar as in Settings; the first one has
+// who waits for a manager. Logic in admin-model.js.
 
 import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, invoke, modal, mount, once, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
 import {
@@ -55,13 +56,15 @@ const vaultName = (v) => v.label || v.name || vaultId(v);
 export class OrgAdminView {
   /**
    * `org`: `account_status().orgs[]`. `hooks`: `me` (the user's account id), `onChanged()`, `onLeft()`, `onOpenItem(id)`,
-   * `onError(e, retry)`. `options.confirm`: an account to open the confirmation for once loaded.
+   * `onSections(sections, current)` (`[{ key, label }]`, for the sidebar), `onError(e, retry)`. `options.confirm`: an
+   * account to open the confirmation for once loaded; `options.section`: the section shown first.
    */
   constructor(el, org, hooks, options = {}) {
     this.el = el;
     this.org = org;
     this.hooks = hooks;
     this.pendingConfirm = options.confirm || null;
+    this.sectionKey = options.section || null;
     this.destroyed = false;
     this.events = [];
     this.next = null;
@@ -172,17 +175,52 @@ export class OrgAdminView {
   render() {
     const d = this.data;
     const features = (d.overview && d.overview.features) || {};
-    mount(this.el,
-      this.orgGroup(d.overview),
-      this.membersGroup(d),
-      this.invitesGroup(d.invites),
-      this.family ? null : this.departmentsGroup(d),
-      this.vaultsGroup(d),
-      this.policiesGroup(d.policies),
-      // A Family's members may opt in their account key; a Team needs its policy.
-      this.family || features.admin_recovery !== false ? this.recoveryGroup() : null,
-      this.transfersGroup(d.overview),
-      this.activityGroup());
+    // A Family's members may opt in their account key; a Team needs its policy.
+    const recovery = this.family || features.admin_recovery !== false;
+    this.recoveryWaits = h("div", { class: "set-card", hidden: true });
+    this.sections = [
+      ["overview", this.family ? t("admin.family_title") : t("admin.team_title"), [this.waitingGroup(d), this.recoveryWaits, this.orgGroup(d.overview)]],
+      ["members", this.family ? t("admin.family_members") : t("admin.members"), [this.membersGroup(d), this.invitesGroup(d.invites), this.transfersGroup(d.overview)]],
+      this.family ? null : ["departments", t("admin.departments"), [this.departmentsGroup(d)]],
+      ["vaults", t("admin.shared_vaults"), [this.vaultsGroup(d)]],
+      ["policies", t("admin.policies"), [this.policiesGroup(d.policies)]],
+      recovery ? ["recovery", t("admin.recovery"), [this.recoveryGroup()]] : null,
+      ["activity", t("admin.activity"), [this.activityGroup()]],
+    ].filter(Boolean).map(([key, label, groups]) => ({ key, label, el: h("div", { class: "settings", dataset: { section: key } }, groups) }));
+    mount(this.el, this.sections.map((s) => s.el));
+    this.showSection(this.sectionKey, { quiet: true });
+  }
+
+  /** Shows one section (the first when `key` names none). All stay in the page: what was picked in Policies is kept. */
+  showSection(key, { quiet = false } = {}) {
+    const list = this.sections;
+    if (!list) return;
+    const current = list.some((s) => s.key === key) ? key : list[0].key;
+    const same = current === this.sectionKey;
+    this.sectionKey = current;
+    for (const s of list) s.el.hidden = s.key !== current;
+    // Drawn again after a change: the page stays where it was scrolled to.
+    if (this.hooks.onSections) this.hooks.onSections(list.map(({ key: k, label }) => ({ key: k, label })), current, { stay: quiet && same });
+  }
+
+  /** The members whose keys a manager compares first: nothing is shared with them until then. */
+  waitingGroup(d) {
+    const list = d.members.filter((m) => memberActions(m, { me: this.hooks.me, myRole: this.org.role, kind: this.org.kind }).includes("confirm"));
+    if (!list.length) return null;
+    return settingsGroup(t("teams.pending_confirmation"), list.map((m) => settingsRow("clock", m.name || m.email || m.account_id, {
+      value: keyState(m) === "changed" ? t("contacts.changed_row") : m.name && m.email ? m.email : null,
+      valueClass: keyState(m) === "changed" ? "warn danger" : "",
+      control: rowButton(t("admin.confirm"), () => this.confirm(m), "tonal"),
+    })), { sub: t("admin.waiting_sub") });
+  }
+
+  /** Open recovery requests, said in the first section too. */
+  paintRecoveryWaits(count) {
+    if (!this.recoveryWaits) return;
+    this.recoveryWaits.hidden = !count;
+    mount(this.recoveryWaits, count
+      ? settingsRow("lifeBuoy", tn("admin.recovery_waiting", count), { control: rowButton(t("common.open"), () => this.showSection("recovery"), "tonal") })
+      : null);
   }
 
   orgGroup(o) {
@@ -274,7 +312,7 @@ export class OrgAdminView {
   }
 
   confirm(m) {
-    openConfirmKeysDialog({ account: m.account_id, name: m.name || m.email, fingerprint: m.keys && m.keys.fingerprint, changed: keyState(m) === "changed" },
+    openConfirmKeysDialog({ account: m.account_id, name: m.name || m.email, fingerprint: m.keys && m.keys.fingerprint, changed: keyState(m) === "changed", effect: t("admin.confirm_effect", { person: m.name || m.email }) },
       (fingerprint) => this.confirmKeys(m.account_id, m.name || m.email, fingerprint));
   }
 
@@ -619,10 +657,15 @@ export class OrgAdminView {
         control: rowButton(t("admin.create"), () => this.run("org_vault_create", { label, access: s.access || s.grants || [{ everyone: true, role: "edit" }] }, () => toast(t("admin.vault_created", { vault: label }))), "tonal"),
       }));
     }
+    if (known.length > 1) {
+      rows.push(settingsRow("users", t("admin.access_matrix"), {
+        value: t("admin.access_matrix_sub"),
+        control: rowButton(t("common.open"), () => this.accessMatrix(known)),
+      }));
+    }
     return h("div", { class: "col" },
       settingsGroup(t("admin.shared_vaults"), rows.length ? rows : [settingsRow("folder", t("admin.no_vaults"), {})], { sub: this.family ? t("admin.shared_vaults_family_sub") : t("admin.shared_vaults_sub") }),
       h("div", { class: "row wrap" }, h("span", { class: "spacer" }),
-        known.length > 1 ? rowButton(t("admin.access_matrix"), () => this.accessMatrix(known)) : null,
         rowButton(t("admin.vault_new"), () => this.newVault(), "tonal")));
   }
 
@@ -789,6 +832,7 @@ export class OrgAdminView {
       invoke("org_admin_recovery_requests", { org: this.org.id }).then((list) => {
         if (this.destroyed) return;
         const reqs = Array.isArray(list) ? list : (list && list.requests) || [];
+        this.paintRecoveryWaits(reqs.length);
         mount(card, reqs.length
           ? reqs.map((r) => settingsRow("lifeBuoy", r.name || r.email || r.account, {
               value: [r.at || r.created_at ? t("admin.recovery_asked", { ago: agoText(r.at || r.created_at) }) : "", r.fingerprint ? fingerprintText(r.fingerprint) : "",
