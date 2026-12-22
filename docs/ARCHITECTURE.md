@@ -1865,6 +1865,12 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
   it manages (the members' keys at most every 15 minutes per vault, only for members not yet ready) and on the
   shared vault page, which shows the status line and "Upgrade now". The WebAssembly module exports `pqStatus`,
   `pqMaintain` and `pqUpgradeNow`; UniFFI exports the three `Vault` methods and `QuantumStatus`.
+* **Servers and what they leave out** (desktop). Publishing asks the service first (`features.kem_keys` of `GET
+  /v1/info` or `/api/v1/info`): one from before 0.2 refuses `kem_pub` and `sig2`, so it gets the classic keys alone
+  until it has been updated. That answer decides only what is sent. Other people's keys are remembered on the PC
+  (`known-keys.jsonl`, public keys), and an answer without the `kem_pub` seen before for the same account and
+  fingerprint gets it back (`known_keys.rs`), so a server can't start a new vault without X-Wing or hold an upgrade
+  back for people who have such keys. A key this PC never saw can still be left out.
 * Tests: `core/src/vault/shared_pq_tests.rs` (upgrade, automatic trigger, "Upgrade now" with a member on an
   older app and their return, 0.1.4's refusal, rollback and downgrade refusal, X-Wing-only lists, adding people
   with and without X-Wing keys, concurrent upgrades, a member added during the upgrade, re-encryption and

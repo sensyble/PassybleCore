@@ -452,7 +452,7 @@ fn verified_keys(app: &AppHandle, org: &str, account: &str, fingerprint: &str) -
     if norm(&actual) != norm(fingerprint) {
         return Err(tr!("errors.teams_fingerprint_mismatch"));
     }
-    Ok(stored.keys)
+    Ok(crate::known_keys::strongest(stored.keys))
 }
 
 #[tauri::command]
@@ -902,6 +902,7 @@ fn service_keys(app: &AppHandle, org: &str, account: &str) -> Option<PublicKeys>
         .ok()
         .map(|k| k.keys)
         .filter(|k| k.verify().is_ok() && k.account == account)
+        .map(crate::known_keys::strongest)
 }
 
 /// The accounts of an `org_members` answer an access change looks at: the ones the service says

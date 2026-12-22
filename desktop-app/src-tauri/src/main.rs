@@ -39,6 +39,7 @@ mod health;
 mod hello;
 mod i18n;
 mod import;
+mod known_keys;
 mod merge;
 mod native_messaging;
 mod otpauth;
@@ -59,6 +60,8 @@ mod setup_guide;
 mod signin;
 mod site_icons;
 mod sizes;
+#[cfg(all(test, feature = "webdav"))]
+mod slow_link_tests;
 mod ssh_agent;
 mod startup;
 mod start_problems;

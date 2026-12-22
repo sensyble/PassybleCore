@@ -1,0 +1,159 @@
+//! The quantum-resistant sharing keys this PC has seen for other people. A server hands out everyone's keys, so it could
+//! leave that part out of an answer, as if the person still used an older Passyble, and a new shared vault would start
+//! without it. [`strongest`] puts it back: a person's X-Wing key is signed with the signing key that their fingerprint
+//! covers, so the copy kept here is as good as the server's.
+//!
+//! Public keys only. `known-keys.jsonl`: one set of keys a line, only ever added to, the last line for a person counts.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use pass_core::PublicKeys;
+
+pub struct KnownKeys {
+    path: PathBuf,
+    /// By account and fingerprint: new keys of a person never inherit anything from the old ones.
+    keys: HashMap<(String, String), PublicKeys>,
+}
+
+fn key_of(keys: &PublicKeys) -> (String, String) {
+    (keys.account.clone(), pass_core::public_keys_fingerprint(keys.clone()))
+}
+
+impl KnownKeys {
+    pub fn load(path: &Path) -> KnownKeys {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        KnownKeys {
+            path: path.to_path_buf(),
+            keys: text
+                .lines()
+                .filter_map(|line| serde_json::from_str::<PublicKeys>(line).ok())
+                .map(|keys| (key_of(&keys), keys))
+                .collect(),
+        }
+    }
+
+    /// `keys` as a server gave them, or the same person's same keys with the quantum-resistant part seen before.
+    pub fn strongest(&mut self, keys: PublicKeys) -> PublicKeys {
+        let key = key_of(&keys);
+        let known = self.keys.get(&key);
+        if !keys.has_kem() {
+            return known.filter(|k| k.has_kem()).cloned().unwrap_or(keys);
+        }
+        if known != Some(&keys) {
+            self.keep(&keys);
+            self.keys.insert(key, keys.clone());
+        }
+        keys
+    }
+
+    fn keep(&self, keys: &PublicKeys) {
+        let write = || -> std::io::Result<()> {
+            if let Some(dir) = self.path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&self.path)?;
+            // The line break first: a line cut off by a crash then spoils only itself.
+            file.write_all(format!("\n{}", keys.to_json()).as_bytes())
+        };
+        if let Err(e) = write() {
+            crate::applog::plog!("sharing keys: not kept on this PC: {e}");
+        }
+    }
+}
+
+/// [`KnownKeys::strongest`] with this PC's file. For every answer of a server with someone's keys.
+pub fn strongest(keys: PublicKeys) -> PublicKeys {
+    static KNOWN: Mutex<Option<KnownKeys>> = Mutex::new(None);
+    KNOWN
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get_or_insert_with(|| KnownKeys::load(&crate::settings::local_dir().join("known-keys.jsonl")))
+        .strongest(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use pass_core::{MemberChange, MemberRole, SharedKind, UserKeyset, Vault};
+
+    use super::*;
+
+    struct File(PathBuf);
+
+    impl File {
+        fn new(name: &str) -> File {
+            let dir = std::env::temp_dir().join(format!("pass-known-keys-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            File(dir.join("known-keys.jsonl"))
+        }
+
+        fn load(&self) -> KnownKeys {
+            KnownKeys::load(&self.0)
+        }
+    }
+
+    impl Drop for File {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+
+    fn classic(keys: &PublicKeys) -> PublicKeys {
+        PublicKeys { kem_pub: None, sig2: None, ..keys.clone() }
+    }
+
+    fn vault_with(alice: &UserKeyset, bob: PublicKeys) -> bool {
+        let home = crate::contact_pins::tests::home();
+        crate::contact_pins::tests::pin(&home, &bob);
+        let vault = Vault::create_shared_for(alice, SharedKind::Org, None, "pc", vec![bob.clone()]).unwrap();
+        let add = MemberChange::Add { keys: bob, role: MemberRole::Edit, group: None };
+        vault.change_members_pinned(vec![add], &home).unwrap();
+        vault.shared_info().unwrap().quantum_resistant
+    }
+
+    #[test]
+    fn a_server_that_leaves_out_the_quantum_resistant_key_changes_nothing() {
+        let file = File::new("strip");
+        let alice = UserKeyset::generate("acc_alice").unwrap();
+        let bob = UserKeyset::generate("acc_bob").unwrap().public_keys();
+        assert_eq!(file.load().strongest(bob.clone()), bob);
+        // Later, and after a restart: left out, or damaged so that it doesn't count.
+        let mut damaged = bob.clone();
+        damaged.sig2 = Some(bob.sig.clone());
+        for answer in [classic(&bob), damaged] {
+            assert!(!answer.has_kem() && answer.verify().is_ok());
+            let keys = file.load().strongest(answer);
+            assert_eq!(keys, bob);
+            assert!(vault_with(&alice, keys), "the new vault is quantum-resistant");
+        }
+    }
+
+    #[test]
+    fn someone_on_an_older_passyble_is_still_added() {
+        let file = File::new("older");
+        let alice = UserKeyset::generate("acc_alice").unwrap();
+        let bob = UserKeyset::generate("acc_bob").unwrap().public_keys();
+        let old = classic(&bob);
+        assert_eq!(file.load().strongest(old.clone()), old);
+        assert!(!vault_with(&alice, old));
+        // New keys (a new fingerprint to compare) don't get the old ones' part.
+        file.load().strongest(bob);
+        let new = classic(&UserKeyset::generate("acc_bob").unwrap().public_keys());
+        assert_eq!(file.load().strongest(new.clone()), new);
+    }
+
+    #[test]
+    fn a_line_cut_off_spoils_only_itself() {
+        let file = File::new("cut");
+        let people = ["acc_bob", "acc_carol"].map(|a| UserKeyset::generate(a).unwrap().public_keys());
+        file.load().strongest(people[0].clone());
+        let mut out = std::fs::OpenOptions::new().append(true).open(&file.0).unwrap();
+        out.write_all(b"\n{\"account\":\"acc_").unwrap();
+        file.load().strongest(people[1].clone());
+        for keys in &people {
+            assert_eq!(&file.load().strongest(classic(keys)), keys);
+        }
+    }
+}

@@ -853,7 +853,7 @@ pub(crate) fn org_keys(app: &AppHandle, org: &str, account: &str) -> Res<PublicK
     if stored.keys.account != account {
         return Err(tr!("errors.teams_bad_keys"));
     }
-    Ok(stored.keys)
+    Ok(crate::known_keys::strongest(stored.keys))
 }
 
 fn recovery_key(
