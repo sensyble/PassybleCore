@@ -2346,7 +2346,8 @@ and Family". Account: `account_status`, `account_sign_in`, `account_sign_in_canc
 the Sign out confirmation's browser extension box). Member:
 `teams_overview` (`visible: false` for a user without an account in a Team or Family and without a shared vault),
 `teams_refresh`, `teams_publish_keys`, `teams_invite_answer`, `shared_vault_info`, `shared_vault_rename`,
-`shared_vault_leave`, `shared_old_copy`, `shared_old_copy_open`, `shared_old_copy_confirm`, `shared_trust_confirm`, `item_share` (`mode`: `move` | `copy`), `direct_share_start`,
+`shared_vault_leave`, `shared_old_copy`, `shared_old_copy_open`, `shared_old_copy_confirm`, `shared_trust_confirm`,
+`shared_vault_new_key` (`gone`: the people the dialog named; answers `{ ask }` with the list instead of doing anything when others would go too), `item_share` (`mode`: `move` | `copy`), `direct_share_start`,
 `vault_items_vaults`, `teams_notifications_seen`, `teams_notices_dismiss`, `policy_status`. Secure send, emergency
 access, admin recovery: `send_create`, `send_list`, `send_revoke`, `send_pick_file`, `emergency_status`,
 `emergency_add`, `emergency_remove`, `emergency_request`, `emergency_answer`, `emergency_open`, `emergency_items`,

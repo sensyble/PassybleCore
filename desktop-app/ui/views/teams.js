@@ -61,7 +61,7 @@ import {
   waitText,
 } from "./teams-model.js";
 import { hasOldCopy, openOldCopyDialog } from "./old-copy.js";
-import { noAccessText, quantumLine, riskTexts, upgradeConfirm } from "./teams-pq-model.js";
+import { newKeyConfirm, noAccessText, quantumLine, riskTexts, upgradeConfirm } from "./teams-pq-model.js";
 
 // How long a shared vault's page waits for the e-mail addresses before it shows what it has.
 const NAMES_WAIT_MS = 1500;
@@ -980,6 +980,10 @@ export class TeamsView {
         }),
         settingsRow("sync", t("teams.sync_state"), { value: state.text, valueClass: state.cls }),
         alone ? settingsRow("logOut", t("handover.page_title", { team: org.name }), { value: alone, onClick: () => this.showChoice(org) }) : null,
+        info.new_key ? settingsRow("key", t("admin.new_key_needed"), {
+          valueClass: "warn",
+          control: rowButton(t("admin.new_key"), () => this.newKey(ref, name, info.new_key.gone, members), "tonal"),
+        }) : null,
         pqRow,
         this.hooks.onPin ? this.pinRow(ref) : null,
         i.signed_by ? settingsRow(signer.state === "changed" ? "shieldAlert" : "shield", t("teams.signed_by", { person: signedBy }), {
@@ -1053,6 +1057,38 @@ export class TeamsView {
     } catch (e) {
       this.failed(e, () => this.pqUpgrade(ref, name, pq));
     }
+  }
+
+  /**
+   * "New key": takes the people out of the members list whom the service gives no access (`gone`: `[{ account, name }]`)
+   * and replaces the key, after a confirmation that names them all.
+   */
+  async newKey(ref, name, gone, members) {
+    const left = (gone || []).map((g) => g.account);
+    const unsigned = members.filter((m) => m.unsigned_key && !left.includes(m.account)).map((m) => m.account);
+    const c = newKeyConfirm(name, (gone || []).map((g) => g.name || this.nameOf(g.account)));
+    const ok = await confirmDialog({
+      title: c.title,
+      text: [c.text.map((text) => h("p", { text })), riskBanners(riskTexts([{ vault: name, unsigned }], (a) => this.nameOf(a)))],
+      confirm: t("admin.new_key_make"),
+      iconName: "key",
+      safe: true,
+    });
+    if (!ok) return;
+    try {
+      const r = await invoke("shared_vault_new_key", { vaultId: ref.id, gone: left });
+      // Somebody else lost access meanwhile: nothing was done, and they are named first.
+      if (r && r.ask) {
+        await this.newKey(ref, name, r.ask, members);
+        return;
+      }
+      toast(t("admin.act_rotated", { target: name }));
+      if (((r && r.no_access) || []).length) toast(noAccessText(name, r.no_access, (a) => this.nameOf(a)), "", 20000);
+    } catch (e) {
+      this.failed(e);
+    }
+    this.afterChange();
+    if (this.page === "vault" && this.vaultRef === ref) this.showVault(ref, { quiet: true });
   }
 
   async leaveVault(ref, name, info = {}) {

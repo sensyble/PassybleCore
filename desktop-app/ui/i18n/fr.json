@@ -2770,6 +2770,11 @@
   "admin.left_compare": "Comparez l’empreinte pour donner l’accès à {people}",
   "admin.new_key": "Nouvelle clé",
   "admin.new_key_title": "Créer une nouvelle clé pour {vault} ?",
+  "admin.new_key_takes_out": {
+    "one": "{names} a perdu l’accès et ne figurera plus dans la liste des membres. Si vous ne vous y attendiez pas, annulez et vérifiez d’abord.",
+    "many": "{names} ont perdu l’accès et ne figureront plus dans la liste des membres. Si vous ne vous y attendiez pas, annulez et vérifiez d’abord.",
+    "other": "{names} ont perdu l’accès et ne figureront plus dans la liste des membres. Si vous ne vous y attendiez pas, annulez et vérifiez d’abord."
+  },
   "admin.new_key_make": "Créer la clé",
   "admin.new_key_needed": "A besoin d’une nouvelle clé, car quelqu’un a perdu l’accès",
   "admin.new_key_nothing": "Rien à modifier depuis cet appareil. Le coffre doit être ouvert ici et géré par vous ; les modifications déjà faites s’envoient automatiquement.",

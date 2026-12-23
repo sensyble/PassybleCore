@@ -2630,6 +2630,9 @@
   "admin.left_compare": "Bandingkan sidik jari untuk memberi akses kepada {people}",
   "admin.new_key": "Kunci baru",
   "admin.new_key_title": "Buat kunci baru untuk {vault}?",
+  "admin.new_key_takes_out": {
+    "other": "{names} kehilangan akses dan akan dikeluarkan dari daftar anggota. Jika Anda tidak menduganya, batalkan dan periksa dulu."
+  },
   "admin.new_key_make": "Buat kunci",
   "admin.new_key_needed": "Perlu kunci baru karena seseorang kehilangan akses",
   "admin.new_key_nothing": "Tidak ada yang perlu diubah dari perangkat ini. Brankas harus terbuka di sini dan Anda kelola; perubahan yang sudah dibuat terunggah sendiri.",

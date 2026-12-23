@@ -2630,6 +2630,9 @@
   "admin.left_compare": "{people} にアクセスを与えるにはフィンガープリントを照合してください",
   "admin.new_key": "新しい鍵",
   "admin.new_key_title": "{vault} の新しい鍵を作成しますか？",
+  "admin.new_key_takes_out": {
+    "other": "{names} さんはアクセスを失ったため、メンバーリストから外されます。心当たりがない場合は、キャンセルして先に確認してください。"
+  },
   "admin.new_key_make": "鍵を作成",
   "admin.new_key_needed": "アクセスを失った人がいるため、新しい鍵が必要です",
   "admin.new_key_nothing": "このデバイスで変更するものはありません。保管庫がここで開いていて、あなたが管理している必要があります。変更済みの内容は自動でアップロードされます。",

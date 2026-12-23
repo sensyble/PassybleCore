@@ -294,6 +294,7 @@ const COMMANDS: &[&str] = &[
     "shared_old_copy_open",
     "shared_old_copy_confirm",
     "shared_vault_pq_upgrade",
+    "shared_vault_new_key",
     "shared_trust_confirm",
     "shared_signer_pin",
     "item_share",

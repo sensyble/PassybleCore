@@ -2691,6 +2691,10 @@
   "admin.left_compare": "Compare the fingerprint to give {people} their access",
   "admin.new_key": "New key",
   "admin.new_key_title": "Make a new key for {vault}?",
+  "admin.new_key_takes_out": {
+    "one": "{names} lost access and will be taken out of the members list. If you didn't expect that, cancel and check first.",
+    "other": "{names} lost access and will be taken out of the members list. If you didn't expect that, cancel and check first."
+  },
   "admin.new_key_make": "Make new key",
   "admin.new_key_needed": "Needs a new key since someone lost access",
   "admin.new_key_nothing": "Nothing to change from this device. The vault has to be open here and managed by you; changes already made upload by themselves.",

@@ -2768,6 +2768,11 @@
   "admin.left_compare": "Compara la huella para dar acceso a {people}",
   "admin.new_key": "Nueva clave",
   "admin.new_key_title": "¿Crear una clave nueva para {vault}?",
+  "admin.new_key_takes_out": {
+    "one": "{names} perdió el acceso y se quitará de la lista de miembros. Si no lo esperabas, cancela y compruébalo antes.",
+    "many": "{names} perdieron el acceso y se quitarán de la lista de miembros. Si no lo esperabas, cancela y compruébalo antes.",
+    "other": "{names} perdieron el acceso y se quitarán de la lista de miembros. Si no lo esperabas, cancela y compruébalo antes."
+  },
   "admin.new_key_make": "Crear clave",
   "admin.new_key_needed": "Necesita una clave nueva porque alguien perdió el acceso",
   "admin.new_key_nothing": "No hay nada que cambiar desde este dispositivo. La bóveda debe estar abierta aquí y gestionada por ti; los cambios ya hechos se suben solos.",

@@ -73,6 +73,7 @@ mod support;
 mod sync_schedule;
 mod teams_admin;
 mod teams_handover;
+mod teams_key_due;
 mod teams_old_copy;
 mod teams_new_key;
 mod teams_pq;
@@ -646,6 +647,7 @@ fn main() {
             teams_old_copy::shared_old_copy_open,
             teams_old_copy::shared_old_copy_confirm,
             teams_pq::shared_vault_pq_upgrade,
+            teams_key_due::shared_vault_new_key,
             teams_vaults::shared_trust_confirm,
             teams_vaults::shared_signer_pin,
             teams_vaults::item_share,

@@ -98,6 +98,8 @@ pub trait Host {
     fn published(&self, config: &LinkedVaultConfig, vault: &Vault) -> Vec<PublicKeys>;
     /// Tells the person that members can't open a vault since a change nobody asked for here.
     fn no_access(&self, left: NoAccess);
+    /// A vault got a new key here after somebody lost access; the service hasn't been told ([`crate::teams_key_due`]).
+    fn key_made(&self, vault_id: &str, key_epoch: u64);
 }
 
 /// A Team as the refresh knows it.
@@ -709,6 +711,9 @@ impl<H: Host> Keeper<'_, H> {
                 self.new_key(&v.vault_id, key, true)
             })
             .map_err(|e| later("list", e))?;
+            if let Some(info) = m.vault.shared_info() {
+                self.host.key_made(&v.vault_id, info.key_epoch);
+            }
         }
         if m.vault.sync_pending() {
             return Err(None);
@@ -1458,6 +1463,10 @@ impl Host for AppHost<'_> {
     fn no_access(&self, left: NoAccess) {
         teams::note_no_access(&left);
     }
+
+    fn key_made(&self, vault_id: &str, key_epoch: u64) {
+        let _ = crate::teams_admin::remember_new_key(self.0, vault_id, Some(key_epoch));
+    }
 }
 
 /// The name of someone whose keys were compared on this PC, also after they left their Team.
@@ -1497,6 +1506,11 @@ static ONE: Mutex<()> = Mutex::new(());
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Keeps handovers still while a command changes a members list.
+pub(crate) fn hold() -> MutexGuard<'static, ()> {
+    guard(&ONE)
 }
 
 /// This account's own part of [`LIVE`]; another account starts empty.

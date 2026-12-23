@@ -43,7 +43,7 @@ fn is_admin(app: &AppHandle, org: &str) -> Res<teams::CachedOrg> {
     Ok(cached)
 }
 
-fn vaults_changeable(app: &AppHandle, org: &str) -> Res<()> {
+pub(crate) fn vaults_changeable(app: &AppHandle, org: &str) -> Res<()> {
     match crate::password_mode::rule(app).read_only_refusal(Some(org)) {
         Some(reason) => Err(reason),
         None => Ok(()),
@@ -146,7 +146,7 @@ pub fn changes_for(
 }
 
 /// The registered shared vaults of `org` this user can see.
-fn registry(app: &AppHandle, org: &str) -> Res<Vec<Value>> {
+pub(crate) fn registry(app: &AppHandle, org: &str) -> Res<Vec<Value>> {
     with_api(app, |api, _| api.vaults(org))
 }
 
@@ -158,7 +158,7 @@ fn entry_of<'a>(vaults: &'a [Value], vault_id: &str) -> Res<&'a Value> {
 }
 
 /// The service's own id (`shv_...`) of an entry: its routes find a vault by it, not by `vault_id`.
-fn service_id(entry: &Value) -> Res<String> {
+pub(crate) fn service_id(entry: &Value) -> Res<String> {
     entry
         .get("id")
         .and_then(Value::as_str)
@@ -174,7 +174,7 @@ pub(crate) fn service_vault_id(app: &AppHandle, org: &str, vault_id: &str) -> Re
 /// Everyone who may open the vault, with their role, as the service works it out from the grants,
 /// the departments and who is a member. An error when the access list or the people are missing or
 /// unreadable: that must never count as "nobody has access".
-fn roles_of(entry: &Value) -> Res<BTreeMap<String, MemberRole>> {
+pub(crate) fn roles_of(entry: &Value) -> Res<BTreeMap<String, MemberRole>> {
     let unreadable = || tr!("errors.teams_unexpected_answer");
     entry
         .get("access")
@@ -225,22 +225,22 @@ fn wanted_changes(
 }
 
 /// The service asks for a new key for this vault: someone lost access since the last one it was told about.
-fn needs_new_key(entry: &Value) -> bool {
+pub(crate) fn needs_new_key(entry: &Value) -> bool {
     entry.get("needs_rotation").and_then(Value::as_bool) == Some(true)
 }
 
 /// Whether this account may tell the service about the vault's new key: only a manager of the vault. An admin who isn't
 /// one leaves that to them.
-fn may_report(entry: &Value) -> bool {
+pub(crate) fn may_report(entry: &Value) -> bool {
     entry.get("role").and_then(Value::as_str) == Some("manage")
 }
 
-fn new_key_made(app: &AppHandle, vault_id: &str) -> Option<u64> {
+pub(crate) fn new_key_made(app: &AppHandle, vault_id: &str) -> Option<u64> {
     let teams = app_state(app).settings().teams?;
     teams.new_keys.get(vault_id).copied()
 }
 
-fn remember_new_key(app: &AppHandle, vault_id: &str, made: Option<u64>) -> Res<()> {
+pub(crate) fn remember_new_key(app: &AppHandle, vault_id: &str, made: Option<u64>) -> Res<()> {
     if new_key_made(app, vault_id) == made {
         return Ok(());
     }
@@ -415,7 +415,7 @@ struct Applied {
 }
 
 /// Who can't open the vault since `change`; also kept as a notice on the Teams page.
-fn left_without(agent: &Agent, vault: &Vault, key: &str, change: ListChange) -> Option<NoAccess> {
+pub(crate) fn left_without(agent: &Agent, vault: &Vault, key: &str, change: ListChange) -> Option<NoAccess> {
     let accounts = change.after(agent, vault, key);
     if accounts.is_empty() {
         return None;
@@ -838,26 +838,28 @@ fn still_to_rotate(answer: &Value, vaults: &[Value], done: &[String]) -> Vec<Str
 }
 
 /// Whether this account can leave the vault alone, checked before it signs itself off the members
-/// list: only with access given to it directly, and while another manager remains. `overview` is
-/// `org_overview`'s answer, whose `departments` are the caller's own.
-pub(crate) fn may_leave(overview: &Value, vault_id: &str, me: &str) -> Res<()> {
+/// list: only with access given to it directly and in no other way, and while another manager remains. The service refuses
+/// everything else (`bad_state`, `no_manager`), and would do it after the new list is on the server. `overview` is
+/// `org_overview`'s answer, whose `departments` are the caller's own; what can't be read there is an error. `signed`: the
+/// managers in the signed members list. Only who is one there and at the service can go on managing the vault.
+pub(crate) fn may_leave(overview: &Value, vault_id: &str, me: &str, signed: &[&str]) -> Res<()> {
     let vaults = overview.get("vaults").and_then(Value::as_array);
     let entry = entry_of(vaults.map(Vec::as_slice).unwrap_or_default(), vault_id)?;
     let roles = roles_of(entry)?;
-    let own = |d: &str| {
-        overview
-            .get("departments")
-            .and_then(Value::as_array)
-            .is_some_and(|all| all.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(d)))
-    };
+    let departments = overview
+        .get("departments")
+        .and_then(Value::as_array)
+        .ok_or_else(|| tr!("errors.teams_unexpected_answer"))?;
+    let own = |d: &str| departments.iter().any(|x| x.get("id").and_then(Value::as_str) == Some(d));
+    let directly = access_of(entry).iter().any(|g| g.get("account").and_then(Value::as_str) == Some(me));
     let through_others = access_of(entry).iter().any(|g| {
         g.get("everyone").and_then(Value::as_bool) == Some(true)
             || g.get("department").and_then(Value::as_str).is_some_and(own)
     });
-    if through_others || !roles.contains_key(me) {
+    if through_others || !directly || !roles.contains_key(me) {
         return Err(tr!("errors.teams_leave_ask_manager"));
     }
-    if !roles.iter().any(|(a, r)| a != me && *r == MemberRole::Manage) {
+    if !roles.iter().any(|(a, r)| a != me && *r == MemberRole::Manage && signed.contains(&a.as_str())) {
         return Err(tr!("errors.teams_last_manager"));
     }
     Ok(())
@@ -1446,6 +1448,7 @@ mod tests {
 
     #[test]
     fn a_manager_leaves_only_what_was_given_to_them() {
+        const BOTH: [&str; 2] = ["acc_me", "acc_bob"];
         let grants = |list: Value| {
             let answer = json!({ "departments": [ { "id": "dep_eng", "name": "Eng", "members": [] } ],
                 "vaults": [ { "id": "shv_1", "vault_id": "v1", "role": "manage", "grants": list,
@@ -1454,17 +1457,29 @@ mod tests {
             answers::overview(answer).unwrap()
         };
         let direct = json!([ { "account": "acc_me", "role": "manage" }, { "account": "acc_bob", "role": "manage" } ]);
-        assert!(may_leave(&grants(direct), "v1", "acc_me").is_ok());
+        assert!(may_leave(&grants(direct), "v1", "acc_me", &BOTH).is_ok());
         for through in [json!({ "everyone": true, "role": "view" }), json!({ "department": "dep_eng", "role": "view" })] {
-            let list = json!([ { "account": "acc_me", "role": "manage" }, through ]);
-            assert!(may_leave(&grants(list), "v1", "acc_me").is_err());
+            let list = json!([ { "account": "acc_me", "role": "manage" }, through.clone() ]);
+            assert_eq!(may_leave(&grants(list), "v1", "acc_me", &BOTH).unwrap_err(), "Ask a manager of this vault to remove you");
+            assert!(may_leave(&grants(json!([through])), "v1", "acc_me", &BOTH).is_err(), "only that way");
         }
         let other = json!([ { "account": "acc_me", "role": "manage" }, { "department": "dep_ops", "role": "view" } ]);
         let mut alone = grants(other);
-        assert!(may_leave(&alone, "v1", "acc_me").is_ok());
+        assert!(may_leave(&alone, "v1", "acc_me", &BOTH).is_ok());
         alone["vaults"][0]["people"].as_array_mut().unwrap().pop();
-        assert!(may_leave(&alone, "v1", "acc_me").is_err(), "the last manager stays");
-        assert!(may_leave(&grants(Value::Null), "v1", "acc_me").is_err());
+        assert!(may_leave(&alone, "v1", "acc_me", &BOTH).is_err(), "the last manager stays");
+        assert!(may_leave(&grants(Value::Null), "v1", "acc_me", &BOTH).is_err());
+        // Another manager on paper only: the signed list doesn't have them as one, so nobody could change it any more.
+        let direct = json!([ { "account": "acc_me", "role": "manage" }, { "account": "acc_bob", "role": "manage" } ]);
+        for signed in [&["acc_me"][..], &["acc_me", "acc_carol"][..]] {
+            assert!(may_leave(&grants(direct.clone()), "v1", "acc_me", signed).is_err());
+        }
+        // What can't be read counts as a reason not to start.
+        let mut unread = grants(direct.clone());
+        unread["departments"] = Value::Null;
+        assert!(may_leave(&unread, "v1", "acc_me", &BOTH).is_err());
+        assert!(may_leave(&grants(json!([ { "account": "acc_me", "role": "manage" }, { "group": "new" } ])), "v1", "acc_me", &BOTH).is_err());
+        assert!(may_leave(&grants(direct), "v2", "acc_me", &BOTH).is_err());
     }
 
     /// The members list as the service sends it: the admin is warned when someone's keys are not

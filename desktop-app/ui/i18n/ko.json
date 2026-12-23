@@ -2630,6 +2630,9 @@
   "admin.left_compare": "{people} 님에게 액세스를 주려면 지문을 비교하세요",
   "admin.new_key": "새 키",
   "admin.new_key_title": "{vault}의 새 키를 만들까요?",
+  "admin.new_key_takes_out": {
+    "other": "{names} 님이 액세스를 잃어 구성원 목록에서 빠져요. 예상하지 못한 일이라면 취소하고 먼저 확인하세요."
+  },
   "admin.new_key_make": "키 만들기",
   "admin.new_key_needed": "액세스를 잃은 사람이 있어 새 키가 필요해요",
   "admin.new_key_nothing": "이 기기에서 바꿀 것이 없어요. 보관함이 여기에서 열려 있고 내가 관리해야 해요. 이미 바꾼 내용은 자동으로 업로드돼요.",
