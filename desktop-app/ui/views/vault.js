@@ -1784,8 +1784,8 @@ export class VaultView {
       h("span", { class: "grow", text: tn("vault.n_selected", n) }),
       iconButton(on ? "star" : "starFilled", favoriteLabel(on), () => this.favoriteSelected(), "ghost small"),
       iconButton("trash", n === 1 ? t("vault.selected_one_to_trash") : tn("vault.selected_to_trash", n), () => this.deleteSelected(), "ghost small"),
-      merge,
-      iconButton("close", withShortcut(t("vault.clear_selection"), t("keys.esc")), () => this.clearSelection(), "ghost small"));
+      h("div", { class: "select-bar-end" }, merge,
+        iconButton("close", withShortcut(t("vault.clear_selection"), t("keys.esc")), () => this.clearSelection(), "ghost small")));
   }
 
   selectedFavorites() {

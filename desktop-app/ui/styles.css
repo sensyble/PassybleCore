@@ -374,8 +374,10 @@ input[type="search"]::-webkit-search-cancel-button:hover { background: var(--tex
 .title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 /* The title keeps at least 60% of the row: the vault tag shrinks (and ellipsizes) first, then the
    markers clip, before the title truncates. */
-.title-line > .title { flex: 0 1 auto; min-width: min(60%, max-content); }
-.title-line > .badges { flex: 0 100 auto; min-width: 0; overflow: hidden; }
+.title-line > .title { flex: 0 1 auto; min-width: 0; }
+/* A badge that no longer fits wraps out of sight whole, never cut in half; the first one keeps its room. */
+.title-line > .badges { flex: 0 100 auto; flex-wrap: wrap; min-width: 34px; height: 18px; overflow: hidden; }
+.title-line > .badges > * { display: inline-flex; align-items: center; flex: 0 1 auto; min-height: 18px; }
 .badge-2fa, .badge-key { flex: none; }
 .badge-2fa { padding: 0 5px; border-radius: var(--r-mark); background: var(--fill-selected); color: var(--text-2); font-size: var(--fs-badge); font-weight: 600; line-height: 16px; letter-spacing: 0.02em; }
 .badge-key { display: inline-flex; }
@@ -708,7 +710,7 @@ details.card:not([open]) { gap: 0; }
 .caps-warning { display: flex; align-items: center; gap: 6px; font-size: var(--fs-caption); color: var(--warning-text); text-align: left; }
 .caps-warning svg { width: 14px; height: 14px; }
 
-.toast { display: flex; align-items: center; gap: 10px; max-width: min(520px, 90vw); }
+.toast { display: flex; align-items: center; gap: 10px; max-width: min(520px, 100%); }
 .toast.has-action { pointer-events: auto; padding: 6px 6px 6px 16px; }
 .toast .toast-action { color: var(--accent); font-weight: 600; border-color: transparent; background: transparent; }
 .toast .toast-action:hover { background: var(--fill-hover); }
@@ -942,6 +944,7 @@ button.pill.locked:hover { border-color: var(--accent); }
 .list-item.multi, .list-item.multi:hover { background: var(--fill-selected); }
 .select-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; margin: 0 12px 6px; padding: 4px 4px 4px 12px; border-radius: var(--r-popover); background: var(--surface); font-size: var(--fs-secondary); font-weight: 500; }
 .select-bar .grow { flex: 1 0 auto; white-space: nowrap; }
+.select-bar-end { display: flex; align-items: center; gap: 4px; }
 .merge-offer > svg { width: 22px; height: 22px; }
 @media (max-width: 860px) {
   .merge-row { grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1fr); padding: var(--sp-2); }
@@ -984,7 +987,12 @@ button.tag-chip { padding-right: 12px; }
 .custom-fields { display: flex; flex-direction: column; gap: 6px; }
 .cf-row { display: grid; grid-template-columns: minmax(110px, 0.8fr) minmax(140px, 1.4fr) 132px auto; gap: 6px; align-items: center; }
 .cf-row > .input-group { min-width: 0; }
-.cf-actions { display: flex; gap: 2px; }
+.cf-actions { display: flex; justify-content: flex-end; gap: 2px; }
+/* A narrow window: name and value, with the kind and the row's buttons under them. */
+@media (max-width: 980px) {
+  .custom-fields { gap: 16px; }
+  .cf-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
 .identity-edit .field.wide { grid-column: 1 / -1; }
 
 .frow .value.pre { white-space: pre-line; }
@@ -1149,7 +1157,7 @@ svg.qr { display: block; width: 184px; height: 184px; }
 
 .input-wrap .reveal:hover { background: var(--fill-selected); }
 .app { grid-template-columns: var(--side-w) minmax(0, 1fr); }
-body:has(.app:not(.start)) #toasts { left: calc(var(--side-w) + (100vw - var(--side-w)) / 2); }
+body:has(.app:not(.start)) #toasts { left: calc(var(--side-w) + (100vw - var(--side-w)) / 2); max-width: calc(100vw - var(--side-w) - 24px); }
 .locked-note { align-self: stretch; gap: 10px; padding: 8px 8px 8px 16px; border-radius: var(--r-popover); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-secondary); }
 .locked-note > svg { width: 16px; height: 16px; }
 .locked-note > .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1583,7 +1591,7 @@ body:has(.app.has-rail) { --side-w: clamp(264px, calc(36vw - 20px), 330px); }
 .empty-state { max-width: min(360px, 100%); }
 .empty-state .keys { max-width: 100%; }
 .empty-state .keys dd { min-width: 0; }
-body:has(.app.has-rail) #toasts { left: calc(var(--rail-w) + var(--side-w) + (100vw - var(--rail-w) - var(--side-w)) / 2); }
+body:has(.app.has-rail) #toasts { left: calc(var(--rail-w) + var(--side-w) + (100vw - var(--rail-w) - var(--side-w)) / 2); max-width: calc(100vw - var(--rail-w) - var(--side-w) - 24px); }
 .app.start { background: var(--bg); }
 .app.start > .sidebar { background: var(--side-bg); border-top: 1px solid var(--divider); border-right: 1px solid var(--divider); border-top-right-radius: var(--r-control); }
 
