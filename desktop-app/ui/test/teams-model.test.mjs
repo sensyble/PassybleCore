@@ -6,7 +6,7 @@ import test from "node:test";
 
 import {
   compareFingerprints, defaultSaveVault, filterByVault, fingerprintGroups, fingerprintsMatch, itemCaps,
-  saveVaultChoices, shareTargets, sharedVaultLine, showVaultNames, shownRole, validVaultFilter,
+  saveVaultChoices, shareTargets, sharedVaultLine, showVaultNames, shownRole, validVaultFilter, vaultRoleLabel,
 } from "../views/teams-model.js";
 import { changedAccess, csvInviteRows, csvPreview, grantRole, parseCsv, setGrant, ssoReady, validEmail } from "../views/admin-model.js";
 
@@ -253,4 +253,8 @@ test("a manager the service takes no members list from reads as what it can stil
   assert.equal(line("manage"), "Can manage");
   assert.equal(line("edit"), "Can edit");
   assert.equal(line("view"), "Can view");
+  // Where the user chooses a vault: the editor's "Save in" and the share dialog.
+  assert.equal(vaultRoleLabel({ ...ENG, role: "manage", shown_role: "edit" }), "Can edit");
+  assert.equal(vaultRoleLabel({ ...ENG, role: "manage", shown_role: "manage" }), "Can manage");
+  assert.equal(vaultRoleLabel(HOME), "");
 });

@@ -22,6 +22,7 @@ import {
   SEND_VIEWS,
   shareTargets,
   sharingOutsideAllowed,
+  vaultRoleLabel,
   waitText,
 } from "./teams-model.js";
 
@@ -324,7 +325,7 @@ export function openItemShareDialog(item, vaults, mode = "move", policy = null) 
             on: { click: () => { target = v.id; paint(); } },
           }, h("span", { class: "merge-radio", "aria-hidden": "true" }, on ? icon("check") : null),
           h("span", { class: "col grow" }, h("span", { class: "t", text: v.name }),
-            h("span", { class: "faint", text: v.home ? t("share.home_vault") : [roleLabel(v.role), v.kind === "direct" ? t("teams.vault_kind_direct") : ""].filter(Boolean).join(" · ") })));
+            h("span", { class: "faint", text: v.home ? t("share.home_vault") : [vaultRoleLabel(v), v.kind === "direct" ? t("teams.vault_kind_direct") : ""].filter(Boolean).join(" · ") })));
         })
       : h("div", { class: "banner", text: t("share.no_targets") }));
     const chosen = vaults.find((v) => v.id === target);

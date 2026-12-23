@@ -14,7 +14,7 @@ import { siteOf } from "./generator-model.js";
 import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, mergeEdit, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "./editor-model.js";
 import { CLASSIC_KINDS, formValues, isTypedKind, KIND_ICONS, kindLabel, selectOptions, sshCanSign, sshFileName, TYPED_KINDS, titleFromFields, typedForm, typedHeading, typedSave, typedTitlePlaceholder } from "./item-types-model.js";
 import { checkContext, passwordFeedback } from "./password-issues-model.js";
-import { roleLabel, saveVaultChoices } from "./teams-model.js";
+import { saveVaultChoices, vaultRoleLabel } from "./teams-model.js";
 import { AttachmentsSection } from "./attachments.js";
 import { hidden, isMac, platformName } from "../platform.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
@@ -583,7 +583,7 @@ export class Editor {
     this.vaultSelect = null;
     if (this.saveChoices.length > 1) {
       this.vaultSelect = h("select", { class: "input", id: "e-vault" }, this.saveChoices.map((v) =>
-        h("option", { value: v.id, text: v.home ? v.name : t("editor.save_in_shared", { vault: v.name, role: roleLabel(v.role) || t("teams.vault_kind_team") }) })));
+        h("option", { value: v.id, text: v.home ? v.name : t("editor.save_in_shared", { vault: v.name, role: vaultRoleLabel(v) || t("teams.vault_kind_team") }) })));
       this.vaultSelect.value = this.saveVault || this.saveChoices[0].id;
       this.vaultSelect.addEventListener("change", () => { this.saveVault = this.vaultSelect.value; mark(); });
     }
