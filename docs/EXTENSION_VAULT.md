@@ -1425,7 +1425,7 @@ snake_case strings (`"edit"`, `"org"`).
 | `agent.ensureKeyset(account)` | the account id on the backend that hosts the shared vaults (Cloud `acc_…`, or the user name on a self-hosted server) | `{"public_keys", "fingerprint"}` | Makes the keyset in this browser's vault if missing (one keyset for every backend: the same keys, signed for this id); publish `public_keys` there, store `takeSave()` |
 | `agent.homeSummaries()` | | `VaultSummaries` of this browser's vault | For the calls across vaults |
 | `agent.homeStamp()` | | a string, `undefined` while locked | The same while `homeSummaries()` would give the same list: keep the list (and a `SearchIndex`) until it changes |
-| `agent.openShared(file, account)` | a shared vault's file, the account id | a `SharedVault` (throws) | The vault must be unlocked (its keyset opens the shared vault). The accepted members list is remembered in this browser's vault: store `takeSave()` |
+| `agent.openShared(file, account)` | a shared vault's file, the account id | a `SharedVault` (throws) | The vault must be unlocked (its keyset opens the shared vault). The accepted members list is remembered in this browser's vault: store `takeSave()`. Then, in this order: `pqMaintain` for a vault this account manages, and if it says `changed`: `save()`, store the file, upload it, `takeNotice()`. The new list is remembered by the next `openShared` or `merge`, never before it is stored (ARCHITECTURE.md §15.5) |
 | `shared.info()` | | `SharedInfo` | Members, roles, `role`, `anchored`, `signer_fingerprint` |
 | `shared.summaries()` | | `VaultSummaries` | Keep it for the menus and the soft lock |
 | `shared.item(id)` | | the item JSON with its secrets, or `null` | A secret: fill-only (`can_reveal` false) fills but never shows or copies |
@@ -1434,9 +1434,9 @@ snake_case strings (`"edit"`, `"org"`).
 | `shared.save()` | | the encrypted file (`Uint8Array`) | Store it and upload it |
 | `shared.changeMembers(json)` | `[{"op": "add", "keys", "role", "group"?}, {"op": "set_role", "account", "role"}, {"op": "set_group", "account", "group"}, {"op": "replace_keys", "keys"}, {"op": "remove", "account"}]` | `SharedInfo` | A manager only |
 | `shared.leave()` | | `{}` | A manager while another remains; upload `save()`, then delete the file |
-| `shared.takeNotice()` | | `MembersNotice` or `null` | Lost member changes applied again or dropped, a key replaced after a manager left, members who lost access by it (`lost_access`) |
+| `shared.takeNotice()` | | `MembersNotice` or `null` | Lost member changes applied again or dropped, a key replaced after a manager left, members who lost access by it (`lost_access`), a key that couldn't be replaced (`key_change_failed`). After `openShared` take it once `pqMaintain` and `save()` ran |
 | `shared.pqStatus(json)` | the members' `PublicKeys` from the account service (a JSON array; `[]` for a member who doesn't manage) | `QuantumStatus` or `null` | Whether the vault is quantum-resistant (file version 5) and who holds it back (ARCHITECTURE.md §15.17) |
-| `shared.pqMaintain(json)` | the same | `{"changed"}` | A manager, after every open and merge: upgrades once every member has X-Wing keys, gives waiting members access; upload `save()` when `changed` |
+| `shared.pqMaintain(json)` | the same | `{"changed"}` | A manager, after every open and merge, also when nobody waits: makes the change an open found due (a new key after a manager left), upgrades once every member has X-Wing keys, gives waiting members access; upload `save()` when `changed` |
 | `shared.pqUpgradeNow(json)` | the same | `SharedInfo` | A manager's "Upgrade now": members without X-Wing keys lose access until they update; upload `save()` |
 | `shared.transfer(id, direction, remove)` | `"to_home"` or `"from_home"`, `true` to move | `{"id"}` of the new item | Store both files |
 | `multiSearch(groups, query)`, `multiForUrl(groups, url)` | `groups`: a JSON array of `VaultSummaries` | `[{"vault_id", "summary"}]` | One order across vaults |

@@ -15,7 +15,9 @@ use crate::crypto;
 use crate::encoding::{b64_encode, hex};
 use crate::i18n::tr;
 use crate::now_ms;
-use crate::share::keys::{fingerprint, key_bytes, valid_id, PublicKeys, UserKeyset};
+use crate::share::keys::{
+    fingerprint, key_bytes, usable_enc_pub, valid_id, PublicKeys, UserKeyset,
+};
 use crate::share::members::{
     self, cert_ref, drop_unsigned, key_known_outside, sign_genesis, sign_members, takes_over, unwrap_member_key,
     verify_genesis, verify_members, wrap_member_key_classic, wrap_member_key_pq, CertRef,
@@ -66,6 +68,14 @@ pub(crate) struct SharedState {
     pub(super) members: MembersFile,
     /// The lists this vault accepted, the newest (the current) last.
     pub(super) path: Vec<CertRef>,
+    /// [`SharedState::path`] as of the newest list that exists outside this process: read from a file,
+    /// merged from another copy, or handed out to be stored or uploaded. What the home vault may
+    /// remember ([`SharedState::trust`]).
+    stored: Vec<CertRef>,
+    /// The path of the last [`Vault::save_snapshot`] and its generation, until it is stored.
+    written: Option<(u64, Vec<CertRef>)>,
+    /// The path of the last file made for an upload and its fingerprint, until it is there.
+    sent: Option<(String, Vec<CertRef>)>,
     /// See [`SharedInfo::anchored`].
     pub(super) anchored: bool,
     /// Member changes this device signed that no other copy has confirmed yet: the digest of the
@@ -74,7 +84,7 @@ pub(crate) struct SharedState {
     /// [`Vault::open_shared_with_home`]). When a merge adopts a list that none of them is part
     /// of, they lost to a concurrent change and move to `lost`.
     pub(super) pending: Vec<(String, Vec<MemberChange>)>,
-    /// Lost changes for [`Inner::after_members_merge`] to apply again.
+    /// Lost changes for [`Inner::make_due_change`] to apply again.
     pub(super) lost: Vec<MemberChange>,
     /// What to tell the user ([`Vault::take_members_notice`]).
     pub(super) notice: MembersNotice,
@@ -95,7 +105,10 @@ impl SharedState {
             genesis,
             genesis_digest,
             members,
+            stored: path.clone(),
             path,
+            written: None,
+            sent: None,
             anchored,
             pending: Vec::new(),
             lost: Vec::new(),
@@ -135,12 +148,28 @@ impl SharedState {
         }
     }
 
+    /// What the home vault may remember: never a list that is only in memory. If that were lost, the
+    /// file everybody still has would count as a rollback, on all of this user's devices.
     fn trust(&self, vault_id: &str) -> ShareTrust {
         ShareTrust {
             vault_id: vault_id.to_string(),
             genesis: self.genesis_digest.clone(),
-            path: self.path.clone(),
+            path: self.stored.clone(),
         }
+    }
+
+    /// The list at the end of `path` is stored somewhere.
+    fn note_stored(&mut self, path: Vec<CertRef>) {
+        if path.last().map(CertRef::order) > self.stored.last().map(CertRef::order) {
+            self.stored = path;
+        }
+    }
+
+    /// The unconfirmed changes as the home vault keeps them: [`SharedState::lost`] first, under no
+    /// list, then [`SharedState::pending`].
+    fn unconfirmed(&self) -> Vec<(String, Vec<MemberChange>)> {
+        let lost = (!self.lost.is_empty()).then(|| (String::new(), self.lost.clone()));
+        lost.into_iter().chain(self.pending.iter().cloned()).collect()
     }
 
     fn info(&self, vault_id: &str) -> SharedInfo {
@@ -172,13 +201,17 @@ impl SharedState {
 /// The members of `list` as the apps show them to `me`. Somebody whose X-Wing key isn't signed by them
 /// (a list by a 0.2 test build) counts as waiting, whatever wrap they have: the next key isn't wrapped
 /// for that key, and the apps fetch the published keys of those who wait ([`Vault::pq_maintain`]).
-/// This device needs nothing from the account service to sign its own.
+/// This device needs nothing from the account service to sign its own. In a classic list, somebody with
+/// an X25519 key nothing can be wrapped for.
 pub(super) fn member_infos(list: &MembersFile, me: &str) -> Vec<MemberInfo> {
     list.entries
         .iter()
         .map(|e| {
-            let waiting =
-                list.is_pq() && (e.waiting() || (e.kem_sig.is_none() && e.account != me));
+            let waiting = if list.is_pq() {
+                e.waiting() || (e.kem_sig.is_none() && e.account != me)
+            } else {
+                !key_bytes(&e.enc_pub).is_ok_and(|k| usable_enc_pub(&k))
+            };
             MemberInfo {
                 account: e.account.clone(),
                 role: e.role(),
@@ -190,7 +223,7 @@ pub(super) fn member_infos(list: &MembersFile, me: &str) -> Vec<MemberInfo> {
                 added_by: e.added_by.clone(),
                 added_at: e.added_at,
                 waiting,
-                unsigned_key: waiting && !e.waiting(),
+                unsigned_key: waiting && list.is_pq() && !e.waiting(),
             }
         })
         .collect()
@@ -379,7 +412,7 @@ pub(super) fn verify_file_list(
 }
 
 /// What [`Inner::change_members_pq`] does about the list's format.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct PqPlan {
     /// Make a quantum-resistant (v2) list from a v1 one: rotates the key.
     upgrade: bool,
@@ -447,6 +480,25 @@ fn pq_grants(shared: &SharedState, directory: &[PublicKeys]) -> BTreeMap<String,
     }
     kem.retain(|account, _| shared.members.entry(account).is_some_and(unsigned));
     kem
+}
+
+/// What [`Vault::pq_maintain`] does with `directory` now: nothing if this account doesn't manage the
+/// vault, or nobody would gain anything by it.
+fn pq_plan(shared: &SharedState, directory: &[PublicKeys]) -> Option<PqPlan> {
+    if shared.role() != Some(MemberRole::Manage) || shared.keyset.kem_pub().is_none() {
+        return None;
+    }
+    if shared.members.is_pq() {
+        let kem = pq_grants(shared, directory);
+        return (!kem.is_empty()).then_some(PqPlan {
+            upgrade: false,
+            kem,
+        });
+    }
+    let kem = directory_kem(shared, directory);
+    let entries = &shared.members.entries;
+    let all = entries.iter().all(|e| kem.contains_key(&e.account));
+    all.then_some(PqPlan { upgrade: true, kem })
 }
 
 impl Inner {
@@ -535,6 +587,7 @@ impl Inner {
         if theirs.cert == shared.members.cert {
             let shared = self.shared.as_mut().expect("checked above");
             shared.settle_pending(&vault_id, theirs, false);
+            shared.note_stored(shared.path.clone());
             return self.adopt_previous_keys(remote);
         }
         let Ok(verified) = verify_members(
@@ -578,6 +631,7 @@ impl Inner {
             shared.settle_pending(&vault_id, theirs, true);
             shared.members = theirs.clone();
             shared.path = verified.path;
+            shared.note_stored(shared.path.clone());
             self.header_updated_at = self.header_updated_at.max(remote.header_updated_at);
             self.note_ts(remote.header_updated_at);
             self.changed();
@@ -599,9 +653,9 @@ impl Inner {
     /// restart, checked against the list this copy opened with: changes the list was built on
     /// (in its chain) are confirmed; the change that made the current list stays unconfirmed
     /// (only another copy can confirm it); any other change lost to a list merged in before the
-    /// restart, and [`Inner::after_members_merge`], which comes next, applies it again when it still
-    /// makes sense.
-    fn restore_pending(&mut self, mut pending: Vec<(String, Vec<MemberChange>)>) {
+    /// restart, or its own list was never stored, and is due again when it still makes sense
+    /// ([`Inner::change_due`]).
+    fn restore_pending(&mut self, pending: Vec<(String, Vec<MemberChange>)>) {
         let vault_id = self.vault_id.clone();
         let Some(shared) = self.shared.as_mut() else {
             return;
@@ -613,6 +667,9 @@ impl Inner {
             |c: &members::CertFile| members::cert_digest(&vault_id, &shared.genesis_digest, c).ok();
         let current = digest(&shared.members.cert);
         let chain: BTreeSet<String> = shared.members.chain.iter().filter_map(digest).collect();
+        // Those under no list were lost already ([`SharedState::unconfirmed`]).
+        let (mut lost, mut pending): (Vec<_>, Vec<_>) =
+            pending.into_iter().partition(|(d, _)| d.is_empty());
         if let Some(i) = pending.iter().rposition(|(d, _)| chain.contains(d)) {
             pending.drain(..=i);
         }
@@ -620,14 +677,29 @@ impl Inner {
             Some((d, _)) if Some(d) == current.as_ref() => pending.pop(),
             _ => None,
         };
-        for (_, changes) in pending {
-            shared.lost.extend(changes);
-        }
+        lost.append(&mut pending);
+        let lost = lost.into_iter().flat_map(|(_, changes)| changes).collect();
+        let (redo, dropped) = classify_lost(&shared.members, &shared.account, lost);
+        shared.lost = redo;
+        shared.notice.dropped.extend(dropped);
         shared.pending.extend(keep);
     }
 
-    /// What follows an open or a merge of a shared vault, once its items are in. A list that needs the
-    /// user's yes first ([`takes_over`]) never gets this far.
+    /// Whether this device has a change to make to the members list by itself, which
+    /// [`Inner::make_due_change`] does: member changes of its own that lost to a concurrent list, or a
+    /// new key because somebody who left has the current one.
+    ///
+    /// Opening a vault only finds that out. It is done when the vault is next written (every file this
+    /// vault makes goes through [`Inner::encode_file`]) or an app asks for it ([`Vault::pq_maintain`]).
+    /// So nothing is ever encrypted with a key somebody outside knows, and a vault that is opened and
+    /// closed again leaves nothing behind that no other copy has.
+    pub(super) fn change_due(&self) -> bool {
+        let due = |s: &SharedState| !s.lost.is_empty() || s.needs_new_key(&self.vault_id);
+        self.shared.as_ref().is_some_and(due)
+    }
+
+    /// Makes the change that is due ([`Inner::change_due`]), if one is. A list that needs the user's
+    /// yes first ([`takes_over`]) never gets this far.
     ///
     /// * The member changes of this device that lost to a concurrent list are applied again on top of
     ///   the winner when they still make sense and this account still manages the vault.
@@ -638,10 +710,14 @@ impl Inner {
     ///
     /// Both in one list where possible: a change applied again with the old key would hide that its
     /// maker left. If the changes can't be made, the key is replaced all the same. All of it goes into
-    /// the notice.
-    pub(super) fn after_members_merge(&mut self) {
+    /// the notice, also a key that couldn't be replaced; the vault stays usable then, and the next
+    /// write tries again. `plan`: what [`Vault::pq_maintain`] adds. The changes that were applied again.
+    fn make_due_change(&mut self, plan: PqPlan) -> Vec<MemberChange> {
+        if !self.change_due() {
+            return Vec::new();
+        }
         let Some(shared) = self.shared.as_mut() else {
-            return;
+            return Vec::new();
         };
         let lost = std::mem::take(&mut shared.lost);
         let (redo, dropped) = classify_lost(&shared.members, &shared.account, lost);
@@ -658,7 +734,7 @@ impl Inner {
             ..Default::default()
         };
         if !redo.is_empty() {
-            match self.change_members(redo.clone(), new_key) {
+            match self.change_members_pq(redo.clone(), new_key, plan.clone()) {
                 Ok(()) => {
                     notice.reapplied = redo;
                     notice.rotated_after_leave = new_key;
@@ -667,8 +743,11 @@ impl Inner {
             }
         }
         if new_key && !notice.rotated_after_leave {
-            notice.rotated_after_leave = self.change_members(Vec::new(), true).is_ok();
+            let done = self.change_members_pq(Vec::new(), true, plan).is_ok();
+            notice.rotated_after_leave = done;
+            notice.key_change_failed = !done;
         }
+        let reapplied = notice.reapplied.clone();
         if let Some(shared) = self.shared.as_mut() {
             notice.lost_access = shared
                 .members
@@ -678,6 +757,54 @@ impl Inner {
                 .map(|e| e.account.clone())
                 .collect();
             shared.notice.absorb(notice);
+        }
+        reapplied
+    }
+
+    /// [`Inner::make_due_change`] after a merge, once its items are in, and before anything is encrypted.
+    pub(super) fn settle_members(&mut self) {
+        self.make_due_change(PqPlan::default());
+    }
+
+    /// This vault's file as of now is in the app's hands to be stored ([`Vault::serialize`]).
+    pub(super) fn note_members_stored(&mut self) {
+        if let Some(s) = self.shared.as_mut() {
+            s.note_stored(s.path.clone());
+        }
+    }
+
+    /// A snapshot was made of this vault as of now, for [`Inner::note_members_written`].
+    pub(super) fn note_members_snapshot(&mut self) {
+        let generation = self.dirty_generation;
+        if let Some(s) = self.shared.as_mut() {
+            s.written = Some((generation, s.path.clone()));
+        }
+    }
+
+    /// The snapshot with this generation is stored ([`Vault::mark_saved`]).
+    pub(super) fn note_members_written(&mut self, generation: u64) {
+        if let Some(s) = self.shared.as_mut() {
+            if let Some((_, path)) = s.written.take_if(|(g, _)| *g == generation) {
+                s.note_stored(path);
+            }
+        }
+    }
+
+    /// A file with this fingerprint was made for an upload, for [`Inner::note_members_uploaded`].
+    #[cfg(feature = "sync-core")]
+    pub(super) fn note_members_sent(&mut self, fingerprint: &str) {
+        if let Some(s) = self.shared.as_mut() {
+            s.sent = Some((fingerprint.to_string(), s.path.clone()));
+        }
+    }
+
+    /// The server has the file with this fingerprint.
+    #[cfg(feature = "sync-core")]
+    pub(super) fn note_members_uploaded(&mut self, fingerprint: &str) {
+        if let Some(s) = self.shared.as_mut() {
+            if let Some((_, path)) = s.sent.take_if(|(f, _)| f == fingerprint) {
+                s.note_stored(path);
+            }
         }
     }
 
@@ -772,6 +899,8 @@ impl Inner {
         }
         let mut entries = shared.members.entries.clone();
         let mut rewrap: BTreeSet<String> = BTreeSet::new();
+        // Whose keys the user is adding: those have to work.
+        let mut added: BTreeSet<String> = BTreeSet::new();
         let now = now_ms();
         let find = |entries: &[MemberFile], account: &str| -> Result<usize> {
             entries
@@ -795,6 +924,7 @@ impl Inner {
                     }
                     let kem = kem_of(&keys)?;
                     rewrap.insert(keys.account.clone());
+                    added.insert(keys.account.clone());
                     let mut entry = MemberFile {
                         account: keys.account,
                         role: role.as_str().into(),
@@ -827,6 +957,7 @@ impl Inner {
                     }
                     let kem = kem_of(&keys)?;
                     let i = find(&entries, &keys.account)?;
+                    added.insert(keys.account.clone());
                     entries[i].enc_pub = keys.enc_pub;
                     entries[i].sig_pub = keys.sig_pub;
                     entries[i].set_kem(kem);
@@ -913,22 +1044,35 @@ impl Inner {
             (current.clone(), old_key_epoch)
         };
         for e in entries.iter_mut() {
-            if rotate || rewrap.contains(&e.account) {
-                e.wrapped_key = if !pq {
-                    Some(wrap_member_key_classic(
-                        &key_bytes(&e.enc_pub)?,
-                        &vault_id,
-                        &e.account,
-                        key_epoch,
-                        &vk,
-                    )?)
-                } else if e.kem_pub.is_some() {
-                    Some(wrap_member_key_pq(e, &vault_id, key_epoch, &vk)?)
-                } else {
-                    // Waiting: no wrap until they publish X-Wing keys (never a classic one).
-                    None
-                };
+            if !rotate && !rewrap.contains(&e.account) {
+                continue;
             }
+            // Waiting: no wrap until they publish X-Wing keys (never a classic one).
+            if pq && e.kem_pub.is_none() {
+                e.wrapped_key = None;
+                continue;
+            }
+            let account = e.account.clone();
+            let classic = |enc_pub: &[u8; 32]| {
+                wrap_member_key_classic(enc_pub, &vault_id, &account, key_epoch, &vk)
+            };
+            let wrap = if pq {
+                wrap_member_key_pq(e, &vault_id, key_epoch, &vk)
+            } else {
+                key_bytes(&e.enc_pub).and_then(|k| classic(&k))
+            };
+            e.wrapped_key = match wrap {
+                Ok(wrap) => Some(wrap),
+                Err(err) if added.contains(&e.account) => return Err(err),
+                // A key nothing can be wrapped for, perhaps put into the list to keep everybody on
+                // the old vault key. That member goes without, not the others. A classic list needs
+                // a wrap for everyone, so theirs is for a key nobody has.
+                Err(_) if pq => {
+                    e.set_kem(None);
+                    None
+                }
+                Err(_) => Some(classic(&crypto::random_bytes())?),
+            };
         }
         let signed = sign_members(
             &vault_id,
@@ -1072,6 +1216,12 @@ impl Vault {
     /// [`Vault::open_shared`] with the keyset and the trust record kept in `home`, the user's
     /// personal vault; records the accepted list in `home` (save `home` afterwards). What the
     /// apps use to open a shared vault.
+    ///
+    /// If a member change of this device is still to be made again, or somebody who left has the vault
+    /// key, the vault is dirty right after this ([`Vault::is_dirty`]). The change is made when the
+    /// vault is next written ([`Vault::serialize`], [`Vault::save_snapshot`], a sync), so store and
+    /// upload it soon: other members keep using the old key until then. A manager's app calls
+    /// [`Vault::pq_maintain`] first. An app that only opens and closes the vault changes nothing.
     #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     pub fn open_shared_with_home(
         file: Vec<u8>,
@@ -1085,8 +1235,15 @@ impl Vault {
         let parsed = parse_file(&file)?;
         let trust = home.stored_share_trust(&parsed.vault_id);
         let pending = home.stored_pending_members(&parsed.vault_id);
-        let trust = trust.as_ref();
-        let vault = Self::open_shared_parsed(parsed, &keyset, trust, device_id, false, pending)?;
+        let vault = Self::open_shared_parsed(parsed, &keyset, trust.as_ref(), device_id, false)?;
+        {
+            let mut inner = vault.lock();
+            inner.restore_pending(pending);
+            // Only marked: to be stored, and changed by that.
+            if inner.change_due() {
+                inner.mark_dirty();
+            }
+        }
         home.remember_trust_of(&vault)?;
         Ok(vault)
     }
@@ -1198,7 +1355,9 @@ impl Vault {
 
     /// What merges and opens did to the members list on this device's behalf since the last
     /// call (changes applied again after losing to a concurrent change, changes dropped, a key
-    /// replaced after a manager left, members who lost access by it); `None` when nothing happened or for a personal vault.
+    /// replaced after a manager left or that couldn't be, members who lost access by it); `None` when
+    /// nothing happened or for a personal vault. After an open it is complete once the vault was
+    /// written: ask after [`Vault::pq_maintain`] and the save, not before.
     pub fn take_members_notice(&self) -> Option<MembersNotice> {
         let mut inner = self.lock();
         let shared = inner.shared.as_mut()?;
@@ -1215,6 +1374,7 @@ impl Vault {
     /// A new vault key for the same members (a manager only), e.g. after a device was lost.
     pub fn rotate_shared_key(&self) -> Result<SharedInfo> {
         let mut inner = self.lock();
+        inner.settle_members();
         inner.change_members(Vec::new(), true)?;
         let info = inner.shared.as_ref().map(|s| s.info(&inner.vault_id));
         info.ok_or_else(not_shared)
@@ -1272,39 +1432,29 @@ impl Vault {
     /// in a quantum-resistant vault, wraps the current key for waiting members who have published
     /// X-Wing keys since, and puts everybody's signed X-Wing key into a list by a 0.2 test build, with
     /// a new vault key.
-    /// `true` when the list changed: save and upload. `false` (nothing to do) for a member who
-    /// doesn't manage the vault, a personal vault, or members still on older apps.
+    ///
+    /// It also makes the change an open found to be due ([`Vault::open_shared_with_home`]): a new key
+    /// after a manager left, member changes to apply again. Call it for every vault this account
+    /// manages, also with an empty `directory`, and take the notice ([`Vault::take_members_notice`])
+    /// afterwards. `true` when the list changed: save and upload. `false` (nothing to do) for a member
+    /// who doesn't manage the vault, a personal vault, or members still on older apps.
     pub fn pq_maintain(&self, directory: Vec<PublicKeys>) -> Result<bool> {
         let mut inner = self.lock();
         let Some(shared) = inner.shared.as_ref() else {
             return Ok(false);
         };
-        if shared.role() != Some(MemberRole::Manage) || shared.keyset.kem_pub().is_none() {
-            return Ok(false);
-        }
-        let plan = if shared.members.is_pq() {
-            let kem = pq_grants(shared, &directory);
-            if kem.is_empty() {
-                return Ok(false);
-            }
-            PqPlan {
-                upgrade: false,
-                kem,
-            }
-        } else {
-            let kem = directory_kem(shared, &directory);
-            if shared
-                .members
-                .entries
-                .iter()
-                .any(|e| !kem.contains_key(&e.account))
-            {
-                return Ok(false);
-            }
-            PqPlan { upgrade: true, kem }
+        let before = shared.members.cert.clone();
+        let plan = pq_plan(shared, &directory);
+        // One list for all of it: with their published keys, nobody loses access by a new vault key.
+        inner.make_due_change(plan.clone().unwrap_or_default());
+        let changed = |inner: &Inner| {
+            let cert = inner.shared.as_ref().map(|s| &s.members.cert);
+            cert != Some(&before)
         };
-        inner.change_members_pq(Vec::new(), false, plan)?;
-        Ok(true)
+        if let Some(plan) = plan.filter(|_| !changed(&inner)) {
+            inner.change_members_pq(Vec::new(), false, plan)?;
+        }
+        Ok(changed(&inner))
     }
 
     /// "Upgrade now" (a manager): makes the vault quantum-resistant (file version 5) at once. A
@@ -1316,6 +1466,7 @@ impl Vault {
     /// already quantum-resistant.
     pub fn pq_upgrade_now(&self, directory: Vec<PublicKeys>) -> Result<SharedInfo> {
         let mut inner = self.lock();
+        inner.settle_members();
         let shared = inner.shared.as_ref().ok_or_else(not_shared)?;
         if !shared.members.is_pq() {
             let kem = directory_kem(shared, &directory);
@@ -1341,7 +1492,8 @@ impl Vault {
             return Err(PassError::InvalidInput(tr!("share.bad_group")));
         }
         let changes = {
-            let inner = self.lock();
+            let mut inner = self.lock();
+            inner.settle_members();
             let shared = inner.shared.as_ref().ok_or_else(not_shared)?;
             let current = &shared.members.entries;
             let pq = shared.members.is_pq();
@@ -1398,8 +1550,12 @@ impl Vault {
 
 /// Shared vaults: the Rust-only part (the trust record as a value, the transfer itself).
 impl Vault {
-    fn apply_member_changes(&self, changes: Vec<MemberChange>) -> Result<SharedInfo> {
+    fn apply_member_changes(&self, mut changes: Vec<MemberChange>) -> Result<SharedInfo> {
         let mut inner = self.lock();
+        // What was still due comes first, in a list of its own; the user may just have asked for the
+        // same again.
+        let done = inner.make_due_change(PqPlan::default());
+        changes.retain(|c| !done.contains(c));
         inner.change_members(changes, false)?;
         let info = inner.shared.as_ref().map(|s| s.info(&inner.vault_id));
         info.ok_or_else(not_shared)
@@ -1455,6 +1611,9 @@ impl Vault {
     /// (`share.handover_not_confirmed`: [`Vault::handover_preview`] and [`Vault::open_handover`] with
     /// the handover from the account service; [`Vault::takeover_preview`] and
     /// [`Vault::open_takeover`] if it has none).
+    ///
+    /// Rust only: it makes a new key at once if somebody who left has the current one. The apps use
+    /// [`Vault::open_shared_with_home`].
     pub fn open_shared(
         file: &[u8],
         keyset: &UserKeyset,
@@ -1462,19 +1621,19 @@ impl Vault {
         device_id: &str,
     ) -> Result<Arc<Vault>> {
         let parsed = parse_file(file)?;
-        Self::open_shared_parsed(parsed, keyset, trust, device_id, false, Vec::new())
+        let vault = Self::open_shared_parsed(parsed, keyset, trust, device_id, false)?;
+        vault.lock().settle_members();
+        Ok(vault)
     }
 
     /// `confirmed`: the user said yes to this very list, so it may take the vault over
-    /// ([`takes_over`]). `pending`: this device's unconfirmed member changes
-    /// ([`Inner::restore_pending`]).
+    /// ([`takes_over`]). The caller sees to a change that is due ([`Inner::change_due`]).
     pub(super) fn open_shared_parsed(
         parsed: VaultFile,
         keyset: &UserKeyset,
         trust: Option<&ShareTrust>,
         device_id: &str,
         confirmed: bool,
-        pending: Vec<(String, Vec<MemberChange>)>,
     ) -> Result<Arc<Vault>> {
         let (Some(genesis), Some(members)) = (parsed.genesis.clone(), parsed.members.clone())
         else {
@@ -1494,13 +1653,7 @@ impl Vault {
             verified.path,
             verified.anchored,
         );
-        let vault = Self::from_file(parsed, vk, device_id.to_string(), false, Some(shared))?;
-        {
-            let mut inner = vault.lock();
-            inner.restore_pending(pending);
-            inner.after_members_merge();
-        }
-        Ok(vault)
+        Self::from_file(parsed, vk, device_id.to_string(), false, Some(shared))
     }
 
     /// What to remember about this shared vault between opens ([`Vault::remember_share_trust`]
@@ -1637,15 +1790,19 @@ impl Vault {
     /// Remembers in this home vault the members list `shared` now has
     /// ([`Vault::remember_share_trust`]) and the member changes this device made there that no
     /// other copy has confirmed yet (local file only, never uploaded), so a change that loses to a
-    /// concurrent one is applied again even after a restart. Call after every sync of `shared` and
-    /// every member change in it, then save this vault. `true` if that changed what is kept;
+    /// concurrent one is applied again even after a restart. `true` if that changed what is kept;
     /// `false` for a personal `shared`.
+    ///
+    /// A list that is only in memory isn't remembered: the newest one that is counts, of those `shared`
+    /// was opened with, merged, handed out by [`Vault::serialize`], or stored or uploaded
+    /// ([`Vault::mark_saved`], a sync). So the order is: store `shared`, upload it, call this, save this
+    /// vault. Too early, it only remembers less, and the next open or sync makes up for it.
     pub fn remember_trust_of(&self, shared: &Vault) -> Result<bool> {
         let Some(trust) = shared.share_trust() else {
             return Ok(false);
         };
         let trusted = self.remember_share_trust(&trust)?;
-        let pending = shared.lock().shared.as_ref().map(|s| s.pending.clone());
+        let pending = shared.lock().shared.as_ref().map(SharedState::unconfirmed);
         let kept = self.put_pending_members(&trust.vault_id, pending.unwrap_or_default());
         Ok(trusted || kept)
     }
@@ -1737,3 +1894,7 @@ mod kem_sig_tests;
 #[cfg(test)]
 #[path = "leave_tests.rs"]
 mod leave_tests;
+
+#[cfg(test)]
+#[path = "unsent_tests.rs"]
+mod unsent_tests;

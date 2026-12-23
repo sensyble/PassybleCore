@@ -1717,6 +1717,8 @@ fn a_change_lost_before_the_restart_is_applied_again_on_open() {
     let home_file = bytes(&home);
     let home = Vault::unlock(home_file, "demo master".into(), "alice".into()).unwrap();
     let alice = Vault::open_shared_with_home(bytes(&carol_v), &home, "acc_alice", "alice").unwrap();
+    assert!(alice.is_dirty(), "to be written");
+    bytes(&alice);
     let info = alice.shared_info().unwrap();
     assert!(info.members.iter().any(|m| m.account == "acc_dan"));
     assert_eq!(info.signed_by, "acc_alice");

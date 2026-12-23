@@ -224,6 +224,7 @@
   "share.needs_verified_keys": "menambahkan orang atau kunci baru memerlukan kunci yang sudah Anda verifikasi",
   "share.handover_no_team": "brankas bersama ini bukan milik tim mana pun",
   "share.handover_other_manager": "orang lain juga mengelola brankas bersama ini, jadi brankas ini tidak diserahkan",
+  "share.handover_sync_first": "simpan dan sinkronkan brankas bersama ini dulu, lalu serahkan",
   "share.handover_to_self": "Anda pemilik tim ini, jadi tidak ada orang lain untuk menerima brankas bersama ini",
   "share.handover_not_allowed": "Anda belum mengizinkan pemilik tim ini menerima brankas bersama Anda, jadi tidak ada yang disiapkan",
   "share.handover_stale": "yang disiapkan untuk menyerahkan brankas bersama ini sudah usang, jadi tidak dapat digunakan",

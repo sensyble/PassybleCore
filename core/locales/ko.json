@@ -224,6 +224,7 @@
   "share.needs_verified_keys": "사람이나 새 키를 추가하려면 확인한 키가 필요해요",
   "share.handover_no_team": "이 공유 보관함은 팀에 속해 있지 않아요",
   "share.handover_other_manager": "이 공유 보관함에는 다른 관리자도 있어서 넘겨주지 않아요",
+  "share.handover_sync_first": "먼저 이 공유 보관함을 저장하고 동기화한 다음 넘겨주세요",
   "share.handover_to_self": "내가 이 팀의 소유자라서 공유 보관함을 넘겨줄 사람이 없어요",
   "share.handover_not_allowed": "이 팀 소유자가 내 공유 보관함을 받도록 허용하지 않아서 아무것도 준비하지 않았어요",
   "share.handover_stale": "이 공유 보관함을 넘겨주려고 준비한 내용이 오래되어 사용할 수 없어요",

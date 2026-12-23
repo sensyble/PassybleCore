@@ -2089,7 +2089,10 @@ impl Inner {
 
     /// The vault file. `local`: include the local-only [`SyncState`] (the file on this device),
     /// otherwise leave it out (the copy uploaded for other devices).
+    ///
+    /// A new vault key that is due ([`Inner::change_due`]) is made first.
     fn encode_file(&mut self, local: bool) -> Result<Vec<u8>> {
+        self.settle_members();
         let mut file = self.seal_all()?;
         if local {
             file.sync = self.sync.clone();
@@ -2539,7 +2542,9 @@ impl Vault {
     pub(crate) fn snapshot(&self) -> Result<(Vec<u8>, String)> {
         let mut inner = self.lock();
         let bytes = inner.encode_file(false)?;
-        Ok((bytes, inner.fingerprint()))
+        let fingerprint = inner.fingerprint();
+        inner.note_members_sent(&fingerprint);
+        Ok((bytes, fingerprint))
     }
 
     /// The remote state recorded by the last successful sync with `url_key`.
@@ -2553,6 +2558,7 @@ impl Vault {
     #[cfg(feature = "sync-core")]
     pub(crate) fn set_sync_state(&self, state: SyncState) {
         let mut inner = self.lock();
+        inner.note_members_uploaded(&state.fingerprint);
         if inner.sync.as_ref() != Some(&state) {
             inner.sync = Some(state);
             inner.mark_dirty();
@@ -2591,14 +2597,15 @@ impl Vault {
     /// True when this vault's versions differ from `fingerprint`.
     #[cfg(feature = "sync-core")]
     pub(crate) fn differs_from(&self, fingerprint: &str) -> bool {
-        self.lock().fingerprint() != fingerprint
+        let inner = self.lock();
+        inner.change_due() || inner.fingerprint() != fingerprint
     }
 
     #[cfg(feature = "sync-core")]
     /// True when `remote_file` lacks something this vault has, i.e. it should be re-uploaded.
     pub(crate) fn remote_is_behind(&self, remote: &VaultFile) -> bool {
         let inner = self.lock();
-        if inner.header_updated_at > remote.header_updated_at {
+        if inner.change_due() || inner.header_updated_at > remote.header_updated_at {
             return true;
         }
         // A copy on a key this vault replaced: ours goes over it.
@@ -2813,6 +2820,7 @@ impl Vault {
         inner.purge_expired(now_ms());
         let bytes = inner.encode_file(true)?;
         inner.dirty = false;
+        inner.note_members_stored();
         Ok(bytes)
     }
 
@@ -2823,6 +2831,7 @@ impl Vault {
         let mut inner = self.lock();
         inner.purge_expired(now_ms());
         let bytes = inner.encode_file(true)?;
+        inner.note_members_snapshot();
         Ok(SaveSnapshot {
             bytes,
             generation: inner.dirty_generation,
@@ -2833,6 +2842,7 @@ impl Vault {
     /// dirty flag, unless something changed since that snapshot was taken.
     pub fn mark_saved(&self, generation: u64) {
         let mut inner = self.lock();
+        inner.note_members_written(generation);
         if inner.dirty_generation == generation {
             inner.dirty = false;
         }
@@ -2847,7 +2857,8 @@ impl Vault {
     /// sync (or it was never synced), so the next sync uploads. Survives restarts. Usage counts
     /// don't count here; see [`Vault::usage_sync_pending`] and [`Vault::usage_sync_due`].
     pub fn sync_pending(&self) -> bool {
-        self.lock().unsynced().0
+        let inner = self.lock();
+        inner.change_due() || inner.unsynced().0
     }
 
     /// True when this vault has usage counts the sync server hasn't seen. The next sync (for any
@@ -3955,7 +3966,7 @@ impl Vault {
             inner.take_refusals(remote, &remote_key);
         }
         // Member changes of this device that lost to a concurrent list, applied again.
-        inner.after_members_merge();
+        inner.settle_members();
         Ok(stats)
     }
 }

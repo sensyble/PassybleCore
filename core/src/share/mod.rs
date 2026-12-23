@@ -135,12 +135,14 @@ pub struct MemberInfo {
     /// manager upgraded the vault while they used an older version). A manager's app gives it
     /// back on its own once they have published X-Wing keys ([`crate::Vault::pq_maintain`]). Also
     /// for a member whose X-Wing key isn't signed by them, in a list by a test build of 0.2:
-    /// [`Self::unsigned_key`].
+    /// [`Self::unsigned_key`]. In a classic vault: a member whose key in the list is unusable, until
+    /// a manager replaces it.
     #[serde(default)]
     pub waiting: bool,
-    /// Tells the two kinds of `waiting` apart. `true`: this member still opens the vault, but their
-    /// X-Wing key isn't signed by them, so they lose access with the next change of the members or the
-    /// key unless a manager's app sees their published keys first. `false` with `waiting`: no access.
+    /// Tells the two kinds of `waiting` apart. `true`: this member may still open the vault, but nothing
+    /// shows that the X-Wing key in the list is theirs (somebody else may have put it there), so they are
+    /// without access after the next change of the members or the key unless a manager's app sees their
+    /// published keys first. `false` with `waiting`: no access.
     #[serde(default)]
     #[cfg_attr(feature = "uniffi", uniffi(default = false))]
     pub unsigned_key: bool,
@@ -275,10 +277,18 @@ pub struct MembersNotice {
     pub rotated_after_leave: bool,
     /// Accounts that could open the vault before and can't now, since one of these changes made a new
     /// key and nothing shows that the X-Wing key listed for them is theirs (a list by a test build of
-    /// 0.2). They get it back as any waiting member ([`MemberInfo::waiting`]).
+    /// 0.2). They get it back as any waiting member ([`MemberInfo::waiting`]). Take the notice after
+    /// [`crate::Vault::pq_maintain`]: with their published keys it keeps them in, or lets them back in,
+    /// and only those still without access are named.
     #[serde(default)]
     #[cfg_attr(feature = "uniffi", uniffi(default = []))]
     pub lost_access: Vec<String>,
+    /// A manager who left still has the vault key, and this device could not replace it. It tries again
+    /// with every save. Until it works or another manager's device does it, what is added stays readable
+    /// for the one who left if they get the file. The app says so.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub key_change_failed: bool,
 }
 
 impl MembersNotice {
@@ -287,12 +297,16 @@ impl MembersNotice {
             && self.dropped.is_empty()
             && !self.rotated_after_leave
             && self.lost_access.is_empty()
+            && !self.key_change_failed
     }
 
     pub(crate) fn absorb(&mut self, other: MembersNotice) {
         self.reapplied.extend(other.reapplied);
         self.dropped.extend(other.dropped);
         self.rotated_after_leave |= other.rotated_after_leave;
+        // A later try that worked settles it.
+        self.key_change_failed =
+            other.key_change_failed || (self.key_change_failed && !other.rotated_after_leave);
         self.lost_access.extend(other.lost_access);
         self.lost_access.sort();
         self.lost_access.dedup();

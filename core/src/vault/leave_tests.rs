@@ -9,9 +9,9 @@ use super::kem_sig_tests::{
 use super::*;
 use serde_json::Value;
 
-const BOB: &str = "acc_bob";
+pub(super) const BOB: &str = "acc_bob";
 
-fn role(account: &str, role: MemberRole) -> MemberChange {
+pub(super) fn role(account: &str, role: MemberRole) -> MemberChange {
     MemberChange::SetRole {
         account: account.into(),
         role,
@@ -19,13 +19,13 @@ fn role(account: &str, role: MemberRole) -> MemberChange {
 }
 
 /// [`team`], quantum-resistant and as before 0.2.
-fn teams() -> [Team; 2] {
+pub(super) fn teams() -> [Team; 2] {
     let old = |account: &str| keys(account).without_kem_seeds();
     [team(), team_of([old(ALICE), old(MALLORY), old(CAROL)])]
 }
 
 /// Bob, a third manager of `t`'s vault.
-fn add_bob(t: &Team) -> UserKeyset {
+pub(super) fn add_bob(t: &Team) -> UserKeyset {
     let bob = keys(BOB);
     t.vault
         .add_member_unchecked(bob.public_keys(), MemberRole::Manage, None)
@@ -34,18 +34,18 @@ fn add_bob(t: &Team) -> UserKeyset {
 }
 
 /// Mallory's copy of `file` after they left with it, on their own.
-fn mallory_left(t: &Team, file: &[u8]) -> Arc<Vault> {
+pub(super) fn mallory_left(t: &Team, file: &[u8]) -> Arc<Vault> {
     let mallory = open(file, &t.mallory).unwrap();
     mallory.leave_shared().unwrap();
     mallory
 }
 
-fn epochs(v: &Vault) -> (u64, u64) {
+pub(super) fn epochs(v: &Vault) -> (u64, u64) {
     let info = v.shared_info().unwrap();
     (info.epoch, info.key_epoch)
 }
 
-fn role_of(v: &Vault, account: &str) -> MemberRole {
+pub(super) fn role_of(v: &Vault, account: &str) -> MemberRole {
     let info = v.shared_info().unwrap();
     let mut members = info.members.into_iter();
     members.find(|m| m.account == account).unwrap().role
@@ -114,7 +114,7 @@ fn the_key_changes_although_the_lost_change_cannot_be_applied_again() {
 }
 
 /// Alice's home vault with her keyset.
-fn home_of(t: &Team) -> Arc<Vault> {
+pub(super) fn home_of(t: &Team) -> Arc<Vault> {
     let kdf = KdfParams {
         m_kib: 64,
         t: 1,
@@ -126,7 +126,7 @@ fn home_of(t: &Team) -> Arc<Vault> {
     home
 }
 
-fn open_with_home(file: Vec<u8>, home: &Vault) -> Result<Arc<Vault>> {
+pub(super) fn open_with_home(file: Vec<u8>, home: &Vault) -> Result<Arc<Vault>> {
     Vault::open_shared_with_home(file, home, ALICE, "alice")
 }
 
@@ -141,6 +141,7 @@ fn a_change_lost_to_a_leave_before_a_restart_comes_back_with_a_new_key() {
         // The app found Mallory's file in place of its own when it started again.
         let mallory = mallory_left(&t, &base);
         let alice = open_with_home(bytes(&mallory), &home).unwrap();
+        bytes(&alice);
         let notice = alice.take_members_notice().unwrap();
         assert_eq!(notice.reapplied, [role(CAROL, MemberRole::View)]);
         assert!(notice.rotated_after_leave);
@@ -192,7 +193,7 @@ fn nothing_is_applied_again_or_rotated_before_the_user_said_yes() {
 
 /// What a released version made of a change it applied again after Mallory left: Alice's list on top
 /// of Mallory's, with Mallory's key. The file, and Mallory's copy.
-fn kept_the_key(t: &Team, base: &[u8]) -> (Vec<u8>, Arc<Vault>) {
+pub(super) fn kept_the_key(t: &Team, base: &[u8]) -> (Vec<u8>, Arc<Vault>) {
     let mallory = mallory_left(t, base);
     let carol = open(&bytes(&mallory), &t.carol).unwrap();
     let file = relisted(&carol, &t.alice, |entries, _, _| {
@@ -219,6 +220,7 @@ fn a_vault_that_kept_the_key_of_somebody_who_left_gets_a_new_one_once() {
         let home = home_of(&t);
         home.remember_trust_of(&carol).unwrap();
         let alice = open_with_home(file.clone(), &home).unwrap();
+        bytes(&alice);
         let bob_v = open(&base, &bob).unwrap();
         bob_v.merge_remote(file.clone()).unwrap();
         let managers = [alice, bob_v, open(&file, &bob).unwrap()];
@@ -274,6 +276,7 @@ fn an_unconfirmed_change_survives_the_repair() {
         }
         home.remember_trust_of(&alice).unwrap();
         let alice = open_with_home(file, &home).unwrap();
+        bytes(&alice);
         assert!(alice.take_members_notice().unwrap().rotated_after_leave);
         assert_eq!(alice.lock().shared.as_ref().unwrap().pending.len(), 1);
         // Bob had only Mallory's list, and his next ones win.

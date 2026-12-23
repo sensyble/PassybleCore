@@ -947,7 +947,6 @@ impl Agent {
         }
         // The shared vaults belong to this vault's account: saved, then forgotten with it (the app
         // lists the next vault's with `set_linked_vaults`).
-        self.remember_dirty_linked();
         self.write_dirty_linked();
         self.ai_forget_grants();
         self.ssh_forget_grants();
@@ -1557,7 +1556,6 @@ impl Agent {
     /// [`Agent::save_and_lock`] with a [`LockKind`] ("Lock completely" is [`LockKind::Full`]).
     pub fn save_and_lock_as(&self, kind: LockKind) -> Result<(), PassError> {
         // The shared vaults first (their records go into the home vault's write below).
-        self.remember_dirty_linked();
         self.write_dirty_linked();
         let (saved, locked) = {
             let _file = self.file_lock();
@@ -1653,9 +1651,9 @@ impl Agent {
     /// to confirm it) is saved too (`retired.rs`).
     pub fn save(&self) -> Result<(), PassError> {
         let late = self.save_retired();
-        // The home vault's records of changed shared vaults go into this write; the shared
-        // vaults' own copies are written after it (`linked.rs`).
-        self.remember_dirty_linked();
+        // The changed shared vaults first: the home vault's records of them go into its write below
+        // (`linked.rs`).
+        self.write_dirty_linked();
         let result = {
             let _file = self.file_lock();
             match self.peek_vault() {
@@ -1663,7 +1661,6 @@ impl Agent {
                 None => Ok(()),
             }
         };
-        self.write_dirty_linked();
         self.announce_changes();
         if result.is_ok() {
             self.files_after_save();

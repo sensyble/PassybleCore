@@ -234,6 +234,7 @@
   "share.needs_verified_keys": "ajouter des personnes ou de nouvelles clés demande des clés que vous avez vérifiées",
   "share.handover_no_team": "ce coffre partagé n’appartient à aucune équipe",
   "share.handover_other_manager": "une autre personne gère aussi ce coffre partagé, il n’est donc pas transmis",
+  "share.handover_sync_first": "enregistrez et synchronisez d’abord ce coffre partagé, puis transmettez-le",
   "share.handover_to_self": "vous êtes propriétaire de cette équipe, il n’y a donc personne à qui transmettre le coffre partagé",
   "share.handover_not_allowed": "vous n’avez pas autorisé ce propriétaire de l’équipe à recevoir vos coffres partagés, rien n’a donc été préparé",
   "share.handover_stale": "ce qui a été préparé pour transmettre ce coffre partagé n’est plus à jour et ne peut pas être utilisé",
