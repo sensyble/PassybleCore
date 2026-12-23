@@ -261,7 +261,7 @@ impl Agent {
     ) -> Result<String, RpcError> {
         Err(RpcError::new(
             ErrorCode::NotSupported,
-            "This build has no e-mail alias services.",
+            "This build has no email alias services.",
         ))
     }
 }

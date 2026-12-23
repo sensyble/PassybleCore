@@ -28,7 +28,7 @@ fn chars(s: &str) -> usize {
 
 /// Whether `notes` may replace `before` (the stored notes, `None` for a new item): at most
 /// [`MAX_NOTES_CHARS`] characters, or no longer than `before`. `InvalidInput` with
-/// "Notes can be up to 20,000 characters." otherwise. Callers that build notes (adding a line to
+/// "Notes can be up to 20,000 characters" otherwise. Callers that build notes (adding a line to
 /// a note) check the result here before asking the user anything.
 pub fn check_notes_length(notes: &str, before: Option<&str>) -> Result<()> {
     let n = chars(notes);
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn notes_message_names_the_cap() {
-        assert_eq!(tr!("limits.notes"), "Notes can be up to 20,000 characters.");
+        assert_eq!(tr!("limits.notes"), "Notes can be up to 20,000 characters");
     }
 
     #[test]
@@ -318,7 +318,7 @@ Site,https://site.example,u,p,{}
         let saved = v.upsert(key("k".repeat(MAX_SSH_KEY_CHARS))).unwrap();
         let e = v.upsert(key("k".repeat(MAX_SSH_KEY_CHARS + 1))).unwrap_err();
         assert!(is_cap(e, "limits.ssh_key"));
-        assert_eq!(tr!("limits.ssh_key"), "An SSH key can be up to 16,000 characters.");
+        assert_eq!(tr!("limits.ssh_key"), "An SSH key can be up to 16,000 characters");
         // An item already over a cap (saved by another client) still saves unchanged there.
         let mut over = saved.clone();
         over.ssh_key.as_mut().unwrap().private_key = "k".repeat(MAX_SSH_KEY_CHARS + 5);

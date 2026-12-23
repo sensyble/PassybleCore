@@ -600,7 +600,7 @@ impl Agent {
                 CliError::new(
                     ErrorCode::ReadOnly,
                     format!(
-                        "The organization that shares {} keeps its secrets in Passyble, so \"{}\" can't be shown here",
+                        "The Team that shares {} keeps its secrets in Passyble, so \"{}\" can't be shown here",
                         found.vault.vref.name,
                         name.trim()
                     ),
