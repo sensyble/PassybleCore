@@ -72,7 +72,7 @@ export function syncToast(result) {
   const failed = result.failed || [];
   if (failed.length) {
     const f = failed[0];
-    return { text: f.vault ? t("sync.failed_one", { vault: f.vault, reason: f.reason }) : f.reason, kind: "error" };
+    return { text: f.vault ? t("sync.failed_one", { vault: f.vault, reason: f.reason }) : f.reason, kind: f.waiting ? "" : "error" };
   }
   const c = result.changes;
   const changes = c ? (c.added || 0) + (c.updated || 0) + (c.deleted || 0) : 0;

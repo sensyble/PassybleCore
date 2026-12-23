@@ -6,7 +6,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { canConfirm, hasOldCopy, itemsMayBeChanged, managerUnknown, mustCompare, oldCopyFacts, oldCopyMember, oldCopyWarnings, removedOnes, toDecide } from "../views/old-copy-model.js";
-import { attentionCount, linkedState, noticeLines, waitingText } from "../views/teams-model.js";
+import { friendlyError } from "../errors.js";
+import { syncToast } from "../views/sync-model.js";
+import { attentionCount, linkedState, namedChange, noticeLines } from "../views/teams-model.js";
+
+const TEXTS = /^(oldcopy\.|teams\.(key_due_|sync_waiting$|error_members_manager_only$|notice_(own_key_undone|kept_file|not_removed)$))/;
 
 const copy = (more = {}) => ({
   signed_by: "acc_ben", signer_status: "pinned", accepted_before: true, key_replaced_since: false, lists_behind: 2, written_at: 1764752400000,
@@ -51,56 +55,50 @@ test("changed items are asked about, except for the file only this device writes
   const source = readFileSync(new URL("../views/old-copy.js", import.meta.url), "utf8");
   assert.match(source, /if \(items && !agreed\.checked\) throw/);
   assert.match(source, /itemsMayBeChanged: agreed\.checked/);
+  assert.match(source, /"shared_old_copy_open", \{ key: vault\.key \}/, "what was shown is what opens");
 });
 
-test("a vault that waits says so calmly, and its members can't be changed", () => {
-  const v = { name: "Ops", open: true, old_copy: true, error: { code: "rollback" }, waiting_for: "newer_list" };
-  assert.match(waitingText(v), /^Another of your devices has seen a newer members list\. Changes stay on this PC until it arrives\.$/);
-  assert.match(waitingText({ ...v, waiting_for: "manager" }), /that this PC refused\. .* until a manager's app has put the members back\.$/);
-  assert.deepEqual([null, {}, { waiting_for: null }].map(waitingText), ["", "", ""]);
-  assert.deepEqual(linkedState(v), { text: "Changes stay on this PC", cls: "" });
+test("changes that wait for a manager's app are no failure", () => {
+  const v = { name: "Ops", open: true, error: { code: "members_manager_only", message: "x" } };
+  assert.deepEqual(linkedState(v), { text: "Changes stay on this PC until a manager's app has synced", cls: "" });
   assert.equal(attentionCount({ visible: true, vaults: [v] }), 0);
+  const waiting = { vault: "", reason: "Changes to Ops stay on this PC until a manager's app has synced", waiting: true };
+  assert.deepEqual(syncToast({ synced: 1, failed: [waiting] }), { text: waiting.reason, kind: "" });
+  assert.equal(syncToast({ failed: [{ vault: "Family", reason: "Can't reach the server" }, waiting] }).kind, "error");
+});
+
+test("every part of a notice about the members list is said, with names", () => {
+  const nameOf = (a) => ({ acc_ben: "Ben", acc_dan: "Dan", acc_dan2: "Dana" })[a] || a;
+  const lines = (n) => noticeLines({ name: "Ops", ...n }, nameOf).map((l) => `${l.kind}: ${l.text}`);
+  assert.deepEqual(lines({}), []);
+  assert.deepEqual(lines({ own_key_change_undone: true }), ["own_key_undone: Your key change for Ops was undone, because you no longer manage this vault"]);
+  assert.deepEqual(lines({ kept_file: true }), ["kept_file: Some changes made on this PC couldn't be added to Ops. A copy was kept."]);
+  assert.deepEqual(lines({ reapplied: ["acc_ben added"], dropped: ["acc_dan2 removed", "acc_dan removed"], not_removed: ["acc_dan"], people: ["acc_ben", "acc_dan", "acc_dan2"] }), [
+    "reapplied: Applied again: Ben added",
+    "dropped: Not applied: Dana removed",
+    "dropped: Not applied: Dan removed",
+    "not_removed: Dan still has access to Ops",
+  ]);
+  assert.match(lines({ key_change_failed: true, no_access: ["acc_ben"] }).join("\n"), /^key_failed: .*\nno_access: .*Ben/s);
+  assert.equal(namedChange("a.b removed, aXb stays", ["a.b"], () => "Ann"), "Ann removed, aXb stays");
+});
+
+test("an open older copy says it is open to read, on the overview and on its own page", () => {
   const page = readFileSync(new URL("../views/teams.js", import.meta.url), "utf8");
-  assert.match(page, /info\.can_manage && !waits/);
-  assert.match(page, /class: "btn danger", type: "button", disabled: !!waits/);
-  const admin = readFileSync(new URL("../views/teams-admin.js", import.meta.url), "utf8");
-  assert.match(admin, /!v\.waiting_for && v\.access \? rowButton\(t\("admin\.access"\)/);
-  assert.equal(admin.match(/v\.access && !v\.waiting_for/g).length, 2);
+  assert.match(page, /t\(v\.open \? "oldcopy\.open_sub" : "oldcopy\.row_sub"\)/);
+  assert.equal(page.match(/this\.oldCopyRow\(/g).length, 2);
 });
 
-test("a list that doesn't count names who signed it and who was only in it", () => {
-  const nameOf = (a) => ({ acc_max: "Max", acc_ed: "Ed", acc_dan: "Dan" })[a] || a;
-  const lines = (list) => noticeLines({ name: "Ops", refused: [{ signed_by: "acc_max", kept_ours: true, members_only_there: [], managers_only_there: [], ...list }] }, nameOf);
-  const kept = lines({ replaced: true, members_only_there: ["acc_ed"], managers_only_there: ["acc_dan"] });
-  assert.deepEqual(kept.map((l) => l.kind), ["refused", "refused_people", "refused_people", "detail", "detail"]);
-  assert.equal(kept[0].text, "Max tried to change the members of Ops. The members stay as they were.");
-  assert.match(kept[1].text, /a manager can add these people again: Ed$/);
-  assert.match(kept[2].text, /a manager can make these people managers again: Dan$/);
-  assert.equal(kept[3].text, "This PC refused a members list signed by Max.");
-  const gaveUp = lines({ kept_ours: false });
-  assert.match(gaveUp[0].text, /^Max changed the members of Ops, but that change doesn't count\./);
-  assert.match(gaveUp[1].text, /^This PC had a members list signed by Max\. It gave that list up/);
-  for (const ours of [true, false]) {
-    const [calm, ...more] = lines({ at_the_same_time: true, kept_ours: ours });
-    assert.equal(calm.kind, "refused_calm", "no warning icon");
-    assert.equal(more.length, 0, "nothing about a refused list");
-    assert.match(calm.text, /at the same time.* Nothing is wrong\.$/);
+/** Core refuses a change to the members whose upload can't follow; the reason must reach the person. */
+test("why a change to the members didn't happen is always shown, in Core's words", () => {
+  const locales = new URL("../../../core/locales/", import.meta.url);
+  for (const f of readdirSync(locales).filter((n) => n.endsWith(".json"))) {
+    const core = JSON.parse(readFileSync(new URL(f, locales), "utf8"));
+    for (const key of ["share.no_upload", "share.members_not_allowed"]) {
+      const text = core[key][0].toUpperCase() + core[key].slice(1);
+      assert.equal(friendlyError(text), text, `${f}: ${key}`);
+    }
   }
-  assert.deepEqual(noticeLines({ name: "Ops" }, nameOf), []);
-});
-
-test("lists of one person that are refused again and again say the way out", () => {
-  const nameOf = (a) => ({ acc_max: "Max", acc_ed: "Ed", acc_dan: "Dan" })[a] || a;
-  const list = (more = {}) => ({ signed_by: "acc_max", kept_ours: true, members_only_there: ["acc_ed"], ...more });
-  const kinds = (refused) => noticeLines({ name: "Ops", refused }, nameOf).map((l) => l.kind);
-  assert.deepEqual(kinds([list(), list()]), ["refused", "refused_people", "detail"], "said once");
-  const again = noticeLines({ name: "Ops", refused: [list(), list({ members_only_there: ["acc_dan"] }), list({ replaced: true })] }, nameOf);
-  assert.deepEqual(again.map((l) => l.kind), ["refused", "refused_people", "refused_again", "detail", "detail"]);
-  assert.match(again[1].text, /: Ed, Dan$/);
-  assert.match(again[2].text, /^Max has tried this again and again\. .* remove them from Ops\. That also ends their right to upload changes\.$/);
-  // Changes at the same time are no attempts, and another person's don't count for this one.
-  assert.ok(!kinds([list(), list(), list({ at_the_same_time: true })]).includes("refused_again"));
-  assert.ok(!kinds([list(), list(), list({ signed_by: "acc_dan" })]).includes("refused_again"));
 });
 
 test("the button says what opens", () => {
@@ -111,7 +109,7 @@ test("the button says what opens", () => {
 
 test("the texts of these screens say this PC, never this device", () => {
   const en = JSON.parse(readFileSync(new URL("../i18n/en.json", import.meta.url), "utf8"));
-  const texts = Object.entries(en).filter(([k]) => /^(oldcopy\.|teams\.(key_due|waiting|refused)_)/.test(k));
+  const texts = Object.entries(en).filter(([k]) => TEXTS.test(k));
   assert.deepEqual(texts.filter(([, v]) => /this device/i.test(JSON.stringify(v))), []);
 });
 
@@ -132,7 +130,7 @@ test("a new key needs a decision about every member, and none is made for the pe
 test("the texts are in every language", () => {
   const dir = new URL("../i18n/", import.meta.url);
   const en = JSON.parse(readFileSync(new URL("en.json", dir), "utf8"));
-  const keys = Object.keys(en).filter((k) => /^(oldcopy\.|teams\.(key_due|waiting|refused)_)/.test(k));
+  const keys = Object.keys(en).filter((k) => TEXTS.test(k));
   assert.ok(keys.length > 30);
   for (const f of readdirSync(dir).filter((n) => /^[a-z]{2}(-[A-Z]{2})?\.json$/.test(n) && n !== "en.json")) {
     const catalog = JSON.parse(readFileSync(new URL(f, dir), "utf8"));

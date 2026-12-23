@@ -1165,6 +1165,17 @@ fn a_notice_names_who_is_without_access_after_the_vaults_were_maintained() {
     assert_eq!((&told[0]["no_access"], &told[0]["rotated_after_leave"]), (&json!([]), &json!(true)));
 }
 
+#[test]
+fn a_removal_that_was_given_up_names_only_who_is_still_in_the_vault() {
+    let acme = Acme::new();
+    let gone = |a: &str| pass_core::MemberChange::Remove { account: a.into() };
+    let notice = pass_core::MembersNotice { dropped: vec![gone(ED), gone("acc_long_gone")], ..Default::default() };
+    let notices = vec![pass_agent::LinkedNotice { vault_id: acme.mia.vault().vault_id(), name: "Engineering".into(), notice }];
+    let told = crate::teams_vaults::settle_notices(&acme.mia.agent, notices, || (), |_| None);
+    assert_eq!(told[0]["not_removed"], json!([ED]));
+    assert_eq!(told[0]["dropped"].as_array().unwrap().len(), 2);
+}
+
 /// The vault still has a key somebody who left knows: the handover waits for the next sync, and isn't a failure.
 #[test]
 fn a_vault_with_a_change_to_make_is_handed_over_later() {

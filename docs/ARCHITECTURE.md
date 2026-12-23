@@ -1500,6 +1500,12 @@ private storage, the desktop's cache of linked vaults) confirms that one and not
 folder, on WebDAV or on Google Drive is no such copy, whoever wrote it last. **An app never offers `forget_share_trust` for a rollback**: it makes
 an old list, with whoever was removed since, the current one without a word, and forgets removals nobody has got yet.
 
+On the desktop: `Agent::old_copy`, `open_old_copy` and `confirm_old_copy` (`agent/src/linked.rs`), shown by `teams_old_copy.rs`
+and `ui/views/old-copy.js`. What opens or is confirmed is the very file the preview was made from. The device's own local copy
+comes first (`own_file`), then a download; only the own one is confirmed without the question about changed items. The window
+decides nothing for the person: about every member they choose, and `can_confirm` counts as `No` while the server
+takes no members list or upload from the account. Every sync tries the usual open first and drops the older copy once it works.
+
 **Which list wins**: of two genuine lists, the one later in the order (v2 list, key epoch, epoch, digest): a
 quantum-resistant list (§15.17) first. Along a chain
 both epochs only grow, so a list always beats the ones it was built on, and of two lists made at the same time
@@ -1565,6 +1571,10 @@ for a personal vault (§1):
   passes on `whoami`'s `manage` with `set_members_allowed`, and a refused upload counts as `false` too. While it is
   `false` no list is made here, neither for the user (`share.members_not_allowed`, to be shown) nor because one is due, nor for an upload.
   Items go up with the key everybody has, unless somebody who left has that key (`key_change_due`).
+  On the desktop the value is part of `LinkedVaultConfig` and is kept nowhere else: each `whoami` replaces it (a service that
+  doesn't say means `true`), a refusal holds until then, and while the service can't be reached the last answer counts. While it
+  is `false` the vault's page offers no change of the members. Edits that wait (`members_manager_only`) are shown as a state
+  and not as an error, and are tried every five minutes and with each edit.
 * **The key of somebody who left, and a server that says `manage: false`** (`Inner::upload_refused`). A manager's device
   replaces such a key before anything new goes up. The server could prevent that by saying that this account manages
   nothing, or by refusing one upload, and the new items would go to somebody who left. So if this account is a

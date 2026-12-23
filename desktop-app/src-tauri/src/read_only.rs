@@ -228,6 +228,9 @@ pub const ALLOWED: &[&str] = &[
     "teams_overview",
     "teams_refresh",
     "shared_vault_info",
+    // An older copy of a shared vault opens to read only.
+    "shared_old_copy",
+    "shared_old_copy_open",
     "vault_items_vaults",
     "emergency_items",
     "org_overview",
@@ -353,6 +356,7 @@ pub const BLOCKED: &[&str] = &[
     "teams_invite_answer",
     "shared_vault_rename",
     "shared_vault_leave",
+    "shared_old_copy_confirm",
     "shared_vault_pq_upgrade",
     "shared_trust_confirm",
     "shared_signer_pin",

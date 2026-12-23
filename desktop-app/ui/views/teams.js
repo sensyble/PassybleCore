@@ -54,7 +54,6 @@ import {
   roleLabel,
   sendState,
   sharedVaultLine,
-  waitingText,
   signerState,
   vaultKindLabel,
   violationText,
@@ -221,7 +220,7 @@ export class TeamsView {
     if (gone) this.showMain();
     else if (this.page === "main") this.renderMain();
     else if (this.page === "vault" && this.vaultRef) this.showVault(this.vaultRef, { quiet: true });
-    const unnamed = new Set(((this.overview || {}).notices || []).filter((n) => (n.no_access || []).length || (n.refused || []).length || n.key_change_failed).map((n) => n.vault_id));
+    const unnamed = new Set(((this.overview || {}).notices || []).filter((n) => (n.no_access || []).length || (n.people || []).length || n.key_change_failed).map((n) => n.vault_id));
     const noticed = ((this.overview || {}).vaults || []).filter((v) => v.vault && unnamed.has(v.vault.id)).map((v) => v.org);
     const asks = [...noticed, ...(overviewVaultsToName(this.overview)), ...(((this.overview || {}).notifications || {}).confirm || []).map((x) => x.org)];
     if (asks.length) this.whenNamed(asks.filter(Boolean), () => { if (this.page === "main") this.renderMain(); });
@@ -345,9 +344,7 @@ export class TeamsView {
           if (await openTrustDialog(this.vaultOf(v), null, (id) => this.nameOf(id))) this.afterChange();
         }, "tonal")));
     }
-    for (const v of (o.vaults || []).filter((x) => hasOldCopy(x) && !x.waiting_for)) {
-      rows.push(this.notice("history", t("oldcopy.row_title", { vault: v.name }), t("oldcopy.row_sub"), this.oldCopyButton(v)));
-    }
+    for (const v of (o.vaults || []).filter(hasOldCopy)) rows.push(this.oldCopyRow(v));
     // The manager who signed a vault's members list has other keys than the ones compared.
     for (const v of (o.vaults || []).filter((x) => !needsTrust(x) && signerState(x).state === "changed")) {
       rows.push(this.notice("shieldAlert", t("contacts.signer_changed_title", { person: this.nameOf(v.signer) || "" }),
@@ -355,15 +352,12 @@ export class TeamsView {
         rowButton(t("teams.compare"), () => this.pinSigner(this.vaultOf(v), { signed_by: v.signer, signer_fingerprint: v.signer_fingerprint }, true), "tonal")));
     }
     for (const n of o.notices || []) {
-      const all = noticeLines(n, (a) => this.nameOf(a));
-      const lines = all.filter((l) => l.kind !== "detail");
-      const details = all.filter((l) => l.kind === "detail");
+      const lines = noticeLines(n, (a) => this.nameOf(a));
       rows.push(h("div", { class: "set-row teams-notice", role: "note" },
-        icon(n.rotated_after_leave || n.key_change_failed ? "key" : "history", "set-ico"),
+        icon(n.rotated_after_leave || n.key_change_failed || n.own_key_change_undone ? "key" : "history", "set-ico"),
         h("span", { class: "set-text" },
           h("span", { class: "set-label" }, h("span", { class: "set-title", text: t("teams.notice_title", { vault: n.name }) })),
-          lines.map((l) => h("span", { class: `set-sub${["dropped", "no_access", "key_failed", "refused", "refused_again"].includes(l.kind) ? " warn" : ""}`, text: l.text })),
-          details.length ? this.noticeDetails(n.vault_id, details) : null)));
+          lines.map((l) => h("span", { class: `set-sub${["dropped", "not_removed", "no_access", "key_failed", "own_key_undone", "kept_file"].includes(l.kind) ? " warn" : ""}`, text: l.text })))));
     }
     if ((o.notices || []).length || handoverOf(o).events.length) {
       rows.push(h("div", { class: "set-row set-actions-row" }, h("span", { class: "spacer" }),
@@ -385,19 +379,10 @@ export class TeamsView {
     return this.mark("notices", settingsGroup(t("teams.notices"), rows, { cls: "teams-notices" }));
   }
 
-  /** Opened by the person, it stays open when the page is drawn again. */
-  noticeDetails(id, lines) {
-    const opened = this.openDetails || (this.openDetails = new Set());
-    const box = h("details", { class: "more" }, h("summary", {}, t("account_reset.details"), icon("chevronDown")),
-      lines.map((l) => h("span", { class: "set-sub", text: l.text })));
-    box.open = opened.has(id);
-    box.addEventListener("toggle", () => { if (box.open) opened.add(id); else opened.delete(id); });
-    return box;
-  }
-
-  oldCopyButton(v) {
-    return rowButton(t("oldcopy.view"), () => openOldCopyDialog(v, (id) => this.nameOf(id))
-      .then((changed) => { if (changed) this.afterChange(); }, (e) => this.failed(e)), "tonal");
+  oldCopyRow(v) {
+    return this.notice("history", t("oldcopy.row_title", { vault: v.name }), t(v.open ? "oldcopy.open_sub" : "oldcopy.row_sub"),
+      rowButton(t("oldcopy.view"), () => openOldCopyDialog(v, (id) => this.nameOf(id))
+        .then((changed) => { if (changed) this.afterChange(); }, (e) => this.failed(e)), "tonal"));
   }
 
   orgName(id) {
@@ -932,8 +917,6 @@ export class TeamsView {
       valueClass: "warn",
     }));
 
-    // Nothing leaves this device for now: items can be edited, the members can't.
-    const waits = waitingText(row);
     const signer = signerState(info);
     // Quantum resistance: the status line, and "Upgrade now" for a manager while members are behind.
     for (const list of ["behind", "unsigned"]) {
@@ -946,7 +929,7 @@ export class TeamsView {
           value: pq.value,
           valueClass: pq.cls,
           info: info.pq.quantum_resistant ? t("teams.pq_info") : null,
-          control: pq.upgrade && info.can_manage && !waits ? rowButton(t("teams.pq_upgrade"), () => this.pqUpgrade(ref, name, info.pq), "tonal") : null,
+          control: pq.upgrade && info.can_manage ? rowButton(t("teams.pq_upgrade"), () => this.pqUpgrade(ref, name, info.pq), "tonal") : null,
         })
       : null;
     const signerChanged = signer.state === "changed" && !(needsTrust(row) || i.anchored === false)
@@ -973,7 +956,7 @@ export class TeamsView {
     const owned = ov.backend === "server" && row.key && ov.account_id && String(row.key).startsWith(`${ov.account_id}/`);
     const leave = owned
       ? h("button", { class: "btn danger", type: "button", on: { click: () => this.serverVaultDelete(ref, name) } }, icon("trash"), t("teams.server_delete"))
-      : h("button", { class: "btn danger", type: "button", disabled: !!waits, on: { click: () => this.leaveVault(ref, name, i) } }, icon("logOut"), t("teams.leave"));
+      : h("button", { class: "btn danger", type: "button", on: { click: () => this.leaveVault(ref, name, i) } }, icon("logOut"), t("teams.leave"));
     // A Team's vault while its password rule isn't met here.
     const ruleRows = ((ov.password_policy && ov.password_policy.blocked_vaults) || []).includes(ref.id)
       ? this.passwordRuleRows(ov.password_policy)
@@ -985,10 +968,7 @@ export class TeamsView {
     const alone = org ? onlyManager(handoverOf(ov).orgs[org.id], ref.id, name, org.name) : null;
     // Somebody who left still has the vault's key.
     const due = i.key_change_due ? this.notice("key", t("teams.key_due_title", { vault: name }), t("teams.key_due_sub"), null) : null;
-    const waiting = waits
-      ? settingsRow("info", t("teams.waiting_title"), { value: [waits, t("teams.waiting_members_off")].map((text) => h("span", { class: "block", text })), control: hasOldCopy(row) ? this.oldCopyButton(row) : null })
-      : null;
-    const noticeRows = [waiting, ...about, orphan, due, trust, signerChanged, ...ruleRows].filter(Boolean);
+    const noticeRows = [hasOldCopy(row) ? this.oldCopyRow(row) : null, ...about, orphan, due, trust, signerChanged, ...ruleRows].filter(Boolean);
     mount(this.body,
       noticeRows.length ? settingsGroup(t("teams.notices"), noticeRows) : null,
       settingsGroup(t("teams.this_shared_vault"), [

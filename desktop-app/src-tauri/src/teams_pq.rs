@@ -234,7 +234,7 @@ pub fn page_status(
     vault: &Vault,
     config: &LinkedVaultConfig,
 ) -> Value {
-    let manages = vault.shared_role() == Some(MemberRole::Manage);
+    let manages = config.manage && vault.shared_role() == Some(MemberRole::Manage);
     if !manages || crate::app_versions::blocked() {
         return status_of(vault, Vec::new(), false);
     }
@@ -275,7 +275,7 @@ pub fn maintain_all(app: &AppHandle, agent: &Agent) {
         let Ok((vault, config, _)) = open_shared(agent, &vault_ref.id) else {
             continue;
         };
-        if !config.writable {
+        if !config.writable || !config.manage {
             continue;
         }
         let dir = if nobody { Vec::new() } else { directory(app, &config, &vault) };

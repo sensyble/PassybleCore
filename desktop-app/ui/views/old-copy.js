@@ -3,6 +3,7 @@
 import { h, icon, invoke, settingsRow, t, toast } from "../lib.js";
 import { canConfirm, hasOldCopy, itemsMayBeChanged, managerUnknown, mustCompare, oldCopyFacts, oldCopyMember, oldCopyWarnings, removedOnes } from "./old-copy-model.js";
 import { fingerprintBox, formDialog, selectOf } from "./teams-dialogs.js";
+import { namedChange } from "./teams-model.js";
 
 export { hasOldCopy };
 
@@ -38,7 +39,7 @@ export async function openOldCopyDialog(vault, nameOf = (account) => account) {
     ],
     onSubmit: async () => {
       if (next === make) return make;
-      await invoke("shared_old_copy_open", { key: vault.key, confirm: copy.confirm });
+      await invoke("shared_old_copy_open", { key: vault.key });
       toast(t("oldcopy.opened", { vault: vault.name }));
       return read;
     },
@@ -93,7 +94,7 @@ async function confirmMembers(vault, copy, signer, nameOf) {
       managerUnknown(copy) ? banner({ text: t("oldcopy.manager_unknown"), cls: "warn" }) : null,
       items ? banner({ text: t("oldcopy.key_replaced"), cls: "warn" }) : null,
       list,
-      (copy.changes || []).map((change) => h("p", { class: "muted", text: t("oldcopy.change", { change }) })),
+      (copy.changes || []).map((change) => h("p", { class: "muted", text: t("oldcopy.change", { change: namedChange(change, copy.people, nameOf) }) })),
       compare ? signedBy(copy, signer) : null,
       compare && copy.signer_fingerprint ? h("label", { class: "check" }, compared, t("teams.trust_confirm")) : null,
       items ? h("label", { class: "check" }, agreed, t("oldcopy.items_agree")) : null,

@@ -16,8 +16,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pass_agent::{Agent, LinkedNotice, LinkedVaultConfig, VaultRef};
-use pass_core::{MemberChange, MemberRole, PassError, PublicKeys, SharedKind, Vault};
+use pass_agent::{Agent, KeptFile, LinkedNotice, LinkedStatus, LinkedVaultConfig, VaultRef};
+use pass_core::{MemberChange, MemberRole, PassError, PublicKeys, SharedInfo, SharedKind, Vault};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
@@ -95,6 +95,7 @@ pub fn configs_for(
                 }),
                 // A manager or editor uploads; the server refuses viewers' and fill members' copies.
                 writable: v.writable,
+                manage: v.manage,
                 org: None,
                 key,
             }
@@ -378,6 +379,7 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
                     crate::applog::plog!("teams: sync of {key} failed: {e}");
                 }
             }
+            keep_refusals(&mut configs, &agent.linked_configs());
             if rule.limit_writes(agent, &mut configs) {
                 agent.set_linked_vaults(configs.clone());
             }
@@ -432,8 +434,9 @@ pub fn refresh_soon(app: &AppHandle) {
         });
 }
 
-/// Vaults whose key couldn't be changed after a manager left (`MembersNotice::key_change_failed`): their revision then, and
-/// when to try again without another edit. Such a vault always counts as not synced.
+/// Vaults whose key couldn't be changed after a manager left (`MembersNotice::key_change_failed`), and those that wait for a
+/// manager's app (`members_manager_only`): their revision then, and when to try again without another edit. Such a vault
+/// always counts as not synced.
 static HELD: Mutex<BTreeMap<String, (u64, Instant)>> = Mutex::new(BTreeMap::new());
 const HOLD: Duration = Duration::from_secs(5 * 60);
 
@@ -454,19 +457,45 @@ fn worth_a_sync(held: &BTreeMap<String, (u64, Instant)>, pending: &[(String, u64
 
 /// After a sync of the shared vaults outside [`refresh`].
 pub fn after_sync(app: &AppHandle, agent: &Agent) {
+    hold_waiting(&mut guard(&HELD), &agent.linked_status(), &agent.linked_pending(), Instant::now());
     let notices = agent.take_linked_notices();
     keep(agent, if notices.is_empty() { Vec::new() } else { settled(app, agent, notices) });
     teams::emit_changed(app);
 }
 
-/// Keeps for the Teams page what opens and syncs did to members lists by themselves.
-fn keep(agent: &Agent, told: Vec<Value>) {
+fn hold_waiting(held: &mut BTreeMap<String, (u64, Instant)>, status: &[LinkedStatus], pending: &[(String, u64)], now: Instant) {
+    let waits = |s: &&LinkedStatus| s.error.as_ref().is_some_and(|e| e.code == "members_manager_only");
+    let waiting: BTreeSet<&str> = status.iter().filter(waits).filter_map(|s| Some(s.vault.as_ref()?.id.as_str())).collect();
+    for (id, revision) in pending.iter().filter(|(id, _)| waiting.contains(id.as_str())) {
+        held.insert(id.clone(), (*revision, now + HOLD));
+    }
+}
+
+/// What the agent learned in a sync after `whoami` was asked: the server took no members list from this account
+/// ([`LinkedVaultConfig::manage`]). That counts until `whoami` is asked again.
+fn keep_refusals(configs: &mut [LinkedVaultConfig], now: &[LinkedVaultConfig]) {
+    for c in configs {
+        c.manage &= now.iter().all(|n| n.key != c.key || n.manage);
+    }
+}
+
+/// Keeps for the Teams page what opens and syncs did to members lists by themselves, and the files they kept.
+fn keep(agent: &Agent, mut told: Vec<Value>) {
+    told.extend(agent.take_kept_files().iter().map(kept_file_json));
     if told.is_empty() && cache().notices.is_empty() {
         return;
     }
     let open = agent.open_vaults();
     let epochs = open.iter().filter_map(|(r, v)| Some((r.id.clone(), v.shared_info()?.key_epoch))).collect();
     keep_notices(&mut cache().notices, told, &epochs);
+}
+
+/// The notice for a local copy whose changes couldn't be added to the vault.
+fn kept_file_json(f: &KeptFile) -> Value {
+    let mut n = teams::notice_json(&f.vault_id, &f.name, &Default::default());
+    n["kept_file"] = json!(true);
+    n["summary"] = json!(tr!("teams.notice_kept_file", vault = f.name));
+    n
 }
 
 fn settled(app: &AppHandle, agent: &Agent, notices: Vec<LinkedNotice>) -> Vec<Value> {
@@ -498,7 +527,12 @@ pub(crate) fn settle_notices(
             notice.lost_access.retain(|a| out.contains(a));
         }
         let mut told_as = teams::notice_json(&vault_id, &name, &notice);
-        let info = vault.as_ref().and_then(|v| v.shared_info()).filter(|_| notice.key_change_failed);
+        let info = vault.as_ref().and_then(|v| v.shared_info());
+        // Another manager may have removed them too.
+        if let (Some(info), Some(left)) = (&info, told_as["not_removed"].as_array_mut()) {
+            left.retain(|a| info.members.iter().any(|m| *a == m.account.as_str()));
+        }
+        let info = info.filter(|_| notice.key_change_failed);
         if let (Some(vault), Some(info)) = (vault, info) {
             guard(&HELD).insert(vault_id.clone(), (vault.revision(), Instant::now() + HOLD));
             told_as["key_epoch"] = json!(info.key_epoch);
@@ -534,7 +568,7 @@ fn settle_failed(kept: &mut Vec<Value>, settled: impl Fn(&Value) -> bool) {
             return true;
         }
         n["key_change_failed"] = json!(false);
-        n["rotated_after_leave"] == true || !["reapplied", "dropped", "no_access"].iter().all(|k| nothing(&n[*k]))
+        n["rotated_after_leave"] == true || n["own_key_change_undone"] == true || !["reapplied", "dropped", "no_access"].iter().all(|k| nothing(&n[*k]))
     });
 }
 
@@ -566,6 +600,10 @@ fn role_str(role: Option<MemberRole>) -> Value {
 pub fn overview(app: &AppHandle) -> Value {
     let state = app_state(app);
     let agent = state.agent();
+    // An open or a sync by itself may have kept a file since the last look.
+    if let Some(agent) = agent.as_ref().filter(|a| !a.is_locked()) {
+        keep(agent, Vec::new());
+    }
     let account = crate::account::signed_in(app);
     let backend = backends(app).into_iter().next();
     let vaults: Vec<Value> = agent
@@ -582,6 +620,7 @@ pub fn overview(app: &AppHandle) -> Value {
                     let mut v = serde_json::to_value(&s).unwrap_or(Value::Null);
                     v["members_count"] = json!(info.as_ref().map(|i| i.members.len()));
                     v["my_role"] = role_str(s.vault.as_ref().and_then(|r| r.role));
+                    v["old_copy"] = json!(only_older(&s, info.as_ref()));
                     v["kind"] = json!(s.vault.as_ref().map(|r| r.kind));
                     v["anchored"] = json!(info.as_ref().map(|i| i.anchored));
                     v["signer"] = json!(info.as_ref().map(|i| i.signed_by.clone()));
@@ -644,6 +683,12 @@ pub fn overview(app: &AppHandle) -> Value {
         "held": c.held,
         "locked": agent.as_ref().map(|a| a.is_locked()).unwrap_or(true),
     })
+}
+
+/// Whether all this device was offered of a shared vault is an older copy (`teams_old_copy.rs`), open to read or not.
+/// One that is open as usual is newer than what the server has.
+fn only_older(s: &LinkedStatus, info: Option<&SharedInfo>) -> bool {
+    s.error.as_ref().is_some_and(|e| e.code == "rollback") && info.is_none_or(|i| i.old_copy)
 }
 
 /// `signer_status` (`pinned`, `not_verified`, `changed`; none for a signer no longer in the
@@ -730,6 +775,11 @@ pub(crate) fn open_shared(agent: &Agent, vault_id: &str) -> Res<(Arc<Vault>, Lin
     Ok((vault, config, vault_ref))
 }
 
+/// Whether this account may change who has access: by the signed list, and as far as the server is concerned.
+fn manages(config: &LinkedVaultConfig, info: &SharedInfo) -> bool {
+    config.manage && !info.old_copy && info.role == MemberRole::Manage
+}
+
 fn backend_of(app: &AppHandle, config: &LinkedVaultConfig) -> Option<Backend> {
     let url = config.webdav.as_ref()?.url.clone();
     backends(app)
@@ -801,7 +851,7 @@ pub async fn shared_vault_info(app: AppHandle, vault_id: String) -> Res<Value> {
         let info = vault
             .shared_info()
             .ok_or_else(|| tr!("errors.teams_vault_not_open"))?;
-        let can_manage = info.role == MemberRole::Manage;
+        let can_manage = manages(&config, &info);
         let pending = if can_manage {
             backend_of(&app, &config)
                 .and_then(|b| match &b {
@@ -843,7 +893,8 @@ pub async fn shared_vault_rename(app: AppHandle, vault_id: String, label: String
         // The name on this device changes even when the service can't be told; the person hears that the others
         // don't see it.
         let mut told = Ok(());
-        if let (Some(org), Some(MemberRole::Manage)) = (config.org.clone(), vault.shared_role()) {
+        let manages = vault.shared_info().is_some_and(|i| manages(&config, &i));
+        if let Some(org) = config.org.clone().filter(|_| manages) {
             let may_tell = crate::password_mode::rule(&app)
                 .read_only_refusal(Some(&org))
                 .is_none();
@@ -892,6 +943,12 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
         let info = vault
             .shared_info()
             .ok_or_else(|| tr!("errors.teams_vault_not_open"))?;
+        // The others have to get a new key when a manager goes, and nothing can be changed in an older copy: Core says so.
+        if info.old_copy && info.role == MemberRole::Manage {
+            vault.leave_shared().map_err(pass_err)?;
+        }
+        // Signed as a manager, but not one for the server: left as any other member does.
+        let manages = manages(&config, &info);
         let managers = info
             .members
             .iter()
@@ -904,13 +961,13 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             backend_of(&app, &config),
             config.org.as_deref().or(info.org.as_deref()),
         ) {
-            if info.role == MemberRole::Manage {
+            if manages {
                 let overview = crate::account::with_api(&app, |api, _| api.overview(org))?;
                 crate::teams_admin::may_leave(&overview, &vault_id, b.account_id())?;
             }
             at_service = Some(crate::teams_admin::service_vault_id(&app, org, &vault_id)?);
         }
-        if info.role == MemberRole::Manage {
+        if manages {
             if managers < 2 {
                 return Err(tr!("errors.teams_last_manager"));
             }
@@ -938,12 +995,12 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
                     let id = at_service.ok_or_else(|| tr!("errors.teams_vault_not_open"))?;
                     crate::account::with_api(&app, |api, _| api.leave_vault(org, &id))?;
                 }
-                None if info.role != MemberRole::Manage => {
+                None if !manages => {
                     return Err(tr!("errors.teams_leave_ask_manager"));
                 }
                 None => {}
             },
-            None if info.role != MemberRole::Manage => {
+            None if !manages => {
                 return Err(tr!("errors.teams_leave_ask_manager"));
             }
             None => {}
@@ -1213,6 +1270,7 @@ pub async fn direct_share_start(
                 pins: Vec::new(),
             }),
             writable: true,
+            manage: true,
             org: Some(org),
             key: key.clone(),
         };
@@ -1366,6 +1424,7 @@ fn create_server_vault(
             pins: server.pins().to_vec(),
         }),
         writable: true,
+        manage: true,
         org: None,
         key: key.clone(),
     };
@@ -1602,8 +1661,100 @@ mod tests {
             role: role.into(),
             shared,
             writable,
+            manage: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn whether_the_server_takes_members_lists_comes_from_whoami() {
+        let vault = |more: &str| -> WhoamiVault {
+            let text = format!(r#"{{"vault":"acme/eng","path":"/dav/acme/eng.vault","owner":"acme","role":"manage","shared":true,"writable":true{more}}}"#);
+            serde_json::from_str(&text).unwrap()
+        };
+        // Services before 0.2.0 don't say.
+        let answers = [vault(""), vault(r#","manage":true"#), vault(r#","manage":false"#)];
+        let manage = |v: &WhoamiVault| configs_for(&backend(), std::slice::from_ref(v), &|_: &str| None)[0].manage;
+        assert_eq!(answers.iter().map(manage).collect::<Vec<_>>(), [true, true, false]);
+    }
+
+    #[test]
+    fn a_refusal_during_the_sync_outlives_the_lists_made_before_it() {
+        let asked = configs_for(&backend(), &[whoami_vault("acme/eng", true, "manage", true), whoami_vault("acme/ops", true, "manage", true)], &|_: &str| None);
+        let mut now = asked.clone();
+        now[0].manage = false;
+        let mut configs = asked.clone();
+        keep_refusals(&mut configs, &now);
+        assert_eq!(configs.iter().map(|c| c.manage).collect::<Vec<_>>(), [false, true]);
+        // The next whoami counts, whatever was before.
+        assert!(asked[0].manage);
+    }
+
+    #[test]
+    fn a_kept_file_is_a_notice_of_its_own() {
+        let file = KeptFile { vault_id: "v1".into(), name: "Engineering".into(), path: PathBuf::from("eng.kept") };
+        let n = kept_file_json(&file);
+        assert_eq!(n["kept_file"], true);
+        assert_eq!(n["summary"], "Some changes made on this PC couldn't be added to Engineering. A copy was kept.");
+        assert!(!n.to_string().contains("eng.kept"), "{n}");
+        // A key that could be changed by now takes nothing of it away.
+        let mut kept = Vec::new();
+        keep_notices(&mut kept, vec![n.clone()], &BTreeMap::from([("v1".to_string(), 9)]));
+        assert_eq!(kept, [n]);
+    }
+
+    fn status(code: Option<&str>) -> LinkedStatus {
+        LinkedStatus {
+            key: "acme/eng".into(),
+            name: "Engineering".into(),
+            org: None,
+            vault: None,
+            open: false,
+            items: 0,
+            error: code.map(|c| pass_agent::LinkedError { code: c.into(), message: String::new() }),
+            last_sync_ms: None,
+            writable: true,
+        }
+    }
+
+    #[test]
+    fn a_vault_that_waits_for_a_manager_isnt_tried_every_few_seconds() {
+        let now = Instant::now();
+        let vault = VaultRef {
+            id: "v1".into(),
+            name: "Engineering".into(),
+            home: false,
+            kind: pass_agent::VaultKind::Org,
+            role: Some(MemberRole::Edit),
+            can_edit: true,
+            can_reveal: true,
+        };
+        let row = |code| LinkedStatus { vault: Some(vault.clone()), ..status(Some(code)) };
+        let pending = [("v1".to_string(), 4)];
+        let mut held = BTreeMap::new();
+        hold_waiting(&mut held, &[row("network")], &pending, now);
+        assert!(worth_a_sync(&held, &pending, now), "offline is over any moment");
+        hold_waiting(&mut held, &[row("members_manager_only")], &pending, now);
+        assert!(!worth_a_sync(&held, &pending, now));
+        assert!(worth_a_sync(&held, &[("v1".to_string(), 5)], now));
+        assert!(worth_a_sync(&held, &pending, now + HOLD));
+    }
+
+    #[test]
+    fn an_older_copy_is_offered_only_while_nothing_newer_is_open() {
+        let keyset = pass_core::UserKeyset::generate("acc_max").unwrap();
+        let open = Vault::create_shared(&keyset, SharedKind::Org, None, "d").unwrap().shared_info().unwrap();
+        let old = SharedInfo { old_copy: true, ..open.clone() };
+        assert!(only_older(&status(Some("rollback")), None));
+        assert!(only_older(&status(Some("rollback")), Some(&old)));
+        assert!(!only_older(&status(Some("rollback")), Some(&open)));
+        assert!(!only_older(&status(Some("untrusted")), None));
+        assert!(!only_older(&status(None), Some(&open)));
+        // Who may change the members of it.
+        let mut config = configs_for(&backend(), &[whoami_vault("acme/eng", true, "manage", true)], &|_: &str| None).remove(0);
+        assert!(manages(&config, &open) && !manages(&config, &old));
+        config.manage = false;
+        assert!(!manages(&config, &open));
     }
 
     #[test]

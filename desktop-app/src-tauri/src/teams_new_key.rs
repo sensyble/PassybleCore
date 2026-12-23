@@ -449,6 +449,30 @@ mod tests {
         assert_eq!(team.reports.borrow().len(), 1);
     }
 
+    /// Core refuses before it changes anything, and its words reach the person whichever flag it was.
+    #[test]
+    fn a_change_the_server_would_refuse_is_told_and_changes_nothing() {
+        let refused = |limit: fn(&Vault)| {
+            let team = Team::with_bob();
+            let old = team.key();
+            limit(&team.vault);
+            let told = team.finish(false).unwrap_err();
+            assert_eq!(team.vault.remove_member("acc_bob").map_err(pass_err).unwrap_err(), told);
+            assert_eq!(team.key(), old);
+            assert!(team.vault.shared_info().unwrap().members.iter().any(|m| m.account == "acc_bob"));
+            assert!(team.reports.borrow().is_empty());
+            told
+        };
+        assert_eq!(
+            refused(|v| v.set_upload_allowed(false)),
+            "This shared vault can't be uploaded right now, so who has access stays as it is. Nobody was added or removed"
+        );
+        assert_eq!(
+            refused(|v| v.set_members_allowed(false)),
+            "The server says you don't manage this shared vault, so who has access stays as it is. Nobody was added or removed"
+        );
+    }
+
     #[test]
     fn someone_without_access_in_the_servers_file_is_never_reported() {
         let team = Team::with_bob();

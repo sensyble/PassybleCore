@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pass_core::{
-    Item, ItemSummary, MemberRole, MembersNotice, PassError, PublicKeys, SharedKind, UnsentEdits,
-    Vault,
+    Item, ItemSummary, MemberRole, MembersNotice, OldCopyPreview, PassError, PublicKeys, SharedKind,
+    UnsentEdits, Vault,
 };
 use serde::Serialize;
 
@@ -152,6 +152,23 @@ pub struct KeptFile {
     pub path: PathBuf,
 }
 
+/// An older copy of a listed shared vault that doesn't open as usual (`share.members_rollback`):
+/// [`Agent::old_copy`].
+#[derive(Clone, Debug)]
+pub struct OldCopy {
+    pub preview: OldCopyPreview,
+    /// This device's own local copy, which nothing else writes. `false`: a download, which whoever keeps the
+    /// file could have changed ([`OldCopyPreview::key_replaced_since`]).
+    pub own_file: bool,
+}
+
+/// The file behind an [`OldCopy`], so that what the user looked at is what opens.
+struct LookedAt {
+    key: String,
+    bytes: Vec<u8>,
+    own_file: bool,
+}
+
 /// What the names of such files have after the vault's: `<name>-not-merged-<ms>.vault`.
 const NOT_MERGED: &str = "-not-merged-";
 
@@ -219,6 +236,8 @@ pub(crate) struct LinkedState {
     runtime: HashMap<String, Runtime>,
     notices: Vec<LinkedNotice>,
     kept_files: Vec<KeptFile>,
+    /// The last [`Agent::old_copy`], until it is used or the vaults lock.
+    looked_at: Option<LookedAt>,
     /// The home vault's id, for its [`VaultRef`] while soft-locked (set by unlocks and by the
     /// list kept across a restart).
     pub home_id: Option<String>,
@@ -255,6 +274,7 @@ impl LinkedState {
     pub(crate) fn lock(&mut self, kept: Vec<(VaultRef, Arc<Vec<ItemSummary>>)>) {
         self.session.clear();
         self.open.clear();
+        self.looked_at = None;
         self.kept = kept;
     }
 
@@ -1038,7 +1058,8 @@ impl Agent {
     /// and upload the vault.
     fn maintain_shared(&self, config: &LinkedVaultConfig, vault: &Vault, keys: impl FnOnce() -> Vec<PublicKeys>) -> bool {
         // Nothing the server wouldn't take.
-        if !config.writable || vault.shared_role() != Some(MemberRole::Manage) || self.update_required() {
+        let manages = config.manage && vault.shared_role() == Some(MemberRole::Manage);
+        if !config.writable || !manages || self.update_required() {
             return false;
         }
         vault.pq_maintain(keys()).unwrap_or_else(|e| {
@@ -1646,6 +1667,8 @@ impl Agent {
         let Some(webdav) = config.webdav.clone() else {
             return Ok(None);
         };
+        // An older copy is only there until the server has a file that opens as usual.
+        let open = open.filter(|v| !v.is_old_copy());
         let result = self.sync_shared_with(&config, open, webdav);
         let now = self.unix_ms();
         {
@@ -1670,6 +1693,109 @@ impl Agent {
         }
         self.announce_changes();
         result
+    }
+
+    /// What to tell the user about shared vault `key`, whose file didn't open with `share.members_rollback`
+    /// ([`Vault::old_copy_preview`]). This device's own copy, which may have edits nobody else has, or else the
+    /// server's file. Opens and changes nothing. Blocking.
+    ///
+    /// `share.old_copy_not_needed`: this device's copy opens as usual (by now), and is open then.
+    pub fn old_copy(&self, key: &str) -> Result<OldCopy, PassError> {
+        let (preview, looked_at) = self.look_at_old_copy(key)?;
+        let own_file = looked_at.own_file;
+        self.state().linked.looked_at = Some(looked_at);
+        Ok(OldCopy { preview, own_file })
+    }
+
+    fn look_at_old_copy(&self, key: &str) -> Result<(OldCopyPreview, LookedAt), PassError> {
+        let (config, home) = self.config_and_home(key)?;
+        let look = |bytes: Vec<u8>, own_file| {
+            let preview = home.old_copy_preview(bytes.clone(), &config.account)?;
+            let key = key.to_string();
+            Ok((preview, LookedAt { key, bytes, own_file }))
+        };
+        if let Ok(bytes) = self.store.read(&config.path) {
+            match look(bytes, true) {
+                Err(e) if core_error_is(&e, "share.old_copy_not_needed") => {
+                    self.open_linked();
+                    return Err(e);
+                }
+                // Damaged, say.
+                Err(_) if config.webdav.is_some() => {}
+                own => return own,
+            }
+        }
+        let webdav = config.webdav.clone();
+        let webdav = webdav.ok_or_else(|| PassError::NotFound("that shared vault has no file".into()))?;
+        look(pass_core::webdav_download(webdav)?, false)
+    }
+
+    fn config_and_home(&self, key: &str) -> Result<(LinkedVaultConfig, Arc<Vault>), PassError> {
+        let state = self.state();
+        let home = state.vault.clone().ok_or(PassError::InvalidPassword)?;
+        let config = state.linked.config(key).cloned();
+        let config = config.ok_or_else(|| PassError::NotFound("that shared vault isn't listed".into()))?;
+        Ok((config, home))
+    }
+
+    /// Opens what [`Agent::old_copy`] showed, the first time after a lock what is there now.
+    fn open_looked_at(&self, key: &str) -> Result<(LinkedVaultConfig, Arc<Vault>, bool), PassError> {
+        let looked_at = self.state().linked.looked_at.take().filter(|l| l.key == key);
+        let LookedAt { bytes, own_file, .. } = match looked_at {
+            Some(l) => l,
+            None => self.look_at_old_copy(key)?.1,
+        };
+        let (config, home) = self.config_and_home(key)?;
+        let device = self.cfg().device_id.clone();
+        let vault = Vault::open_old_copy(bytes, &home, &config.account, &device)?;
+        Ok((config, vault, own_file))
+    }
+
+    /// Opens the older copy of shared vault `key` to read only, until a sync finds a file that opens as usual or
+    /// the vaults lock. Nothing is stored.
+    pub fn open_old_copy(&self, key: &str) -> Result<(), PassError> {
+        let _one_at_a_time = self.sync_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let (_, vault, _) = self.open_looked_at(key)?;
+        let error = self.state().linked.runtime.get(key).and_then(|rt| rt.error.clone());
+        self.adopt_opened(vec![(key.to_string(), vault)], Vec::new(), true);
+        // It still isn't the current one.
+        self.state().linked.set_error(key, error);
+        self.ui.vault_changed();
+        Ok(())
+    }
+
+    /// Makes the older copy of shared vault `key` the current vault, with a new members list and a new key
+    /// ([`Vault::confirm_old_copy`], same errors), stores and uploads it. `confirmed`: [`OldCopyPreview::confirm`].
+    /// `items_may_be_changed` isn't asked for an [`OldCopy::own_file`]. `directory`: the members' published keys.
+    ///
+    /// The new list is made and stored if only the upload fails: then the next sync uploads it.
+    pub fn confirm_old_copy(
+        &self,
+        key: &str,
+        confirmed: &str,
+        items_may_be_changed: bool,
+        remove: Vec<String>,
+        directory: impl FnOnce(&LinkedVaultConfig, &Vault) -> Vec<PublicKeys>,
+    ) -> Result<(), PassError> {
+        {
+            let _one_at_a_time = self.sync_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let (config, vault, own_file) = self.open_looked_at(key)?;
+            config.limit(&vault);
+            let home = self.peek_vault().ok_or(PassError::InvalidPassword)?;
+            let keys = directory(&config, &vault);
+            vault.confirm_old_copy(&home, confirmed, items_may_be_changed || own_file, remove, keys)?;
+            {
+                let _one = self.shared_lock();
+                if !own_file {
+                    self.before_replacing(key, &config.path, &vault)?;
+                }
+                self.write_shared(&config.path, &vault)?;
+            }
+            self.adopt_opened(vec![(key.to_string(), vault)], Vec::new(), true);
+            self.remember_linked();
+            self.save()?;
+        }
+        self.sync_shared(key).map(|_| ())
     }
 
     fn sync_shared_with(

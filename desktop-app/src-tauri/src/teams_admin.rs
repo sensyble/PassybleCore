@@ -1079,6 +1079,7 @@ pub async fn org_vault_create(
                 pins: Vec::new(),
             }),
             writable: true,
+            manage: true,
             org: Some(org.clone()),
             key: key.clone(),
         };

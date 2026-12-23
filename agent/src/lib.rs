@@ -35,8 +35,8 @@ pub mod timing;
 pub use agent::GDriveTarget;
 pub use agent::{
     core_error_is,
-    Agent, AgentConfig, AgentHost, FileRemote, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
-    LockKind, PasswordPolicy, PasswordPolicyMode, PendingOtp, TeamsSummary, Timers, VaultKind,
+    Agent, AgentConfig, AgentHost, FileRemote, KeptFile, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
+    LockKind, OldCopy, PasswordPolicy, PasswordPolicyMode, PendingOtp, TeamsSummary, Timers, VaultKind,
     VaultRef, WindowMatch, DELETE_UNDO_WINDOW, USE_SAVE_DELAY,
 };
 pub use ai::{
@@ -267,10 +267,14 @@ pub struct SyncReport {
 }
 
 /// A vault [`SyncReport`] couldn't sync: its name and the reason, in words for the user.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SyncFailure {
     pub vault: String,
     pub reason: String,
+    /// Nothing went wrong: its changes stay on this device until a manager's app has synced
+    /// (`server.members_manager_only`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
 }
 
 /// Why a secret is about to leave the vault, or a change go in: the line under "Confirm it's you"

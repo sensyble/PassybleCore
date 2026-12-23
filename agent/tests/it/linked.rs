@@ -1716,7 +1716,8 @@ fn a_sync_maintains_the_vaults_this_account_manages_before_it_uploads() {
     // Bob only edits this one.
     let mut eng = configs(t.dir.path())[0].clone();
     eng.writable = true;
-    on(&mut eng, std::fs::read(&eng.path).unwrap());
+    let eng_file = std::fs::read(&eng.path).unwrap();
+    on(&mut eng, eng_file);
     // Nothing is remembered on this device: only the service knows Dan's keys.
     *t.ui.published.lock().unwrap() = vec![dan.public_keys()];
     t.agent.set_linked_vaults(vec![left.clone(), eng.clone()]);
@@ -1735,11 +1736,13 @@ fn a_sync_maintains_the_vaults_this_account_manages_before_it_uploads() {
     assert!(of_it.iter().any(|n| n.notice.rotated_after_leave));
     assert!(of_it.iter().all(|n| n.notice.lost_access.is_empty()));
 
-    // The server takes no uploads from this account: nobody's keys are asked for.
-    left.writable = false;
-    t.agent.set_linked_vaults(vec![left.clone()]);
-    t.agent.sync_shared(&left.key).unwrap();
-    assert_eq!(t.ui.asked.lock().unwrap().len(), 1);
+    // The server takes no uploads, or no members list, from this account: nobody's keys are asked for.
+    for (writable, manage) in [(false, true), (true, false)] {
+        (left.writable, left.manage) = (writable, manage);
+        t.agent.set_linked_vaults(vec![left.clone()]);
+        t.agent.sync_shared(&left.key).unwrap();
+        assert_eq!(t.ui.asked.lock().unwrap().len(), 1);
+    }
 }
 
 /// The server takes no uploads of the vault (the plan has ended). Alice left with the key: Bob's
@@ -2334,4 +2337,142 @@ fn a_file_that_cant_be_read_isnt_replaced() {
     agent.sync_shared(&u.cfg.key).unwrap();
     let eng = agent.shared_vault(&u.t.eng.1).unwrap();
     assert_eq!(titles(&eng), ["Deploy (eng)", "Gone", "New"]);
+}
+
+/// Bob manages Engineering, and his devices know a list with a newer key than the file on the server has, which
+/// is all there is. This device's own copy has "Unsent", which nobody else has.
+#[cfg(feature = "webdav")]
+fn only_an_older_copy() -> Unsent {
+    let u = unsent();
+    u.alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    u.phone_saw_alices();
+    let agent = u.restart(Some("rollback"));
+    assert!(agent.sync_shared(&u.cfg.key).unwrap().unwrap().uploaded);
+    let eng = agent.shared_vault(&u.t.eng.1).unwrap();
+    eng.upsert(login("Unsent", "bob", "pw", SITE)).unwrap();
+    agent.save_and_lock_as(LockKind::Full).unwrap();
+    let older = u.server.lock().unwrap().clone();
+    u.alice.merge_remote(older.clone()).unwrap();
+    u.alice.rotate_shared_key().unwrap();
+    u.phone_saw_alices();
+    *u.server.lock().unwrap() = older;
+    u
+}
+
+#[cfg(feature = "webdav")]
+#[test]
+fn an_older_copy_is_open_to_read_until_the_server_has_a_newer_file() {
+    let u = only_an_older_copy();
+    let newer = u.alice.upload_copy().unwrap().0;
+    let own = std::fs::read(&u.cfg.path).unwrap();
+    let agent = u.restart(Some("rollback"));
+    let found = agent.old_copy(&u.cfg.key).unwrap();
+    assert!(found.own_file && found.preview.key_replaced_since);
+    assert_eq!(found.preview.can_confirm, pass_core::CanConfirm::Yes);
+    assert!(agent.shared_vault(&u.t.eng.1).is_none());
+
+    agent.open_old_copy(&u.cfg.key).unwrap();
+    let old = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert!(old.is_old_copy());
+    assert_eq!(titles(&old), ["Deploy (eng)", "Gone", "New", "Unsent"]);
+    let read_only = || {
+        let status = &agent.linked_status()[0];
+        assert!(status.open && !status.vault.as_ref().unwrap().can_edit);
+        assert_eq!(status.error.as_ref().unwrap().code, "rollback");
+        assert!(old.upsert(login("Not here", "bob", "pw", SITE)).is_err());
+        assert!(agent.save_shared(&u.t.eng.1).is_err());
+        assert!(!agent.linked_sync_pending());
+    };
+    read_only();
+    agent.save().unwrap();
+    // The server still has nothing newer: it stays open, and nothing is stored.
+    assert!(agent.sync_shared(&u.cfg.key).is_err());
+    assert!(Arc::ptr_eq(&old, &agent.shared_vault(&u.t.eng.1).unwrap()));
+    read_only();
+    assert!(std::fs::read(&u.cfg.path).unwrap() == own);
+
+    *u.server.lock().unwrap() = newer;
+    agent.sync_shared(&u.cfg.key).unwrap();
+    let eng = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert!(!eng.is_old_copy() && agent.linked_status()[0].error.is_none());
+    for v in [&eng, &u.on_server()] {
+        assert_eq!(titles(v), ["Deploy (eng)", "Gone", "New", "Unsent"]);
+    }
+    assert!(u.kept().is_empty());
+    // Nothing to look at any more.
+    let e = agent.old_copy(&u.cfg.key).unwrap_err();
+    assert!(pass_agent::core_error_is(&e, "share.old_copy_not_needed"), "{e}");
+}
+
+#[cfg(feature = "webdav")]
+#[test]
+fn a_manager_makes_this_devices_older_copy_the_current_vault() {
+    let u = only_an_older_copy();
+    let agent = u.restart(Some("rollback"));
+    let confirm = |confirmed: &str| agent.confirm_old_copy(&u.cfg.key, confirmed, false, Vec::new(), |_, _| Vec::new());
+    let found = agent.old_copy(&u.cfg.key).unwrap().preview;
+    let e = confirm("something else").unwrap_err();
+    assert!(pass_agent::core_error_is(&e, "share.old_copy_changed"), "{e}");
+    assert!(agent.shared_vault(&u.t.eng.1).is_none());
+
+    // Only this device writes its file, so nobody is asked about its items.
+    confirm(&found.confirm).unwrap();
+    let eng = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert!(!eng.is_old_copy() && !eng.is_dirty() && !eng.sync_pending());
+    let info = eng.shared_info().unwrap();
+    assert!(info.key_epoch > found.remembered_key_epoch);
+    for v in [&eng, &u.on_server()] {
+        assert_eq!(titles(v), ["Deploy (eng)", "Gone", "New", "Unsent"]);
+        assert_eq!(v.shared_info().unwrap().epoch, info.epoch);
+    }
+    assert!(agent.linked_status()[0].error.is_none());
+    assert!(u.kept().is_empty());
+    agent.save_and_lock_as(LockKind::Full).unwrap();
+    drop(agent);
+    assert!(u.restart(None).shared_vault(&u.t.eng.1).is_some());
+}
+
+/// Whoever keeps the server's file could have changed it, with the key of somebody who left.
+#[cfg(feature = "webdav")]
+#[test]
+fn a_downloaded_older_copy_needs_a_word_about_its_items() {
+    let u = only_an_older_copy();
+    std::fs::remove_file(&u.cfg.path).unwrap();
+    let agent = u.restart(None);
+    assert!(agent.sync_shared(&u.cfg.key).is_err());
+    let found = agent.old_copy(&u.cfg.key).unwrap();
+    assert!(!found.own_file && found.preview.key_replaced_since);
+    let confirm = |items| {
+        let remove = vec!["acc_alice".to_string()];
+        agent.confirm_old_copy(&u.cfg.key, &found.preview.confirm, items, remove, |_, _| Vec::new())
+    };
+    let e = confirm(false).unwrap_err();
+    assert!(pass_agent::core_error_is(&e, "share.old_copy_items"), "{e}");
+    assert!(!u.cfg.path.exists());
+    confirm(true).unwrap();
+    let eng = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert_eq!(titles(&eng), ["Deploy (eng)", "Gone", "New"]);
+    assert_eq!(eng.shared_info().unwrap().members.len(), 1);
+    // Alice was struck out.
+    let file = u.server.lock().unwrap().clone();
+    assert!(Vault::open_shared(&file, &u.t.alice, None, "alice").is_err());
+}
+
+/// The server says that Bob doesn't manage the vault: no list is made, and he hears it.
+#[cfg(feature = "webdav")]
+#[test]
+fn an_older_copy_is_not_confirmed_against_the_servers_word() {
+    for (manage, writable, key) in [
+        (false, true, "share.members_not_allowed"),
+        (true, false, "share.no_upload"),
+    ] {
+        let mut u = only_an_older_copy();
+        (u.cfg.manage, u.cfg.writable) = (manage, writable);
+        let (own, there) = (std::fs::read(&u.cfg.path).unwrap(), u.server.lock().unwrap().clone());
+        let agent = u.restart(Some("rollback"));
+        let found = agent.old_copy(&u.cfg.key).unwrap().preview;
+        let e = agent.confirm_old_copy(&u.cfg.key, &found.confirm, true, Vec::new(), |_, _| Vec::new()).unwrap_err();
+        assert!(pass_agent::core_error_is(&e, key), "{e}");
+        assert!(std::fs::read(&u.cfg.path).unwrap() == own && *u.server.lock().unwrap() == there);
+    }
 }

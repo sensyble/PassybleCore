@@ -162,6 +162,8 @@ export function linkedErrorText(error) {
       return t("teams.error_rollback");
     case "read_only_member":
       return t("teams.error_read_only_member");
+    case "members_manager_only":
+      return t("teams.error_members_manager_only");
     case "subscription_inactive":
       return t("teams.error_subscription_inactive");
     case "account_suspended":
@@ -174,17 +176,10 @@ export function linkedErrorText(error) {
 }
 
 /** Codes that are a state the user can live with (the vault still opens), not a failure. */
-const QUIET_ERRORS = new Set(["read_only_member", "subscription_inactive"]);
-
-/** Why nothing of an open shared vault leaves this device for now (`waiting_for`), or "". Items can still be edited. */
-export function waitingText(v) {
-  if (!v || !v.waiting_for) return "";
-  return t(v.waiting_for === "newer_list" ? "teams.waiting_newer_list" : "teams.waiting_manager");
-}
+const QUIET_ERRORS = new Set(["read_only_member", "subscription_inactive", "members_manager_only"]);
 
 /** A shared vault's state: `{ text, cls }` with `cls` "warn" for a problem. `ago(ms)` words a time. */
 export function linkedState(v, ago = (ms) => formatDate(ms)) {
-  if (v && waitingText(v)) return { text: t("teams.waiting_title"), cls: "" };
   if (v && v.error && !QUIET_ERRORS.has(v.error.code)) return { text: linkedErrorText(v.error), cls: "warn" };
   if (v && v.error) return { text: linkedErrorText(v.error), cls: "" };
   if (!v || !v.open) return { text: t("teams.not_opened"), cls: "" };
@@ -270,63 +265,37 @@ export function attentionCount(overview) {
     + (n.removed || []).length
     + (overview.notices || []).length
     + handoverAttention(overview)
-    + (overview.vaults || []).filter((v) => needsTrust(v) || (hasOldCopy(v) && !v.waiting_for)).length
+    + (overview.vaults || []).filter((v) => needsTrust(v) || hasOldCopy(v)).length
     + (overview.vaults || []).filter((v) => !needsTrust(v) && signerState(v).state === "changed").length
     + ((overview.policy && overview.policy.violations) || []).length
     + (overview.keys && overview.keys.published === false ? 1 : 0);
 }
 
+/** A change in the backend's words, which name accounts by their id (`people`), with the names known here. */
+export function namedChange(text, people, nameOf) {
+  const ids = [...(people || [])].sort((a, b) => b.length - a.length);
+  if (!ids.length) return text;
+  const any = new RegExp(ids.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
+  return text.replace(any, (id) => nameOf(id) || id);
+}
+
 export function noticeLines(notice, nameOf) {
   const lines = [];
+  const named = (text) => namedChange(text, notice.people, nameOf);
+  if (notice.kept_file) lines.push({ kind: "kept_file", text: t("teams.notice_kept_file", { vault: notice.name }) });
+  if (notice.own_key_change_undone) lines.push({ kind: "own_key_undone", text: t("teams.notice_own_key_undone", { vault: notice.name }) });
   if (notice.key_change_failed) {
     // Who left, when this device knows a name for them.
     const listed = notice.left_account ? nameOf(notice.left_account) : "";
     const person = notice.left || (listed !== notice.left_account ? listed : "");
     lines.push({ kind: "key_failed", text: person ? t("teams.notice_key_failed", { person, vault: notice.name }) : t("teams.notice_key_failed_unnamed", { vault: notice.name }) });
   }
-  for (const text of notice.reapplied || []) lines.push({ kind: "reapplied", text: t("teams.notice_reapplied", { change: text }) });
-  for (const text of notice.dropped || []) lines.push({ kind: "dropped", text: t("teams.notice_dropped", { change: text }) });
+  for (const text of notice.reapplied || []) lines.push({ kind: "reapplied", text: t("teams.notice_reapplied", { change: named(text) }) });
+  for (const text of notice.dropped || []) lines.push({ kind: "dropped", text: t("teams.notice_dropped", { change: named(text) }) });
+  for (const a of notice.not_removed || []) lines.push({ kind: "not_removed", text: t("teams.notice_not_removed", { person: nameOf(a) || a, vault: notice.name }) });
   if (notice.rotated_after_leave) lines.push({ kind: "rotated", text: t("teams.notice_rotated") });
   if ((notice.no_access || []).length) lines.push({ kind: "no_access", text: noAccessText(notice.name, notice.no_access, nameOf) });
-  for (const group of refusedGroups(notice.refused || [])) lines.push(...refusedLines(group, notice.name, nameOf));
   return lines;
-}
-
-/** From this many refused lists of one person on, the notice says how to end it. */
-const REFUSED_AGAIN = 3;
-
-/** Core's `RefusedList`s, those of one person that ended the same way together, with the names of all of them. */
-function refusedGroups(lists) {
-  const groups = new Map();
-  for (const list of lists) {
-    const calm = list.at_the_same_time === true;
-    const key = JSON.stringify([list.signed_by, calm, !!list.kept_ours]);
-    const g = groups.get(key) || { ...list, members_only_there: [], managers_only_there: [], replaced: false };
-    for (const names of ["members_only_there", "managers_only_there"]) g[names] = [...new Set([...g[names], ...(list[names] || [])])];
-    g.replaced = g.replaced || !!list.replaced;
-    g.again = !calm && lists.filter((l) => l.signed_by === list.signed_by && l.at_the_same_time !== true).length >= REFUSED_AGAIN;
-    groups.set(key, g);
-  }
-  return [...groups.values()];
-}
-
-/**
- * Members lists that don't count: who tried and what holds now, then by name who was only in them, for a manager to add
- * again. What this device did about it is a "detail". Two managers at the same time are no reason to worry
- * ("refused_calm").
- */
-function refusedLines(list, vault, nameOf) {
-  const p = { vault, person: nameOf(list.signed_by) || list.signed_by };
-  const calm = list.at_the_same_time === true;
-  const names = (accounts) => accounts.map((a) => nameOf(a) || a).join(", ");
-  return [
-    { kind: calm ? "refused_calm" : "refused", text: t(calm ? "teams.refused_same_time" : list.kept_ours ? "teams.refused_kept" : "teams.refused_gave_up", p) },
-    list.members_only_there.length ? { kind: "refused_people", text: t("teams.refused_members", { names: names(list.members_only_there) }) } : null,
-    list.managers_only_there.length ? { kind: "refused_people", text: t("teams.refused_managers", { names: names(list.managers_only_there) }) } : null,
-    list.again ? { kind: "refused_again", text: t("teams.refused_again", p) } : null,
-    calm ? null : { kind: "detail", text: t(list.kept_ours ? "teams.refused_kept_details" : "teams.refused_gave_up_details", p) },
-    list.replaced ? { kind: "detail", text: t("teams.refused_replaced") } : null,
-  ].filter(Boolean);
 }
 
 export function normalizeFingerprint(fp) {

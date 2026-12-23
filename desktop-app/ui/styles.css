@@ -1376,8 +1376,6 @@ body.has-version-bar #root { height: calc(100% - 44px); }
 .row.wrap:has(> .spacer:first-child) { justify-content: flex-end; }
 .teams-notice .set-text { white-space: normal; }
 .teams-notice .set-sub { white-space: normal; }
-.teams-notice details.more { border-top: 0; padding-top: 2px; }
-.teams-notice details.more > .set-sub { display: block; margin-top: 2px; }
 .set-row.fp-row .set-sub { font-family: var(--mono); letter-spacing: 0.04em; }
 .fp-compare { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
 .fp-col { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--r-control); background: var(--fill-hover); }
