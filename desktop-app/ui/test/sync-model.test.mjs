@@ -99,3 +99,11 @@ test("a shared vault that stopped syncing is said on the main screen, though the
   const rust = readFileSync(new URL("../../src-tauri/src/teams_vaults.rs", import.meta.url), "utf8");
   assert.match(rust, /v\["pending"\] = json!\(pending\.is_some_and\(\|v\| v\.sync_pending\(\)\)\)/);
 });
+
+test("a shared vault's own page and row say that changes wait here", async () => {
+  const { linkedState } = await import("../views/teams-model.js");
+  const v = { open: true, last_sync_ms: 5, pending: true };
+  assert.deepEqual(linkedState(v, () => "now"), { text: "Changes pending", cls: "" });
+  assert.match(linkedState({ ...v, error: { code: "network" } }).text, / · Changes pending$/);
+  assert.match(linkedState({ ...v, pending: false }, () => "now").text, /now/);
+});
