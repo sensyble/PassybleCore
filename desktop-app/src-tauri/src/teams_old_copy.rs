@@ -10,14 +10,14 @@ use tauri::AppHandle;
 use crate::commands::{blocking, pass_err};
 use crate::contact_pins::status_words;
 use crate::teams;
-use crate::teams_vaults::{after_sync, agent_of};
+use crate::teams_vaults::{after_sync, agent_of, shown_role};
 
 type Res<T> = Result<T, String>;
 
-/// The copy as the window shows it. `account`: this account. `may_change`: the server takes a new members list from it.
-fn preview_json(copy: &OldCopy, account: &str, may_change: bool) -> Value {
+/// The copy as the window shows it. `account`: this account. `manage`, `writable`: what the server takes from it.
+fn preview_json(copy: &OldCopy, account: &str, manage: bool, writable: bool) -> Value {
     let p = &copy.preview;
-    let can_confirm = if may_change { p.can_confirm } else { CanConfirm::No };
+    let can_confirm = if manage && writable { p.can_confirm } else { CanConfirm::No };
     json!({
         "signed_by": p.signed_by,
         "signer_fingerprint": p.signer_fingerprint,
@@ -28,7 +28,13 @@ fn preview_json(copy: &OldCopy, account: &str, may_change: bool) -> Value {
         "written_at": p.written_at,
         "role": p.role.as_str(),
         "can_confirm": can_confirm,
-        "members": p.members.iter().map(|m| member_json(m, &p.pins, account)).collect::<Vec<_>>(),
+        "members": p.members.iter().map(|m| {
+            let mut v = member_json(m, &p.pins, account);
+            if m.account == account {
+                v["shown_role"] = json!(shown_role(manage, writable, m.role).as_str());
+            }
+            v
+        }).collect::<Vec<_>>(),
         "changes": p.changes.iter().map(teams::change_words).collect::<Vec<_>>(),
         "people": teams::accounts_in(&p.changes),
         "confirm": p.confirm,
@@ -59,8 +65,8 @@ pub async fn shared_old_copy(app: AppHandle, key: String) -> Res<Value> {
             pass_err(e)
         })?;
         let config = agent.linked_configs().into_iter().find(|c| c.key == key);
-        let (account, may_change) = config.map(|c| (c.account, c.manage && c.writable)).unwrap_or_default();
-        Ok(preview_json(&copy, &account, may_change))
+        let (account, manage, writable) = config.map(|c| (c.account, c.manage, c.writable)).unwrap_or_default();
+        Ok(preview_json(&copy, &account, manage, writable))
     })
     .await
 }
@@ -142,7 +148,7 @@ mod tests {
 
     #[test]
     fn the_window_gets_every_fact_the_person_decides_on() {
-        let j = preview_json(&copy(), "acc_max", true);
+        let j = preview_json(&copy(), "acc_max", true, true);
         assert_eq!(j["signer_status"], "changed");
         assert_eq!(j["can_confirm"], "unknown");
         assert_eq!(j["key_replaced_since"], true);
@@ -159,10 +165,21 @@ mod tests {
 
     #[test]
     fn no_new_key_is_offered_where_the_server_would_refuse_it() {
-        assert_eq!(preview_json(&copy(), "acc_max", false)["can_confirm"], "no");
+        assert_eq!(preview_json(&copy(), "acc_max", false, true)["can_confirm"], "no");
         let mut sure = copy();
         sure.preview.can_confirm = CanConfirm::Yes;
-        assert_eq!(preview_json(&sure, "acc_max", true)["can_confirm"], "yes");
-        assert_eq!(preview_json(&sure, "acc_max", false)["can_confirm"], "no");
+        assert_eq!(preview_json(&sure, "acc_max", true, true)["can_confirm"], "yes");
+        assert_eq!(preview_json(&sure, "acc_max", false, true)["can_confirm"], "no");
+        assert_eq!(preview_json(&sure, "acc_max", true, false)["can_confirm"], "no");
+    }
+
+    #[test]
+    fn the_own_row_shows_what_the_account_can_still_do() {
+        let j = preview_json(&copy(), "acc_max", false, true);
+        assert_eq!(j["members"][0]["role"], "manage");
+        assert_eq!(j["members"][0]["shown_role"], "edit");
+        assert_eq!(preview_json(&copy(), "acc_max", false, false)["members"][0]["shown_role"], "view");
+        assert_eq!(preview_json(&copy(), "acc_max", true, true)["members"][0]["shown_role"], "manage");
+        assert!(j["members"][1].get("shown_role").is_none());
     }
 }

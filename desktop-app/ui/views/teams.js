@@ -52,6 +52,7 @@ import {
   policyLines,
   recoveryMemberQuantum,
   roleLabel,
+  shownRole,
   sendState,
   sharedVaultLine,
   signerState,
@@ -903,12 +904,13 @@ export class TeamsView {
 
     const i = info.info || {};
     const members = i.members || [];
+    const yourRole = roleLabel(shownRole(vault.role || row.my_role, row));
     const memberRows = members.map((m) => settingsRow(m.group ? "users" : "user", [
       h("span", { class: "ellipsis", text: this.nameOf(m.account) }),
       m.account === (this.overview && this.overview.account_id) ? h("span", { class: "chip", text: t("teams.you") }) : null,
       m.waiting ? h("span", { class: "chip warn", text: t(m.unusable_key ? "oldcopy.member_unusable" : m.unsigned_key ? "teams.pq_member_unsigned" : "teams.pq_member_waiting") }) : null,
     ], {
-      value: [roleLabel(m.role), m.unusable_key ? t("oldcopy.member_unusable_sub", { person: this.nameOf(m.account) }) : "", m.group ? t("teams.via_group", { group: m.group }) : "", m.added_by ? t("teams.added_by", { person: this.nameOf(m.added_by) }) : ""].filter(Boolean).join(" · "),
+      value: [roleLabel(m.account === (this.overview && this.overview.account_id) ? shownRole(m.role, row) : m.role), m.unusable_key ? t("oldcopy.member_unusable_sub", { person: this.nameOf(m.account) }) : "", m.group ? t("teams.via_group", { group: m.group }) : "", m.added_by ? t("teams.added_by", { person: this.nameOf(m.added_by) }) : ""].filter(Boolean).join(" · "),
       valueTitle: m.added_at ? formatDateTime(m.added_at) : null,
       info: m.fingerprint ? t("teams.member_fingerprint", { fingerprint: fingerprintText(m.fingerprint) }) : null,
     }));
@@ -974,7 +976,7 @@ export class TeamsView {
       settingsGroup(t("teams.this_shared_vault"), [
         settingsRow("edit", t("teams.label"), { id: "tv-label", control: [label, rename], info: t("teams.label_info") }),
         settingsRow(vault.kind === "direct" ? "user" : org && org.kind === "family" ? "heart" : "building", vaultKindLabel(vault.kind || row.kind, org && org.kind), {
-          value: [org ? org.name : "", roleLabel(vault.role || row.my_role) ? t("teams.your_role", { role: roleLabel(vault.role || row.my_role) }) : ""].filter(Boolean).join(" · "),
+          value: [org ? org.name : "", yourRole ? t("teams.your_role", { role: yourRole }) : ""].filter(Boolean).join(" · "),
         }),
         settingsRow("sync", t("teams.sync_state"), { value: state.text, valueClass: state.cls }),
         alone ? settingsRow("logOut", t("handover.page_title", { team: org.name }), { value: alone, onClick: () => this.showChoice(org) }) : null,

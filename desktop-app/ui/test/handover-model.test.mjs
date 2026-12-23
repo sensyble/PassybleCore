@@ -146,6 +146,7 @@ test("everybody not compared is marked, whoever they are", () => {
   assert.deepEqual(marks({ pin: "changed" }), ["Different keys than you compared"]);
   assert.deepEqual(marks({ pin: undefined }), ["Not compared"]);
   assert.deepEqual(marks({ you: true, new: true, pin: "not_verified" }), []);
+  assert.equal(askMember({ role: "manage", shown_role: "view", you: true }).role, "Can view");
   assert.equal(askMember({ name: "Dan", role: "view", waiting: true }).waiting, "Gets access once Dan's Passyble is up to date");
   // Not locked out, only not confirmed.
   assert.deepEqual(marks({ unsigned_key: true }), ["New key not confirmed"]);

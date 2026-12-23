@@ -4007,7 +4007,7 @@
   "oldcopy.behind": {
     "other": "比这台电脑所知的状态旧 {count} 次更改"
   },
-  "oldcopy.manager_unknown": "这台电脑无法判断你是否仍是此密码库的管理者。如果已不是，其他成员的设备不会采用你的新密钥。",
+  "oldcopy.manager_unknown": "这台电脑无法判断你是否仍是此密码库的管理者。如果已不是，你的新密钥可能无法送达其他成员。",
   "oldcopy.member_unusable_sub": "{person} 需要重新登录 Passyble，然后由管理者确认新密钥",
   "teams.key_due_title": "{vault} 的密钥需要更换",
   "teams.key_due_sub": "已离开的人仍持有该密钥，可能仍能读取新添加的内容。在管理者打开 Passyble 之前，请勿添加任何机密内容。",

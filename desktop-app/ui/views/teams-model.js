@@ -27,6 +27,14 @@ export function roleLabel(role) {
   }
 }
 
+/**
+ * The role shown as this account's own, from the signed one and its overview `row`: where the server takes no members
+ * list from the account, a manager reads as what it can still do (`shown_role`). For showing only.
+ */
+export function shownRole(signed, row) {
+  return signed === "manage" && row && row.shown_role ? row.shown_role : signed;
+}
+
 export function roleHint(role) {
   switch (role) {
     case "manage":
@@ -189,7 +197,7 @@ export function linkedState(v, ago = (ms) => formatDate(ms)) {
 
 export function sharedVaultLine(v, ago) {
   const parts = [];
-  const role = roleLabel(v.my_role || (v.vault && v.vault.role));
+  const role = roleLabel(shownRole(v.my_role || (v.vault && v.vault.role), v));
   if (role) parts.push(role);
   if (Number.isFinite(v.members_count)) parts.push(tn("teams.members_count", v.members_count));
   const state = linkedState(v, ago);

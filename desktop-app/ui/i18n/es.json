@@ -4195,7 +4195,7 @@
     "many": "Va {count} cambios por detrás de lo que conoce este PC",
     "other": "Va {count} cambios por detrás de lo que conoce este PC"
   },
-  "oldcopy.manager_unknown": "Este PC no puede saber si aún gestionas esta bóveda. Si ya no lo haces, los dispositivos de los demás miembros no seguirán tu clave nueva.",
+  "oldcopy.manager_unknown": "Este PC no puede saber si aún gestionas esta bóveda. Si ya no lo haces, puede que tu nueva clave no llegue a los demás miembros.",
   "oldcopy.member_unusable_sub": "{person} tiene que volver a iniciar sesión en Passyble y después un gestor confirma la clave nueva",
   "teams.key_due_title": "Hay que cambiar la clave de {vault}",
   "teams.key_due_sub": "Alguien que salió aún la tiene y es posible que pueda leer lo que se añada. No añadas nada secreto hasta que un gestor haya abierto Passyble.",

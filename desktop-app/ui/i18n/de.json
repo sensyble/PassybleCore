@@ -4102,7 +4102,7 @@
     "one": "{count} Änderung älter als der Stand, den dieser PC kennt",
     "other": "{count} Änderungen älter als der Stand, den dieser PC kennt"
   },
-  "oldcopy.manager_unknown": "Dieser PC kann nicht sagen, ob du diesen Tresor noch verwaltest. Falls nicht, folgen die Geräte der anderen Mitglieder deinem neuen Schlüssel nicht.",
+  "oldcopy.manager_unknown": "Dieser PC kann nicht sagen, ob du diesen Tresor noch verwaltest. Falls nicht, erreicht dein neuer Schlüssel die anderen Mitglieder vielleicht nicht.",
   "oldcopy.member_unusable_sub": "{person} muss sich erneut bei Passyble anmelden, danach bestätigt ein Verwalter den neuen Schlüssel",
   "teams.key_due_title": "Der Schlüssel von {vault} muss ersetzt werden",
   "teams.key_due_sub": "Jemand, der gegangen ist, hat ihn noch und kann vielleicht lesen, was hinzugefügt wird. Füge nichts Geheimes hinzu, bis ein Verwalter Passyble geöffnet hat.",

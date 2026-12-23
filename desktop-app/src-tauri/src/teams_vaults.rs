@@ -597,6 +597,16 @@ fn role_str(role: Option<MemberRole>) -> Value {
     role.map(|r| json!(r.as_str())).unwrap_or(Value::Null)
 }
 
+/// The role shown as this account's own: where the server takes no members list from it, a signed manager reads as
+/// what it can still do there. For showing only, nothing is decided by it.
+pub(crate) fn shown_role(manage: bool, writable: bool, role: MemberRole) -> MemberRole {
+    match role {
+        MemberRole::Manage if !manage && writable => MemberRole::Edit,
+        MemberRole::Manage if !manage => MemberRole::View,
+        role => role,
+    }
+}
+
 pub fn overview(app: &AppHandle) -> Value {
     let state = app_state(app);
     let agent = state.agent();
@@ -609,6 +619,7 @@ pub fn overview(app: &AppHandle) -> Value {
     let vaults: Vec<Value> = agent
         .as_ref()
         .map(|a| {
+            let configs = a.linked_configs();
             a.linked_status()
                 .into_iter()
                 .map(|s| {
@@ -620,6 +631,10 @@ pub fn overview(app: &AppHandle) -> Value {
                     let mut v = serde_json::to_value(&s).unwrap_or(Value::Null);
                     v["members_count"] = json!(info.as_ref().map(|i| i.members.len()));
                     v["my_role"] = role_str(s.vault.as_ref().and_then(|r| r.role));
+                    let config = configs.iter().find(|c| c.key == s.key);
+                    let shown = s.vault.as_ref().and_then(|r| r.role);
+                    let shown = shown.map(|role| config.map_or(role, |c| shown_role(c.manage, c.writable, role)));
+                    v["shown_role"] = role_str(shown);
                     v["old_copy"] = json!(only_older(&s, info.as_ref()));
                     v["kind"] = json!(s.vault.as_ref().map(|r| r.kind));
                     v["anchored"] = json!(info.as_ref().map(|i| i.anchored));
@@ -1676,6 +1691,17 @@ mod tests {
         let answers = [vault(""), vault(r#","manage":true"#), vault(r#","manage":false"#)];
         let manage = |v: &WhoamiVault| configs_for(&backend(), std::slice::from_ref(v), &|_: &str| None)[0].manage;
         assert_eq!(answers.iter().map(manage).collect::<Vec<_>>(), [true, true, false]);
+    }
+
+    #[test]
+    fn only_a_signed_manager_reads_as_less_where_the_server_refuses_members_lists() {
+        use MemberRole::{Edit, Fill, Manage, View};
+        assert_eq!(shown_role(true, true, Manage), Manage);
+        assert_eq!(shown_role(false, true, Manage), Edit);
+        assert_eq!(shown_role(false, false, Manage), View);
+        for role in [Edit, View, Fill] {
+            assert_eq!(shown_role(false, true, role), role);
+        }
     }
 
     #[test]

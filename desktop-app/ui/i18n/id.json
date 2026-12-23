@@ -4007,7 +4007,7 @@
   "oldcopy.behind": {
     "other": "{count} perubahan lebih lama daripada yang diketahui PC ini"
   },
-  "oldcopy.manager_unknown": "PC ini tidak bisa memastikan apakah Anda masih mengelola brankas ini. Jika tidak lagi, perangkat anggota lain tidak akan mengikuti kunci baru Anda.",
+  "oldcopy.manager_unknown": "PC ini tidak bisa memastikan apakah Anda masih mengelola brankas ini. Jika tidak lagi, kunci baru Anda mungkin tidak sampai ke anggota lain.",
   "oldcopy.member_unusable_sub": "{person} harus masuk lagi ke Passyble, lalu pengelola mengonfirmasi kunci barunya",
   "teams.key_due_title": "Kunci {vault} harus diganti",
   "teams.key_due_sub": "Seseorang yang sudah keluar masih memilikinya dan mungkin bisa membaca apa yang ditambahkan. Jangan tambahkan hal rahasia sampai pengelola membuka Passyble.",
