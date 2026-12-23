@@ -2670,6 +2670,10 @@
   "admin.left_compare": "Fingerabdruck vergleichen, um {people} Zugriff zu geben",
   "admin.new_key": "Neuer Schlüssel",
   "admin.new_key_title": "Neuen Schlüssel für {vault} erstellen?",
+  "admin.new_key_takes_out": {
+    "one": "{names} hat den Zugriff verloren und wird aus der Mitgliederliste genommen. Wenn du das nicht erwartet hast, brich ab und frag erst nach.",
+    "other": "{names} haben den Zugriff verloren und werden aus der Mitgliederliste genommen. Wenn du das nicht erwartet hast, brich ab und frag erst nach."
+  },
   "admin.new_key_make": "Schlüssel erstellen",
   "admin.new_key_needed": "Braucht einen neuen Schlüssel, seit jemand den Zugriff verloren hat",
   "admin.new_key_nothing": "Auf diesem Gerät gibt es nichts zu ändern. Der Tresor muss hier geöffnet sein und von dir verwaltet werden; bereits gemachte Änderungen werden von selbst hochgeladen.",
