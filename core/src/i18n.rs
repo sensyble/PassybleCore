@@ -508,7 +508,7 @@ mod tests {
         );
         assert_eq!(
             tr!("server.enter_user"),
-            "enter your user name",
+            "enter your username",
             "a text the catalog lacks is English"
         );
     }
@@ -557,7 +557,7 @@ mod tests {
             assert_eq!(match_tag("hi-IN"), Some("hi"));
         }
         set_language(Some("en-US".into()));
-        assert_eq!(tr!("server.enter_user"), "enter your user name");
+        assert_eq!(tr!("server.enter_user"), "enter your username");
         set_language(None);
     }
 

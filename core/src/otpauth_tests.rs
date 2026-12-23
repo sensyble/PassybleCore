@@ -105,7 +105,7 @@ fn long_values_are_refused() {
     assert!(parse(&at_limit).is_ok());
     // A secret larger than any hash block.
     let long_secret = format!("otpauth://totp/x?secret={}", "A".repeat(400));
-    assert!(message(&long_secret).contains("setup key"));
+    assert!(message(&long_secret).contains("secret"));
 }
 
 #[test]
@@ -139,11 +139,11 @@ fn invisible_characters_are_removed_from_labels() {
 
 #[test]
 fn a_missing_or_bad_secret_is_refused_without_repeating_it() {
-    assert!(message("otpauth://totp/Demo:alice?issuer=Demo").contains("no setup key"));
-    assert!(message("otpauth://totp/Demo:alice?secret=").contains("no setup key"));
+    assert!(message("otpauth://totp/Demo:alice?issuer=Demo").contains("no secret"));
+    assert!(message("otpauth://totp/Demo:alice?secret=").contains("no secret"));
     for bad in ["NOT-BASE32!!", "189", "AAAA", "%3Cscript%3E"] {
         let m = message(&format!("otpauth://totp/Demo:alice?secret={bad}"));
-        assert!(m.contains("setup key"), "{bad}: {m}");
+        assert!(m.contains("secret"), "{bad}: {m}");
         assert!(
             !m.contains('!') && !m.contains("189") && !m.contains("script"),
             "{m}"

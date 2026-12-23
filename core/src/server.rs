@@ -2007,7 +2007,7 @@ mod tests {
                     crate::core_message_is(m.clone(), "server.cant_send_email".into()),
                     "{m}"
                 );
-                assert!(m.contains("can't send e-mail"), "{m}");
+                assert!(m.contains("can't send email"), "{m}");
             }
             other => panic!("{other:?}"),
         }
