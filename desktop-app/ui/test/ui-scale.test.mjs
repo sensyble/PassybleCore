@@ -57,6 +57,20 @@ test("colours are named once, in the tokens", () => {
   refused(all.filter((d) => !isToken(d) && d.prop !== "box-shadow" && /#[0-9a-f]{3,8}\b|\b(rgb|hsl)a?\(/i.test(d.value) && !COLOUR_OK.some(([re]) => re.test(d.selector))));
 });
 
+test("the brand blue is the top bar's New button, nothing else", () => {
+  // The owner's exception (2026-11-26, UI-RULES.md): the one blue in the app.
+  const NEW_BUTTON = /^\.titlebar \.btn\.new-item\b/;
+  const uses = all.filter((d) => !isToken(d) && /var\(--brand\b/.test(d.value));
+  assert.ok(uses.length > 0, "the New button is blue");
+  refused(uses.filter((d) => !d.selector.split(",").every((one) => NEW_BUTTON.test(one.trim()))));
+  refused(all.filter((d) => isToken(d) && !d.prop.startsWith("--brand") && /var\(--brand\b|#2563eb|#1d4ed8|#1e40af/i.test(d.value)));
+  for (const dir of ["", "views/"]) {
+    for (const file of readdirSync(new URL(dir || "./", ui)).filter((f) => /\.(js|html)$/.test(f))) {
+      assert.doesNotMatch(read(dir + file), /--brand\b|#2563eb|#1d4ed8|#1e40af/i, dir + file);
+    }
+  }
+});
+
 test("every token in use is defined", () => {
   const defined = new Set(all.filter(isToken).map((d) => d.prop));
   // Set from JavaScript.
