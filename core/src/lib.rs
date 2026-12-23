@@ -232,7 +232,7 @@ pub use share::{
     RecoveryApproval, RecoveryEnrollment, RecoveryRequest, RecoveryRequestPublic, ShareTrust,
     SharedInfo, SharedKind, UserKeyset,
 };
-pub use vault::{AdminRecoveryStatus, MAX_PINNED_VAULTS};
+pub use vault::{AdminRecoveryStatus, CanConfirm, OldCopyPreview, MAX_PINNED_VAULTS};
 // The sealed handover of a Team's shared vault whose only manager departs.
 pub use share::{
     HandoverChoice, HandoverDecision, HandoverPreview, MemberPin, TakeoverPreview, VaultHandover,

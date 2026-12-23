@@ -804,7 +804,7 @@ fn a_shared_vault_made_here_is_listed_and_saved() {
 }
 
 /// Alice, the other manager, left with the key. Bob's copy can't be written, so his new key is on no
-/// disk: the home vault must not remember it, or no copy of the vault would open any more.
+/// disk. Once it is, the home vault still remembers only the list the server has.
 #[test]
 fn a_new_key_that_cant_be_saved_leaves_the_vault_open_for_next_time() {
     // On another thread: an agent that waits for its own locks fails here instead of hanging.
@@ -865,10 +865,11 @@ fn new_key_that_cant_be_saved() {
     assert!(notices[0].notice.rotated_after_leave);
     agent.save_and_lock_as(LockKind::Full).unwrap();
     drop(agent);
-    // The home vault's file has the new list from the same save.
+    // Nobody uploaded the new list: the home vault, which goes to Bob's other devices, doesn't name
+    // it, and they open what the server has. This device opens its own.
     let file = std::fs::read(t.dir.path().join("pass.vault")).unwrap();
     let home = Vault::unlock(file, "demo master".into(), "x".into()).unwrap();
-    assert!(Vault::open_shared_with_home(left, &home, BOB, "x").is_err());
+    assert!(Vault::open_shared_with_home(left, &home, BOB, "x").is_ok());
     let now = std::fs::read(&path).unwrap();
     assert!(Vault::open_shared(&now, &bob, None, "bob").is_ok());
     assert!(start().shared_vault(&t.eng.1).is_some());
@@ -1555,4 +1556,66 @@ fn a_shared_vaults_file_waits_for_a_newer_server() {
     let told = &answer["result"]["files_waiting"][0];
     assert_eq!((&told["vault"], &told["reason"]), (&json!("eng vault"), &json!("server_too_old")));
     assert!(!told["message"].as_str().unwrap().is_empty());
+}
+
+/// The server takes no uploads of the vault (the plan has ended). Alice left with the key: Bob's
+/// device makes no new key nobody could get, and says so when he removes somebody. Once uploads work
+/// again, the new key is made and uploaded.
+#[cfg(feature = "webdav")]
+#[test]
+fn a_vault_that_cant_be_uploaded_keeps_its_members_and_key() {
+    let t = setup();
+    let mut cfg = configs(t.dir.path())[0].clone();
+    let file = std::fs::read(&cfg.path).unwrap();
+    let alice = Vault::open_shared(&file, &t.alice, None, "alice").unwrap();
+    alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    alice.leave_shared().unwrap();
+    let left = alice.serialize().unwrap();
+    let key = alice.shared_info().unwrap().key_epoch;
+    let (url, stored) = old_server(left.clone());
+    cfg.webdav = Some(pass_core::WebDavConfig {
+        url,
+        username: "bob".into(),
+        password: "demo".into(),
+        pins: Vec::new(),
+    });
+    cfg.writable = false;
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    let info = |agent: &Agent| {
+        let vault = agent.shared_vault(&t.eng.1).unwrap();
+        vault.shared_info().unwrap()
+    };
+    let check = |agent: &Agent| {
+        assert!(!agent.sync_shared(&cfg.key).unwrap().unwrap().uploaded);
+        agent.save().unwrap();
+        let now = info(agent);
+        assert_eq!(now.key_epoch, key);
+        assert!(now.key_change_due);
+        let vault = agent.shared_vault(&t.eng.1).unwrap();
+        let refused = vault.rotate_shared_key().unwrap_err().to_string();
+        let key = "share.no_upload".to_string();
+        assert!(pass_core::core_message_is(refused, key));
+        assert!(*stored.lock().unwrap() == left);
+    };
+    check(&t.agent);
+    let eng = t.agent.shared_vault(&t.eng.1).unwrap();
+    eng.upsert(login("Kept here", "bob", "pw", SITE)).unwrap();
+    t.agent.save_and_lock_as(LockKind::Full).unwrap();
+
+    let agent = agent_at(t.dir.path(), t.ui.clone());
+    agent.set_linked_vaults(vec![cfg.clone()]);
+    agent.unlock("demo master").unwrap();
+    check(&agent);
+    let writable = LinkedVaultConfig {
+        writable: true,
+        ..cfg.clone()
+    };
+    agent.set_linked_vaults(vec![writable]);
+    assert!(agent.sync_shared(&cfg.key).unwrap().unwrap().uploaded);
+    assert_eq!(info(&agent).key_epoch, key + 1);
+    assert!(!info(&agent).key_change_due);
+    let bob = agent.vault().unwrap().user_keyset(BOB).unwrap().unwrap();
+    let server = Vault::open_shared(&stored.lock().unwrap(), &bob, None, "phone").unwrap();
+    assert_eq!(server.shared_info().unwrap().key_epoch, key + 1);
+    assert!(server.items().iter().any(|i| i.title == "Kept here"));
 }

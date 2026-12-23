@@ -127,7 +127,7 @@ pub(super) fn home_of(t: &Team) -> Arc<Vault> {
 }
 
 pub(super) fn open_with_home(file: Vec<u8>, home: &Vault) -> Result<Arc<Vault>> {
-    Vault::open_shared_with_home(file, home, ALICE, "alice")
+    Vault::open_shared_with_home(file, home, ALICE, "pc")
 }
 
 #[test]

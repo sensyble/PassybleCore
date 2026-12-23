@@ -658,6 +658,45 @@ impl BrowserAgent {
             .map(|inner| JsSharedVault { inner })
             .map_err(js_error)
     }
+
+    /// `{"result": OldCopyPreview}`: what to tell the user about an older copy, one `openShared`
+    /// refused with `share.members_rollback`.
+    #[wasm_bindgen(js_name = oldCopyPreview)]
+    pub fn old_copy_preview(&self, file: Vec<u8>, account: &str) -> String {
+        envelope(self.host.old_copy_preview(file, account))
+    }
+
+    /// Opens that older copy to read only. Its `save()` and `uploadCopy()` throw until a manager
+    /// confirms it (`confirmOldCopy`). Try `openShared` again with every new download.
+    #[wasm_bindgen(js_name = openOldCopy)]
+    pub fn open_old_copy(&self, file: Vec<u8>, account: &str) -> Result<JsSharedVault, JsError> {
+        self.host
+            .open_old_copy(file, account)
+            .map(|inner| JsSharedVault { inner })
+            .map_err(js_error)
+    }
+}
+
+/// `SharedVault.uploadCopy()`.
+#[wasm_bindgen(js_name = UploadCopy)]
+pub struct JsUploadCopy {
+    file: Vec<u8>,
+    mark: String,
+}
+
+#[wasm_bindgen(js_class = UploadCopy)]
+impl JsUploadCopy {
+    /// The bytes for the server.
+    #[wasm_bindgen(getter)]
+    pub fn file(&self) -> Vec<u8> {
+        self.file.clone()
+    }
+
+    /// For `SharedVault.uploaded`, once the server has them.
+    #[wasm_bindgen(getter)]
+    pub fn mark(&self) -> String {
+        self.mark.clone()
+    }
 }
 
 /// One open shared vault (`BrowserAgent.openShared`). Free it with `free()` when it locks.
@@ -699,9 +738,47 @@ impl JsSharedVault {
         envelope(self.inner.merge(file))
     }
 
-    /// The encrypted file to store and upload.
+    /// The encrypted file to store in this browser. Upload `uploadCopy().file` instead.
     pub fn save(&self) -> Result<Vec<u8>, JsError> {
         self.inner.save().map_err(js_error)
+    }
+
+    /// The encrypted file for the server, with a mark for `uploaded`.
+    #[wasm_bindgen(js_name = uploadCopy)]
+    pub fn upload_copy(&self) -> Result<JsUploadCopy, JsError> {
+        let (file, mark) = self.inner.upload_copy().map_err(js_error)?;
+        Ok(JsUploadCopy { file, mark })
+    }
+
+    /// The server took the `uploadCopy()` with this mark: `{"result": {"dirty"}}`. Store `save()`
+    /// again if `dirty`, and `takeSave()`.
+    pub fn uploaded(&self, mark: &str) -> String {
+        envelope(self.inner.uploaded(mark))
+    }
+
+    /// `false`: the server takes no uploads of this vault, so no member change is made here
+    /// (`share.no_upload`). Call it right after opening, and again when it changes.
+    #[wasm_bindgen(js_name = setUploadAllowed)]
+    pub fn set_upload_allowed(&self, allowed: bool) {
+        self.inner.set_upload_allowed(allowed);
+    }
+
+    /// A manager makes an older copy the current vault: `confirmed` is the preview's `confirm`,
+    /// `remove` a JSON array of accounts to leave out, `directory` a JSON array of the members'
+    /// `PublicKeys`. `itemsMayBeChanged` must be `true` when the preview says `key_replaced_since`,
+    /// after the user was told. `{"result": SharedInfo}`; then store and upload it.
+    #[wasm_bindgen(js_name = confirmOldCopy)]
+    pub fn confirm_old_copy(
+        &self,
+        confirmed: &str,
+        items_may_be_changed: bool,
+        remove: &str,
+        directory: &str,
+    ) -> String {
+        envelope(
+            self.inner
+                .confirm_old_copy(confirmed, items_may_be_changed, remove, directory),
+        )
     }
 
     /// `changes`: a JSON array of `{"op": "add" | "set_role" | "set_group" | "replace_keys" |
@@ -719,14 +796,14 @@ impl JsSharedVault {
         envelope(self.inner.pq_status(directory))
     }
 
-    /// After each open and sync (a manager): `{"result": {"changed"}}`; upload `save()` when
+    /// After each open and sync (a manager): `{"result": {"changed"}}`; upload `uploadCopy()` when
     /// `changed`.
     #[wasm_bindgen(js_name = pqMaintain)]
     pub fn pq_maintain(&self, directory: &str) -> String {
         envelope(self.inner.pq_maintain(directory))
     }
 
-    /// "Upgrade now" (a manager): `{"result": SharedInfo}`; then upload `save()`.
+    /// "Upgrade now" (a manager): `{"result": SharedInfo}`; then upload `uploadCopy()`.
     #[wasm_bindgen(js_name = pqUpgradeNow)]
     pub fn pq_upgrade_now(&self, directory: &str) -> String {
         envelope(self.inner.pq_upgrade_now(directory))

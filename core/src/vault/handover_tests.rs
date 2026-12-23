@@ -34,6 +34,12 @@ fn bytes(v: &Vault) -> Vec<u8> {
     v.serialize().unwrap()
 }
 
+/// The server has what `v` has.
+fn uploaded(v: &Vault) {
+    let (_, mark) = v.upload_copy().unwrap();
+    v.mark_uploaded(&mark);
+}
+
 fn json(file: &[u8]) -> Value {
     serde_json::from_slice(file).unwrap()
 }
@@ -1020,11 +1026,12 @@ fn any_later_list_or_key_makes_it_stale() {
         change(&t);
         assert!(!t.vault.handover_current(made.handover.clone()), "{what}");
         let new = bytes(&t.vault);
+        let before = t.vault.lock_fingerprint_for_tests();
         assert!(
             err_is(t.open(&new, &made), "share.handover_stale"),
             "{what}"
         );
-        assert_eq!(bytes(&t.vault), new);
+        assert_eq!(t.vault.lock_fingerprint_for_tests(), before);
         // A new handover follows the new list; with the file from before it, the download is what
         // is old, not the handover.
         if what != "a second manager" {
@@ -1122,8 +1129,8 @@ fn known_limit_an_old_file_with_its_handover_opens_if_the_owner_says_yes() {
     assert_eq!(asked.not_seen, [ED, VIC]);
     let branch = t.open(&old, &made).unwrap();
     assert!(Vault::open_shared(&bytes(&branch), &t.vic, None, "vic").is_ok());
-    // Not if one of Olga's devices saw the list without Vic, which is stored by then.
-    bytes(&t.vault);
+    // Not if one of Olga's devices saw the list without Vic, which the server has by then.
+    uploaded(&t.vault);
     t.olga_home.remember_trust_of(&t.vault).unwrap();
     assert!(err_is(t.preview(&old, &made), "share.members_rollback"));
 
@@ -2208,6 +2215,7 @@ fn without_a_handover_it_opens_after_the_same_question() {
         ));
         copy.merge_remote(after.clone()).unwrap();
         assert!(Vault::open_shared(&after, &t.ed, None, "ed").is_ok());
+        uploaded(&taken);
         t.olga_home.remember_trust_of(&taken).unwrap();
         // The old one can't be offered again.
         assert!(err_is(ask(&t, &left), "share.members_rollback"));
@@ -2287,6 +2295,7 @@ fn without_the_list_before_nothing_is_asked_or_opened() {
         path: vec![cert_ref(&vault_id, &genesis, &list.cert).unwrap()],
         vault_id,
         genesis,
+        managers: None,
     };
     for known in [false, true] {
         if known {

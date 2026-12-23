@@ -217,6 +217,89 @@ fn a_shared_vault_opens_with_the_extension_vaults_keyset() {
     assert_eq!(err.code.as_str(), "locked");
 }
 
+/// Bob manages Alice's vault from the browser: his list is remembered once the server has it, not
+/// before, and an older copy opens to read until he confirms it.
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn a_list_counts_once_it_is_uploaded_and_an_old_copy_opens_to_read() {
+    let is = |message: String, key: &str| pass_core::core_message_is(message, key.into());
+    let host = host();
+    let bob = host.ensure_keyset("acc_bob").unwrap();
+    let bob: pass_core::PublicKeys = serde_json::from_value(bob["public_keys"].clone()).unwrap();
+    let kdf = pass_core::KdfParams {
+        m_kib: 64,
+        t: 1,
+        p: 1,
+        ..Default::default()
+    };
+    let alice_home = Vault::create_with_kdf("demo master", "alice-home", kdf).unwrap();
+    let print = bob.fingerprint();
+    alice_home
+        .pin_contact(bob.clone(), pass_core::PERSONAL_SCOPE, &print)
+        .unwrap();
+    let alice = UserKeyset::generate("acc_alice").unwrap();
+    let team = Vault::create_shared(&alice, SharedKind::Org, None, "a").unwrap();
+    team.add_member(bob, MemberRole::Manage, None, &alice_home)
+        .unwrap();
+    let first = team.serialize().unwrap();
+    let id = team.vault_id();
+    let remembered = || {
+        let home = host.export().unwrap();
+        let home = Vault::unlock(home, PASSWORD.into(), "phone".into()).unwrap();
+        home.stored_share_trust(&id).unwrap().epoch()
+    };
+
+    let shared = host.open_shared(first.clone(), "acc_bob").unwrap();
+    let before = remembered();
+    let remove = json!([{ "op": "remove", "account": "acc_alice" }]).to_string();
+    shared.set_upload_allowed(false);
+    assert!(is(
+        shared.change_members(&remove).unwrap_err().message,
+        "share.no_upload"
+    ));
+    shared.set_upload_allowed(true);
+    shared.change_members(&remove).unwrap();
+    let own = shared.save().unwrap();
+    let (file, mark) = shared.upload_copy().unwrap();
+    assert_ne!(own, file);
+    assert_eq!(remembered(), before, "the server may still refuse it");
+    let dirty = shared.uploaded(&mark).unwrap();
+    assert!(dirty["dirty"].is_boolean());
+    assert!(remembered() > before);
+
+    // The server gives the older copy again.
+    assert!(is(
+        host.open_shared(first.clone(), "acc_bob").err().unwrap().message,
+        "share.members_rollback"
+    ));
+    let p = host.old_copy_preview(first.clone(), "acc_bob").unwrap();
+    assert_eq!(p["can_confirm"], "yes");
+    assert_eq!(p["signed_by"], "acc_alice");
+    assert_eq!(p["signer_status"]["status"], "not_pinned");
+    assert_eq!(p["pins"].as_array().unwrap().len(), 2);
+    assert_eq!(p["key_replaced_since"], true);
+    let old = host.open_old_copy(first, "acc_bob").unwrap();
+    assert_eq!(old.info().unwrap()["old_copy"], true);
+    assert!(is(old.save().unwrap_err().message, "share.old_copy"));
+    assert!(is(old.upload_copy().unwrap_err().message, "share.old_copy"));
+    assert!(is(
+        old.change_members(&remove).unwrap_err().message,
+        "share.old_copy"
+    ));
+    let confirm = |items| {
+        let out = r#"["acc_alice"]"#;
+        old.confirm_old_copy(p["confirm"].as_str().unwrap(), items, out, "[]")
+    };
+    assert!(is(confirm(false).unwrap_err().message, "share.old_copy_items"));
+    let info = confirm(true).unwrap();
+    assert_eq!(info["old_copy"], false);
+    assert_eq!(info["members"].as_array().unwrap().len(), 1);
+    let (file, mark) = old.upload_copy().unwrap();
+    old.uploaded(&mark).unwrap();
+    assert!(Vault::open_shared(&file, &alice, None, "a").is_err());
+    host.open_shared(file, "acc_bob").unwrap();
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn policies_answer_in_json() {

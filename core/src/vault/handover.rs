@@ -346,6 +346,7 @@ impl Vault {
     ) -> Result<Arc<VaultHandoverCreated>> {
         let (org, me, keyset) = {
             let inner = self.lock();
+            inner.refuse_old_copy()?;
             let (shared, org) = only_manager(&inner)?;
             (
                 org.to_string(),
@@ -602,7 +603,9 @@ fn shown_members(
             inner
                 .shared
                 .iter()
-                .filter(|s| inner.vault_id == vault_id && s.genesis_digest == genesis)
+                .filter(|s| {
+                    inner.vault_id == vault_id && s.genesis_digest == genesis && s.old.is_none()
+                })
                 .flat_map(|s| &s.members.entries)
                 .cloned()
                 .collect()
@@ -702,7 +705,7 @@ impl Vault {
         let inner = self.lock();
         let (shared, org) = only_manager(&inner)?;
         // The list and the key are about to change: the handover would be stale from the start.
-        if inner.change_due() {
+        if inner.change_waits() {
             return Err(PassError::InvalidInput(tr!("share.handover_sync_first")));
         }
         let me = shared.account.clone();
@@ -856,6 +859,7 @@ fn check_handover(
         vault_id: h.vault_id.clone(),
         genesis: genesis_digest,
         path: verified.path,
+        managers: None,
     };
     let came_after = |digest: &str| trust.path.iter().any(|r| r.digest == digest);
     let sender = base.entry(&h.from).cloned();

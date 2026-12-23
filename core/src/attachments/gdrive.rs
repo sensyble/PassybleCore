@@ -142,6 +142,7 @@ pub(crate) async fn sync_flow_with_files<T: Transport>(
     vault: &Vault,
     config: &GDriveConfig,
 ) -> Result<SyncResult> {
+    vault.refuse_old_copy()?;
     let blobs = DriveBlobs::new(api, vault.vault_id());
     let entered = super::entering_storage(vault, &blobs, STORAGE).await;
     super::upload_pending(vault, &blobs, STORAGE).await;

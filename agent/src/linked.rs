@@ -650,7 +650,7 @@ impl Agent {
     /// copy and closes (after saving) the ones no longer listed; locked, the list waits for the
     /// next unlock. Not activity.
     pub fn set_linked_vaults(&self, list: Vec<LinkedVaultConfig>) {
-        let dropped: Vec<(PathBuf, OpenShared)> = {
+        let (dropped, kept): (Vec<(PathBuf, OpenShared)>, Vec<OpenShared>) = {
             let mut state = self.state();
             let linked = &mut state.linked;
             let keys: Vec<String> = list.iter().map(|c| c.key.clone()).collect();
@@ -662,7 +662,7 @@ impl Agent {
                 .into_iter()
                 .filter_map(|o| Some((linked.config(&o.key)?.path.clone(), o)))
                 .collect();
-            linked.configs = list;
+            linked.configs = list.clone();
             linked.open = keep;
             linked.kept.retain(|(r, _)| {
                 linked
@@ -671,8 +671,13 @@ impl Agent {
                     .any(|(k, rt)| keys.contains(k) && rt.vault_id.as_deref() == Some(&r.id))
             });
             linked.runtime.retain(|k, _| keys.contains(k));
-            drop
+            (drop, linked.open.clone())
         };
+        for o in kept {
+            if let Some(config) = list.iter().find(|c| c.key == o.key) {
+                o.vault.set_upload_allowed(config.writable);
+            }
+        }
         for (path, o) in dropped {
             if o.vault.is_dirty() {
                 let _one = self.shared_lock();
@@ -1007,8 +1012,8 @@ impl Agent {
         Ok(())
     }
 
-    /// Remembers in the home vault what every open shared vault's members list is now (the trust
-    /// records and the unconfirmed member changes) and collects their members notices.
+    /// Remembers in the home vault the newest members list the server has of every open shared vault
+    /// (the trust records) and the unconfirmed member changes, and collects their members notices.
     fn remember_linked(&self) {
         let (home, open) = {
             let state = self.state();
@@ -1045,9 +1050,8 @@ impl Agent {
 
     /// Before the home vault is saved ([`Agent::save`]): writes every open shared vault that
     /// changed, then the home vault's records of them (trust, unconfirmed member changes), so they go
-    /// into its next write. In this order: the home vault remembers no members list that isn't
-    /// stored, and a new key made by the write is in its records. Errors are logged; the vault stays
-    /// marked to be saved and the next save writes it.
+    /// into its next write. In this order: a member change made by the write is in the records.
+    /// Errors are logged; the vault stays marked to be saved and the next save writes it.
     pub(crate) fn write_dirty_linked(&self) {
         let open = {
             let state = self.state();
@@ -1143,6 +1147,7 @@ impl Agent {
                     .unwrap_or(VaultKind::Org);
                 if let Some(config) = configs.iter().find(|c| c.key == key) {
                     self.attach_file_cache(&vault, &config.path);
+                    vault.set_upload_allowed(config.writable);
                 }
                 let id = vault.vault_id();
                 let rt = Runtime {
@@ -1210,7 +1215,7 @@ impl Agent {
             let _one = self.shared_lock();
             self.write_shared(&path, &vault)?;
         }
-        // Only now: the home vault remembers no members list that isn't stored.
+        // Only now: a member change made by the write is in the records too.
         self.remember_linked();
         self.save()
     }
@@ -1227,6 +1232,7 @@ impl Agent {
         if !vault.is_shared() {
             return Err(PassError::InvalidInput("not a shared vault".into()));
         }
+        vault.set_upload_allowed(config.writable);
         {
             let _one = self.shared_lock();
             self.write_shared(&config.path, &vault)?;
@@ -1260,6 +1266,7 @@ impl Agent {
                 return Err(e);
             }
         };
+        vault.set_upload_allowed(config.writable);
         {
             let _one = self.shared_lock();
             self.write_shared(&config.path, &vault)?;
@@ -1506,6 +1513,7 @@ impl Agent {
         vault: &Arc<Vault>,
         webdav: pass_core::WebDavConfig,
     ) -> Result<pass_core::SyncResult, PassError> {
+        vault.set_upload_allowed(config.writable);
         if config.writable && vault.can_edit() {
             let mut result = pass_core::webdav_sync(vault.clone(), webdav.clone())?;
             // A lost member change applied again by the merge, or a key replaced after a manager

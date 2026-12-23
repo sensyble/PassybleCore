@@ -29,6 +29,9 @@ mod contacts;
 pub(crate) use contacts::test_home_pinning;
 mod field_merge;
 mod handover;
+mod local_list;
+mod net_change;
+mod old_copy;
 mod pins;
 mod shared;
 mod teams;
@@ -37,6 +40,7 @@ pub use account::{
 };
 use account::{AccountRecoveryCopy, AccountSlot};
 use field_merge::{ItemMeta, Joined, Side, META_KEY};
+pub use old_copy::{CanConfirm, OldCopyPreview};
 pub use pins::MAX_PINNED_VAULTS;
 pub use teams::AdminRecoveryStatus;
 use shared::SharedState;
@@ -396,6 +400,10 @@ pub(crate) struct VaultFile {
     /// one after the app restarted is still applied again. Older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_members: Option<Sealed>,
+    /// This device's own file of a shared vault only, never uploaded: whether the server has its members
+    /// list, and unconfirmed member changes ([`local_list::LocalList`]). Older clients drop it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_list: Option<Sealed>,
     /// Local file only, never uploaded or exported: this device's automatic breach-check state
     /// ([`crate::breach_watch`]), sealed with the vault key (AAD [`breach_watch_aad`]). Older
     /// clients drop it; the checks then start over.
@@ -665,7 +673,7 @@ fn local_files_aad(vault_id: &str) -> Vec<u8> {
 
 /// Unconfirmed member changes of shared vaults, kept in the home vault: by shared vault id, the
 /// digest of the list each change made and the changes, the oldest first.
-pub(crate) type PendingMembers = BTreeMap<String, Vec<(String, Vec<crate::share::MemberChange>)>>;
+pub(crate) type PendingMembers = BTreeMap<String, local_list::PendingChanges>;
 
 fn prev_key_aad(vault_id: &str) -> Vec<u8> {
     format!("pass/prevkey/v1:{vault_id}").into_bytes()
@@ -2092,9 +2100,18 @@ impl Inner {
     ///
     /// A new vault key that is due ([`Inner::change_due`]) is made first.
     fn encode_file(&mut self, local: bool) -> Result<Vec<u8>> {
-        self.settle_members();
+        self.refuse_old_copy()?;
+        if local {
+            self.settle_members();
+        } else {
+            self.settle_for_upload();
+        }
         let mut file = self.seal_all()?;
         if local {
+            if let Some(shared) = self.shared.as_mut() {
+                let list = shared.local_list(&self.vault_id, &self.device_id, &self.vk)?;
+                file.local_list = Some(list);
+            }
             file.sync = self.sync.clone();
             if !self.pending_members.is_empty() {
                 let json = Zeroizing::new(
@@ -2212,6 +2229,7 @@ impl Inner {
                 items,
                 sync: None,
                 local_members: None,
+                local_list: None,
                 breach_watch: None,
                 local_files: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
@@ -2238,6 +2256,7 @@ impl Inner {
                 items,
                 sync: None,
                 local_members: None,
+                local_list: None,
                 breach_watch: None,
                 local_files: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
@@ -2263,6 +2282,7 @@ impl Inner {
             items,
             sync: None,
             local_members: None,
+            local_list: None,
             breach_watch: None,
             local_files: None,
             previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
@@ -2820,7 +2840,6 @@ impl Vault {
         inner.purge_expired(now_ms());
         let bytes = inner.encode_file(true)?;
         inner.dirty = false;
-        inner.note_members_stored();
         Ok(bytes)
     }
 
@@ -2831,7 +2850,6 @@ impl Vault {
         let mut inner = self.lock();
         inner.purge_expired(now_ms());
         let bytes = inner.encode_file(true)?;
-        inner.note_members_snapshot();
         Ok(SaveSnapshot {
             bytes,
             generation: inner.dirty_generation,
@@ -2842,7 +2860,6 @@ impl Vault {
     /// dirty flag, unless something changed since that snapshot was taken.
     pub fn mark_saved(&self, generation: u64) {
         let mut inner = self.lock();
-        inner.note_members_written(generation);
         if inner.dirty_generation == generation {
             inner.dirty = false;
         }
@@ -2850,7 +2867,8 @@ impl Vault {
 
     /// True when the vault has changes that are not saved to its file yet.
     pub fn is_dirty(&self) -> bool {
-        self.lock().dirty
+        let inner = self.lock();
+        inner.dirty && !inner.is_old_copy()
     }
 
     /// True when this vault holds changes the sync server had not seen as of the last successful
@@ -2858,13 +2876,14 @@ impl Vault {
     /// don't count here; see [`Vault::usage_sync_pending`] and [`Vault::usage_sync_due`].
     pub fn sync_pending(&self) -> bool {
         let inner = self.lock();
-        inner.change_due() || inner.unsynced().0
+        !inner.is_old_copy() && (inner.change_due() || inner.unsynced().0)
     }
 
     /// True when this vault has usage counts the sync server hasn't seen. The next sync (for any
     /// reason) uploads them; on their own they wait for [`Vault::usage_sync_due`].
     pub fn usage_sync_pending(&self) -> bool {
-        self.lock().unsynced().1
+        let inner = self.lock();
+        !inner.is_old_copy() && inner.unsynced().1
     }
 
     /// True when usage counts have waited for a sync for [`USAGE_SYNC_INTERVAL_MS`] (6 hours) at
@@ -3548,6 +3567,12 @@ impl Vault {
     pub(crate) fn check_writable(&self) -> Result<()> {
         self.lock().check_writable()
     }
+
+    /// `Err` for an older copy of a shared vault ([`Vault::open_old_copy`]): it isn't synced, nor are its
+    /// files uploaded or cleaned up by what it knows.
+    pub(crate) fn refuse_old_copy(&self) -> Result<()> {
+        self.lock().refuse_old_copy()
+    }
 }
 
 /// Settings kept in the vault ([`crate::settings`]).
@@ -3688,6 +3713,7 @@ impl Vault {
         if remote.vault_id != inner.vault_id || remote.is_shared() != inner.shared.is_some() {
             return Err(PassError::Conflict(tr!("vault.different_vault")));
         }
+        inner.refuse_old_copy()?;
         if inner.shared.is_some() {
             // The members list first: a newer list may bring a new key, which the items below
             // are then merged with.

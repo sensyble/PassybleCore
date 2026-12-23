@@ -297,6 +297,53 @@ impl BrowserHost {
             agent: self.agent().clone(),
         })
     }
+
+    /// What to tell the user about an older copy of a shared vault, one that didn't open with
+    /// `share.members_rollback`: `OldCopyPreview` as JSON. Nothing is saved or changed.
+    pub fn old_copy_preview(&self, file: Vec<u8>, account: &str) -> HostResult {
+        let p = self.home()?.old_copy_preview(file, account)?;
+        let pins: Vec<Value> = p
+            .pins
+            .iter()
+            .map(|pin| {
+                let mut v = pin_status_json(&pin.status);
+                v["account"] = pin.account.clone().into();
+                v
+            })
+            .collect();
+        Ok(json!({
+            "signed_by": p.signed_by,
+            "signer_fingerprint": p.signer_fingerprint,
+            "signer_status": pin_status_json(&p.signer_status),
+            "epoch": p.epoch,
+            "key_epoch": p.key_epoch,
+            "quantum_resistant": p.quantum_resistant,
+            "remembered_epoch": p.remembered_epoch,
+            "remembered_key_epoch": p.remembered_key_epoch,
+            "remembered_quantum_resistant": p.remembered_quantum_resistant,
+            "accepted_before": p.accepted_before,
+            "lists_behind": p.lists_behind,
+            "key_replaced_since": p.key_replaced_since,
+            "written_at": p.written_at,
+            "role": p.role,
+            "can_confirm": p.can_confirm,
+            "members": p.members,
+            "pins": pins,
+            "changes": p.changes,
+            "confirm": p.confirm,
+        }))
+    }
+
+    /// Opens that older copy to read only. This browser's vault keeps what it remembers.
+    pub fn open_old_copy(&self, file: Vec<u8>, account: &str) -> Result<SharedVault, RpcError> {
+        let home = self.home()?;
+        let vault = Vault::open_old_copy(file, &home, account, self.device_id())?;
+        Ok(SharedVault {
+            vault,
+            home,
+            agent: self.agent().clone(),
+        })
+    }
 }
 
 /// One open shared vault ([`BrowserHost::open_shared`]). The extension keeps its file (IndexedDB,
@@ -343,8 +390,8 @@ impl SharedVault {
     }
 
     /// Merges a copy from the server: `{"added", "updated", "deleted", "unchanged", "notice"}`,
-    /// `notice` as `takeNotice`. Then upload `save()` if `dirty`, and store `takeSave()` of the
-    /// home vault (the accepted list is remembered there).
+    /// `notice` as `takeNotice`. If `dirty`, store `save()` and upload `uploadCopy()`; store
+    /// `takeSave()` of the home vault (the accepted list is remembered there).
     pub fn merge(&self, file: Vec<u8>) -> HostResult {
         let stats = self.vault.merge_remote(file)?;
         if self.home.remember_trust_of(&self.vault)? {
@@ -360,15 +407,56 @@ impl SharedVault {
         }))
     }
 
-    /// The encrypted file to store and upload.
+    /// The encrypted file to store in this browser. The server gets [`SharedVault::upload_copy`].
     pub fn save(&self) -> Result<Vec<u8>, RpcError> {
         Ok(self.vault.serialize()?)
+    }
+
+    /// The encrypted file for the server and a mark for [`SharedVault::uploaded`].
+    pub fn upload_copy(&self) -> Result<(Vec<u8>, String), RpcError> {
+        Ok(self.vault.upload_copy()?)
+    }
+
+    /// The server has the [`SharedVault::upload_copy`] with this mark. This browser's vault may now
+    /// remember its members list. `{"dirty"}`: store `save()` again if so, and `takeSave()`.
+    pub fn uploaded(&self, mark: &str) -> HostResult {
+        self.vault.mark_uploaded(mark);
+        if self.home.remember_trust_of(&self.vault)? {
+            self.agent.save()?;
+        }
+        Ok(json!({ "dirty": self.vault.is_dirty() }))
+    }
+
+    /// Whether the server takes uploads of this vault ([`Vault::set_upload_allowed`]).
+    pub fn set_upload_allowed(&self, allowed: bool) {
+        self.vault.set_upload_allowed(allowed);
+    }
+
+    /// A manager makes this older copy ([`BrowserHost::open_old_copy`]) the current vault
+    /// ([`Vault::confirm_old_copy`]): `remove` is a JSON array of accounts, `directory` one of
+    /// `PublicKeys`. The new `SharedInfo`; then store and upload as after any member change.
+    pub fn confirm_old_copy(
+        &self,
+        confirmed: &str,
+        items_may_be_changed: bool,
+        remove: &str,
+        directory: &str,
+    ) -> HostResult {
+        let remove: Vec<String> = parse("remove", remove)?;
+        let directory: Vec<PublicKeys> = parse("directory", directory)?;
+        Ok(value(&self.vault.confirm_old_copy(
+            &self.home,
+            confirmed,
+            items_may_be_changed,
+            remove,
+            directory,
+        )?))
     }
 
     /// Member changes (a manager): a JSON array of `MemberChange` (`{"op": "add", "keys",
     /// "role", "group"}`, …). Every key it wraps to must be pinned in this browser's vault
     /// ([`BrowserHost::pin_contact`]; refused otherwise, see [`BrowserHost::unpinned_changes`]).
-    /// The new `SharedInfo`; then upload `save()`.
+    /// The new `SharedInfo`; then upload `uploadCopy()`.
     pub fn change_members(&self, changes: &str) -> HostResult {
         let changes: Vec<MemberChange> = parse("changes", changes)?;
         Ok(value(&self.vault.change_members_pinned(changes, &self.home)?))
@@ -384,7 +472,7 @@ impl SharedVault {
 
     /// After every open and sync (a manager), with the members' `PublicKeys` (JSON array): makes
     /// the vault quantum-resistant once every member has updated, and gives waiting members
-    /// access once they have. `{"changed"}`: upload `save()` when `true`.
+    /// access once they have. `{"changed"}`: upload `uploadCopy()` when `true`.
     pub fn pq_maintain(&self, directory: &str) -> HostResult {
         let directory: Vec<PublicKeys> = parse("directory", directory)?;
         Ok(json!({ "changed": self.vault.pq_maintain(directory)? }))
@@ -392,7 +480,7 @@ impl SharedVault {
 
     /// "Upgrade now" (a manager): quantum-resistant at once; members without published X-Wing
     /// keys in `directory` lose access until they update. The new `SharedInfo`; then upload
-    /// `save()`.
+    /// `uploadCopy()`.
     pub fn pq_upgrade_now(&self, directory: &str) -> HostResult {
         let directory: Vec<PublicKeys> = parse("directory", directory)?;
         Ok(value(&self.vault.pq_upgrade_now(directory)?))
@@ -409,7 +497,7 @@ impl SharedVault {
             .unwrap_or(Value::Null))
     }
 
-    /// This account leaves (a manager while another remains). Upload `save()`, then delete the
+    /// This account leaves (a manager while another remains). Upload `uploadCopy()`, then delete the
     /// file.
     pub fn leave(&self) -> HostResult {
         self.vault.leave_shared()?;

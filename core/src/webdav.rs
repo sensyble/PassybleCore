@@ -252,6 +252,7 @@ fn is_weak(etag: &str) -> bool {
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn webdav_sync(vault: Arc<Vault>, config: WebDavConfig) -> Result<SyncResult> {
     use crate::attachments::Remote as _;
+    vault.refuse_old_copy()?;
     let files = crate::attachments::webdav::WebDavBlobs::new(&config);
     let storage = url_key(&config.url);
     crate::attachments::ready(async {
