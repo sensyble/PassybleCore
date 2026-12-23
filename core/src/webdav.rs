@@ -231,6 +231,12 @@ fn upload(
     }
 }
 
+/// Whether the server refused the upload since this account may not change the vault's members list.
+fn is_members_refusal(e: &PassError) -> bool {
+    let key = "server.members_manager_only";
+    matches!(e, PassError::Network(m) if crate::core_message_is(m.clone(), key.into()))
+}
+
 /// A weak ETag (`W/"..."`).
 fn is_weak(etag: &str) -> bool {
     etag.trim_start().starts_with("W/")
@@ -247,7 +253,9 @@ fn is_weak(etag: &str) -> bool {
 /// File attachments waiting for upload go first, to `<vault file URL>.files/`, then the vault file
 /// (see [`crate::attachments`]). A file that can't go up never holds the vault file back: it waits
 /// for the next sync, and [`SyncResult::files_waiting`] says why. An error may come after others'
-/// changes were merged, so persist the vault then too. Once a day after a sync, blobs no item has
+/// changes were merged, so persist the vault then too. A Passyble server that refuses a changed members
+/// list (`members_manager_only`) is asked for its own once more: the vault may go back to that and is then
+/// uploaded ([`Vault::set_members_allowed`]). Once a day after a sync, blobs no item has
 /// used for 30 days are deleted there.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn webdav_sync(vault: Arc<Vault>, config: WebDavConfig) -> Result<SyncResult> {
@@ -276,6 +284,8 @@ fn sync_vault(vault: &Vault, config: &WebDavConfig) -> Result<SyncResult> {
     let mut known = vault.sync_state(&key);
     let mut total = MergeStats::default();
     let mut weak_rejected = false;
+    // The server refused a members list this device made ([`Vault::set_members_allowed`]).
+    let mut refused: Option<PassError> = None;
     let done = |stats: MergeStats, uploaded: bool, created_remote: bool, remote_bytes| {
         Ok(SyncResult {
             stats,
@@ -286,7 +296,11 @@ fn sync_vault(vault: &Vault, config: &WebDavConfig) -> Result<SyncResult> {
         })
     };
     for _ in 0..MAX_ATTEMPTS {
-        let known_etag = known.as_ref().and_then(|k| k.etag.clone());
+        let look_again = vault.looks_again();
+        let known_etag = known
+            .as_ref()
+            .filter(|_| !look_again)
+            .and_then(|k| k.etag.clone());
         let (etag, create) = match fetch(&client, config, known_etag.as_deref())? {
             Fetched::NotModified => {
                 let Some(state) = &known else {
@@ -306,7 +320,7 @@ fn sync_vault(vault: &Vault, config: &WebDavConfig) -> Result<SyncResult> {
                 let fingerprint = parsed.fingerprint();
                 // Same contents as last time (server ignores If-None-Match or has no ETags): already merged.
                 let seen = known.as_ref().is_some_and(|k| k.fingerprint == fingerprint);
-                if !seen {
+                if !seen || look_again {
                     let stats = vault.merge_parsed(&parsed)?;
                     total.added += stats.added;
                     total.updated += stats.updated;
@@ -337,8 +351,22 @@ fn sync_vault(vault: &Vault, config: &WebDavConfig) -> Result<SyncResult> {
         } else {
             etag
         };
+        // Still the same list: it would only be refused again.
+        if let Some(e) = refused.take_if(|_| vault.has_refused_list()) {
+            return Err(e);
+        }
         let (bytes, fingerprint) = vault.snapshot()?;
-        match upload(&client, config, &bytes, etag.as_deref(), create)? {
+        let answer = match upload(&client, config, &bytes, etag.as_deref(), create) {
+            // Once per sync: a second refusal is the answer.
+            Err(e)
+                if refused.is_none() && is_members_refusal(&e) && vault.note_members_refused() =>
+            {
+                refused = Some(e);
+                continue;
+            }
+            answer => answer?,
+        };
+        match answer {
             Uploaded::Stored(new_etag) => {
                 vault.set_sync_state(SyncState {
                     url: key,
@@ -357,7 +385,7 @@ fn sync_vault(vault: &Vault, config: &WebDavConfig) -> Result<SyncResult> {
             }
         }
     }
-    Err(PassError::Conflict(tr!("webdav.kept_changing")))
+    Err(refused.unwrap_or_else(|| PassError::Conflict(tr!("webdav.kept_changing"))))
 }
 
 /// Replaces the remote file with `vault` without merging, e.g. "Start a new empty vault" after a password

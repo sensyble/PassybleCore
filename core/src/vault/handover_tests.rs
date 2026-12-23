@@ -1610,8 +1610,8 @@ fn a_vault_that_got_no_new_key_is_not_handed_out() {
         // Keys that can't sign for Olga.
         let broken = open();
         broken.lock().shared.as_mut().unwrap().keyset = keys(OLGA);
-        assert!(err_is(with_new_key(broken), "error.internal"));
-        assert!(with_new_key(open()).is_ok());
+        assert!(err_is(with_new_key(broken, &t.olga_home), "error.internal"));
+        assert!(with_new_key(open(), &t.olga_home).is_ok());
     }
 }
 
@@ -2116,6 +2116,38 @@ fn a_used_handover_does_not_answer_for_a_later_one() {
             assert!(t.preview(&taken_file, made).unwrap().finished);
             assert!(t.open(&taken_file, made).is_ok());
         }
+    }
+}
+
+/// The server doesn't know yet that Olga manages the vault, and refuses the file with the handover's list.
+/// The old list, without her as a manager, doesn't undo the handover.
+#[test]
+fn a_handover_waits_for_the_server_to_know_the_new_manager() {
+    for (pq, role) in [
+        (true, None),
+        (true, Some(MemberRole::Edit)),
+        (false, None),
+        (false, Some(MemberRole::View)),
+    ] {
+        let t = team_with(pq, role);
+        let file = uploaded(&t.vault);
+        let made = t.create().unwrap();
+        let v = t.open(&file, &made).unwrap();
+        v.upsert(login("Olga's")).unwrap();
+        let before = v.shared_info();
+        v.set_members_allowed(false);
+        assert!(v.upload_copy().is_err());
+        v.merge_remote(file).unwrap();
+        assert_eq!(v.shared_info(), before);
+        assert_eq!(v.shared_role(), Some(MemberRole::Manage));
+        assert!(v.take_members_notice().is_none_or(|n| n.dropped.is_empty()));
+        v.set_members_allowed(true);
+        let ed = Vault::open_shared(&uploaded(&v), &t.ed, None, "ed").unwrap();
+        assert!(titles(&ed).contains(&"Olga's".to_string()));
+
+        // Nor does somebody seal one whom the server takes no list from.
+        t.vault.set_members_allowed(false);
+        assert!(err_is(t.create(), "share.members_not_allowed"));
     }
 }
 

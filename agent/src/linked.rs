@@ -35,11 +35,21 @@ pub struct LinkedVaultConfig {
     /// members and while the organisation's plan isn't live). False: sync only downloads and
     /// merges, never uploads, and nothing in the vault may be changed here.
     pub writable: bool,
+    /// The server lets this account change who has access (`whoami` `manage`, anew with every answer;
+    /// `true` for a vault that isn't on a Passyble server). False: no members list is made here
+    /// (`Vault::set_members_allowed`), whatever the list in the vault says about this account.
+    pub manage: bool,
     /// The organisation in the account service's registry, if any (display, policies).
     pub org: Option<String>,
 }
 
 impl LinkedVaultConfig {
+    /// Tells `vault` what the server takes from this account.
+    fn limit(&self, vault: &Vault) {
+        vault.set_members_allowed(self.manage);
+        vault.set_upload_allowed(self.writable);
+    }
+
     /// A local-only entry (no server): tests, and hosts that sync the file themselves.
     pub fn local(key: &str, name: &str, account: &str, path: PathBuf) -> LinkedVaultConfig {
         LinkedVaultConfig {
@@ -50,6 +60,7 @@ impl LinkedVaultConfig {
             #[cfg(feature = "webdav")]
             webdav: None,
             writable: true,
+            manage: true,
             org: None,
         }
     }
@@ -304,6 +315,7 @@ pub(crate) fn error_code(e: &PassError) -> &'static str {
         PassError::Network(_) if is("server.read_only_member") => "read_only_member",
         PassError::Network(_) if is("server.subscription_inactive") => "subscription_inactive",
         PassError::Network(_) if is("server.account_suspended") => "account_suspended",
+        PassError::Network(_) if is("server.members_manager_only") => "members_manager_only",
         PassError::Network(_) if is("server.no_vault_access") => "not_a_member",
         PassError::Network(_) | PassError::CertificateChanged(_) => "network",
         _ => "internal",
@@ -675,7 +687,7 @@ impl Agent {
         };
         for o in kept {
             if let Some(config) = list.iter().find(|c| c.key == o.key) {
-                o.vault.set_upload_allowed(config.writable);
+                config.limit(&o.vault);
             }
         }
         for (path, o) in dropped {
@@ -1147,7 +1159,7 @@ impl Agent {
                     .unwrap_or(VaultKind::Org);
                 if let Some(config) = configs.iter().find(|c| c.key == key) {
                     self.attach_file_cache(&vault, &config.path);
-                    vault.set_upload_allowed(config.writable);
+                    config.limit(&vault);
                 }
                 let id = vault.vault_id();
                 let rt = Runtime {
@@ -1232,7 +1244,7 @@ impl Agent {
         if !vault.is_shared() {
             return Err(PassError::InvalidInput("not a shared vault".into()));
         }
-        vault.set_upload_allowed(config.writable);
+        config.limit(&vault);
         {
             let _one = self.shared_lock();
             self.write_shared(&config.path, &vault)?;
@@ -1266,7 +1278,7 @@ impl Agent {
                 return Err(e);
             }
         };
-        vault.set_upload_allowed(config.writable);
+        config.limit(&vault);
         {
             let _one = self.shared_lock();
             self.write_shared(&config.path, &vault)?;
@@ -1513,7 +1525,7 @@ impl Agent {
         vault: &Arc<Vault>,
         webdav: pass_core::WebDavConfig,
     ) -> Result<pass_core::SyncResult, PassError> {
-        vault.set_upload_allowed(config.writable);
+        config.limit(vault);
         if config.writable && vault.can_edit() {
             let mut result = pass_core::webdav_sync(vault.clone(), webdav.clone())?;
             // A lost member change applied again by the merge, or a key replaced after a manager

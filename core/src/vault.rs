@@ -2561,6 +2561,9 @@ impl Vault {
     #[cfg(feature = "sync-core")]
     pub(crate) fn snapshot(&self) -> Result<(Vec<u8>, String)> {
         let mut inner = self.lock();
+        if inner.upload_refused() {
+            return Err(PassError::Network(tr!("server.members_manager_only")));
+        }
         let bytes = inner.encode_file(false)?;
         let fingerprint = inner.fingerprint();
         inner.note_members_sent(&fingerprint);

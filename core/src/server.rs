@@ -236,6 +236,7 @@ pub const SHARED_VAULT_ERRORS: &[&str] = &[
     "not_vault_manager",
     "member_via_group",
     "vault_limit",
+    "members_manager_only",
 ];
 
 pub(crate) fn shared_vault_error(code: &str) -> Option<PassError> {
@@ -248,6 +249,7 @@ pub(crate) fn shared_vault_error(code: &str) -> Option<PassError> {
         "not_vault_manager" => tr!("server.not_vault_manager"),
         "member_via_group" => tr!("server.member_via_group"),
         "vault_limit" => tr!("server.vault_limit"),
+        "members_manager_only" => tr!("server.members_manager_only"),
         _ => return None,
     };
     Some(PassError::Network(text))

@@ -28,6 +28,18 @@ struct Store {
     /// Handle the next PUT, then close the connection without answering (a timeout or a dropped
     /// connection after the server stored the upload).
     lose_put_answer: bool,
+    /// Refuse a PUT with another members list than the stored file's (`403 members_manager_only`), as
+    /// Passyble Server does for somebody who doesn't manage the vault.
+    keep_members: bool,
+    /// Refuse every PUT that way.
+    refuse_members: bool,
+}
+
+/// The part of a shared vault's file with the genesis and the members list, byte for byte.
+fn list_part(file: &[u8]) -> String {
+    let file = String::from_utf8(file.to_vec()).unwrap();
+    let at = file.rfind(r#""access":"members""#).unwrap();
+    file[at..].to_string()
 }
 
 impl Store {
@@ -95,6 +107,14 @@ fn serve(store: Arc<Mutex<Store>>) -> String {
                     let (status, content_type, payload) = store.reject.clone().unwrap();
                     (status, format!("Content-Type: {content_type}\r\n"), payload)
                 }
+                "PUT"
+                    if store.refuse_members
+                        || (store.keep_members
+                            && list_part(&body) != list_part(store.body.as_ref().unwrap())) =>
+                {
+                    let code = "X-Pass-Error: members_manager_only\r\n";
+                    (403, code.to_string(), Vec::new())
+                }
                 "PUT" => {
                     if let Some(other) = store.race.take() {
                         store.body = Some(other);
@@ -130,6 +150,7 @@ fn serve(store: Arc<Mutex<Store>>) -> String {
                 200 => "OK",
                 201 => "Created",
                 304 => "Not Modified",
+                403 => "Forbidden",
                 404 => "Not Found",
                 412 => "Precondition Failed",
                 507 => "Insufficient Storage",
@@ -721,4 +742,167 @@ fn two_devices_creating_the_remote_file_at_once_both_keep_their_items() {
         ]
     );
     assert_eq!(remote_titles(&store), ["from a", "from b"]);
+}
+
+/// Bob and Alice manage a shared vault, Carol edits. The file is on the server, and Alice's device has
+/// synced it.
+struct Shared {
+    store: Arc<Mutex<Store>>,
+    config: WebDavConfig,
+    alice: Arc<Vault>,
+    bob: Arc<Vault>,
+    carol: UserKeyset,
+}
+
+fn shared() -> Shared {
+    let [alice, bob, carol] =
+        ["acc_alice", "acc_bob", "acc_carol"].map(|a| UserKeyset::generate(a).unwrap());
+    let home = Vault::create_with_kdf("demo master", "bob-home", fast_kdf()).unwrap();
+    let vault = Vault::create_shared(&bob, SharedKind::Org, None, "bob").unwrap();
+    for (who, role) in [(&alice, MemberRole::Manage), (&carol, MemberRole::Edit)] {
+        let keys = who.public_keys();
+        home.pin_contact(keys.clone(), PERSONAL_SCOPE, &keys.fingerprint())
+            .unwrap();
+        vault.add_member(keys, role, None, &home).unwrap();
+    }
+    vault.upsert(item("Router")).unwrap();
+    let (store, config) = setup(true);
+    webdav_sync(vault.clone(), config.clone()).unwrap();
+    let file = webdav_download(config.clone()).unwrap();
+    let alice = Vault::open_shared(&file, &alice, None, "alice").unwrap();
+    webdav_sync(alice.clone(), config.clone()).unwrap();
+    let mut s = store.lock().unwrap();
+    s.keep_members = true;
+    s.take_log();
+    drop(s);
+    Shared {
+        store,
+        config,
+        alice,
+        bob: vault,
+        carol,
+    }
+}
+
+impl Shared {
+    fn sync(&self) -> Result<SyncResult> {
+        webdav_sync(self.alice.clone(), self.config.clone())
+    }
+
+    /// Alice removes Carol, which the server doesn't take from her any more.
+    fn removes_carol(&self) {
+        self.alice.remove_member("acc_carol").unwrap();
+        self.alice.upsert(item("Mine")).unwrap();
+    }
+
+    /// Bob makes Alice an editor. The server takes that from him.
+    fn demotes_alice(&self) {
+        self.bob
+            .set_member_role("acc_alice", MemberRole::Edit)
+            .unwrap();
+        let file = self.bob.upload_copy().unwrap().0;
+        let mut store = self.store.lock().unwrap();
+        store.body = Some(file);
+        store.version += 1;
+    }
+
+    fn requests(&self) -> Vec<(String, u16)> {
+        requests(&self.store)
+    }
+
+    fn refused(&self) {
+        match self.sync() {
+            Err(PassError::Network(m)) => {
+                assert!(core_message_is(m, "server.members_manager_only".into()))
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn carol_reads(&self) -> Vec<String> {
+        let file = self.store.lock().unwrap().body.clone().unwrap();
+        titles(&Vault::open_shared(&file, &self.carol, None, "carol").unwrap())
+    }
+}
+
+/// An app that never says what the server allows: the refusal does, and the same sync settles it.
+#[test]
+fn a_refused_members_list_is_given_up_in_the_same_sync() {
+    let s = shared();
+    s.removes_carol();
+    s.demotes_alice();
+    assert!(s.sync().unwrap().uploaded);
+    assert_eq!(
+        s.requests(),
+        [req("GET", 200), req("PUT", 403), req("GET", 200), req("PUT", 201)]
+    );
+    let notice = s.alice.take_members_notice().unwrap();
+    let account = "acc_carol".into();
+    assert_eq!(notice.dropped, [MemberChange::Remove { account }]);
+    assert_eq!(s.carol_reads(), ["Mine", "Router"]);
+    s.alice.upsert(item("Next")).unwrap();
+    assert!(s.sync().unwrap().uploaded);
+    assert_eq!(s.requests(), [req("GET", 304), req("PUT", 201)]);
+    assert_eq!(s.carol_reads(), ["Mine", "Next", "Router"]);
+}
+
+/// The server's list still has Alice as a manager: she waits, and every sync asks as little as possible.
+#[test]
+fn a_refused_members_list_waits_for_a_managers() {
+    let s = shared();
+    s.removes_carol();
+    s.refused();
+    assert_eq!(s.requests(), [req("GET", 304), req("PUT", 403), req("GET", 200)]);
+    s.refused();
+    assert_eq!(s.requests(), [req("GET", 304), req("PUT", 403)]);
+    // Told by the app, it doesn't even try.
+    s.alice.set_members_allowed(false);
+    s.refused();
+    assert_eq!(s.requests(), [req("GET", 200)]);
+    s.refused();
+    assert_eq!(s.requests(), [req("GET", 304)]);
+    assert_eq!(titles(&s.alice), ["Mine", "Router"]);
+    assert!(s.alice.take_members_notice().is_none());
+
+    s.demotes_alice();
+    assert!(s.sync().unwrap().uploaded);
+    assert_eq!(s.requests(), [req("GET", 200), req("PUT", 201)]);
+    assert_eq!(s.carol_reads(), ["Mine", "Router"]);
+}
+
+/// The app hears that Alice is no manager when the server's list has been merged already.
+#[test]
+fn a_list_merged_before_is_looked_at_again() {
+    let s = shared();
+    s.removes_carol();
+    s.demotes_alice();
+    s.store.lock().unwrap().reject = Some((503, "text/plain", Vec::new()));
+    assert!(s.sync().is_err());
+    s.store.lock().unwrap().reject = None;
+    s.requests();
+    s.alice.set_members_allowed(false);
+    assert!(s.sync().unwrap().uploaded);
+    assert_eq!(s.requests(), [req("GET", 200), req("PUT", 201)]);
+    assert_eq!(s.carol_reads(), ["Mine", "Router"]);
+}
+
+/// A server that refuses whatever it gets is asked twice at most.
+#[test]
+fn a_second_refusal_ends_the_sync() {
+    let s = shared();
+    s.store.lock().unwrap().refuse_members = true;
+    // No list of her own: nothing to give up, so no second try.
+    s.alice.upsert(item("Mine")).unwrap();
+    s.refused();
+    assert_eq!(s.requests(), [req("GET", 304), req("PUT", 403)]);
+    let s = shared();
+    s.store.lock().unwrap().refuse_members = true;
+    s.removes_carol();
+    s.demotes_alice();
+    s.refused();
+    let twice = [req("GET", 200), req("PUT", 403), req("GET", 200), req("PUT", 403)];
+    assert_eq!(s.requests(), twice);
+    s.refused();
+    assert_eq!(s.requests(), [req("GET", 304), req("PUT", 403)]);
+    assert_eq!(titles(&s.alice), ["Mine", "Router"]);
 }

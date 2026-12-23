@@ -503,7 +503,7 @@ impl Vault {
                 shared.only_published(&h.vault_id, c.trust.path);
             }
         }
-        with_new_key(vault)
+        with_new_key(vault, home)
     }
 
     /// What the user is asked when a shared vault doesn't open with `share.handover_not_confirmed` and
@@ -560,18 +560,16 @@ impl Vault {
         if confirmed != c.confirm {
             return Err(PassError::Conflict(tr!("share.takeover_changed")));
         }
-        with_new_key(Self::open_shared_parsed(
-            c.parsed,
-            &c.keyset,
-            c.trust.as_ref(),
-            device_id,
-            true,
-        )?)
+        let vault =
+            Self::open_shared_parsed(c.parsed, &c.keyset, c.trust.as_ref(), device_id, true)?;
+        with_new_key(vault, home)
     }
 }
 
 /// Makes the new key at once when the signer left. Never hands out a vault still on the old one.
-fn with_new_key(vault: Arc<Vault>) -> Result<Arc<Vault>> {
+fn with_new_key(vault: Arc<Vault>, home: &Vault) -> Result<Arc<Vault>> {
+    let record = home.stored_share_trust(&vault.vault_id());
+    vault.lock().note_remembered(record);
     vault.lock().settle_members();
     let still_old = |inner: &Inner| {
         let shared = inner.shared.as_ref();
@@ -709,6 +707,7 @@ impl Vault {
     fn seal_handover(&self, owner: &PublicKeys) -> Result<VaultHandoverCreated> {
         let inner = self.lock();
         let (shared, org) = only_manager(&inner)?;
+        shared.check_may_change_members()?;
         // The list and the key are about to change: the handover would be stale from the start.
         if inner.change_waits() {
             return Err(PassError::InvalidInput(tr!("share.handover_sync_first")));

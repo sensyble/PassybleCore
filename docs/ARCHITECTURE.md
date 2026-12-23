@@ -1558,13 +1558,40 @@ for a personal vault (§1):
   has to show: nobody was removed) nor because one is due. Such a list would keep nobody out, since nobody would ever get
   it, and the vault here would show members and a key that aren't true anywhere else. Items are still saved here with
   the key everybody has; whoever left has that key, but not this file. A file made for an upload always gets the new key
-  first, whatever the app said. With `true` the change is due again.
+  first, whatever the app said about uploads (but see the next point). With `true` the change is due again.
+* **An account the server takes no members list from.** Passyble Server refuses an upload with another members list than
+  the stored file's unless the account manages the vault there (`403 members_manager_only`). The signed list and the role
+  on the server can differ: the account service changes the role at once, a manager's app signs it later. So the app
+  passes on `whoami`'s `manage` with `set_members_allowed`, and a refused upload counts as `false` too. While it is
+  `false` no list is made here, neither for the user (`share.members_not_allowed`, to be shown) nor because one is due, nor for an upload.
+  Items go up with the key everybody has. If somebody who left has that key, it stays in use until a manager's app has
+  written the vault (`key_change_due`).
+* **Going back to the server's list** (`SharedState::gives_way`). A device may already have made such a list: a removal
+  while it was offline, or a new key before the app knew better. That list comes later in the order, so the device would keep
+  it, and none of its edits would ever reach the others. It gives the list up for the server's only if all of this holds:
+  1. The app said that this account may not change members, or the server refused the upload for it.
+  2. The server never had this device's list, as far as this device or the synced trust record knows. Otherwise the server
+     is behind (restored from a backup), and the device waits for a manager who has the newer one.
+  3. The server's list verifies, and isn't older than the newest one the server is known to have had.
+  4. That list, signed by a manager, doesn't have this account as a manager. Without this a server could make a real manager's
+     device undo a removal and encrypt new items with a key the removed person has.
+  5. This account signed every list that would be given up. A handover that isn't uploaded yet has one by the member who
+     left, and the server may only be late to know the new manager.
+
+  The vault takes the server's list with its key. Its own key becomes an earlier key, and every item, setting and usage
+  record is encrypted again before the next write, so nothing leaves the device with a key the others don't have. All edits
+  stay. The member changes made here are in `MembersNotice::dropped`, since the person who was to be removed still has the
+  vault; `key_change_failed` says that a key somebody who left has is in use again. A new key the user asked for without a member change is
+  given up without a notice. If the list has no entry for this account, the merge fails with `share.removed`, as with any
+  newer list. In every other case the device keeps its list, members and key, edits stay here, and a sync fails with
+  `server.members_manager_only`. `webdav_sync` tries this within the sync that was refused, once.
 * **What an app does with a shared vault**, in this order. `remember_trust_of` is never too early, also after `open_handover` and `open_takeover`: it takes only what the
   server has.
 
   Desktop agent and Android, where the core syncs (after a merge from step 2 on):
   1. `open_shared_with_home` with the device's own file, else with a download. On `share.members_rollback` see §15.4.
-  2. `set_upload_allowed`, before anything is written.
+  2. `set_members_allowed` (`whoami`'s `manage`; again after every `whoami`) and `set_upload_allowed`, before anything
+     is written.
   3. For a vault this account manages: `pq_maintain(directory)`, also when the vault is quantum-resistant already and
      nobody waits (an empty directory will do then).
   4. If `is_dirty()`: `save_snapshot()`, store the file, `mark_saved`.
@@ -1573,9 +1600,11 @@ for a personal vault (§1):
   7. `remember_trust_of(shared)` on the home vault, then save and sync the home vault.
 
   Browser extension, which uploads by itself:
-  1. `openShared` with the stored file, else with a download; `setUploadAllowed`; `pqMaintain`.
+  1. `openShared` with the stored file, else with a download; `setMembersAllowed`, `setUploadAllowed`; `pqMaintain`.
   2. Store `save()` and `takeSave()`.
   3. `uploadCopy()`: upload its `file` with `If-Match`; on a conflict download, `merge` and repeat from step 2.
+     On `403 members_manager_only` call `setMembersAllowed(false)`, download, `merge` and repeat from step 2, once per
+     sync. If `uploadCopy()` fails with `server.members_manager_only`, show that and go on with step 5.
   4. `uploaded(mark)`, then store `save()` again if it says `dirty`, and `takeSave()`.
   5. `takeNotice()`.
 
@@ -1674,6 +1703,7 @@ recovery code ("it opens with your Passyble account").
 | Two managers change members at once | the order of §15.4; the losing manager's device applies its lost changes again, or drops and reports them | `two_managers_changing_members_at_once_converge`, `a_removal_wins_over_a_concurrent_change_and_no_item_is_lost`, `two_concurrent_removals_keep_both_keys_and_every_item`, `a_lost_member_change_is_applied_again_and_reported`, `a_lost_change_that_no_longer_makes_sense_is_dropped`, `a_lost_change_is_dropped_when_its_manager_no_longer_manages`, `a_change_built_on_is_not_applied_twice`, `a_lost_member_change_is_applied_again_after_a_restart`, `a_change_lost_before_the_restart_is_applied_again_on_open`, `a_confirmed_change_is_not_applied_again_on_open` |
 | A manager who left keeps reading what is added later (they made the key their leave rotated to) | the next remaining manager replaces the key, together with changes of their own that they apply again, and also later if an older app kept it; a lost leave is applied again | `a_manager_can_leave_and_the_next_manager_replaces_the_key`, `a_lost_leave_is_applied_again`, `a_change_applied_again_after_a_leave_comes_with_a_new_key`, `a_vault_that_kept_the_key_of_somebody_who_left_gets_a_new_one_once`, `a_made_up_leave_in_the_file_changes_nothing` |
 | A device makes a list nobody else ever gets, and the user's other devices refuse every file there is | the trust record names only lists the server has, and opening makes none (§15.4, §15.5) | `unsent_tests.rs`: `a_list_only_this_device_has_locks_no_other_device_out`, `only_a_list_the_server_has_is_remembered`, `opening_and_closing_leaves_the_vault_open_for_every_device` |
+| A former manager's device keeps a list the server doesn't take, and its edits never reach the others; or a server gets a manager's device to undo a removal | it goes back to the server's list only if a manager signed there that this account no longer manages the vault, and the server never had the device's own (§15.5) | `server_role_tests.rs`: `a_former_managers_device_goes_back_to_the_servers_list`, `a_list_with_the_account_as_manager_changes_nothing`, `a_list_the_server_had_is_never_given_up`, `a_list_somebody_else_signed_is_not_given_up` |
 | The host marks a list as "only on this device", so that nothing is remembered and it can serve an older one later | the mark is signed by the user's keyset for this device and list | `unsent_tests.rs`: `nobody_else_can_say_that_a_list_is_only_here` |
 | Somebody removed comes back when the changes of the manager who removed them are applied again | changes count per person, a removal wins a doubt (§15.5) | `net_change_tests.rs`: `somebody_added_and_removed_again_stays_out`, `nobody_whose_last_change_was_a_removal_is_in_the_list` |
 | The host serves an old copy to a user whose record is ahead of it, to have it confirmed | read only until a manager confirms the list as shown; a former manager can't; false items need a separate yes (§15.4) | `old_copy_tests.rs` |
@@ -1694,9 +1724,9 @@ recovery code ("it opens with your Passyble account").
   account service revokes their server access when they are removed, and uploads to the server are conditional
   (`If-Match`), so this needs the host's help.
 * **A demoted manager who is still an editor** may upload, and could sign such a list from before with a higher key
-  epoch. Every app follows it: the list alone doesn't show that the role was taken away on another branch. Only the server can
-  refuse it, by taking a changed members list from nobody but the vault's managers. In a cloud folder, on WebDAV or on Google
-  Drive nothing does. Removing the person ends it on Passyble's own servers.
+  epoch. Every app follows it: the list alone doesn't show that the role was taken away on another branch. Passyble Server
+  refuses it (`members_manager_only`): it takes a changed members list from nobody but the vault's managers. In a cloud folder, on WebDAV or on Google
+  Drive nothing does.
 * **The trust record merges last-writer-wins** like every vault setting; two of the user's devices that accepted
   different lists keep the one written last, which is still a genuine list.
 * **What a member downloaded stays theirs.** Removal stops future access only.

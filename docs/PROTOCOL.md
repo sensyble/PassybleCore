@@ -850,10 +850,15 @@ constructor Vault::open_shared_with_home(file: Vec<u8>, home: &Vault, account: &
     // Crypto: list not signed by a manager / not a member / other keys / can't be tied to what this device knows;
     // Conflict: an older list than this user's devices accepted (download again), or another vault under this id.
     // is_dirty() right after it: a change is due (a new key after a manager left, a lost member change). Then, in this
-    // order: set_upload_allowed, pq_maintain(directory) for a manager, save_snapshot + store + mark_saved, sync, store again
+    // order: set_members_allowed, set_upload_allowed, pq_maintain(directory) for a manager, save_snapshot + store + mark_saved, sync, store again
     // if dirty, take_members_notice, home.remember_trust_of(shared), save home (ARCHITECTURE.md §15.5)
 fn Vault::set_upload_allowed(allowed: bool)  // false: the server takes no uploads of it. No member change is then made here:
     // share.no_upload (InvalidInput) has to be shown, nobody was added or removed
+fn Vault::set_members_allowed(allowed: bool) // whoami's `manage`, after every open and every whoami; true for a vault that
+    // isn't on a Passyble server. false: no members list is made here, whatever the signed list says. A change the user asks
+    // for is share.members_not_allowed (InvalidInput): show it, nobody was added or removed. Items sync as usual. If this
+    // device made a list already, the next sync goes back to the server's, once that no longer has this account as a manager
+    // (MembersNotice.dropped), and until then fails with server.members_manager_only (Network). Item edits stay in the vault
 constructor Vault::open_old_copy(file: Vec<u8>, home: &Vault, account: &str, device_id: &str) -> Result<Vault>   // to read only:
     // everything else is InvalidInput share.old_copy. Try open_shared_with_home with every new download
 fn Vault::is_old_copy() -> bool
@@ -1018,7 +1023,10 @@ come back from every server call and from WebDAV sync (`webdav_sync`, `webdav_do
 instead of reading a plain "authentication failed": `read_only_member` (a view or fill member's upload),
 `subscription_inactive` (the organisation's plan ended: read-only), `account_suspended`, `cloud_managed` (a
 self-hosted route on Passyble Cloud), `no_vault_access` (no longer a member), `not_vault_manager`,
-`member_via_group` (access through a department). `SHARED_VAULT_ERRORS` (Rust) lists them.
+`member_via_group` (access through a department), `members_manager_only` (the upload has another members list than
+the server's, and this account doesn't manage the vault there: the changes stay on this device and go out once a
+manager's app has synced; `webdav_sync` first tries to go back to the server's list, ARCHITECTURE.md §15.5).
+`SHARED_VAULT_ERRORS` (Rust) lists them.
 
 ## 2. Desktop agent IPC (agent ⇄ native host ⇄ extension)
 
@@ -1575,7 +1583,7 @@ the vault that holds it. With one vault open the extension shows no vault names.
 `no_keyset` (the account's keys aren't in this home vault: set up sharing on this device first), `not_a_member`
 (removed from the vault), `keys_mismatch` (shared with other keys of this account), `untrusted` (a members list
 this device can't check: compare the manager's fingerprint in the desktop app), `rollback` (an older list than this
-device accepted), `read_only_member`, `subscription_inactive`, `account_suspended`, `network`, `internal`.
+device accepted), `read_only_member`, `members_manager_only` (the server doesn't take this device's members list; the vault stays open and usable), `subscription_inactive`, `account_suspended`, `network`, `internal`.
 Older extensions treat unknown error codes as a failed request, which is what they are.
 
 **Other methods across vaults.** `logins.find`, `logins.search`, `passkey.find`, `icons.get`, `cards.list`,

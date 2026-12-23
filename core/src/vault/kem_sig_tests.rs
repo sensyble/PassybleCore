@@ -56,7 +56,8 @@ pub(super) fn err_is(r: Result<impl std::fmt::Debug>, key: &str) -> bool {
             | PassError::Conflict(t)
             | PassError::InvalidInput(t)
             | PassError::NotFound(t)
-            | PassError::Corrupt(t),
+            | PassError::Corrupt(t)
+            | PassError::Network(t),
         ) => t,
         other => panic!("expected {key}, got {other:?}"),
     };

@@ -1637,6 +1637,7 @@ fn a_vault_that_cant_be_uploaded_keeps_its_members_and_key() {
         pins: Vec::new(),
     });
     cfg.writable = false;
+    assert!(cfg.manage, "managing the vault alone makes no list");
     t.agent.set_linked_vaults(vec![cfg.clone()]);
     let info = |agent: &Agent| {
         let vault = agent.shared_vault(&t.eng.1).unwrap();
@@ -1675,4 +1676,89 @@ fn a_vault_that_cant_be_uploaded_keeps_its_members_and_key() {
     let server = Vault::open_shared(&stored.lock().unwrap(), &bob, None, "phone").unwrap();
     assert_eq!(server.shared_info().unwrap().key_epoch, key + 1);
     assert!(server.items().iter().any(|i| i.title == "Kept here"));
+}
+
+/// The server has made Bob an editor, no manager has signed that yet, and Alice, who left, has the key.
+/// Bob's device makes no list the server would refuse, before and after a restart, and his edits get there.
+/// It takes the next answer of the server at its word.
+#[cfg(feature = "webdav")]
+#[test]
+fn an_account_that_doesnt_manage_the_vault_makes_no_list() {
+    let t = setup();
+    let mut cfg = configs(t.dir.path())[0].clone();
+    let file = std::fs::read(&cfg.path).unwrap();
+    let alice = Vault::open_shared(&file, &t.alice, None, "alice").unwrap();
+    alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    alice.leave_shared().unwrap();
+    let key = alice.shared_info().unwrap().key_epoch;
+    let (url, stored) = old_server(alice.serialize().unwrap());
+    cfg.webdav = Some(pass_core::WebDavConfig {
+        url,
+        username: "bob".into(),
+        password: "demo".into(),
+        pins: Vec::new(),
+    });
+    cfg.manage = false;
+    // As the file has it: opening it as Bob would make the new key.
+    let on_server = || {
+        let file: Value = serde_json::from_slice(&stored.lock().unwrap()).unwrap();
+        file["members"]["cert"]["key_epoch"].as_u64().unwrap()
+    };
+    let check = |agent: &Agent, title: &str| {
+        let vault = agent.shared_vault(&t.eng.1).unwrap();
+        vault.upsert(login(title, "bob", "pw", SITE)).unwrap();
+        assert!(agent.sync_shared(&cfg.key).unwrap().unwrap().uploaded);
+        assert_eq!(on_server(), key);
+        let refused = vault.rotate_shared_key().unwrap_err().to_string();
+        let words = "share.members_not_allowed".to_string();
+        assert!(pass_core::core_message_is(refused, words));
+    };
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    check(&t.agent, "First");
+    t.agent.save_and_lock_as(LockKind::Full).unwrap();
+    let agent = agent_at(t.dir.path(), t.ui.clone());
+    agent.set_linked_vaults(vec![cfg.clone()]);
+    agent.unlock("demo master").unwrap();
+    check(&agent, "Second");
+
+    let manager = LinkedVaultConfig {
+        manage: true,
+        ..cfg.clone()
+    };
+    agent.set_linked_vaults(vec![manager]);
+    assert!(agent.sync_shared(&cfg.key).unwrap().unwrap().uploaded);
+    assert_eq!(on_server(), key + 1);
+}
+
+/// What the app shows for a vault whose list the server doesn't take: its own code, and the vault stays open.
+#[test]
+fn a_refused_members_list_has_its_own_code() {
+    let t = setup();
+    let mut cfg = configs(t.dir.path())[0].clone();
+    let file = std::fs::read(&cfg.path).unwrap();
+    let alice = Vault::open_shared(&file, &t.alice, None, "alice").unwrap();
+    alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    let base = alice.upload_copy().unwrap().0;
+    std::fs::write(&cfg.path, &base).unwrap();
+    let (url, _) = old_server(base);
+    cfg.webdav = Some(pass_core::WebDavConfig {
+        url,
+        username: "bob".into(),
+        password: "demo".into(),
+        pins: Vec::new(),
+    });
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    // Opened again from the new file.
+    t.agent.save_and_lock_as(LockKind::Full).unwrap();
+    t.agent.unlock("demo master").unwrap();
+    t.agent.sync_shared(&cfg.key).unwrap();
+    let vault = t.agent.shared_vault(&t.eng.1).unwrap();
+    vault.rotate_shared_key().unwrap();
+    cfg.manage = false;
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    assert!(t.agent.sync_shared(&cfg.key).is_err());
+    let status = t.agent.linked_status();
+    let eng = status.iter().find(|s| s.key == cfg.key).unwrap();
+    assert!(eng.open);
+    assert_eq!(eng.error.as_ref().unwrap().code, "members_manager_only");
 }

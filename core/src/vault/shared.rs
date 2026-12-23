@@ -97,6 +97,14 @@ pub(crate) struct SharedState {
     local: Option<PendingChanges>,
     /// The app may upload this vault ([`Vault::set_upload_allowed`]).
     uploads: bool,
+    /// The app says the server lets this account change the members list ([`Vault::set_members_allowed`]).
+    members_allowed: bool,
+    /// The server refused a list this device made, since this account doesn't manage the vault there.
+    members_refused: bool,
+    /// The next sync looks at the server's list again, also if that hasn't changed: since the last time
+    /// it became known that this device's own list can't go there ([`SharedState::gives_way`]).
+    #[cfg_attr(not(feature = "webdav"), allow(dead_code))]
+    look_again: bool,
     /// An older copy, open to read only, and what the user's devices remember instead
     /// ([`Vault::open_old_copy`]).
     pub(super) old: Option<ShareTrust>,
@@ -123,6 +131,11 @@ impl Known {
             managers: cert.and_then(|c| manager_ids(vault_id, &c.managers)),
             path,
         }
+    }
+
+    /// Of its last list ([`CertRef::order`]).
+    fn order(&self) -> Option<(bool, u64, u64, &str)> {
+        self.path.last().map(CertRef::order)
     }
 }
 
@@ -152,6 +165,9 @@ impl SharedState {
             kept: PendingChanges::default(),
             local: None,
             uploads: true,
+            members_allowed: true,
+            members_refused: false,
+            look_again: false,
             old: None,
             floor: None,
         }
@@ -189,6 +205,18 @@ impl SharedState {
         }
     }
 
+    /// The current list replaced those this device had made ([`SharedState::gives_way`]). What the user
+    /// hasn't been told of them yet is no longer true.
+    fn undone(&mut self, vault_id: &str, same_key: bool) {
+        let lost = &self.lost;
+        self.notice.reapplied.retain(|c| !lost.contains(c));
+        if !same_key {
+            self.notice.rotated_after_leave = false;
+            self.notice.key_change_failed |=
+                key_known_outside(vault_id, &self.genesis_digest, &self.members);
+        }
+    }
+
     /// The server has the lists up to the last one of `path`, not the one this vault opened with, which was
     /// made here ([`Vault::open_handover`]).
     pub(super) fn only_published(&mut self, vault_id: &str, path: Vec<CertRef>) {
@@ -212,6 +240,18 @@ impl SharedState {
         };
         self.published = Known::of(&file.vault_id, &self.genesis_digest, &self.members, path);
         self.local = Some(local.pending);
+    }
+
+    /// What the user's devices remember may be later than what this device's own file says: the file was
+    /// perhaps not stored any more after an upload, or another device uploaded a list.
+    pub(super) fn note_remembered(&mut self, vault_id: &str, record: Option<ShareTrust>) {
+        if let Some(t) = record {
+            let known = Known::of(vault_id, &self.genesis_digest, &self.members, t.path);
+            self.note_published(Known {
+                managers: t.managers.or(known.managers),
+                path: known.path,
+            });
+        }
     }
 
     /// The other way round, for this device's own file.
@@ -249,13 +289,65 @@ impl SharedState {
 
     /// The server has this list. `true` if that is news.
     fn note_published(&mut self, known: Known) -> bool {
-        let last = |k: &Known| k.path.last().cloned();
-        let (new, old) = (last(&known), last(&self.published));
-        let later = new.as_ref().map(CertRef::order) > old.as_ref().map(CertRef::order);
+        let later = known.order() > self.published.order();
         if later {
             self.published = known;
+            // It took one of this device's.
+            self.members_refused &= self.unpublished();
         }
         later
+    }
+
+    /// Whether this account may change the members list, as far as the server is concerned.
+    fn may_change_members(&self) -> bool {
+        self.members_allowed && !self.members_refused
+    }
+
+    pub(super) fn check_may_change_members(&self) -> Result<()> {
+        if self.may_change_members() {
+            Ok(())
+        } else {
+            Err(PassError::InvalidInput(tr!("share.members_not_allowed")))
+        }
+    }
+
+    /// The server isn't known to have, or to have had, the current list.
+    fn unpublished(&self) -> bool {
+        self.published.path.last().map(|r| &r.digest) != self.path.last().map(|r| &r.digest)
+    }
+
+    /// This device has a list the server doesn't take from this account.
+    fn list_refused(&self) -> bool {
+        self.old.is_none() && !self.may_change_members() && self.unpublished()
+    }
+
+    /// Whether this device gives up its own lists for `theirs`, the server's, which verified with `path`
+    /// but comes before them in [`CertRef::order`]. Otherwise this account's items would never reach the
+    /// others. Only if all of this holds:
+    ///
+    /// * The server doesn't take the current list from this account, and never had it.
+    /// * `theirs` isn't older than what the server is known to have had.
+    /// * `theirs`, which a manager signed, doesn't have this account as a manager. The server alone can't
+    ///   make a manager's device undo a removal and go on with a key the removed person has. While the list
+    ///   still has them as a manager, this device waits for the next one.
+    /// * This account signed every list that is given up. A handover that isn't uploaded yet is somebody
+    ///   else's ([`Vault::open_handover`]), and the server may only be late to know the new manager.
+    fn gives_way(&self, vault_id: &str, theirs: &MembersFile, path: &[CertRef]) -> bool {
+        let mine = theirs.entry(&self.account);
+        if !self.list_refused()
+            || path.last().map(CertRef::order) < self.published.order()
+            || mine.is_some_and(|e| e.role() == MemberRole::Manage)
+        {
+            return false;
+        }
+        let shared = |c: &&CertFile| {
+            let digest = members::cert_digest(vault_id, &self.genesis_digest, c);
+            digest.is_ok_and(|d| path.iter().any(|r| r.digest == d))
+        };
+        std::iter::once(&self.members.cert)
+            .chain(&self.members.chain)
+            .take_while(|c| !shared(c))
+            .all(|c| c.signed_by == self.account)
     }
 
     /// `file`, another copy of this vault, has a list that verified with `path`. The server has it too,
@@ -265,7 +357,10 @@ impl SharedState {
             return;
         };
         let path = match LocalList::of(file, &self.keyset, device_id) {
-            None => path,
+            None => {
+                self.look_again = false;
+                path
+            }
             Some(local) => match local.published(path) {
                 Some(path) => path,
                 None => return,
@@ -689,6 +784,11 @@ impl Inner {
     /// still has the old key. The members who stay re-encrypt their own edits once their devices
     /// adopt the winning list.
     ///
+    /// The one exception from that order: a list only this device has and that the server doesn't take
+    /// from this account gives way to the server's ([`SharedState::gives_way`]). The vault goes back to
+    /// the key of that list, its own becomes an earlier key, and everything is encrypted again before it
+    /// is next written. The member changes made here are dropped, and the user is told.
+    ///
     /// `Err` when the winning list no longer has this device's account (removed) or has other
     /// keys for it: the vault can't follow it. Also when it is a handover to this account that the
     /// user hasn't confirmed ([`takes_over`]): adopting it would give everyone in it a new key.
@@ -708,18 +808,19 @@ impl Inner {
             shared.note_copy(remote, &self.device_id, &path);
             return self.adopt_previous_keys(remote);
         }
-        let Ok(verified) = verify_members(
-            &vault_id,
-            &shared.genesis,
-            &shared.genesis_digest,
-            theirs,
-            &shared.path,
-        ) else {
+        let verify = |known: &[CertRef]| {
+            let genesis = (&shared.genesis, &shared.genesis_digest);
+            verify_members(&vault_id, genesis.0, genesis.1, theirs, known).ok()
+        };
+        // After many lists of its own, the way here no longer has the last one the server knows.
+        let known = Some(&shared.published.path).filter(|p| shared.list_refused() && !p.is_empty());
+        let Some(verified) = verify(&shared.path).or_else(|| verify(known?)) else {
             return Ok(());
         };
         let ours = shared.path.last().cloned().ok_or_else(invalid)?;
         let keyset = shared.keyset.clone();
-        if verified.current.order() > ours.order() {
+        let gives_way = shared.gives_way(&vault_id, theirs, &verified.path);
+        if verified.current.order() > ours.order() || gives_way {
             let entry = theirs
                 .entry(keyset.account())
                 .ok_or_else(|| PassError::Crypto(tr!("share.removed")))?;
@@ -748,8 +849,14 @@ impl Inner {
             let shared = self.shared.as_mut().expect("checked above");
             shared.settle_pending(&vault_id, theirs, true);
             shared.members = theirs.clone();
-            shared.note_copy(remote, &self.device_id, &verified.path);
             shared.path = verified.path;
+            if gives_way {
+                shared.undone(&vault_id, same_key);
+            }
+            let path = shared.path.clone();
+            shared.note_copy(remote, &self.device_id, &path);
+            // A late save of a closed copy of this vault, still with the list that was given up.
+            shared.look_again = shared.list_refused();
             self.header_updated_at = self.header_updated_at.max(remote.header_updated_at);
             self.note_ts(remote.header_updated_at);
             self.changed();
@@ -829,9 +936,12 @@ impl Inner {
     /// closed again leaves nothing behind that no other copy has.
     ///
     /// Never while the app may not upload the vault ([`Vault::set_upload_allowed`]): the new list would
-    /// help nobody, and this file with the old key stays on this device.
+    /// help nobody, and this file with the old key stays on this device. Nor while the server lets this
+    /// account change no members ([`Vault::set_members_allowed`]): it would refuse the file, and the items
+    /// in it wouldn't reach anybody.
     pub(super) fn change_due(&self) -> bool {
-        let due = |s: &SharedState| s.uploads && s.due(&self.vault_id);
+        let may = |s: &SharedState| s.uploads && s.may_change_members();
+        let due = |s: &SharedState| may(s) && s.due(&self.vault_id);
         self.shared.as_ref().is_some_and(due)
     }
 
@@ -855,6 +965,7 @@ impl Inner {
     /// the notice, also a key that couldn't be replaced; the vault stays usable then, and the next
     /// write tries again. `plan`: what [`Vault::pq_maintain`] adds. The changes that were applied again.
     fn make_due_change(&mut self, plan: PqPlan) -> Vec<MemberChange> {
+        self.drop_lost();
         if !self.change_due() {
             return Vec::new();
         }
@@ -886,6 +997,19 @@ impl Inner {
             shared.notice.absorb(notice);
         }
         reapplied
+    }
+
+    /// Nobody applies the lost changes of somebody who no longer manages the vault again. The user is told
+    /// now, also while no list may be made.
+    fn drop_lost(&mut self) {
+        let Some(shared) = self.shared.as_mut() else {
+            return;
+        };
+        if shared.old.is_none() && shared.role() != Some(MemberRole::Manage) {
+            let lost = std::mem::take(&mut shared.lost);
+            let (_, dropped) = classify_lost(&shared.members, &shared.account, lost);
+            shared.notice.dropped.extend(dropped);
+        }
     }
 
     /// Makes `own`, changes of this user that are due ([`classify_lost`]), and `with`, which has to be in
@@ -947,7 +1071,8 @@ impl Inner {
         self.make_due_change(PqPlan::default());
     }
 
-    /// The same for a file that is about to be uploaded, whatever the app said about uploads.
+    /// The same for a file that is about to be uploaded, whatever the app said about uploads. What it said
+    /// about members ([`Vault::set_members_allowed`]) still counts.
     pub(super) fn settle_for_upload(&mut self) {
         let allow = |inner: &mut Inner, uploads| {
             let shared = inner.shared.as_mut();
@@ -956,6 +1081,20 @@ impl Inner {
         let before = allow(self, true);
         self.settle_members();
         allow(self, before);
+    }
+
+    /// [`SharedState::note_remembered`]
+    pub(super) fn note_remembered(&mut self, record: Option<ShareTrust>) {
+        if let Some(shared) = self.shared.as_mut() {
+            shared.note_remembered(&self.vault_id, record);
+        }
+    }
+
+    /// The app said that the server would refuse the current list ([`Vault::set_members_allowed`]).
+    #[cfg(feature = "sync-core")]
+    pub(super) fn upload_refused(&self) -> bool {
+        let refused = |s: &SharedState| !s.members_allowed && s.list_refused();
+        self.shared.as_ref().is_some_and(refused)
     }
 
     /// A file with this fingerprint was made for an upload, for [`Inner::note_members_uploaded`].
@@ -997,6 +1136,7 @@ impl Inner {
         if shared.old.is_some() {
             return Err(old_copy());
         }
+        shared.check_may_change_members()?;
         if !shared.uploads {
             return Err(PassError::InvalidInput(tr!("share.no_upload")));
         }
@@ -1425,6 +1565,7 @@ impl Vault {
         let vault = Self::open_shared_parsed(parsed, &keyset, trust.as_ref(), device_id, false)?;
         {
             let mut inner = vault.lock();
+            inner.note_remembered(trust);
             inner.restore_pending(pending);
             // Only marked: to be stored, and changed by that.
             if inner.change_due() {
@@ -1457,6 +1598,36 @@ impl Vault {
         shared.uploads = allowed;
         if inner.change_due() {
             inner.mark_dirty();
+        }
+    }
+
+    /// Whether the server lets this account change who has access (`true` from the start, and always for a
+    /// vault that isn't on a Passyble server). A Passyble server says it in `whoami` (`manage`): pass that on
+    /// right after opening the vault, before anything is written, and after every `whoami`. The role in the
+    /// members list can be another one for a while, until a manager's app has signed the new list.
+    ///
+    /// While `false`, this device makes no members list at all, not even for an upload: a change the user asks
+    /// for is refused (`share.members_not_allowed`; show it, nobody was added or removed), and a change that is
+    /// due stays due. The server would refuse the file (`members_manager_only`), and with it every item
+    /// changed here. Items can still be edited and uploaded.
+    ///
+    /// If this device has made such a list already, the next sync looks at the server's again. The vault
+    /// goes back to that one if it no longer has this account as a manager. All items are kept, and the
+    /// member changes made here are in [`MembersNotice::dropped`]. Otherwise nothing of the vault can be
+    /// uploaded (`server.members_manager_only`) until a manager's app has synced. An app that syncs by itself says `false`
+    /// here too when the server answers `members_manager_only`, then downloads and merges once more.
+    pub fn set_members_allowed(&self, allowed: bool) {
+        let mut inner = self.lock();
+        let Some(shared) = inner.shared.as_mut() else {
+            return;
+        };
+        let before = std::mem::replace(&mut shared.members_allowed, allowed);
+        if before != allowed {
+            shared.members_refused &= !allowed;
+            shared.look_again = shared.list_refused();
+            if inner.change_due() {
+                inner.mark_dirty();
+            }
         }
     }
 
@@ -1598,7 +1769,9 @@ impl Vault {
     pub fn pq_status(&self, directory: Vec<PublicKeys>) -> Option<QuantumStatus> {
         let inner = self.lock();
         let shared = inner.shared.as_ref()?;
-        let manager = shared.role() == Some(MemberRole::Manage) && shared.old.is_none();
+        let manager = shared.role() == Some(MemberRole::Manage)
+            && shared.old.is_none()
+            && shared.may_change_members();
         let own_kem = shared.keyset.kem_pub().is_some();
         if shared.members.is_pq() {
             let behind: Vec<String> = shared
@@ -1645,11 +1818,14 @@ impl Vault {
     /// after a manager left, member changes to apply again. Call it for every vault this account
     /// manages, also with an empty `directory`, and take the notice ([`Vault::take_members_notice`])
     /// afterwards. `true` when the list changed: save and upload. `false` (nothing to do) for a member
-    /// who doesn't manage the vault, a personal vault, or members still on older apps.
+    /// who doesn't manage the vault, a personal vault, or members still on older apps, and while the vault
+    /// can't be uploaded ([`Vault::set_upload_allowed`]) or the server takes no members list from this
+    /// account ([`Vault::set_members_allowed`]).
     pub fn pq_maintain(&self, directory: Vec<PublicKeys>) -> Result<bool> {
         let mut inner = self.lock();
         let shared = inner.shared.as_ref();
-        let Some(shared) = shared.filter(|s| s.uploads && s.old.is_none()) else {
+        let may = |s: &&SharedState| s.uploads && s.may_change_members() && s.old.is_none();
+        let Some(shared) = shared.filter(may) else {
             return Ok(false);
         };
         let before = shared.members.cert.clone();
@@ -1789,6 +1965,8 @@ impl Vault {
 
     /// This vault's file for an app that uploads it itself (the browser extension; a sync by the core does
     /// this on its own), without what only this device needs, and a mark for [`Vault::mark_uploaded`].
+    /// `server.members_manager_only` (`Network`) if it has a members list the server is known to refuse
+    /// ([`Vault::set_members_allowed`]): download and merge instead.
     #[cfg(feature = "sync-core")]
     pub fn upload_copy(&self) -> Result<(Vec<u8>, String)> {
         self.snapshot()
@@ -1803,6 +1981,32 @@ impl Vault {
         if inner.note_members_uploaded(mark) {
             inner.mark_dirty();
         }
+    }
+
+    /// The server refused an upload since this account may not change the members list. `true` if a sync
+    /// should look at the server's list once more: this vault may go back to it.
+    #[cfg(feature = "webdav")]
+    pub(crate) fn note_members_refused(&self) -> bool {
+        let mut inner = self.lock();
+        let Some(shared) = inner.shared.as_mut() else {
+            return false;
+        };
+        if !std::mem::replace(&mut shared.members_refused, true) {
+            shared.look_again = shared.list_refused();
+        }
+        shared.look_again
+    }
+
+    /// Whether to merge the server's copy even if it hasn't changed.
+    #[cfg(feature = "webdav")]
+    pub(crate) fn looks_again(&self) -> bool {
+        self.lock().shared.as_ref().is_some_and(|s| s.look_again)
+    }
+
+    /// Whether this vault still has a list the server refuses.
+    #[cfg(feature = "webdav")]
+    pub(crate) fn has_refused_list(&self) -> bool {
+        self.lock().shared.as_ref().is_some_and(SharedState::list_refused)
     }
 
     /// The account and public keys (base64) of the manager who signed the current list, if they
@@ -1852,6 +2056,7 @@ impl Vault {
         let vault = Self::open_shared_parsed(parsed, keyset, trust, device_id, false)?;
         {
             let mut inner = vault.lock();
+            inner.note_remembered(trust.cloned());
             inner.restore_pending(PendingChanges::default());
             inner.settle_members();
         }
@@ -2162,3 +2367,7 @@ mod net_change_tests;
 #[cfg(test)]
 #[path = "old_copy_tests.rs"]
 mod old_copy_tests;
+
+#[cfg(test)]
+#[path = "server_role_tests.rs"]
+mod server_role_tests;

@@ -258,7 +258,19 @@ fn a_list_counts_once_it_is_uploaded_and_an_old_copy_opens_to_read() {
         "share.no_upload"
     ));
     shared.set_upload_allowed(true);
+    shared.set_members_allowed(false);
+    assert!(is(
+        shared.change_members(&remove).unwrap_err().message,
+        "share.members_not_allowed"
+    ));
+    shared.set_members_allowed(true);
     shared.change_members(&remove).unwrap();
+    shared.set_members_allowed(false);
+    assert!(is(
+        shared.upload_copy().unwrap_err().message,
+        "server.members_manager_only"
+    ));
+    shared.set_members_allowed(true);
     let own = shared.save().unwrap();
     let (file, mark) = shared.upload_copy().unwrap();
     assert_ne!(own, file);

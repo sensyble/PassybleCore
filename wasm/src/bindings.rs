@@ -763,6 +763,15 @@ impl JsSharedVault {
         self.inner.set_upload_allowed(allowed);
     }
 
+    /// `whoami`'s `manage`: whether the server lets this account change the members. `false`: no
+    /// members list is made here (`share.members_not_allowed`). Call it right after opening, before
+    /// `save()`, and after every `whoami`. Also with `false` when the server refuses an upload with
+    /// `members_manager_only`: then download, `merge`, and upload `uploadCopy()` once more.
+    #[wasm_bindgen(js_name = setMembersAllowed)]
+    pub fn set_members_allowed(&self, allowed: bool) {
+        self.inner.set_members_allowed(allowed);
+    }
+
     /// A manager makes an older copy the current vault: `confirmed` is the preview's `confirm`,
     /// `remove` a JSON array of accounts to leave out, `directory` a JSON array of the members'
     /// `PublicKeys`. `itemsMayBeChanged` must be `true` when the preview says `key_replaced_since`,

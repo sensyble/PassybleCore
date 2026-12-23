@@ -432,6 +432,11 @@ impl SharedVault {
         self.vault.set_upload_allowed(allowed);
     }
 
+    /// Whether the server lets this account change the members ([`Vault::set_members_allowed`]).
+    pub fn set_members_allowed(&self, allowed: bool) {
+        self.vault.set_members_allowed(allowed);
+    }
+
     /// A manager makes this older copy ([`BrowserHost::open_old_copy`]) the current vault
     /// ([`Vault::confirm_old_copy`]): `remove` is a JSON array of accounts, `directory` one of
     /// `PublicKeys`. The new `SharedInfo`; then store and upload as after any member change.

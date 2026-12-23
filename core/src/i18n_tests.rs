@@ -39,6 +39,7 @@ pub(crate) const APP_MATCHED_KEYS: &[&str] = &[
     "share.handover_overtaken",
     "share.handover_stale",
     // An older copy of a shared vault, and a member change that can't be uploaded.
+    "share.members_not_allowed",
     "share.no_upload",
     "share.old_copy",
     "share.old_copy_changed",
