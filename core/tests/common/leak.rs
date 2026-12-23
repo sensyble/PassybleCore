@@ -495,7 +495,7 @@ pub fn assert_no_local_fields(source: &str, file: &[u8]) {
     let json: serde_json::Value = serde_json::from_slice(file)
         .unwrap_or_else(|e| panic!("{source} is not a vault file: {e}"));
     assert_eq!(json["format"], "pass-vault", "{source}");
-    for local in ["sync", "local_members"] {
+    for local in ["sync", "local_members", "local_list"] {
         assert!(json.get(local).is_none(), "{source} carries `{local}`");
     }
 }

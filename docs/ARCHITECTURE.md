@@ -1497,7 +1497,7 @@ in it, and nothing in the file shows that. So the preview says when the vault go
 (`key_replaced_since`: the remembered key epoch is later, or the remembered list is quantum-resistant and the copy isn't),
 and confirming then needs a separate yes (`items_may_be_changed`). An app with a copy that only this device can write (its
 private storage, the desktop's cache of linked vaults) confirms that one and not the download. A vault file in a cloud
-folder, on WebDAV or on Google Drive is no such copy, whoever wrote it last. `forget_share_trust` is no way out here: it makes
+folder, on WebDAV or on Google Drive is no such copy, whoever wrote it last. **An app never offers `forget_share_trust` for a rollback**: it makes
 an old list, with whoever was removed since, the current one without a word, and forgets removals nobody has got yet.
 
 **Which list wins**: of two genuine lists, the one later in the order (v2 list, key epoch, epoch, digest): a
@@ -1559,7 +1559,7 @@ for a personal vault (§1):
   it, and the vault here would show members and a key that aren't true anywhere else. Items are still saved here with
   the key everybody has; whoever left has that key, but not this file. A file made for an upload always gets the new key
   first, whatever the app said. With `true` the change is due again.
-* **What an app does with a shared vault**, in this order. `remember_trust_of` is never too early: it takes only what the
+* **What an app does with a shared vault**, in this order. `remember_trust_of` is never too early, also after `open_handover` and `open_takeover`: it takes only what the
   server has.
 
   Desktop agent and Android, where the core syncs (after a merge from step 2 on):
@@ -1693,6 +1693,10 @@ recovery code ("it opens with your Passyble account").
 * **A removed manager with a colluding host** could still sign a list on a branch from before their removal; the
   account service revokes their server access when they are removed, and uploads to the server are conditional
   (`If-Match`), so this needs the host's help.
+* **A demoted manager who is still an editor** may upload, and could sign such a list from before with a higher key
+  epoch. Every app follows it: the list alone doesn't show that the role was taken away on another branch. Only the server can
+  refuse it, by taking a changed members list from nobody but the vault's managers. In a cloud folder, on WebDAV or on Google
+  Drive nothing does. Removing the person ends it on Passyble's own servers.
 * **The trust record merges last-writer-wins** like every vault setting; two of the user's devices that accepted
   different lists keep the one written last, which is still a genuine list.
 * **What a member downloaded stays theirs.** Removal stops future access only.
@@ -2031,7 +2035,9 @@ allowed it, and to nobody otherwise. The crypto is `core/src/vault/handover.rs`,
   The answer is for one list (`confirm`). Then: open in memory, upload with `If-Match`, keep the local copy and
   `remember_trust_of`, tell the service. On 412 it starts again from the new file, without merging. The local copy is
   written after the upload, so that an upload that lost can't be merged by the next sync; a crash in between is found
-  as `finished`.
+  as `finished`. An app that remembers it before the upload does no harm: the list made here isn't on the server, so the
+  record names the one the download came with, and after a failed upload the handover can be used again on every device
+  of the owner.
 * **Results**: only `stale` and `invalid` are reported by the app itself. Everything else is tried again, and only the
   person gives a handover up (`dismissed`, with a recent sign-in).
 * **What the preview can't prove is said**: members whose keys weren't compared are marked, whoever they are; `anchored:

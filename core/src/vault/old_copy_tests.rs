@@ -238,6 +238,58 @@ fn a_manager_makes_it_the_current_vault_with_a_new_key() {
     }
 }
 
+/// Edits that only this device has, made before it was locked out of its own copy: confirming that copy
+/// takes them along, and nothing goes up before.
+#[test]
+fn edits_nobody_got_are_in_the_new_vault() {
+    for t in teams() {
+        let carol = open(&sent(&t.vault), &t.carol).unwrap();
+        let file = sent(&t.vault);
+        let home = home_of(&t);
+        let own = open_with_home(file.clone(), &home).unwrap();
+        own.upsert(login("Only here")).unwrap();
+        let mut router = own.items().into_iter().find(|i| i.title == "Router");
+        router.as_mut().unwrap().password = "changed here".into();
+        own.upsert(router.unwrap()).unwrap();
+        let own = bytes(&own);
+        // The record is ahead by a list with a new key that nobody has.
+        let lost = open_with_home(file.clone(), &home).unwrap();
+        lost.rotate_shared_key().unwrap();
+        sent(&lost);
+        home.remember_trust_of(&lost).unwrap();
+        assert!(err_is(
+            open_with_home(own.clone(), &home),
+            "share.members_rollback"
+        ));
+
+        let edited = |v: &Vault| {
+            let password = |title: &str| {
+                let item = v.items().into_iter().find(|i| i.title == title);
+                item.map(|i| i.password)
+            };
+            password("Only here").is_some() && password("Router").as_deref() == Some("changed here")
+        };
+        let p = preview(&home, &own);
+        let v = open_old(&home, &own);
+        assert!(edited(&v) && v.is_old_copy());
+        // Neither to the server nor into the file here.
+        assert!(err_is(v.upload_copy(), "share.old_copy"));
+        assert!(err_is(v.save_snapshot().map(drop), "share.old_copy"));
+        // The download doesn't have them.
+        assert!(!edited(&open_old(&home, &file)));
+
+        v.confirm_old_copy(&home, &p.confirm, true, vec![], vec![])
+            .unwrap();
+        assert!(edited(&v) && v.is_dirty() && v.sync_pending());
+        let v = open_with_home(bytes(&v), &home).unwrap();
+        // The first sync merges what the server still has.
+        v.merge_remote(file).unwrap();
+        assert!(edited(&v));
+        carol.merge_remote(sent(&v)).unwrap();
+        assert!(edited(&carol));
+    }
+}
+
 #[test]
 fn a_removal_nobody_got_is_made_with_it() {
     for t in teams() {

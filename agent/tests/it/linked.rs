@@ -805,6 +805,63 @@ fn a_shared_vault_made_here_is_listed_and_saved() {
 
 /// Alice, the other manager, left with the key. Bob's copy can't be written, so his new key is on no
 /// disk. Once it is, the home vault still remembers only the list the server has.
+/// Alice left, and Bob takes her vault over while the server can't be reached. The home vault may sync, so it
+/// remembers only the list the server has: the handover still works on Bob's phone.
+#[test]
+fn a_handover_that_was_not_uploaded_leaves_the_phone_free_to_use_it() {
+    let t = setup();
+    let home = t.agent.vault().unwrap();
+    let bob = home.user_keyset(BOB).unwrap().unwrap().public_keys();
+    let alices = home_verifying(&bob);
+    alices.store_user_keyset(&t.alice).unwrap();
+    let choice = pass_core::HandoverChoice {
+        choice: pass_core::HandoverDecision::Allow,
+        owner: BOB.into(),
+        owner_fingerprint: bob.fingerprint(),
+        at: 1_766_000_000_000,
+    };
+    alices.set_handover_choice("org_acme", choice).unwrap();
+    let org = Some("org_acme".to_string());
+    let vault = Vault::create_shared(&t.alice, SharedKind::Org, org, "alice").unwrap();
+    let made = vault.handover_create(bob, &alices).unwrap();
+    let file = vault.upload_copy().unwrap().0;
+    let open = |home: &Vault| {
+        let (h, secret) = (made.handover(), made.release_secret());
+        let asked = home
+            .handover_preview(file.clone(), h.clone(), secret.clone(), BOB, None)
+            .unwrap();
+        assert!(!asked.finished);
+        let device = "bob-laptop";
+        Vault::open_handover(file.clone(), h, secret, home, BOB, device, &asked.confirm).unwrap()
+    };
+
+    let path = t.dir.path().join("shared").join("left.vault");
+    let mut cfg = LinkedVaultConfig::local("o-acme/left", "Left by Alice", BOB, path);
+    cfg.webdav = Some(pass_core::WebDavConfig {
+        url: "http://127.0.0.1:9/left.vault".into(),
+        username: "bob".into(),
+        password: "demo".into(),
+        pins: Vec::new(),
+    });
+    t.agent.add_shared(cfg.clone(), open(&home)).unwrap();
+    assert!(t.agent.sync_shared(&cfg.key).is_err());
+    t.agent.save().unwrap();
+
+    let home_file = std::fs::read(t.dir.path().join("pass.vault")).unwrap();
+    let phone = Vault::unlock(home_file, "demo master".into(), "bob-phone".into()).unwrap();
+    assert_eq!(open(&phone).shared_role(), Some(MemberRole::Manage));
+    open(&home);
+
+    // Started again, this device still has it.
+    t.agent.save_and_lock_as(LockKind::Full).unwrap();
+    let agent = agent_at(t.dir.path(), t.ui.clone());
+    agent.set_linked_vaults(vec![cfg]);
+    agent.unlock("demo master").unwrap();
+    let again = agent.shared_vault(&vault.vault_id()).unwrap();
+    assert_eq!(again.shared_role(), Some(MemberRole::Manage));
+    assert!(again.sync_pending());
+}
+
 #[test]
 fn a_new_key_that_cant_be_saved_leaves_the_vault_open_for_next_time() {
     // On another thread: an agent that waits for its own locks fails here instead of hanging.

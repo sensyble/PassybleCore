@@ -189,6 +189,12 @@ impl SharedState {
         }
     }
 
+    /// The server has the lists up to the last one of `path`, not the one this vault opened with, which was
+    /// made here ([`Vault::open_handover`]).
+    pub(super) fn only_published(&mut self, vault_id: &str, path: Vec<CertRef>) {
+        self.published = Known::of(vault_id, &self.genesis_digest, &self.members, path);
+    }
+
     /// Takes from `file`, which this vault is opened from, what only this device knows
     /// ([`LocalList`]). `trust`: what the user's devices remember.
     pub(super) fn keep_local(

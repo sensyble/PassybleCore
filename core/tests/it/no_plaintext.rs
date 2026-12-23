@@ -96,7 +96,7 @@ fn files_exports_and_account_service_uploads_carry_no_secret() {
     let local = home.serialize().unwrap();
     captured.push(("home vault file".into(), local.clone()));
     let shared = team.serialize().unwrap();
-    leak::assert_no_local_fields("shared vault file", &shared);
+    leak::assert_no_local_fields("uploaded shared vault", &team.upload_copy().unwrap().0);
     captured.push(("shared vault file".into(), shared));
     let export = export_encrypted_json(home.clone(), "export demo password 2026".into()).unwrap();
     assert!(export_is_encrypted(export.clone()));

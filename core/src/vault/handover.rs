@@ -447,8 +447,10 @@ impl Vault {
     /// `confirmed` is [`HandoverPreview::confirm`] of what the owner said yes to
     /// ([`Vault::handover_preview`]); with any other list than that one, nothing happens.
     ///
-    /// Then: save the vault, upload it with `If-Match` on the version `file` was, and only after
-    /// that upload call [`Vault::remember_trust_of`] on `home` and save it. If the upload meets a
+    /// Then: save the vault, upload it with `If-Match` on the version `file` was, call
+    /// [`Vault::remember_trust_of`] on `home` and save it. Before the upload that remembers the list
+    /// `file` came with and nothing newer, so the owner's other devices, and this one, can still use the
+    /// handover if the upload fails. If the upload meets a
     /// newer version, drop this vault, download again and start over with the preview: merging
     /// instead would lose what a member saved in between. Ask again only if `confirm` changed. On a
     /// device that comes second it opens the vault the first one finished.
@@ -497,6 +499,9 @@ impl Vault {
         // Not more than the file itself showed: the trust above came from its own first check.
         if let Some(shared) = vault.lock().shared.as_mut() {
             shared.anchored = c.anchored;
+            if !c.installed {
+                shared.only_published(&h.vault_id, c.trust.path);
+            }
         }
         with_new_key(vault)
     }
@@ -801,6 +806,8 @@ struct CheckedHandover {
     /// creation or to what the owner's devices remember.
     trust: ShareTrust,
     anchored: bool,
+    /// The file came with the handover's list, or with a later one.
+    installed: bool,
     /// See [`HandoverPreview::finished`].
     finished: bool,
     /// The sender's entry in the file's own list.
@@ -906,6 +913,7 @@ fn check_handover(
         keyset,
         trust,
         anchored: verified.anchored,
+        installed,
         finished,
         sender,
         confirm: if finished { current } else { made },
