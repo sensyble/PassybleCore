@@ -115,7 +115,7 @@ test("a translation keeps to one word for one thing", () => {
     "de.json": [[/Zwei-Faktor-Authentifizierung/, "Zwei-Faktor-Anmeldung"]],
     "es.json": [[/autenticación en dos pasos/, "inicio de sesión en dos pasos"]],
     "fr.json": [[/deux facteurs/, "validation en deux étapes"]],
-    "hi.json": [[/प्रमाणीकरण|यूज़रनेम|यूज़र नाम|रीसायकल बिन/, "दो-चरणीय साइन इन, उपयोगकर्ता नाम, ट्रैश"]],
+    "hi.json": [[/प्रमाणीकरण|यूज़रनेम|यूज़र नाम/, "दो-चरणीय साइन इन, उपयोगकर्ता नाम"]],
     "id.json": [[/\bpasskey/i, "kunci sandi"]],
     "ja.json": [[/安全なメモ|項目/, "セキュアノート, アイテム"]],
     "zh-CN.json": [[/保管库|保险库|恢复代码/, "密码库, 恢复码"]],

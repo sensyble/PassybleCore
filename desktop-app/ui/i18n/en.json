@@ -1072,7 +1072,7 @@
   "import.duplicates_hint": "Merge logins saved twice, and 2FA codes saved apart from their login.",
   "import.find_duplicates": "Find duplicates",
   "import.how_to": "How to export",
-  "import.delete_exports": "Export files aren't encrypted. After importing, delete them and empty the trash.",
+  "import.delete_exports": "Export files aren't encrypted. After importing, delete them and empty this computer's trash.",
   "common.open": "Open",
   "import.encrypted_export": "Encrypted Passyble export",
   "import.export_file": "Export file",

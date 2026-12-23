@@ -1029,7 +1029,7 @@
   "import.duplicates_hint": "この保管庫に 2 回保存されているログイン情報（同じウェブサイトとユーザー名）を 1 件に統合できます。認証アプリの 2FA コードと、対応するログイン情報も統合できます。",
   "import.find_duplicates": "重複を検索",
   "import.how_to": "エクスポート方法",
-  "import.delete_exports": "エクスポートしたファイルは暗号化されていません。インポート後に削除し、ゴミ箱も空にしてください。",
+  "import.delete_exports": "エクスポートしたファイルは暗号化されていません。インポート後に削除し、パソコンのごみ箱も空にしてください。",
   "common.open": "開く",
   "import.encrypted_export": "暗号化された Passyble エクスポート",
   "import.export_file": "エクスポートファイル",

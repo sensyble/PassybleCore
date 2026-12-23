@@ -2383,7 +2383,7 @@
   "qrscan.none_hint": "Les fenêtres de Passyble sont exclues du scan. Affichez le code QR dans votre navigateur ou une autre application, puis scannez à nouveau.",
   "qrscan.scan_again": "Scanner à nouveau",
   "qrscan.found_several": { "one": "{count} code QR 2FA trouvé. Choisissez celui à ajouter.", "many": "{count} codes QR 2FA trouvés. Choisissez celui à ajouter.", "other": "{count} codes QR 2FA trouvés. Choisissez celui à ajouter." },
-  "qrscan.other_codes": { "one": "{count} autre code QR à l’écran n’est pas un code 2FA", "many": "{count} autres codes QR à l’écran ne sont pas des codes à deux facteurs", "other": "{count} autres codes QR à l’écran ne sont pas des codes à deux facteurs" },
+  "qrscan.other_codes": { "one": "{count} autre code QR à l’écran n’est pas un code 2FA", "many": "{count} autres codes QR à l’écran ne sont pas des codes 2FA", "other": "{count} autres codes QR à l’écran ne sont pas des codes 2FA" },
   "qrscan.new_login": "Créer un nouvel identifiant",
   "qrscan.other_login": "Autre identifiant",
   "qrscan.search_logins": "Rechercher des identifiants",

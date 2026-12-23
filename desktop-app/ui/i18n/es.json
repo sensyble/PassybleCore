@@ -2381,7 +2381,7 @@
   "qrscan.none_hint": "Las ventanas de Passyble se excluyen del escaneo. Muestra el código QR en tu navegador o en otra aplicación y vuelve a escanear.",
   "qrscan.scan_again": "Escanear de nuevo",
   "qrscan.found_several": { "one": "Se encontró {count} código QR 2FA. Elige el que quieras añadir.", "many": "Se encontraron {count} códigos QR 2FA. Elige el que quieras añadir.", "other": "Se encontraron {count} códigos QR 2FA. Elige el que quieras añadir." },
-  "qrscan.other_codes": { "one": "{count} otro código QR en pantalla no es un código 2FA", "many": "{count} otros códigos QR en pantalla no son códigos de dos pasos", "other": "{count} otros códigos QR en pantalla no son códigos de dos pasos" },
+  "qrscan.other_codes": { "one": "{count} otro código QR en pantalla no es un código 2FA", "many": "{count} otros códigos QR en pantalla no son códigos 2FA", "other": "{count} otros códigos QR en pantalla no son códigos 2FA" },
   "qrscan.new_login": "Crear inicio de sesión nuevo",
   "qrscan.other_login": "Otro inicio de sesión",
   "qrscan.search_logins": "Buscar inicios de sesión",
