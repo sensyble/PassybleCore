@@ -1404,7 +1404,7 @@
   },
   "settings.ask_master": "Ask for master password",
   "settings.ask_master_info": "Windows Hello pauses until you enter the master password once. Also needed after Windows Hello is reset.",
-  "settings.asks_hello": "Asks for Windows Hello before each fill.",
+  "settings.asks_hello": "Asks for Windows Hello",
   "settings.needs_hello": "Needs Windows Hello",
   "settings.turn_on_hello": "Set up Windows Hello",
   "settings.confirm_each_fill": "Confirm each fill",
