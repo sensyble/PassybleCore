@@ -355,12 +355,15 @@ export class TeamsView {
         rowButton(t("teams.compare"), () => this.pinSigner(this.vaultOf(v), { signed_by: v.signer, signer_fingerprint: v.signer_fingerprint }, true), "tonal")));
     }
     for (const n of o.notices || []) {
-      const lines = noticeLines(n, (a) => this.nameOf(a));
+      const all = noticeLines(n, (a) => this.nameOf(a));
+      const lines = all.filter((l) => l.kind !== "detail");
+      const details = all.filter((l) => l.kind === "detail");
       rows.push(h("div", { class: "set-row teams-notice", role: "note" },
         icon(n.rotated_after_leave || n.key_change_failed ? "key" : "history", "set-ico"),
         h("span", { class: "set-text" },
           h("span", { class: "set-label" }, h("span", { class: "set-title", text: t("teams.notice_title", { vault: n.name }) })),
-          lines.map((l) => h("span", { class: `set-sub${["dropped", "no_access", "key_failed", "refused"].includes(l.kind) ? " warn" : ""}`, text: l.text })))));
+          lines.map((l) => h("span", { class: `set-sub${["dropped", "no_access", "key_failed", "refused", "refused_again"].includes(l.kind) ? " warn" : ""}`, text: l.text })),
+          details.length ? this.noticeDetails(n.vault_id, details) : null)));
     }
     if ((o.notices || []).length || handoverOf(o).events.length) {
       rows.push(h("div", { class: "set-row set-actions-row" }, h("span", { class: "spacer" }),
@@ -382,8 +385,18 @@ export class TeamsView {
     return this.mark("notices", settingsGroup(t("teams.notices"), rows, { cls: "teams-notices" }));
   }
 
+  /** Opened by the person, it stays open when the page is drawn again. */
+  noticeDetails(id, lines) {
+    const opened = this.openDetails || (this.openDetails = new Set());
+    const box = h("details", { class: "more" }, h("summary", {}, t("account_reset.details"), icon("chevronDown")),
+      lines.map((l) => h("span", { class: "set-sub", text: l.text })));
+    box.open = opened.has(id);
+    box.addEventListener("toggle", () => { if (box.open) opened.add(id); else opened.delete(id); });
+    return box;
+  }
+
   oldCopyButton(v) {
-    return rowButton(t("oldcopy.check"), () => openOldCopyDialog(v, (id) => this.nameOf(id))
+    return rowButton(t("oldcopy.view"), () => openOldCopyDialog(v, (id) => this.nameOf(id))
       .then((changed) => { if (changed) this.afterChange(); }, (e) => this.failed(e)), "tonal");
   }
 

@@ -1294,7 +1294,7 @@ the Secret Key, the account key (AK) or a vault key.
   show the push texts (`account_keys.push_account_key_reset_*`); the desktop has no push channel of
   its own, so the next status check stands in for it.
 * **Admin recovery of the account key** (`account_keys/admin.rs`; design 5.7): Teams and Families →
-  Admin-assisted recovery enrols AK (`ak:<ak_id>`) after the plain warning, offers "Turn on again"
+  Account recovery enrols AK (`ak:<ak_id>`) after the plain warning, offers "Turn on again"
   after the key changed (and re-enrols by itself after a reset made here), and keeps a Team's required
   enrolment (`required` in the overview: asked after an unlock and after joining). "Ask your Team or
   Family admin" sends a request naming the current or a locked key; the approval opens AK here, then

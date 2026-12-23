@@ -288,13 +288,32 @@ export function noticeLines(notice, nameOf) {
   for (const text of notice.dropped || []) lines.push({ kind: "dropped", text: t("teams.notice_dropped", { change: text }) });
   if (notice.rotated_after_leave) lines.push({ kind: "rotated", text: t("teams.notice_rotated") });
   if ((notice.no_access || []).length) lines.push({ kind: "no_access", text: noAccessText(notice.name, notice.no_access, nameOf) });
-  for (const list of notice.refused || []) lines.push(...refusedLines(list, notice.name, nameOf));
+  for (const group of refusedGroups(notice.refused || [])) lines.push(...refusedLines(group, notice.name, nameOf));
   return lines;
 }
 
+/** From this many refused lists of one person on, the notice says how to end it. */
+const REFUSED_AGAIN = 3;
+
+/** Core's `RefusedList`s, those of one person that ended the same way together, with the names of all of them. */
+function refusedGroups(lists) {
+  const groups = new Map();
+  for (const list of lists) {
+    const calm = list.at_the_same_time === true;
+    const key = JSON.stringify([list.signed_by, calm, !!list.kept_ours]);
+    const g = groups.get(key) || { ...list, members_only_there: [], managers_only_there: [], replaced: false };
+    for (const names of ["members_only_there", "managers_only_there"]) g[names] = [...new Set([...g[names], ...(list[names] || [])])];
+    g.replaced = g.replaced || !!list.replaced;
+    g.again = !calm && lists.filter((l) => l.signed_by === list.signed_by && l.at_the_same_time !== true).length >= REFUSED_AGAIN;
+    groups.set(key, g);
+  }
+  return [...groups.values()];
+}
+
 /**
- * A members list that doesn't count (Core's `RefusedList`): who signed it, and by name who was only in it, for a manager
- * to add again. Two managers at the same time are no reason to worry ("refused_calm").
+ * Members lists that don't count: who tried and what holds now, then by name who was only in them, for a manager to add
+ * again. What this device did about it is a "detail". Two managers at the same time are no reason to worry
+ * ("refused_calm").
  */
 function refusedLines(list, vault, nameOf) {
   const p = { vault, person: nameOf(list.signed_by) || list.signed_by };
@@ -302,9 +321,11 @@ function refusedLines(list, vault, nameOf) {
   const names = (accounts) => accounts.map((a) => nameOf(a) || a).join(", ");
   return [
     { kind: calm ? "refused_calm" : "refused", text: t(calm ? "teams.refused_same_time" : list.kept_ours ? "teams.refused_kept" : "teams.refused_gave_up", p) },
-    list.replaced ? { kind: "refused_calm", text: t("teams.refused_replaced") } : null,
-    (list.members_only_there || []).length ? { kind: "refused_people", text: t("teams.refused_members", { names: names(list.members_only_there) }) } : null,
-    (list.managers_only_there || []).length ? { kind: "refused_people", text: t("teams.refused_managers", { names: names(list.managers_only_there) }) } : null,
+    list.members_only_there.length ? { kind: "refused_people", text: t("teams.refused_members", { names: names(list.members_only_there) }) } : null,
+    list.managers_only_there.length ? { kind: "refused_people", text: t("teams.refused_managers", { names: names(list.managers_only_there) }) } : null,
+    list.again ? { kind: "refused_again", text: t("teams.refused_again", p) } : null,
+    calm ? null : { kind: "detail", text: t(list.kept_ours ? "teams.refused_kept_details" : "teams.refused_gave_up_details", p) },
+    list.replaced ? { kind: "detail", text: t("teams.refused_replaced") } : null,
   ].filter(Boolean);
 }
 

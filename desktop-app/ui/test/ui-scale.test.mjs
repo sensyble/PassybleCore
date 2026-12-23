@@ -104,6 +104,7 @@ test("English uses one word for one thing", () => {
     [/\bplease\b|\bsorry\b/i, "plain words"],
     [/!/, "no exclamation marks"],
     [/Settings, [A-Z]/, "Settings → Sync"],
+    [/admin(-assisted)? recovery/i, "account recovery"],
   ];
   const found = texts("en.json").filter(([key]) => !native.test(key)).flatMap(([key, text]) => BANNED.filter(([re]) => re.test(text)).map(([, use]) => `${key}: ${text} (${use})`));
   assert.deepEqual(found, []);
@@ -112,13 +113,14 @@ test("English uses one word for one thing", () => {
 test("a translation keeps to one word for one thing", () => {
   // The word that lost, and the one every text uses.
   const SPLIT = {
-    "de.json": [[/Zwei-Faktor-Authentifizierung/, "Zwei-Faktor-Anmeldung"]],
-    "es.json": [[/autenticación en dos pasos/, "inicio de sesión en dos pasos"]],
-    "fr.json": [[/deux facteurs/, "validation en deux étapes"]],
-    "hi.json": [[/प्रमाणीकरण|यूज़रनेम|यूज़र नाम/, "दो-चरणीय साइन इन, उपयोगकर्ता नाम"]],
-    "id.json": [[/\bpasskey/i, "kunci sandi"]],
-    "ja.json": [[/安全なメモ|項目/, "セキュアノート, アイテム"]],
-    "zh-CN.json": [[/保管库|保险库|恢复代码/, "密码库, 恢复码"]],
+    "de.json": [[/Zwei-Faktor-Authentifizierung/, "Zwei-Faktor-Anmeldung"], [/Admin-Hilfe/, "Kontowiederherstellung"]],
+    "es.json": [[/autenticación en dos pasos/, "inicio de sesión en dos pasos"], [/recuperación asistida/i, "recuperación de cuenta"]],
+    "fr.json": [[/deux facteurs/, "validation en deux étapes"], [/récupération assistée/i, "récupération du compte"]],
+    "hi.json": [[/प्रमाणीकरण|यूज़रनेम|यूज़र नाम/, "दो-चरणीय साइन इन, उपयोगकर्ता नाम"], [/एडमिन की मदद से रिकवरी|एडमिन रिकवरी(?! मंज़ूर)/, "खाता रिकवरी"]],
+    "id.json": [[/\bpasskey/i, "kunci sandi"], [/pemulihan (dengan bantuan )?admin/i, "pemulihan akun"]],
+    "ja.json": [[/安全なメモ|項目/, "セキュアノート, アイテム"], [/管理者による復旧/, "アカウント復旧"]],
+    "ko.json": [[/관리자 (지원 )?복구/, "계정 복구"]],
+    "zh-CN.json": [[/保管库|保险库|恢复代码/, "密码库, 恢复码"], [/管理员(协助)?恢复/, "账户恢复"]],
   };
   for (const [file, words] of Object.entries(SPLIT)) {
     const found = texts(file).filter(([key]) => !native.test(key)).flatMap(([key, text]) => words.filter(([re]) => re.test(text)).map(([, use]) => `${key}: ${text} (${use})`));

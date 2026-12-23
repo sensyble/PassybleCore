@@ -403,7 +403,7 @@ export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = nu
 }
 
 /**
- * The rows of Teams and Family, Admin-assisted recovery, for an account with a Passyble password.
+ * The rows of Teams and Family, Account recovery, for an account with a Passyble password.
  * Resolves `false` when the account has none (the caller shows the vault rows instead).
  */
 export async function adminKeyRows(card, { reload = () => {}, failed = (e) => toast(errorText(e), "error") } = {}) {
