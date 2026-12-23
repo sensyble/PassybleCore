@@ -60,6 +60,19 @@ impl PendingChanges {
     }
 }
 
+/// What else this device keeps about the list, for as long as its key or the list stays.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Notes {
+    /// The `vk_commitment` of the key about which the user was told that somebody who left has it
+    /// ([`super::SharedState::note_key_stays`]).
+    pub(super) told_key: Option<String>,
+    /// Digests of the lists, not on the server yet, with a new key the user asked for.
+    pub(super) own_keys: Vec<String>,
+    /// Managers in the list who signed one without themselves that lost to it.
+    pub(super) leaving: Vec<String>,
+}
+
 /// See the module's description.
 #[derive(Serialize, Deserialize)]
 pub(super) struct LocalList {
@@ -68,6 +81,8 @@ pub(super) struct LocalList {
     /// Digest of the newest list on the way there that the server had; `None` if none is known.
     published: Option<String>,
     pub(super) pending: PendingChanges,
+    #[serde(default)]
+    pub(super) notes: Notes,
     /// [`items_digest`] of the file; `None` from the first test builds that wrote this.
     #[serde(default)]
     items: Option<String>,
@@ -102,12 +117,14 @@ impl LocalList {
         list: &CertRef,
         published: Option<&CertRef>,
         pending: PendingChanges,
+        notes: Notes,
         items: &[RecordFile],
     ) -> Result<LocalList> {
         Ok(LocalList {
             list: list.digest.clone(),
             published: published.map(|p| p.digest.clone()),
             pending,
+            notes,
             items: Some(items_digest(items)?),
         })
     }

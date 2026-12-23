@@ -393,6 +393,7 @@ impl SharedVault {
     /// `notice` as `takeNotice`. If `dirty`, store `save()` and upload `uploadCopy()`; store
     /// `takeSave()` of the home vault (the accepted list is remembered there).
     pub fn merge(&self, file: Vec<u8>) -> HostResult {
+        self.home.recall_trust_of(&self.vault);
         let stats = self.vault.merge_remote(file)?;
         if self.home.remember_trust_of(&self.vault)? {
             self.agent.save()?;

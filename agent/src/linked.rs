@@ -1655,7 +1655,12 @@ impl Agent {
                 vault
             }
         };
+        // Another device of the user may have seen a later members list than this open vault.
+        if let Some(home) = self.peek_vault() {
+            home.recall_trust_of(&vault);
+        }
         let result = self.exchange_shared(config, &vault, webdav);
+        self.note_members_refusal(config, &vault);
         // Kept whatever the exchange answered: it may have merged others' changes before it
         // failed.
         {
@@ -1667,6 +1672,22 @@ impl Agent {
         self.remember_linked();
         self.save()?;
         result.map(Some)
+    }
+
+    /// The server refused a members list although `whoami` had said `manage`: it counts as `false` until
+    /// the next answer ([`Agent::set_linked_vaults`]). That one's `true` is then news for the vault, which
+    /// would otherwise make no list until it is opened again.
+    fn note_members_refusal(&self, config: &LinkedVaultConfig, vault: &Vault) {
+        if !config.manage || vault.members_allowed() {
+            return;
+        }
+        let mut state = self.state();
+        let mut configs = state.linked.configs.iter_mut();
+        if let Some(c) = configs.find(|c| c.key == config.key) {
+            c.manage = false;
+        }
+        drop(state);
+        vault.set_members_allowed(false);
     }
 
     fn exchange_shared(

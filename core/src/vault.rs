@@ -2763,6 +2763,7 @@ impl Vault {
         if inner.upload_refused() {
             return Err(PassError::Network(tr!("server.members_manager_only")));
         }
+        inner.note_key_stays();
         let bytes = inner.encode_file(false)?;
         let fingerprint = inner.fingerprint();
         inner.note_members_sent(&fingerprint);

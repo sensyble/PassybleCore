@@ -167,6 +167,26 @@ fn an_edit_joined_with_another_is_still_the_users() {
     }
 }
 
+/// Both changed the notes, and Alice's are only in the conflict copy this device made of it.
+#[test]
+fn a_conflict_copy_made_here_comes_along() {
+    for t in teams() {
+        let carol = carols(&t);
+        edit(&t.vault, "Router", |i| i.notes = "alices".into());
+        edit(&carol, "Router", |i| i.notes = "carols".into());
+        carol.merge_remote(uploaded(&t.vault)).unwrap();
+        let expected = titles(&carol);
+        assert_eq!(expected.len(), 5);
+        let own = bytes(&carol);
+        new_list(&t, true);
+
+        let fresh = on_pc(&uploaded(&t.vault), &t.carol);
+        assert_eq!(fresh.take_unsent_edits(own), UnsentEdits::Taken);
+        assert_eq!(titles(&fresh), expected);
+        assert_eq!(item(&fresh, "Router").notes, "carols");
+    }
+}
+
 #[test]
 fn a_file_without_unsent_edits_brings_nothing() {
     for t in teams() {

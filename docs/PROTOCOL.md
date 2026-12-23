@@ -858,7 +858,12 @@ fn Vault::set_members_allowed(allowed: bool) // whoami's `manage`, after every o
     // isn't on a Passyble server. false: no members list is made here, whatever the signed list says. A change the user asks
     // for is share.members_not_allowed (InvalidInput): show it, nobody was added or removed. Items sync as usual. If this
     // device made a list already, the next sync goes back to the server's, once that no longer has this account as a manager
-    // (MembersNotice.dropped), and until then fails with server.members_manager_only (Network). Item edits stay in the vault
+    // (MembersNotice.dropped), and until then fails with server.members_manager_only (Network). Item edits stay in the vault.
+    // The same error while somebody who left has the key and another manager in the signed list could replace it; if this
+    // account is the only one, the vault goes up and MembersNotice.key_change_failed says so once
+fn Vault::members_allowed() -> bool          // false after a sync in which the server refused a list, too: then pass false to
+    // set_members_allowed, so that the next whoami's true counts again
+fn Vault::recall_trust_of(shared: &Vault)    // on the home vault, before every sync of shared: what the user's other devices saw
 fn Vault::take_unsent_edits(own_file: Vec<u8>) -> UnsentEdits // on the vault just opened from a download, before it is stored over
     // own_file, which no longer opens: None, Taken: write over it (Taken: store and upload). Unproven, Unreadable, NotAllowed:
     // nothing was taken, keep own_file under another name first and tell the user

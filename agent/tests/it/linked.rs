@@ -1531,6 +1531,12 @@ fn a_fill_only_members_files_are_never_listed_or_read() {
 /// `MKCOL`), as a Passyble Server 0.1 answers.
 #[cfg(feature = "webdav")]
 fn old_server(file: Vec<u8>) -> (String, Arc<Mutex<Vec<u8>>>) {
+    refusing_server(file, Arc::default())
+}
+
+/// The same, which refuses every upload with `members_manager_only` while `refuse` is set.
+#[cfg(feature = "webdav")]
+fn refusing_server(file: Vec<u8>, refuse: Arc<Mutex<bool>>) -> (String, Arc<Mutex<Vec<u8>>>) {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/dav/acme/eng", listener.local_addr().unwrap());
@@ -1559,6 +1565,7 @@ fn old_server(file: Vec<u8>) -> (String, Arc<Mutex<Vec<u8>>>) {
             let (status, answer) = match line.split(' ').collect::<Vec<_>>()[..] {
                 ["MKCOL", ..] => (405, Vec::new()),
                 ["GET", "/dav/acme/eng", ..] => (200, kept.lock().unwrap().clone()),
+                ["PUT", ..] if *refuse.lock().unwrap() => (403, Vec::new()),
                 ["PUT", "/dav/acme/eng", ..] => {
                     *kept.lock().unwrap() = body;
                     (201, Vec::new())
@@ -1567,7 +1574,12 @@ fn old_server(file: Vec<u8>) -> (String, Arc<Mutex<Vec<u8>>>) {
             };
             write!(
                 stream,
-                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status} X\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                if status == 403 {
+                    "X-Pass-Error: members_manager_only\r\n"
+                } else {
+                    ""
+                },
                 answer.len()
             )
             .unwrap();
@@ -1709,6 +1721,10 @@ fn an_account_that_doesnt_manage_the_vault_makes_no_list() {
         vault.upsert(login(title, "bob", "pw", SITE)).unwrap();
         assert!(agent.sync_shared(&cfg.key).unwrap().unwrap().uploaded);
         assert_eq!(on_server(), key);
+        // Alice has it, and Bob is the only manager left.
+        let told = agent.take_linked_notices();
+        let failed = told.iter().filter(|n| n.notice.key_change_failed).count();
+        assert_eq!(failed, usize::from(title == "First"));
         let refused = vault.rotate_shared_key().unwrap_err().to_string();
         let words = "share.members_not_allowed".to_string();
         assert!(pass_core::core_message_is(refused, words));
@@ -2063,4 +2079,86 @@ fn a_late_change_on_an_old_key_is_saved() {
     let open = agent.shared_vault(&u.t.eng.1).unwrap();
     assert_eq!(titles(&open), ["Deploy (eng)", "Gone", "Late", "New"]);
     assert!(u.kept().is_empty());
+}
+
+/// The server refuses one upload, and `whoami` says `manage` before and after it: Bob can change the members
+/// again without opening the vault anew. Alice left with the key, so nothing goes up in between.
+#[cfg(feature = "webdav")]
+#[test]
+fn a_refused_upload_counts_until_the_next_whoami() {
+    let t = setup();
+    let mut cfg = configs(t.dir.path())[0].clone();
+    let file = std::fs::read(&cfg.path).unwrap();
+    let alice = Vault::open_shared(&file, &t.alice, None, "alice").unwrap();
+    alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    let carol = UserKeyset::generate("acc_carol").unwrap();
+    let keys = carol.public_keys();
+    let home = home_verifying(&keys);
+    let role = MemberRole::Manage;
+    alice.add_member(keys, role, None, &home).unwrap();
+    let refuse = Arc::new(Mutex::new(false));
+    let (url, stored) = refusing_server(alice.upload_copy().unwrap().0, refuse.clone());
+    cfg.webdav = Some(pass_core::WebDavConfig {
+        url,
+        username: "bob".into(),
+        password: "demo".into(),
+        pins: Vec::new(),
+    });
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    t.agent.sync_shared(&cfg.key).unwrap();
+    let vault = t.agent.shared_vault(&t.eng.1).unwrap();
+    let manage = |agent: &Agent| agent.linked_configs()[0].manage;
+
+    vault.upsert(login("Mine", "bob", "pw", SITE)).unwrap();
+    *refuse.lock().unwrap() = true;
+    assert!(t.agent.sync_shared(&cfg.key).is_err());
+    assert!(!manage(&t.agent) && !vault.members_allowed());
+    *refuse.lock().unwrap() = false;
+    // It would take the file now, with the key Alice leaves with.
+    alice.leave_shared().unwrap();
+    let left = alice.upload_copy().unwrap().0;
+    *stored.lock().unwrap() = left.clone();
+    assert!(t.agent.sync_shared(&cfg.key).is_err());
+    assert!(*stored.lock().unwrap() == left);
+    assert!(!vault.members_allowed());
+
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    assert!(manage(&t.agent) && vault.members_allowed());
+    assert!(t.agent.sync_shared(&cfg.key).unwrap().unwrap().uploaded);
+    let now = stored.lock().unwrap().clone();
+    assert!(Vault::open_shared(&now, &t.alice, None, "alice").is_err());
+    let read = Vault::open_shared(&now, &carol, None, "carol").unwrap();
+    assert_eq!(titles(&read), ["Deploy (eng)", "Mine"]);
+    vault.remove_member("acc_carol").unwrap();
+}
+
+/// Bob's phone saw a later members list, and the home vault with that record arrives while the vault is open
+/// here. The server still shows the older file: this device knows better from the next sync on.
+#[cfg(feature = "webdav")]
+#[test]
+fn an_open_vault_learns_what_the_users_other_devices_saw() {
+    let t = setup();
+    let mut cfg = configs(t.dir.path())[0].clone();
+    let file = std::fs::read(&cfg.path).unwrap();
+    let (url, _) = old_server(file.clone());
+    cfg.webdav = Some(pass_core::WebDavConfig {
+        url,
+        username: "bob".into(),
+        password: "demo".into(),
+        pins: Vec::new(),
+    });
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    t.agent.sync_shared(&cfg.key).unwrap();
+    let alice = Vault::open_shared(&file, &t.alice, None, "alice").unwrap();
+    alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    let home = t.agent.vault().unwrap();
+    let keys = home.user_keyset(BOB).unwrap().unwrap();
+    let later = alice.upload_copy().unwrap().0;
+    let phone = Vault::open_shared(&later, &keys, None, "bob-phone").unwrap();
+    home.remember_trust_of(&phone).unwrap();
+
+    let vault = t.agent.shared_vault(&t.eng.1).unwrap();
+    assert_ne!(vault.share_trust(), phone.share_trust());
+    t.agent.sync_shared(&cfg.key).unwrap();
+    assert_eq!(vault.share_trust(), phone.share_trust());
 }

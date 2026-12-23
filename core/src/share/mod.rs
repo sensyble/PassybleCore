@@ -302,11 +302,18 @@ pub struct MembersNotice {
     #[cfg_attr(feature = "uniffi", uniffi(default = []))]
     pub lost_access: Vec<String>,
     /// A manager who left still has the vault key, and this device could not replace it. It tries again
-    /// with every save. Until it works or another manager's device does it, what is added stays readable
+    /// with every save. Also said, once for each key, when this account is the only manager and the server
+    /// takes no new list from it: what is added goes up with that key. Until it works or another manager's device does it, what is added stays readable
     /// for the one who left if they get the file. The app says so.
     #[serde(default)]
     #[cfg_attr(feature = "uniffi", uniffi(default = false))]
     pub key_change_failed: bool,
+    /// A new key the user asked for ([`crate::Vault::rotate_shared_key`],
+    /// [`crate::Vault::pq_upgrade_now`]) was given up, since the server takes no members list from this
+    /// account any more: the vault has the key from before again. The app says so.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub own_key_change_undone: bool,
 }
 
 impl MembersNotice {
@@ -316,6 +323,7 @@ impl MembersNotice {
             && !self.rotated_after_leave
             && self.lost_access.is_empty()
             && !self.key_change_failed
+            && !self.own_key_change_undone
     }
 
     pub(crate) fn absorb(&mut self, other: MembersNotice) {
@@ -325,6 +333,7 @@ impl MembersNotice {
         // A later try that worked settles it.
         self.key_change_failed =
             other.key_change_failed || (self.key_change_failed && !other.rotated_after_leave);
+        self.own_key_change_undone |= other.own_key_change_undone;
         self.lost_access.extend(other.lost_access);
         self.lost_access.sort();
         self.lost_access.dedup();

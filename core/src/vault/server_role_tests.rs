@@ -389,7 +389,8 @@ fn with_something_due() -> Vec<(Team, UserKeyset, Vec<u8>, Vec<PublicKeys>)> {
 }
 
 /// The account service has made Alice an editor, but no manager has signed that yet. Her app does nothing
-/// by itself that the server would refuse, and everything is still due afterwards.
+/// by itself that the server would refuse, and everything is still due afterwards. If somebody who left has
+/// the key, her edits wait for Bob's.
 #[test]
 fn nothing_is_made_that_the_server_would_refuse() {
     for (t, _, file, directory) in with_something_due() {
@@ -407,7 +408,11 @@ fn nothing_is_made_that_the_server_would_refuse() {
             v.set_upload_allowed(false);
             v.set_upload_allowed(true);
             assert!(!v.lock().change_due());
-            assert!(server_takes(&file, &sent(&v)));
+            if before.key_change_due {
+                assert!(err_is(v.upload_copy(), REFUSED));
+            } else {
+                assert!(server_takes(&file, &sent(&v)));
+            }
             v.merge_remote(file.clone()).unwrap();
             home.remember_trust_of(&v).unwrap();
         }
@@ -418,7 +423,8 @@ fn nothing_is_made_that_the_server_would_refuse() {
             assert!(err_is(v.pq_upgrade_now(directory.clone()), NOT_ALLOWED));
         }
         assert_eq!(v.shared_info().unwrap(), before);
-        assert!(v.take_members_notice().is_none() && !v.sync_pending());
+        assert!(v.take_members_notice().is_none());
+        assert_eq!(v.sync_pending(), before.key_change_due);
 
         // A manager on the server again.
         v.set_members_allowed(true);
@@ -708,5 +714,358 @@ fn an_older_copy_is_not_confirmed_either() {
         assert!(v.is_old_copy() && !v.looks_again());
         v.set_members_allowed(true);
         assert!(!confirm(&v).unwrap().old_copy);
+    }
+}
+
+/// Whether `who` can still read a file.
+fn reads(file: &[u8], who: &UserKeyset) -> bool {
+    open(file, who).is_ok()
+}
+
+/// The two ways a server says that this account may not change the members.
+fn say_no(v: &Vault, once: bool) {
+    if once {
+        // Its answer to an upload with the same list.
+        assert!(!v.note_members_refused());
+    } else {
+        v.set_members_allowed(false);
+    }
+    assert!(!v.members_allowed());
+}
+
+/// Mallory left with their own list and has its key. The server, working with them, says that Alice may not
+/// change the members, so that she doesn't replace it. Bob manages the vault too: nothing she adds goes up
+/// until he has, or she may.
+#[test]
+fn a_server_gets_nothing_new_under_the_key_of_a_manager_who_left() {
+    for once in [false, true] {
+        for t in teams() {
+            let bob_keys = add_bob(&t);
+            let server = bytes(&mallory_left(&t, &sent(&t.vault)));
+            let home = home_of(&t);
+            let alice = open_with_home(server.clone(), &home).unwrap();
+            say_no(&alice, once);
+            alice.upsert(login("Secret")).unwrap();
+            // Also after a restart, and when the server shows its file again.
+            let own = bytes(&alice);
+            let restarted = open_with_home(own.clone(), &home).unwrap();
+            say_no(&restarted, once);
+            for v in [&alice, &restarted] {
+                for _ in 0..2 {
+                    assert!(err_is(v.upload_copy(), REFUSED));
+                    assert!(v.sync_pending() && v.shared_info().unwrap().key_change_due);
+                    v.merge_remote(server.clone()).unwrap();
+                }
+                assert!(v.take_members_notice().is_none());
+            }
+
+            // Bob's app replaces the key.
+            let bob = open(&server, &bob_keys).unwrap();
+            let new = sent(&bob);
+            assert!(!reads(&new, &t.mallory));
+            alice.merge_remote(new.clone()).unwrap();
+            let file = sent(&alice);
+            assert!(server_takes(&new, &file) && !reads(&file, &t.mallory));
+            assert_eq!(
+                titles(&open(&file, &bob_keys).unwrap()),
+                ["Router", "Secret"]
+            );
+
+            // Or the server gives her the role back.
+            restarted.set_members_allowed(false);
+            restarted.set_members_allowed(true);
+            let file = sent(&restarted);
+            assert!(!reads(&file, &t.mallory));
+            assert_eq!(
+                titles(&open(&file, &bob_keys).unwrap()),
+                ["Router", "Secret"]
+            );
+        }
+    }
+}
+
+/// The company's directory took the role from the only manager in the signed list: nobody could end a wait.
+/// Her edits go up, and she reads once for each key that somebody who left has it.
+#[test]
+fn the_only_managers_edits_go_up_and_she_is_told_once() {
+    let told = |v: &Vault| {
+        let failed = v.take_members_notice().map(|n| n.key_change_failed);
+        assert!(v.shared_info().unwrap().key_change_due);
+        failed
+    };
+    for t in teams() {
+        let server = bytes(&mallory_left(&t, &sent(&t.vault)));
+        let home = home_of(&t);
+        let alice = open_with_home(server.clone(), &home).unwrap();
+        alice.set_members_allowed(false);
+        assert_eq!(told(&alice), None);
+        alice.upsert(login("Mine")).unwrap();
+        bytes(&alice);
+        assert_eq!(told(&alice), None, "nothing has gone up");
+        let file = sent(&alice);
+        assert!(server_takes(&server, &file));
+        assert_eq!(titles(&open(&file, &t.carol).unwrap()), ["Mine", "Router"]);
+        assert!(alice.is_dirty());
+        assert_eq!(told(&alice), Some(true));
+        alice.upsert(login("Next")).unwrap();
+        sent(&alice);
+        assert_eq!(told(&alice), None);
+
+        let restarted = open_with_home(bytes(&alice), &home).unwrap();
+        restarted.set_members_allowed(false);
+        restarted.upsert(login("Last")).unwrap();
+        let file = sent(&restarted);
+        assert!(server_takes(&server, &file));
+        assert_eq!(told(&restarted), None);
+
+        // She may again: the key is replaced. When the next manager leaves with one, she is told again.
+        restarted.set_members_allowed(true);
+        assert!(!reads(&sent(&restarted), &t.mallory));
+        assert!(restarted.take_members_notice().unwrap().rotated_after_leave);
+        let bob = keys(BOB);
+        restarted
+            .add_member_unchecked(bob.public_keys(), MemberRole::Manage, None)
+            .unwrap();
+        let left = open(&sent(&restarted), &bob).unwrap();
+        left.leave_shared().unwrap();
+        restarted.set_members_allowed(false);
+        restarted.merge_remote(bytes(&left)).unwrap();
+        restarted.upsert(login("After Bob")).unwrap();
+        sent(&restarted);
+        assert_eq!(told(&restarted), Some(true));
+    }
+}
+
+/// Bob is a manager in the list, but has no access yet: he can't replace the key.
+#[test]
+fn a_manager_without_access_ends_no_wait() {
+    let new = [ALICE, MALLORY, CAROL].map(keys);
+    let mut t = team_of(new.clone().map(|k| k.without_kem_seeds()));
+    add_bob(&t);
+    [t.alice, t.mallory, t.carol] = new;
+    let v = open(&sent(&t.vault), &t.alice).unwrap();
+    let directory = [&t.mallory, &t.carol].map(|k| k.public_keys()).to_vec();
+    assert_eq!(waiting(&v.pq_upgrade_now(directory).unwrap()), [BOB]);
+    let server = bytes(&mallory_left(&t, &sent(&v)));
+    let alice = open_with_home(server.clone(), &home_of(&t)).unwrap();
+    alice.set_members_allowed(false);
+    alice.upsert(login("Mine")).unwrap();
+    assert!(server_takes(&server, &sent(&alice)));
+}
+
+/// Mallory and Bob both left, each without knowing of the other. One list won, and still has the other
+/// one in it as a manager, who won't come back to sign.
+#[test]
+fn a_manager_whose_leave_lost_ends_no_wait() {
+    for t in teams() {
+        let bob_keys = add_bob(&t);
+        let base = sent(&t.vault);
+        let mallorys = bytes(&mallory_left(&t, &base));
+        let bob = open(&base, &bob_keys).unwrap();
+        bob.leave_shared().unwrap();
+        let bobs = bytes(&bob);
+        let home = home_of(&t);
+        for files in [[&mallorys, &bobs], [&bobs, &mallorys]] {
+            let alice = open_with_home(files[0].clone(), &home_of(&t)).unwrap();
+            alice.set_members_allowed(false);
+            alice.upsert(login("Mine")).unwrap();
+            assert!(err_is(alice.upload_copy(), REFUSED));
+            alice.merge_remote(files[1].clone()).unwrap();
+            alice.upload_copy().unwrap();
+            let restarted = open_with_home(bytes(&alice), &home).unwrap();
+            restarted.set_members_allowed(false);
+            restarted.upload_copy().unwrap();
+        }
+    }
+}
+
+/// The same when a third manager changes the list before they leave too, unless they had let the other one in
+/// again.
+#[test]
+fn a_leave_that_lost_counts_as_long_as_they_stay_in_the_list() {
+    for t in teams() {
+        let bob_keys = add_bob(&t);
+        t.vault.set_member_role(CAROL, MemberRole::Manage).unwrap();
+        let base = sent(&t.vault);
+        let mallorys = bytes(&mallory_left(&t, &base));
+        let bob = open(&base, &bob_keys).unwrap();
+        bob.leave_shared().unwrap();
+        for came_back in [false, true] {
+            let alice = open_with_home(mallorys.clone(), &home_of(&t)).unwrap();
+            alice.set_members_allowed(false);
+            alice.merge_remote(bytes(&bob)).unwrap();
+            alice.upsert(login("Mine")).unwrap();
+            assert!(err_is(alice.upload_copy(), REFUSED), "Carol could sign");
+
+            let carol = open(&bytes(&alice), &t.carol).unwrap();
+            let (who, again) = if has(&carol, BOB) {
+                (BOB, &bob_keys)
+            } else {
+                (MALLORY, &t.mallory)
+            };
+            if came_back {
+                carol.remove_member(who).unwrap();
+                carol
+                    .add_member_unchecked(again.public_keys(), MemberRole::Manage, None)
+                    .unwrap();
+            }
+            carol.leave_shared().unwrap();
+            alice.merge_remote(bytes(&carol)).unwrap();
+            assert!(alice.shared_info().unwrap().key_change_due);
+            alice.upsert(login("More")).unwrap();
+            assert_eq!(alice.upload_copy().is_err(), came_back);
+        }
+    }
+}
+
+/// Bob left once with a list that lost, was let in again and manages the vault. The server shows that old
+/// list to Alice: he can still sign.
+#[test]
+fn an_old_leave_of_somebody_who_came_back_doesnt_count() {
+    for t in teams() {
+        let bob_keys = add_bob(&t);
+        let base = sent(&t.vault);
+        let bob = open(&base, &bob_keys).unwrap();
+        bob.leave_shared().unwrap();
+        let old = bytes(&bob);
+        t.vault.remove_member(BOB).unwrap();
+        t.vault
+            .add_member_unchecked(bob_keys.public_keys(), MemberRole::Manage, None)
+            .unwrap();
+        let server = bytes(&mallory_left(&t, &sent(&t.vault)));
+        let alice = open_with_home(server, &home_of(&t)).unwrap();
+        alice.set_members_allowed(false);
+        alice.upsert(login("Mine")).unwrap();
+        assert!(err_is(alice.upload_copy(), REFUSED));
+        alice.merge_remote(old).unwrap();
+        assert!(alice
+            .lock()
+            .shared
+            .as_ref()
+            .unwrap()
+            .notes
+            .leaving
+            .is_empty());
+        assert!(err_is(alice.upload_copy(), REFUSED));
+    }
+}
+
+/// Bob made Alice an editor and then a manager again. A server that shows only the first of the two lists
+/// gets her PC to undo a removal, unless another device of hers has seen the second one.
+#[test]
+fn a_role_given_back_is_known_from_the_users_other_devices() {
+    for t in teams() {
+        let s = scene(t);
+        s.removes_carol();
+        let old = s.demoted();
+        s.bob.set_member_role(ALICE, MemberRole::Manage).unwrap();
+        let phone_home = home_of(&s.t);
+        let phone = Vault::open_shared_with_home(sent(&s.bob), &phone_home, ALICE, "phone");
+        phone_home.remember_trust_of(&phone.unwrap()).unwrap();
+        let unaware = open_with_home(bytes(&s.alice), &home_of(&s.t)).unwrap();
+
+        phone_home.recall_trust_of(&s.alice);
+        for v in [&unaware, &s.alice] {
+            v.set_members_allowed(false);
+            v.merge_remote(old.clone()).unwrap();
+        }
+        assert!(has(&unaware, CAROL));
+        assert!(!has(&s.alice, CAROL) && s.alice.has_refused_list());
+        assert!(err_is(s.alice.upload_copy(), REFUSED));
+
+        // Without a list of its own a device goes on as before.
+        let editor = open_with_home(s.base.clone(), &home_of(&s.t)).unwrap();
+        phone_home.recall_trust_of(&editor);
+        editor.set_members_allowed(false);
+        assert!(!editor.has_refused_list());
+        assert!(server_takes(&s.base, &sent(&editor)));
+
+        // A record of another vault under the same id says nothing.
+        let foreign = open_with_home(s.base.clone(), &home_of(&s.t)).unwrap();
+        let mut trust = phone_home.stored_share_trust(&foreign.vault_id()).unwrap();
+        trust.genesis = "other".into();
+        let wrong = home_of(&s.t);
+        wrong.remember_share_trust(&trust).unwrap();
+        let before = foreign.share_trust();
+        wrong.recall_trust_of(&foreign);
+        assert_eq!(foreign.share_trust(), before);
+    }
+}
+
+/// Alice asked for a new key, and her device had to give it up.
+#[test]
+fn a_new_key_the_user_asked_for_isnt_given_up_in_silence() {
+    for restart in [false, true] {
+        for t in teams() {
+            let pq = t.vault.shared_info().unwrap().quantum_resistant;
+            for upgrade in [false, true] {
+                if upgrade && pq {
+                    continue;
+                }
+                let s = if upgrade {
+                    // She has published X-Wing keys since.
+                    let new = [ALICE, MALLORY, CAROL].map(keys);
+                    let mut t = team_of(new.clone().map(|k| k.without_kem_seeds()));
+                    [t.alice, t.mallory, t.carol] = new;
+                    scene(t)
+                } else {
+                    scene(team_like(&t))
+                };
+                if upgrade {
+                    s.alice.pq_upgrade_now(Vec::new()).unwrap();
+                } else {
+                    s.alice.rotate_shared_key().unwrap();
+                }
+                let server = s.demoted();
+                let alice = if restart {
+                    open_with_home(bytes(&s.alice), &s.home).unwrap()
+                } else {
+                    s.alice.clone()
+                };
+                alice.set_members_allowed(false);
+                assert!(alice.take_members_notice().is_none());
+                alice.merge_remote(server.clone()).unwrap();
+                assert!(has_list_of(&alice, &server));
+                let expected = MembersNotice {
+                    own_key_change_undone: true,
+                    ..Default::default()
+                };
+                assert_eq!(alice.take_members_notice(), Some(expected));
+                alice.merge_remote(server).unwrap();
+                assert!(alice.take_members_notice().is_none());
+            }
+        }
+    }
+    // One the server took isn't given up, and what comes after it is.
+    for t in teams() {
+        let s = scene(t);
+        s.alice.rotate_shared_key().unwrap();
+        let taken = sent(&s.alice);
+        s.bob.merge_remote(taken).unwrap();
+        s.alice.remove_member(CAROL).unwrap();
+        let server = s.demoted();
+        s.alice.set_members_allowed(false);
+        s.alice.merge_remote(server).unwrap();
+        let notice = s.alice.take_members_notice().unwrap();
+        assert_eq!(notice.dropped, [remove(CAROL)]);
+        assert!(!notice.own_key_change_undone);
+    }
+}
+
+/// A list that doesn't verify can't settle anything: it isn't downloaded again and again for that.
+#[test]
+fn a_list_that_doesnt_verify_is_looked_at_once() {
+    for t in teams() {
+        let s = scene(t);
+        s.removes_carol();
+        s.alice.set_members_allowed(false);
+        assert!(s.alice.looks_again());
+        let own = members_of(&bytes(&s.alice));
+        let mut server: serde_json::Value = serde_json::from_slice(&s.demoted()).unwrap();
+        server["members"]["cert"]["epoch"] = 99.into();
+        let server = serde_json::to_vec(&server).unwrap();
+        s.alice.merge_remote(server).unwrap();
+        assert!(!s.alice.looks_again() && s.alice.has_refused_list());
+        assert!(s.alice.lock().shared.as_ref().unwrap().members == own);
     }
 }
