@@ -125,6 +125,9 @@ export function settingsGroup(title, rows, { info = null, cls = "", sub = null }
   );
 }
 
+/** Numbers the switches of settings rows, for their labels. */
+let switches = 0;
+
 /**
  * One settings row: icon, `title`, an optional `value` line showing state (`valueClass` "warn" or
  * "ok"), an optional (i) `info`, and a `control` at the end. A checkbox `control` is drawn as a
@@ -144,6 +147,12 @@ export function settingsRow(iconName, title, { value = null, valueClass = "", in
     controlEl,
     onClick ? icon("chevronRight", "set-chev") : null,
   );
+  if (isSwitch) {
+    // A label without `for` belongs to the first control in it, which is the (i) where a row has one.
+    control.id = control.id || `set-switch-${++switches}`;
+    row.htmlFor = control.id;
+    if (typeof title === "string" && !control.hasAttribute("aria-label")) control.setAttribute("aria-label", title);
+  }
   if (onClick) {
     row.setAttribute("role", "button");
     row.setAttribute("tabindex", "0");
