@@ -81,6 +81,21 @@ export function quantumLine(pq) {
   };
 }
 
+/**
+ * The "New key" confirmation of a shared vault's page: `{ title, text }`, `text` its paragraphs. `gone`: the people it
+ * takes out of the members list, every one of them named.
+ */
+export function newKeyConfirm(vault, gone) {
+  const names = (gone || []).filter(Boolean);
+  return {
+    title: t("admin.new_key_title", { vault }),
+    text: [
+      names.length ? tn("admin.new_key_takes_out", names.length, { names: names.join(", ") }) : "",
+      t("admin.access_rotation_note"),
+    ].filter(Boolean),
+  };
+}
+
 /** The "Upgrade now" confirmation: `{ title, text }`, naming who loses access. */
 export function upgradeConfirm(vaultName, pq) {
   const behind = ((pq && pq.behind) || []).filter(Boolean);

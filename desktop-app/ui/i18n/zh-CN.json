@@ -2602,6 +2602,9 @@
   "admin.left_compare": "核对指纹以向 {people} 授予访问权限",
   "admin.new_key": "新密钥",
   "admin.new_key_title": "要为 {vault} 创建新密钥吗？",
+  "admin.new_key_takes_out": {
+    "other": "{names} 已失去访问权限，将从成员列表中移除。如果这出乎你的意料，请取消并先核实。"
+  },
   "admin.new_key_make": "创建密钥",
   "admin.new_key_needed": "有人失去访问权限，需要新密钥",
   "admin.new_key_nothing": "在此设备上没有可更改的内容。密码库必须在此处打开并由你管理；已做的更改会自动上传。",

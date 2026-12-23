@@ -206,8 +206,11 @@ export function sharedVaultLine(v, ago) {
   if (role) parts.push(role);
   if (Number.isFinite(v.members_count)) parts.push(tn("teams.members_count", v.members_count));
   const state = linkedState(v, ago);
-  if (state.text) parts.push(state.text);
-  return { text: parts.join(" · "), cls: state.cls };
+  // Somebody lost access and may still have the key. An error of the vault goes first.
+  const due = !!v.key_needed && !state.cls;
+  if (due) parts.push(t("admin.new_key_needed"));
+  else if (state.text) parts.push(state.text);
+  return { text: parts.join(" · "), cls: due ? "warn" : state.cls };
 }
 
 export function needsTrust(v) {

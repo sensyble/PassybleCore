@@ -16,6 +16,7 @@ use super::*;
 
 use crate::contact_pins::tests::pin;
 use crate::teams_api::{Answer, Request, Transport};
+use crate::teams_key_due::{due, make, Access};
 
 const SAMPLES: &str = include_str!("../testdata/handover_api.json");
 const ORG: &str = "grp_1";
@@ -147,6 +148,8 @@ struct Books {
     unmanaged: bool,
     account_recovery: bool,
     offline: BTreeSet<String>,
+    /// Somebody lost access since the last new key it heard of.
+    needs_key: bool,
     /// The next call of `(who, method, end of the path)` fails with this; status 0 is no answer, after doing it.
     fail: Vec<(&'static str, &'static str, u16, &'static str)>,
     log: Vec<String>,
@@ -206,7 +209,7 @@ impl Books {
     fn gone(&mut self, who: &str) {
         let sole = self.only_manager(who);
         self.people.remove(who);
-        self.roles.remove(who);
+        self.needs_key |= self.roles.remove(who).is_some();
         if !sole {
             return;
         }
@@ -239,6 +242,14 @@ impl Books {
                     o["features"] = json!({ "vault_handover": true });
                 }
                 (200, o)
+            }
+            ("GET", "/vaults") => {
+                let manager = self.roles.get(who).is_some_and(|r| r == "manage");
+                let people: Vec<Value> =
+                    self.roles.iter().map(|(a, r)| json!({ "account_id": a, "email": email(a), "role": r })).collect();
+                (200, json!({ "vaults": [{ "id": SHV, "vault_id": self.vault_id, "label": "Engineering",
+                    "vault_path": PATH, "role": self.roles.get(who), "needs_rotation": manager && self.needs_key,
+                    "grants": manager.then(|| json!([])), "people": manager.then_some(people) }] }))
             }
             ("GET", "/members") => {
                 let list: Vec<Value> = self
@@ -322,7 +333,10 @@ impl Books {
                 self.unreadable = false;
                 (204, Value::Null)
             }
-            ("POST", "/vaults/shv_1/rotated") => (204, Value::Null),
+            ("POST", "/vaults/shv_1/rotated") => {
+                self.needs_key = false;
+                (204, Value::Null)
+            }
             ("POST", "/leave") => {
                 let ready: Vec<Value> = self
                     .prepared
@@ -377,6 +391,8 @@ struct Device {
     names: RefCell<BTreeMap<String, String>>,
     reports: RefCell<Reports>,
     no_access: RefCell<Vec<NoAccess>>,
+    /// The key made here that the service wasn't told about.
+    made: std::cell::Cell<Option<u64>>,
 }
 
 impl Drop for Device {
@@ -413,6 +429,9 @@ impl Host for Device {
     fn no_access(&self, left: NoAccess) {
         self.no_access.borrow_mut().push(left);
     }
+    fn key_made(&self, _vault_id: &str, key_epoch: u64) {
+        self.made.set(Some(key_epoch));
+    }
 }
 
 impl Device {
@@ -435,6 +454,7 @@ impl Device {
             names: RefCell::default(),
             reports: RefCell::default(),
             no_access: RefCell::default(),
+            made: Default::default(),
         }
     }
 
@@ -529,6 +549,7 @@ impl Acme {
             unmanaged: false,
             account_recovery: false,
             offline: BTreeSet::new(),
+            needs_key: false,
             fail: Vec::new(),
             log: Vec::new(),
         })));
@@ -1538,4 +1559,166 @@ fn notes_of_another_account_are_not_used() {
     // The handover at the service tells that a key is due, whatever the notes said.
     assert!(acme.key_epoch() > old);
     assert_eq!(acme.mia.kept.borrow().account, MIA);
+}
+
+const DAN: &str = "acc_dan";
+
+impl Device {
+    fn access(&self) -> Option<Access> {
+        let entries = self.api(|a| a.vaults(ORG)).ok()?;
+        Access::of_entry(ORG, &entries[0], self.account)
+    }
+
+    fn with_new_key<T>(&self, access: &Access, f: impl FnOnce(&NewKey<'_>) -> T) -> T {
+        f(&NewKey {
+            agent: &self.agent,
+            vault_id: &self.vault().vault_id(),
+            key: KEY,
+            allowed: &|a| access.allows(a),
+            made: &|| self.made.get(),
+            remember: &|made| {
+                self.made.set(made);
+                Ok(())
+            },
+            report: &|| self.api(|a| a.rotated(ORG, SHV)).map(|_| ()).map_err(|e| e.message()),
+        })
+    }
+
+    /// Whom the vault's page names, `None` without the line.
+    fn asked_for(&self) -> Option<Vec<String>> {
+        due(&self.vault().shared_info().unwrap(), &self.access()?, self.made.get())
+    }
+
+    fn click(&self, named: &[&str]) -> Res<Option<Vec<String>>> {
+        self.agent.sync_shared(KEY).map_err(pass_err)?;
+        let named: Vec<String> = named.iter().map(|a| a.to_string()).collect();
+        let access = self.access().unwrap();
+        self.with_new_key(&access, |k| make(k, &access, &named))
+    }
+
+    /// What a refresh does about it.
+    fn look(&self) -> bool {
+        let _ = self.agent.sync_shared(KEY);
+        let access = self.access().unwrap();
+        self.with_new_key(&access, |k| k.tell()).unwrap_or(false)
+    }
+}
+
+impl Acme {
+    /// Dan managed the vault with Mia and left it with an older Passyble: still in the Team, still in the signed list.
+    fn dan_left_the_vault() -> Acme {
+        let acme = Acme::new();
+        let dan = UserKeyset::generate(DAN).unwrap().public_keys();
+        pin(&acme.mia.home(), &dan);
+        let vault = acme.mia.vault();
+        vault.add_member(dan, MemberRole::Manage, None, &acme.mia.home()).unwrap();
+        acme.mia.agent.save_shared(&vault.vault_id()).unwrap();
+        acme.mia.agent.sync_shared(KEY).unwrap();
+        {
+            let mut s = acme.s();
+            s.people.insert(DAN.into());
+            s.needs_key = true;
+        }
+        acme
+    }
+
+    fn members(&self) -> Vec<String> {
+        self.ed_reads().shared_info().unwrap().members.into_iter().map(|m| m.account).collect()
+    }
+}
+
+#[test]
+fn a_new_key_takes_out_who_was_named_and_the_service_is_told() {
+    let acme = Acme::dan_left_the_vault();
+    // Somebody the service gives access who isn't in the list: not added.
+    acme.s().roles.insert("acc_eve".into(), "edit".into());
+    let (old, before) = (acme.key_epoch(), acme.members());
+    assert_eq!(acme.mia.asked_for(), Some(vec![DAN.to_string()]));
+    // The service's word alone changes nothing, however often it is read.
+    for _ in 0..3 {
+        assert!(!acme.mia.look());
+    }
+    assert_eq!((acme.key_epoch(), acme.members()), (old, before));
+    // The dialog named nobody, or somebody else: asked again, nothing done.
+    for named in [&[][..], &[ED][..]] {
+        assert_eq!(acme.mia.click(named).unwrap(), Some(vec![DAN.to_string()]));
+    }
+    assert_eq!((acme.key_epoch(), acme.asked("/rotated")), (old, 0));
+
+    assert_eq!(acme.mia.click(&[DAN]).unwrap(), None);
+    assert_eq!(acme.members(), [ED, MIA]);
+    assert_eq!((acme.key_epoch(), acme.asked("/rotated")), (old + 1, 1));
+    assert_eq!((acme.mia.asked_for(), acme.mia.made.get()), (None, None));
+}
+
+/// Named in the dialog, but with access again by the time of the click.
+#[test]
+fn nobody_with_access_is_taken_out() {
+    let acme = Acme::dan_left_the_vault();
+    acme.s().roles.insert(DAN.into(), "manage".into());
+    let old = acme.key_epoch();
+    assert_eq!(acme.mia.click(&[DAN, ED]).unwrap(), None);
+    assert_eq!(acme.members(), [DAN, ED, MIA]);
+    assert_eq!(acme.key_epoch(), old + 1);
+}
+
+#[test]
+fn a_service_out_of_reach_after_the_new_key_is_told_later_and_nobody_is_asked_again() {
+    let acme = Acme::dan_left_the_vault();
+    let old = acme.key_epoch();
+    acme.s().fail.push(("POST", "/vaults/shv_1/rotated", 503, "down"));
+    assert!(acme.mia.click(&[DAN]).is_err());
+    assert_eq!((acme.key_epoch(), acme.members()), (old + 1, vec![ED.to_string(), MIA.to_string()]));
+    assert!(acme.s().needs_key);
+    assert_eq!(acme.mia.asked_for(), None, "it has its new key");
+    assert!(acme.mia.look());
+    assert!(!acme.s().needs_key);
+    assert_eq!((acme.key_epoch(), acme.mia.made.get()), (old + 1, None), "no second key");
+}
+
+#[test]
+fn a_new_key_that_did_not_reach_the_server_goes_up_later() {
+    let acme = Acme::dan_left_the_vault();
+    let old = acme.key_epoch();
+    acme.files.down.store(true, Ordering::SeqCst);
+    assert!(acme.mia.click(&[DAN]).is_err(), "offline from the start: nothing changes");
+    assert!(acme.mia.vault().shared_info().unwrap().members.iter().any(|m| m.account == DAN));
+    let access = acme.mia.access().unwrap();
+    assert!(acme.mia.with_new_key(&access, |k| make(k, &access, &[DAN.into()])).is_err());
+    assert_eq!(acme.mia.asked_for(), None);
+    assert!(!acme.mia.look(), "never told before the server has it");
+    acme.files.down.store(false, Ordering::SeqCst);
+    assert!(acme.mia.look());
+    assert_eq!((acme.key_epoch(), acme.members()), (old + 1, vec![ED.to_string(), MIA.to_string()]));
+}
+
+/// The service says Mia is the only manager, while the signed list still has Dan, who is in the Team.
+#[test]
+fn a_handover_that_waits_for_someone_in_the_list_is_freed_by_a_new_key() {
+    let acme = Acme::dan_left_the_vault();
+    acme.s().managers = Some((99, vec![MIA.into()]));
+    let view = acme.mia.refresh().unwrap();
+    let (view, _) = acme.allow(&view);
+    assert_eq!(view.vaults[0].status, Ready::Retry);
+    assert!(acme.s().prepared.is_none());
+    assert_eq!(acme.mia.click(&[DAN]).unwrap(), None);
+    assert_eq!(acme.mia.refresh().unwrap().vaults[0].status, Ready::Ready);
+    assert!(acme.s().prepared.is_some());
+}
+
+/// Dan left the Team: the handover takes them out by itself, and the service hears of that key without a question.
+#[test]
+fn a_key_made_for_a_handover_is_told_to_the_service() {
+    let acme = Acme::dan_left_the_vault();
+    acme.s().managers = Some((99, vec![MIA.into()]));
+    acme.s().people.remove(DAN);
+    let view = acme.mia.refresh().unwrap();
+    acme.allow(&view);
+    assert_eq!(acme.mia.refresh().unwrap().vaults[0].status, Ready::Ready);
+    let key = acme.key_epoch();
+    assert_eq!(acme.members(), [ED, MIA]);
+    assert_eq!(acme.mia.asked_for(), None);
+    assert!(acme.mia.look());
+    assert!(!acme.s().needs_key);
+    assert_eq!(acme.key_epoch(), key);
 }
