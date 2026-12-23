@@ -258,3 +258,13 @@ test("a manager the service takes no members list from reads as what it can stil
   assert.equal(vaultRoleLabel({ ...ENG, role: "manage", shown_role: "manage" }), "Can manage");
   assert.equal(vaultRoleLabel(HOME), "");
 });
+
+test("a vault that needs a new key says so in its row, after an error of its own", () => {
+  const v = { my_role: "manage", members_count: 3, open: true, last_sync_ms: 1, key_needed: true };
+  const line = sharedVaultLine(v, () => "1 min ago");
+  assert.equal(line.cls, "warn");
+  assert.ok(line.text.endsWith("Needs a new key since someone lost access"), line.text);
+  assert.equal(sharedVaultLine({ ...v, key_needed: false }, () => "1 min ago").cls, "");
+  const broken = sharedVaultLine({ ...v, error: { code: "rollback", message: "x" } }, () => "");
+  assert.ok(!broken.text.includes("Needs a new key"), broken.text);
+});

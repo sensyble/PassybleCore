@@ -386,6 +386,7 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
             // Quantum-resistant shared vaults (version 5) once every member has updated, too.
             let told = settled(app, agent, agent.take_linked_notices());
             keep(agent, told);
+            crate::teams_key_due::look(app, agent);
             // After the last thing that changes a members list by itself: a handover follows one list.
             crate::teams_handover::run(app, agent);
         }
@@ -502,6 +503,9 @@ fn settled(app: &AppHandle, agent: &Agent, notices: Vec<LinkedNotice>) -> Vec<Va
     // On a self-hosted server an account is its user name.
     let user_name = |account: &str| (!account.starts_with("acc_")).then(|| account.to_string());
     let known = |account: &str| crate::teams_handover::known_name(app, account).or_else(|| user_name(account));
+    for n in notices.iter().filter(|n| n.notice.rotated_after_leave) {
+        crate::teams_key_due::made_after_leave(app, agent, &n.vault_id);
+    }
     settle_notices(agent, notices, || crate::teams_pq::maintain_all(app, agent), known)
 }
 
@@ -641,6 +645,8 @@ pub fn overview(app: &AppHandle) -> Value {
                     v["shown_role"] = role_str(role.map(|role| role_here(config, role)));
                     v["old_copy"] = json!(only_older(&s, info.as_ref()));
                     v["kind"] = json!(s.vault.as_ref().map(|r| r.kind));
+                    v["key_needed"] =
+                        json!(config.zip(info.as_ref()).is_some_and(|(c, i)| crate::teams_key_due::needed(app, c, i).is_some()));
                     v["anchored"] = json!(info.as_ref().map(|i| i.anchored));
                     v["signer"] = json!(info.as_ref().map(|i| i.signed_by.clone()));
                     v["signer_fingerprint"] =
@@ -795,11 +801,11 @@ pub(crate) fn open_shared(agent: &Agent, vault_id: &str) -> Res<(Arc<Vault>, Lin
 }
 
 /// Whether this account may change who has access: by the signed list, and as far as the server is concerned.
-fn manages(config: &LinkedVaultConfig, info: &SharedInfo) -> bool {
+pub(crate) fn manages(config: &LinkedVaultConfig, info: &SharedInfo) -> bool {
     config.manage && !info.old_copy && info.role == MemberRole::Manage
 }
 
-fn backend_of(app: &AppHandle, config: &LinkedVaultConfig) -> Option<Backend> {
+pub(crate) fn backend_of(app: &AppHandle, config: &LinkedVaultConfig) -> Option<Backend> {
     let url = config.webdav.as_ref()?.url.clone();
     backends(app)
         .into_iter()
@@ -903,6 +909,7 @@ pub async fn shared_vault_info(app: AppHandle, vault_id: String) -> Res<Value> {
             .and_then(|home| home.shared_signer_status(&vault));
         put_signer_status(&mut answer, signer.as_ref());
         answer["pq"] = crate::teams_pq::page_status(&app, &agent, &vault, &config);
+        answer["new_key"] = crate::teams_key_due::page_json(&app, &vault, &config);
         // That may have given somebody access.
         answer["info"] = serde_json::to_value(vault.shared_info()).unwrap_or(Value::Null);
         Ok(answer)

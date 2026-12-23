@@ -43,7 +43,7 @@ fn is_admin(app: &AppHandle, org: &str) -> Res<teams::CachedOrg> {
     Ok(cached)
 }
 
-fn vaults_changeable(app: &AppHandle, org: &str) -> Res<()> {
+pub(crate) fn vaults_changeable(app: &AppHandle, org: &str) -> Res<()> {
     match crate::password_mode::rule(app).read_only_refusal(Some(org)) {
         Some(reason) => Err(reason),
         None => Ok(()),
@@ -146,7 +146,7 @@ pub fn changes_for(
 }
 
 /// The registered shared vaults of `org` this user can see.
-fn registry(app: &AppHandle, org: &str) -> Res<Vec<Value>> {
+pub(crate) fn registry(app: &AppHandle, org: &str) -> Res<Vec<Value>> {
     with_api(app, |api, _| api.vaults(org))
 }
 
@@ -158,7 +158,7 @@ fn entry_of<'a>(vaults: &'a [Value], vault_id: &str) -> Res<&'a Value> {
 }
 
 /// The service's own id (`shv_...`) of an entry: its routes find a vault by it, not by `vault_id`.
-fn service_id(entry: &Value) -> Res<String> {
+pub(crate) fn service_id(entry: &Value) -> Res<String> {
     entry
         .get("id")
         .and_then(Value::as_str)
@@ -174,7 +174,7 @@ pub(crate) fn service_vault_id(app: &AppHandle, org: &str, vault_id: &str) -> Re
 /// Everyone who may open the vault, with their role, as the service works it out from the grants,
 /// the departments and who is a member. An error when the access list or the people are missing or
 /// unreadable: that must never count as "nobody has access".
-fn roles_of(entry: &Value) -> Res<BTreeMap<String, MemberRole>> {
+pub(crate) fn roles_of(entry: &Value) -> Res<BTreeMap<String, MemberRole>> {
     let unreadable = || tr!("errors.teams_unexpected_answer");
     entry
         .get("access")
@@ -225,22 +225,22 @@ fn wanted_changes(
 }
 
 /// The service asks for a new key for this vault: someone lost access since the last one it was told about.
-fn needs_new_key(entry: &Value) -> bool {
+pub(crate) fn needs_new_key(entry: &Value) -> bool {
     entry.get("needs_rotation").and_then(Value::as_bool) == Some(true)
 }
 
 /// Whether this account may tell the service about the vault's new key: only a manager of the vault. An admin who isn't
 /// one leaves that to them.
-fn may_report(entry: &Value) -> bool {
+pub(crate) fn may_report(entry: &Value) -> bool {
     entry.get("role").and_then(Value::as_str) == Some("manage")
 }
 
-fn new_key_made(app: &AppHandle, vault_id: &str) -> Option<u64> {
+pub(crate) fn new_key_made(app: &AppHandle, vault_id: &str) -> Option<u64> {
     let teams = app_state(app).settings().teams?;
     teams.new_keys.get(vault_id).copied()
 }
 
-fn remember_new_key(app: &AppHandle, vault_id: &str, made: Option<u64>) -> Res<()> {
+pub(crate) fn remember_new_key(app: &AppHandle, vault_id: &str, made: Option<u64>) -> Res<()> {
     if new_key_made(app, vault_id) == made {
         return Ok(());
     }
@@ -415,7 +415,7 @@ struct Applied {
 }
 
 /// Who can't open the vault since `change`; also kept as a notice on the Teams page.
-fn left_without(agent: &Agent, vault: &Vault, key: &str, change: ListChange) -> Option<NoAccess> {
+pub(crate) fn left_without(agent: &Agent, vault: &Vault, key: &str, change: ListChange) -> Option<NoAccess> {
     let accounts = change.after(agent, vault, key);
     if accounts.is_empty() {
         return None;

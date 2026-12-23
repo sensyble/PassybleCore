@@ -726,6 +726,11 @@ impl<'a> ServerApi<'a> {
         )
     }
 
+    /// Who may use a shared vault (self-hosted): `{ owner, your_role, members: [{ user, role }] }`.
+    pub fn members(&self, owner_vault: &str) -> Result<Value, ApiError> {
+        self.call("GET", &format!("{}/members", Self::vault_path(owner_vault)), None)
+    }
+
     pub fn remove_member(&self, owner_vault: &str, user: &str) -> Result<Value, ApiError> {
         self.call(
             "DELETE",
