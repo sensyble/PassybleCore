@@ -1108,6 +1108,18 @@ fn a_removal_while_the_members_app_is_closed_ends_with_the_owners_yes() {
     assert_eq!(acme.olga.receive(), Receiving::default());
 }
 
+/// What only this device needs is in its own file, never in the one everybody downloads.
+#[test]
+fn the_take_over_uploads_nothing_only_this_device_needs() {
+    let acme = Acme::released();
+    let q = one_question(&acme.olga.receive()).clone();
+    assert!(matches!(acme.olga.accept(&q).unwrap(), Taken::Done(_)));
+    let file: Value = serde_json::from_slice(&acme.files.bytes()).unwrap();
+    for part in ["local_list", "local_members", "local_files", "breach_watch", "sync"] {
+        assert!(file.get(part).is_none_or(Value::is_null), "{part} is on the server");
+    }
+}
+
 /// Dan's keys, and the same as his Passyble from before 0.2 had published them.
 fn dan() -> (PublicKeys, PublicKeys) {
     let keys = UserKeyset::generate("acc_dan").unwrap().public_keys();

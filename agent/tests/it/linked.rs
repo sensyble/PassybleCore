@@ -1745,6 +1745,40 @@ fn a_sync_maintains_the_vaults_this_account_manages_before_it_uploads() {
     }
 }
 
+/// Bob manages "eng" with Alice and leaves it: the apps call `leave_shared`, save and sync, and only then tell the
+/// account service. The list without him has to be on the server after that sync, he can't upload it later.
+#[cfg(feature = "webdav")]
+#[test]
+fn a_manager_who_leaves_uploads_the_list_without_them() {
+    let t = setup();
+    let mut cfg = configs(t.dir.path())[0].clone();
+    let file = std::fs::read(&cfg.path).unwrap();
+    let alice = Vault::open_shared(&file, &t.alice, None, "alice").unwrap();
+    alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    let (url, stored) = old_server(alice.serialize().unwrap());
+    cfg.webdav = Some(pass_core::WebDavConfig {
+        url,
+        username: "bob".into(),
+        password: "demo".into(),
+        pins: Vec::new(),
+    });
+    (cfg.writable, cfg.manage) = (true, true);
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    t.agent.sync_shared(&cfg.key).unwrap();
+    let vault = t.agent.shared_vault(&t.eng.1).unwrap();
+    assert_eq!(vault.shared_role(), Some(MemberRole::Manage));
+
+    vault.leave_shared().unwrap();
+    t.agent.save_shared(&t.eng.1).unwrap();
+    t.agent.sync_shared(&cfg.key).unwrap();
+
+    let uploaded = stored.lock().unwrap().clone();
+    let alice = Vault::open_shared(&uploaded, &t.alice, None, "alice").unwrap();
+    let members = alice.shared_info().unwrap().members;
+    let members: Vec<_> = members.iter().map(|m| m.account.as_str()).collect();
+    assert_eq!(members, ["acc_alice"], "the list without Bob isn't on the server");
+}
+
 /// The server takes no uploads of the vault (the plan has ended). Alice left with the key: Bob's
 /// device makes no new key nobody could get, and says so when he removes somebody. Once uploads work
 /// again, the new key is made and uploaded.
