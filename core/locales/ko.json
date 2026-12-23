@@ -290,7 +290,7 @@
   "policy.strength_strong": "강함",
   "policy.weak_master_password": "팀이나 가족에서 강도가 {strength} 이상인 마스터 비밀번호를 요구해요",
   "policy.auto_lock_too_long": {"other": "팀에서 Passyble이 최대 {count}분 뒤에는 잠기도록 요구해요"},
-  "policy.two_step_required": "팀에서 Passyble 계정에 패스키나 2단계 인증으로 로그인하도록 요구해요",
+  "policy.two_step_required": "팀이나 가족에서 Passyble 계정에 패스키처럼 더 강력한 방법으로 로그인하도록 요구해요",
   "policy.export_blocked": "팀에서 보관함 내보내기를 허용하지 않아요",
   "policy.sharing_outside_blocked": "팀이나 가족에서 외부 사람과 공유하는 것을 허용하지 않아요",
   "model.expiry_month": "만료 월은 1~12여야 해요",

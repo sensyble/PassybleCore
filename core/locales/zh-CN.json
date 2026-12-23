@@ -290,7 +290,7 @@
   "policy.strength_strong": "强",
   "policy.weak_master_password": "你所在的团队或家庭要求主密码的强度至少为“{strength}”",
   "policy.auto_lock_too_long": {"other": "你所在的团队要求 Passyble 最迟在 {count} 分钟后锁定"},
-  "policy.two_step_required": "你所在的团队要求你使用通行密钥或第二步验证登录 Passyble 账户",
+  "policy.two_step_required": "你所在的团队或家庭要求用更安全的方式登录 Passyble 账户，例如使用通行密钥",
   "policy.export_blocked": "你所在的团队不允许导出其密码库",
   "policy.sharing_outside_blocked": "你所在的团队或家庭不允许与外部人员共享",
   "model.expiry_month": "到期月份必须为 1 到 12",

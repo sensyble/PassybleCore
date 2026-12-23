@@ -295,7 +295,7 @@
   "policy.strength_strong": "stark",
   "policy.weak_master_password": "dein Team oder deine Familie verlangt ein Master-Passwort, das mindestens {strength} ist",
   "policy.auto_lock_too_long": {"one": "dein Team verlangt, dass Passyble sich spätestens nach {count} Minute sperrt", "other": "dein Team verlangt, dass Passyble sich spätestens nach {count} Minuten sperrt"},
-  "policy.two_step_required": "dein Team verlangt, dass du dich mit einem Passkey oder einem zweiten Schritt in deinem Passyble-Konto anmeldest",
+  "policy.two_step_required": "dein Team oder deine Familie verlangt eine stärkere Anmeldung bei deinem Passyble-Konto, zum Beispiel mit einem Passkey",
   "policy.export_blocked": "dein Team erlaubt keinen Export seiner Tresore",
   "policy.sharing_outside_blocked": "dein Team oder deine Familie erlaubt kein Teilen mit Personen außerhalb",
   "model.expiry_month": "der Ablaufmonat muss zwischen 1 und 12 liegen",

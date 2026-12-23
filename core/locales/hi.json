@@ -295,7 +295,7 @@
   "policy.strength_strong": "मज़बूत",
   "policy.weak_master_password": "आपकी टीम या परिवार कम से कम {strength} मास्टर पासवर्ड चाहता है",
   "policy.auto_lock_too_long": {"one": "आपकी टीम चाहती है कि Passyble अधिकतम {count} मिनट बाद लॉक हो जाए", "other": "आपकी टीम चाहती है कि Passyble अधिकतम {count} मिनट बाद लॉक हो जाए"},
-  "policy.two_step_required": "आपकी टीम चाहती है कि आप अपने Passyble खाते में पासकी या दूसरे चरण से साइन इन करें",
+  "policy.two_step_required": "आपकी टीम या परिवार आपके Passyble खाते में ज़्यादा मज़बूत साइन इन चाहता है, जैसे पासकी से",
   "policy.export_blocked": "आपकी टीम अपने वॉल्ट एक्सपोर्ट करने की अनुमति नहीं देती",
   "policy.sharing_outside_blocked": "आपकी टीम या परिवार बाहर के लोगों के साथ साझा करने की अनुमति नहीं देता",
   "model.expiry_month": "समाप्ति का महीना 1 से 12 के बीच होना चाहिए",

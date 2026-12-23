@@ -290,7 +290,7 @@
   "policy.strength_strong": "kuat",
   "policy.weak_master_password": "tim atau keluarga Anda meminta kata sandi utama yang setidaknya {strength}",
   "policy.auto_lock_too_long": {"other": "tim Anda meminta Passyble terkunci paling lama setelah {count} menit"},
-  "policy.two_step_required": "tim Anda meminta Anda masuk ke akun Passyble dengan kunci sandi atau langkah kedua",
+  "policy.two_step_required": "tim atau keluarga Anda meminta cara masuk yang lebih kuat ke akun Passyble Anda, misalnya dengan kunci sandi",
   "policy.export_blocked": "tim Anda tidak mengizinkan brankasnya diekspor",
   "policy.sharing_outside_blocked": "tim atau keluarga Anda tidak mengizinkan berbagi dengan orang di luar",
   "model.expiry_month": "bulan kedaluwarsa harus 1 sampai 12",

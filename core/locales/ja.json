@@ -290,7 +290,7 @@
   "policy.strength_strong": "強い",
   "policy.weak_master_password": "チームまたはファミリーでは、強度が「{strength}」以上のマスターパスワードが求められています",
   "policy.auto_lock_too_long": {"other": "チームでは、Passyble を最長でも {count} 分後にロックするよう求められています"},
-  "policy.two_step_required": "チームでは、Passyble アカウントへのサインインにパスキーまたは 2 段階認証が求められています",
+  "policy.two_step_required": "チームまたはファミリーでは、Passyble アカウントにより強力な方法（パスキーなど）でサインインするよう求められています",
   "policy.export_blocked": "チームは、保管庫のエクスポートを許可していません",
   "policy.sharing_outside_blocked": "チームまたはファミリーは、外部の人との共有を許可していません",
   "model.expiry_month": "有効期限の月は 1 から 12 にしてください",

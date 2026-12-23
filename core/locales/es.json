@@ -300,7 +300,7 @@
   "policy.strength_strong": "fuerte",
   "policy.weak_master_password": "tu equipo o familia pide una contraseña maestra que sea al menos {strength}",
   "policy.auto_lock_too_long": {"one": "tu equipo pide que Passyble se bloquee como máximo tras {count} minuto", "many": "tu equipo pide que Passyble se bloquee como máximo tras {count} minutos", "other": "tu equipo pide que Passyble se bloquee como máximo tras {count} minutos"},
-  "policy.two_step_required": "tu equipo te pide iniciar sesión en tu cuenta de Passyble con una llave de acceso o un segundo paso",
+  "policy.two_step_required": "tu equipo o familia pide un inicio de sesión más seguro en tu cuenta de Passyble, por ejemplo con una llave de acceso",
   "policy.export_blocked": "tu equipo no permite exportar sus bóvedas",
   "policy.sharing_outside_blocked": "tu equipo o familia no permite compartir con personas de fuera",
   "model.expiry_month": "el mes de caducidad debe estar entre 1 y 12",

@@ -313,7 +313,7 @@
     "one": "your Team asks Passyble to lock after at most {count} minute",
     "other": "your Team asks Passyble to lock after at most {count} minutes"
   },
-  "policy.two_step_required": "your Team asks you to sign in to your Passyble account with a passkey or a second step",
+  "policy.two_step_required": "your Team or Family asks for a stronger sign-in to your Passyble account, for example with a passkey",
   "policy.export_blocked": "your Team doesn't allow exporting its vaults",
   "policy.sharing_outside_blocked": "your Team or Family doesn't allow sharing with people outside it",
   "model.expiry_month": "the expiry month must be 1 to 12",

@@ -300,7 +300,7 @@
   "policy.strength_strong": "fort",
   "policy.weak_master_password": "votre équipe ou votre famille exige un mot de passe principal d’un niveau au moins {strength}",
   "policy.auto_lock_too_long": {"one": "votre équipe demande que Passyble se verrouille au plus tard après {count} minute", "many": "votre équipe demande que Passyble se verrouille au plus tard après {count} minutes", "other": "votre équipe demande que Passyble se verrouille au plus tard après {count} minutes"},
-  "policy.two_step_required": "votre équipe vous demande de vous connecter à votre compte Passyble avec une clé d’accès ou une seconde étape",
+  "policy.two_step_required": "votre équipe ou votre famille demande une connexion plus forte à votre compte Passyble, par exemple avec une clé d’accès",
   "policy.export_blocked": "votre équipe n’autorise pas l’exportation de ses coffres",
   "policy.sharing_outside_blocked": "votre équipe ou votre famille n’autorise pas le partage avec des personnes extérieures",
   "model.expiry_month": "le mois d’expiration doit être compris entre 1 et 12",
