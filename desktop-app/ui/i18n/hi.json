@@ -1517,6 +1517,11 @@
   "sync.synced_title": "सिंक हुआ: {ago}। अभी सिंक करने के लिए क्लिक करें।",
   "sync.failed_title": "सिंक नहीं हो सका: {error}। दोबारा कोशिश करने के लिए क्लिक करें।",
   "sync.failed_one": "{vault} सिंक नहीं हो सका: {reason}",
+  "sync.shared_failed_short": {
+    "one": "{count} वॉल्ट सिंक नहीं हुआ",
+    "other": "{count} वॉल्ट सिंक नहीं हुए"
+  },
+  "sync.shared_waiting_short": "बदलाव बाकी",
   "sync.not_set_up": "किसी भी वॉल्ट में अभी सिंक सेट अप नहीं है। सेटिंग → सिंक में सिंक सेट अप करें।",
   "settings.backup_on": "{where} पर बैकअप चालू",
   "settings.size_after_sync": "आकार अगले सिंक के बाद दिखेगा",

@@ -1570,6 +1570,12 @@
   "sync.synced_title": "Sincronizado {ago}. Haz clic para sincronizar ahora.",
   "sync.failed_title": "Error de sincronización: {error}. Haz clic para volver a intentarlo.",
   "sync.failed_one": "No se pudo sincronizar {vault}: {reason}",
+  "sync.shared_failed_short": {
+    "one": "{count} bóveda sin sincronizar",
+    "many": "{count} bóvedas sin sincronizar",
+    "other": "{count} bóvedas sin sincronizar"
+  },
+  "sync.shared_waiting_short": "Cambios en espera",
   "sync.not_set_up": "Ninguna bóveda tiene la sincronización configurada. Configúrala en Configuración → Sincronización.",
   "settings.backup_on": "Copia de seguridad en {where}",
   "settings.size_after_sync": "El tamaño se muestra tras la próxima sincronización",

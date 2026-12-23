@@ -640,6 +640,9 @@ pub fn overview(app: &AppHandle) -> Value {
                     let role = s.vault.as_ref().and_then(|r| r.role);
                     v["shown_role"] = role_str(role.map(|role| role_here(config, role)));
                     v["old_copy"] = json!(only_older(&s, info.as_ref()));
+                    // Changes made here that the others don't have yet.
+                    let pending = s.vault.as_ref().and_then(|r| a.shared_vault(&r.id));
+                    v["pending"] = json!(pending.is_some_and(|v| v.sync_pending()));
                     v["kind"] = json!(s.vault.as_ref().map(|r| r.kind));
                     v["anchored"] = json!(info.as_ref().map(|i| i.anchored));
                     v["signer"] = json!(info.as_ref().map(|i| i.signed_by.clone()));

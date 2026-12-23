@@ -1572,6 +1572,12 @@
   "sync.synced_title": "Synchronisé {ago}. Cliquez pour synchroniser maintenant.",
   "sync.failed_title": "Échec de la synchronisation : {error}. Cliquez pour réessayer.",
   "sync.failed_one": "Impossible de synchroniser {vault} : {reason}",
+  "sync.shared_failed_short": {
+    "one": "{count} coffre non synchronisé",
+    "many": "{count} coffres non synchronisés",
+    "other": "{count} coffres non synchronisés"
+  },
+  "sync.shared_waiting_short": "Changements en attente",
   "sync.not_set_up": "Aucun coffre n’a la synchronisation configurée. Configurez-la dans Paramètres → Synchronisation.",
   "settings.backup_on": "Sauvegarde sur {where}",
   "settings.size_after_sync": "La taille s’affichera après la prochaine synchronisation",

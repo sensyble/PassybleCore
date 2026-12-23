@@ -1462,6 +1462,10 @@
   "sync.synced_title": "{ago} 동기화했어요. 클릭하면 지금 동기화해요.",
   "sync.failed_title": "동기화하지 못했어요: {error}. 클릭하면 다시 시도해요.",
   "sync.failed_one": "{vault}을(를) 동기화하지 못했어요: {reason}",
+  "sync.shared_failed_short": {
+    "other": "보관함 {count}개 동기화 안 됨"
+  },
+  "sync.shared_waiting_short": "변경 사항 대기 중",
   "sync.not_set_up": "동기화가 설정된 보관함이 아직 없어요. 설정 → 동기화에서 설정하세요.",
   "settings.backup_on": "{where}에 백업",
   "settings.size_after_sync": "크기는 다음 동기화 후에 표시돼요",

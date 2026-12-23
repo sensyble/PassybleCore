@@ -44,7 +44,7 @@ import { Rail, railButton } from "./rail.js";
 import { setTitlebarTools } from "../titlebar.js";
 import { hidden as hiddenHere, isMac } from "../platform.js";
 import { commandKeys } from "./app-keys.js";
-import { acceptClick, filesWaiting, syncButton, syncToast, waitingCount } from "./sync-model.js";
+import { acceptClick, filesWaiting, sharedSync, syncButton, syncToast, waitingCount } from "./sync-model.js";
 import { LocalReminder } from "./local-reminder.js";
 import { googleSignIn } from "./google.js";
 import { SettingsView } from "./settings.js";
@@ -67,6 +67,7 @@ import {
   itemRoleNote,
   vaultRoleNote,
   itemVaultId,
+  linkedErrorText,
   passwordNotices,
   shareTargets,
   showVaultNames,
@@ -402,6 +403,7 @@ export class VaultView {
     this.teamsBtn.setAttribute("aria-label", label);
     this.renderFilters();
     this.renderRuleCard();
+    this.paintSync();
     if (filterChanged || showVaultNames(this.openVaults)) this.renderList();
     this.paintPageActions();
   }
@@ -1018,6 +1020,11 @@ export class VaultView {
     this.paintSync();
   }
 
+  /** The shared vaults that don't sync (sync-model.js). */
+  sharedSync() {
+    return sharedSync(this.teams, linkedErrorText);
+  }
+
   /** The Sync button, the pill in the sidebar and the notes about waiting files, from what is known now. */
   paintSync() {
     const status = this.syncState || {};
@@ -1026,6 +1033,7 @@ export class VaultView {
     if (this.settingsView) this.settingsView.filesWaiting(this.waiting);
     if (this.syncBtn) this.renderSyncBtn();
     const pill = this.syncPill;
+    const shared = this.sharedSync();
     if (status.signed_out && !status.running) {
       pill.hidden = false;
       pill.className = "pill warn";
@@ -1046,6 +1054,16 @@ export class VaultView {
       pill.className = "pill warn";
       pill.title = t("vault.pill_error_title", { error: withoutStop(status.last_error) });
       mount(pill, icon("cloud"), t("vault.pill_error"));
+    } else if (shared.failed.length) {
+      pill.hidden = false;
+      pill.className = "pill warn";
+      pill.title = shared.failed.map((v) => v.text).join("\n");
+      mount(pill, icon("cloudOff"), tn("sync.shared_failed_short", shared.failed.length));
+    } else if (shared.waiting.length) {
+      pill.hidden = false;
+      pill.className = "pill";
+      pill.title = shared.waiting.map((v) => v.text).join("\n");
+      mount(pill, icon("clock"), t("sync.shared_waiting_short"));
     } else if (waitingCount(this.waiting)) {
       const count = waitingCount(this.waiting);
       pill.hidden = false;
@@ -3118,6 +3136,7 @@ export class VaultView {
     }
     if (this.signedOut) openSignInAgainDialog({ onDone: () => this.reload() });
     else if (this.signInNeeded) this.googleSignInAgain();
+    else if (!(this.syncState || {}).last_error && Object.values(this.sharedSync()).some((l) => l.length)) this.showTeams("shared");
     else if (!(this.syncState || {}).last_error && waitingCount(this.waiting)) this.showSettings({ section: "sync" });
     else this.syncNow();
   }

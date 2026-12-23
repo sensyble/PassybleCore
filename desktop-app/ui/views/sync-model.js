@@ -3,6 +3,27 @@
 import { withoutStop } from "../errors.js";
 import { t, tn } from "../i18n.js";
 
+// What a shared vault answers while it works as meant: this member only reads it, or its Team's plan has ended.
+const NOT_A_FAILURE = new Set(["read_only_member", "subscription_inactive"]);
+
+/**
+ * The open shared vaults whose last sync failed, from the Teams and Family overview, as `{ failed, waiting }`, each
+ * `[{ id, name, text }]`. The home vault's sync status says nothing about them, so without this a login changed in a
+ * shared vault could stay on this PC while everything looks synced. `waiting`: the changes here go up once a
+ * manager's app has synced. A vault that isn't open yet has its own notices. `reason(error)` words an error.
+ */
+export function sharedSync(overview, reason) {
+  const failed = [];
+  const waiting = [];
+  for (const v of (overview && overview.vaults) || []) {
+    if (!v || !v.open || !v.error || NOT_A_FAILURE.has(v.error.code)) continue;
+    const row = { id: (v.vault && v.vault.id) || v.key, name: v.name };
+    if (v.error.code !== "members_manager_only") failed.push({ ...row, text: t("sync.failed_one", { vault: v.name, reason: reason(v.error) }) });
+    else if (v.pending) waiting.push({ ...row, text: t("teams.sync_waiting", { vault: v.name }) });
+  }
+  return { failed, waiting };
+}
+
 /** Clicks closer together than this count once (a double click is one sync). */
 export const DEBOUNCE_MS = 1500;
 

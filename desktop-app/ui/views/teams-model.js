@@ -280,6 +280,9 @@ export function attentionCount(overview) {
     + handoverAttention(overview)
     + (overview.vaults || []).filter((v) => needsTrust(v) || hasOldCopy(v)).length
     + (overview.vaults || []).filter((v) => !needsTrust(v) && signerState(v).state === "changed").length
+    // Vaults that wait for a stronger sign-in, and open ones that stopped syncing. Offline passes by itself.
+    + (overview.held || []).length
+    + (overview.vaults || []).filter((v) => v.open && !needsTrust(v) && !hasOldCopy(v) && v.error && v.error.code !== "network" && !QUIET_ERRORS.has(v.error.code)).length
     + ((overview.policy && overview.policy.violations) || []).length
     + (overview.keys && overview.keys.published === false ? 1 : 0);
 }

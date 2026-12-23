@@ -1462,6 +1462,10 @@
   "sync.synced_title": "{ago}已同步。点击即可立即同步。",
   "sync.failed_title": "同步失败：{error}。点击重试。",
   "sync.failed_one": "无法同步 {vault}：{reason}",
+  "sync.shared_failed_short": {
+    "other": "{count} 个密码库未同步"
+  },
+  "sync.shared_waiting_short": "更改等待中",
   "sync.not_set_up": "还没有密码库设置同步。请在 设置 → 同步 中进行设置。",
   "settings.backup_on": "备份位置：{where}",
   "settings.size_after_sync": "下次同步后显示大小",
