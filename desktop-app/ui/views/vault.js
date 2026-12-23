@@ -403,6 +403,7 @@ export class VaultView {
     this.renderFilters();
     this.renderRuleCard();
     if (filterChanged || showVaultNames(this.openVaults)) this.renderList();
+    this.paintPageActions();
   }
 
   async loadPins() {
@@ -1553,33 +1554,43 @@ export class VaultView {
     this.openItemMenu(item, r.left + 40, r.bottom - 4);
   }
 
-  itemMenuActions(item) {
+  /** Move or copy to another vault, share with a person: what `item`'s vault, role and the Team's rules allow. */
+  shareActions(item) {
+    const caps = itemCaps(item);
+    const policy = this.teams && this.teams.password_policy;
+    const blocked = (policy && policy.blocked_vaults) || [];
+    const actions = [];
+    if (shareTargets(item, this.openVaults, "move", blocked).length) actions.push(["share", t("share.move_to_vault"), () => this.shareItem(item, "move")]);
+    if (shareTargets(item, this.openVaults, "copy", blocked).length) actions.push(["copy", t("share.copy_to_vault"), () => this.shareItem(item, "copy")]);
+    if (this.teams && this.teams.visible && caps.reveal && directShareAllowed(policy)) actions.push(["userPlus", t("share.with_person"), () => this.shareWithPerson(item)]);
+    return actions;
+  }
+
+  /** `page`: the menu of the item's own page, which has its copy buttons, star and Edit in sight. */
+  itemMenuActions(item, { page = false } = {}) {
     const login = item.kind === "login";
     // A view or fill member's item: nothing that changes it; fill only: no password, card number or code either.
     const caps = itemCaps(item);
     const actions = [];
-    if (login && item.username) actions.push(["user", t("vault.copy_username"), () => this.copyFor(item.id, "username", t("field.username"))]);
-    if (login && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
-    if (login && item.has_totp) actions.push(["timer", t("vault.copy_totp"), () => this.copyFor(item.id, "totp", t("vault.code"))]);
-    if (caps.reveal && item.kind === "card" && item.card && item.card.last4) actions.push(["creditCard", t("vault.copy_card_number"), () => this.copyFor(item.id, "card_number", t("card.number"))]);
-    if (caps.reveal && item.kind === "card") actions.push(["key", t("vault.copy_security_code"), () => this.copyFor(item.id, "card_code", t("vault.security_code"))]);
-    if (item.kind === "identity" && item.identity && identityName(item.identity)) actions.push(["user", t("vault.copy_name"), () => this.copyFor(item.id, "identity.full_name", t("identity.group_name"))]);
-    if (item.kind === "identity" && item.identity && item.identity.email) actions.push(["mail", t("vault.copy_email"), () => this.copyFor(item.id, "identity.email", t("identity.email"))]);
-    if (isTypedKind(item.kind) && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
-    if (actions.length) actions.push("sep");
-    if (this.multi.size > 1 && this.multi.has(item.id)) return actions.concat(this.selectionMenuActions());
-    if (caps.edit) {
+    if (!page) {
+      if (login && item.username) actions.push(["user", t("vault.copy_username"), () => this.copyFor(item.id, "username", t("field.username"))]);
+      if (login && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
+      if (login && item.has_totp) actions.push(["timer", t("vault.copy_totp"), () => this.copyFor(item.id, "totp", t("vault.code"))]);
+      if (caps.reveal && item.kind === "card" && item.card && item.card.last4) actions.push(["creditCard", t("vault.copy_card_number"), () => this.copyFor(item.id, "card_number", t("card.number"))]);
+      if (caps.reveal && item.kind === "card") actions.push(["key", t("vault.copy_security_code"), () => this.copyFor(item.id, "card_code", t("vault.security_code"))]);
+      if (item.kind === "identity" && item.identity && identityName(item.identity)) actions.push(["user", t("vault.copy_name"), () => this.copyFor(item.id, "identity.full_name", t("identity.group_name"))]);
+      if (item.kind === "identity" && item.identity && item.identity.email) actions.push(["mail", t("vault.copy_email"), () => this.copyFor(item.id, "identity.email", t("identity.email"))]);
+      if (isTypedKind(item.kind) && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
+      if (actions.length) actions.push("sep");
+      if (this.multi.size > 1 && this.multi.has(item.id)) return actions.concat(this.selectionMenuActions());
+    }
+    if (caps.edit && !page) {
       actions.push(["edit", t("common.edit"), () => this.editFromList(item.id)]);
       actions.push([item.favorite ? "star" : "starFilled", item.favorite ? t("favorites.remove") : t("favorites.add"), () => this.toggleFavorite(item.id)]);
     }
     if (caps.reveal) actions.push(["copy", t("vault.duplicate"), () => this.duplicateItem(item.id)]);
     if (caps.edit) actions.push(["merge", t("vault.merge_with"), () => this.mergeWith(item)]);
-    const teamsActions = [];
-    const policy = this.teams && this.teams.password_policy;
-    const blocked = (policy && policy.blocked_vaults) || [];
-    if (shareTargets(item, this.openVaults, "move", blocked).length) teamsActions.push(["share", t("share.move_to_vault"), () => this.shareItem(item, "move")]);
-    if (shareTargets(item, this.openVaults, "copy", blocked).length) teamsActions.push(["copy", t("share.copy_to_vault"), () => this.shareItem(item, "copy")]);
-    if (this.teams && this.teams.visible && caps.reveal && directShareAllowed(policy)) teamsActions.push(["userPlus", t("share.with_person"), () => this.shareWithPerson(item)]);
+    const teamsActions = this.shareActions(item);
     const sep = () => { if (actions.length && actions[actions.length - 1] !== "sep") actions.push("sep"); };
     if (teamsActions.length) {
       sep();
@@ -1587,10 +1598,40 @@ export class VaultView {
     }
     if (caps.edit) {
       sep();
-      actions.push(["trash", t("vault.move_to_trash"), () => this.deleteFromList(item), "danger", keyLabel(commandKeys("trash", isMac()))]);
+      actions.push(["trash", t("vault.move_to_trash"), () => this.deleteFromList(item), "danger", page ? "" : keyLabel(commandKeys("trash", isMac()))]);
     }
     if (actions[actions.length - 1] === "sep") actions.pop();
     return actions;
+  }
+
+  /** Share and "..." on the item's page. The open vaults and the Team's rules can come after the page: drawn again then. */
+  paintPageActions() {
+    const slot = this.pageActions;
+    if (!slot || this.mode !== "detail" || !this.current) return;
+    const item = this.current;
+    const menu = (iconName, label, actions, text) => {
+      const btn = h("button", {
+        class: text ? "btn" : "btn icon ghost",
+        type: "button",
+        title: text ? null : label,
+        "aria-label": text ? null : label,
+        "aria-haspopup": "menu",
+        "aria-expanded": "false",
+        on: { click: () => {
+          if (this.skipAnchorClick === btn && Date.now() - this.skipAnchorAt < 1000) {
+            this.skipAnchorClick = null;
+            return;
+          }
+          const r = btn.getBoundingClientRect();
+          this.openMenu(actions(), r.left, r.bottom + 4, label, { anchor: btn });
+          btn.setAttribute("aria-expanded", "true");
+        } },
+      }, icon(iconName), text);
+      return btn;
+    };
+    mount(slot,
+      this.shareActions(item).length ? menu("share", t("share.title", { title: item.title || t("common.untitled") }), () => this.shareActions(item), t("share.submit")) : null,
+      this.itemMenuActions(item, { page: true }).length ? menu("more", t("vaults.options_for", { vault: item.title || t("common.untitled") }), () => this.itemMenuActions(item, { page: true })) : null);
   }
 
   selectionMenuActions() {
@@ -2558,7 +2599,8 @@ export class VaultView {
             updated || kindText ? h("div", { class: "faint ellipsis", text: [kindText !== item.title ? kindText : "", updated].filter(Boolean).join(" · ") }) : null,
             vaultName ? h("div", { class: "faint ellipsis item-vault" }, icon("folder"), t("teams.in_vault", { vault: vaultName })) : null),
           fav,
-          caps.edit ? h("button", { class: "btn", type: "button", title: withShortcut(t("common.edit"), "Mod+E"), on: { click: () => this.edit(item) } }, icon("edit"), t("common.edit")) : null),
+          caps.edit ? h("button", { class: "btn", type: "button", title: withShortcut(t("common.edit"), "Mod+E"), on: { click: () => this.edit(item) } }, icon("edit"), t("common.edit")) : null,
+          this.pageActions = h("span", { class: "page-actions" })),
         lockedNote,
         roleNote ? h("div", { class: "locked-note role-note", role: "note" }, icon(caps.fillOnly ? "fill" : "eye"), h("span", { class: "grow", text: roleNote })) : null,
         this.tagChips(item),
@@ -2581,6 +2623,7 @@ export class VaultView {
         del ? h("div", { class: "row" }, h("span", { class: "spacer" }), del) : null,
       ),
     );
+    this.paintPageActions();
     watchIcons(this.pane);
   }
 

@@ -824,6 +824,8 @@ label.set-row, .set-row.set-toggle { cursor: default; }
 .page-lead { max-width: 600px; }
 .set-row.set-foot { min-height: 64px; }
 .pane-header > .btn.icon { margin-left: -8px; }
+/* Share and "..." of an item's page: in the header's own row and gaps. */
+.page-actions { display: contents; }
 
 .status-chips { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--fs-caption); color: var(--text-2); }
 .status-chip { display: inline-flex; align-items: center; gap: 5px; }
