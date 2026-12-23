@@ -405,7 +405,7 @@ fn sync_with_linked(
     let configs = agent.linked_configs();
     if !configs.is_empty() && linked_due(quiet) {
         *linked = Some(agent.sync_linked());
-        crate::teams::emit_changed(app);
+        crate::teams_vaults::after_sync(app, &agent);
     } else if backend == Backend::Cloud {
         let base = webdav.as_ref().and_then(server_vault).map(|(b, _)| b);
         let on_cloud: Vec<&str> = configs
@@ -423,7 +423,7 @@ fn sync_with_linked(
             }
         }
         if !on_cloud.is_empty() {
-            crate::teams::emit_changed(app);
+            crate::teams_vaults::after_sync(app, &agent);
         }
     }
     let ended = match &result {
@@ -554,7 +554,7 @@ pub fn sync_all(app: &AppHandle) -> (pass_agent::SyncReport, Option<serde_json::
         Some(results) => results,
         None if !configs.is_empty() => {
             let results = agent.sync_linked();
-            crate::teams::emit_changed(app);
+            crate::teams_vaults::after_sync(app, &agent);
             tell_files_waiting(app, &agent);
             results
         }

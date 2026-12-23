@@ -11,11 +11,12 @@
 //! vaults the user can't change and never hand out a fill-only member's password. A Team's password
 //! mode (`password_mode.rs`) can make its vaults read-only here and turns sharing into them off.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use pass_agent::{Agent, LinkedVaultConfig, VaultRef};
+use pass_agent::{Agent, LinkedNotice, LinkedVaultConfig, VaultRef};
 use pass_core::{MemberChange, MemberRole, PassError, PublicKeys, SharedKind, Vault};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -380,13 +381,9 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
             if rule.limit_writes(agent, &mut configs) {
                 agent.set_linked_vaults(configs.clone());
             }
-            let notices = agent.take_linked_notices();
-            for n in &notices {
-                crate::teams_pq::check_soon(&n.vault_id);
-            }
-            // Quantum-resistant shared vaults (version 5) once every member has updated.
-            crate::teams_pq::maintain_all(app, agent);
-            keep_notices(agent, &notices);
+            // Quantum-resistant shared vaults (version 5) once every member has updated, too.
+            let told = settled(app, agent, agent.take_linked_notices());
+            keep(agent, told);
             // After the last thing that changes a members list by itself: a handover follows one list.
             crate::teams_handover::run(app, agent);
         }
@@ -435,41 +432,110 @@ pub fn refresh_soon(app: &AppHandle) {
         });
 }
 
+/// Vaults whose key couldn't be changed after a manager left (`MembersNotice::key_change_failed`): their revision then, and
+/// when to try again without another edit. Such a vault always counts as not synced.
+static HELD: Mutex<BTreeMap<String, (u64, Instant)>> = Mutex::new(BTreeMap::new());
+const HOLD: Duration = Duration::from_secs(5 * 60);
+
 pub fn sync_pending(app: &AppHandle) {
     let Some(agent) = app_state(app).agent() else {
         return;
     };
-    if agent.is_locked() || !agent.linked_sync_pending() {
+    if agent.is_locked() || !worth_a_sync(&guard(&HELD), &agent.linked_pending(), Instant::now()) {
         return;
     }
     let _ = agent.sync_linked();
+    after_sync(app, &agent);
+}
+
+fn worth_a_sync(held: &BTreeMap<String, (u64, Instant)>, pending: &[(String, u64)], now: Instant) -> bool {
+    pending.iter().any(|(id, revision)| held.get(id).is_none_or(|(r, until)| r != revision || now >= *until))
+}
+
+/// After a sync of the shared vaults outside [`refresh`].
+pub fn after_sync(app: &AppHandle, agent: &Agent) {
     let notices = agent.take_linked_notices();
-    for n in &notices {
-        crate::teams_pq::check_soon(&n.vault_id);
-    }
-    if !notices.is_empty() {
-        // First, so nobody is named who has access again a moment later.
-        crate::teams_pq::maintain_all(app, &agent);
-    }
-    keep_notices(&agent, &notices);
+    keep(agent, if notices.is_empty() { Vec::new() } else { settled(app, agent, notices) });
     teams::emit_changed(app);
 }
 
-/// What a sync did to members lists by itself, and who lost access by it and hasn't got it back since
-/// ([`crate::teams_pq::maintain_all`]).
-fn keep_notices(agent: &Agent, notices: &[pass_agent::LinkedNotice]) {
-    let notices: Vec<Value> = notices
-        .iter()
-        .map(|n| {
-            let mut notice = n.notice.clone();
-            if let Some(vault) = agent.shared_vault(&n.vault_id) {
-                let out = crate::teams_pq::without_access(&vault);
-                notice.lost_access.retain(|a| out.contains(a));
-            }
-            teams::notice_json(&n.vault_id, &n.name, &notice)
-        })
-        .collect();
-    cache().notices.extend(notices);
+/// Keeps for the Teams page what opens and syncs did to members lists by themselves.
+fn keep(agent: &Agent, told: Vec<Value>) {
+    if told.is_empty() && cache().notices.is_empty() {
+        return;
+    }
+    let open = agent.open_vaults();
+    let epochs = open.iter().filter_map(|(r, v)| Some((r.id.clone(), v.shared_info()?.key_epoch))).collect();
+    keep_notices(&mut cache().notices, told, &epochs);
+}
+
+fn settled(app: &AppHandle, agent: &Agent, notices: Vec<LinkedNotice>) -> Vec<Value> {
+    // On a self-hosted server an account is its user name.
+    let user_name = |account: &str| (!account.starts_with("acc_")).then(|| account.to_string());
+    let known = |account: &str| crate::teams_handover::known_name(app, account).or_else(|| user_name(account));
+    settle_notices(agent, notices, || crate::teams_pq::maintain_all(app, agent), known)
+}
+
+/// The notices in words. First `maintain` ([`crate::teams_pq::maintain_all`]) gives members access again whose keys are
+/// published, so nobody is named who has it back a moment later. `known`: the name of someone who left.
+pub(crate) fn settle_notices(
+    agent: &Agent,
+    mut notices: Vec<LinkedNotice>,
+    maintain: impl FnOnce(),
+    known: impl Fn(&str) -> Option<String>,
+) -> Vec<Value> {
+    for n in &notices {
+        crate::teams_pq::check_soon(&n.vault_id);
+    }
+    maintain();
+    // What that did is told along with it.
+    notices.extend(agent.take_linked_notices());
+    let mut told = Vec::new();
+    for LinkedNotice { vault_id, name, mut notice } in notices {
+        let vault = agent.shared_vault(&vault_id);
+        if let Some(vault) = &vault {
+            let out = crate::teams_pq::without_access(vault);
+            notice.lost_access.retain(|a| out.contains(a));
+        }
+        let mut told_as = teams::notice_json(&vault_id, &name, &notice);
+        let info = vault.as_ref().and_then(|v| v.shared_info()).filter(|_| notice.key_change_failed);
+        if let (Some(vault), Some(info)) = (vault, info) {
+            guard(&HELD).insert(vault_id.clone(), (vault.revision(), Instant::now() + HOLD));
+            told_as["key_epoch"] = json!(info.key_epoch);
+            // Usually whoever signed the list and is no longer in it.
+            let left = Some(&info.signed_by).filter(|a| info.members.iter().all(|m| m.account != **a));
+            told_as["left_account"] = json!(left);
+            told_as["left"] = json!(left.and_then(|a| known(a)));
+        }
+        told.push(told_as);
+    }
+    told
+}
+
+/// Adds `told` to the notices `kept`. That a key couldn't be changed is said once per vault, and no longer once the vault
+/// has another key, whoever made it (`epochs`: those of the open vaults).
+fn keep_notices(kept: &mut Vec<Value>, told: Vec<Value>, epochs: &BTreeMap<String, u64>) {
+    let id = |n: &Value| n["vault_id"].as_str().unwrap_or_default().to_string();
+    let failed = |n: &Value| n["key_change_failed"] == true;
+    for n in told {
+        if failed(&n) {
+            settle_failed(kept, |old| id(old) == id(&n));
+        }
+        kept.push(n);
+    }
+    settle_failed(kept, |n| epochs.get(&id(n)).is_some_and(|now| n["key_epoch"].as_u64().is_some_and(|then| *now > then)));
+}
+
+/// Takes "the key couldn't be changed" out of the notices `settled` picks, and a notice that said nothing else with it.
+fn settle_failed(kept: &mut Vec<Value>, settled: impl Fn(&Value) -> bool) {
+    let nothing = |v: &Value| v.as_array().is_none_or(Vec::is_empty);
+    kept.retain_mut(|n| {
+        if n["key_change_failed"] != true || !settled(n) {
+            return true;
+        }
+        n["key_change_failed"] = json!(false);
+        n["rotated_after_leave"] == true || !["reapplied", "dropped", "no_access"].iter().all(|k| nothing(&n[*k]))
+    });
 }
 
 fn now_ms() -> i64 {
@@ -1574,6 +1640,41 @@ mod tests {
             shared_path("https://a.example", "acme/eng")
         );
         assert_eq!(key_of_path("/dav/o-acme/v-eng.vault"), "o-acme/v-eng");
+    }
+
+    #[test]
+    fn a_key_that_could_not_be_changed_is_told_until_the_vault_has_another() {
+        let failed = |epoch: u64| {
+            json!({ "vault_id": "v1", "name": "Ops", "reapplied": [], "dropped": [], "no_access": [], "rotated_after_leave": false,
+                "key_change_failed": true, "key_epoch": epoch })
+        };
+        let at = |epoch: u64| BTreeMap::from([("v1".to_string(), epoch)]);
+        let mut kept = Vec::new();
+        keep_notices(&mut kept, vec![failed(2)], &at(2));
+        // Every save tries again and fails again.
+        keep_notices(&mut kept, vec![failed(2)], &at(2));
+        assert_eq!(kept, [failed(2)]);
+        // A closed vault says nothing.
+        keep_notices(&mut kept, Vec::new(), &BTreeMap::new());
+        assert_eq!(kept.len(), 1);
+        // Another manager's device made the key.
+        let mut more = failed(2);
+        more["dropped"] = json!(["Remove carol"]);
+        keep_notices(&mut kept, vec![more], &at(3));
+        assert_eq!(kept.len(), 1, "what else it said stays");
+        assert_eq!((&kept[0]["key_change_failed"], &kept[0]["dropped"]), (&json!(false), &json!(["Remove carol"])));
+    }
+
+    #[test]
+    fn a_failed_key_change_does_not_sync_all_the_time() {
+        let now = Instant::now();
+        let pending = |revision| vec![("v1".to_string(), revision)];
+        let held = BTreeMap::from([("v1".to_string(), (4, now + HOLD))]);
+        assert!(worth_a_sync(&BTreeMap::new(), &pending(4), now));
+        assert!(!worth_a_sync(&held, &pending(4), now));
+        assert!(worth_a_sync(&held, &pending(5), now), "an edit goes up at once");
+        assert!(worth_a_sync(&held, &pending(4), now + HOLD));
+        assert!(!worth_a_sync(&held, &[], now + HOLD));
     }
 
     #[test]

@@ -577,6 +577,7 @@ pub fn notice_json(vault_id: &str, name: &str, notice: &MembersNotice) -> Value 
         "reapplied": notice.reapplied.iter().map(change_words).collect::<Vec<_>>(),
         "dropped": notice.dropped.iter().map(change_words).collect::<Vec<_>>(),
         "rotated_after_leave": notice.rotated_after_leave,
+        "key_change_failed": notice.key_change_failed,
         "summary": notice_summary(name, notice),
     })
 }
@@ -593,6 +594,9 @@ pub fn note_no_access(n: &crate::teams_pq::NoAccess) {
 
 pub fn notice_summary(name: &str, notice: &MembersNotice) -> String {
     let mut parts = Vec::new();
+    if notice.key_change_failed {
+        parts.push(tr!("teams.notice_key_failed_unnamed", vault = name));
+    }
     if !notice.reapplied.is_empty() {
         parts.push(crate::i18n::trn!(
             "teams_rs.notice_reapplied",
@@ -965,6 +969,11 @@ mod tests {
         let j = notice_json("v1", "Engineering", &notice);
         assert_eq!(j["no_access"], json!([]));
         assert!(!j["summary"].as_str().unwrap().contains("lost access"));
+        assert_eq!(j["key_change_failed"], false);
+        let failed = MembersNotice { key_change_failed: true, ..Default::default() };
+        let j = notice_json("v1", "Engineering", &failed);
+        assert_eq!(j["key_change_failed"], true);
+        assert!(j["summary"].as_str().unwrap().starts_with("A manager who left Engineering still has its key"), "{j}");
         let notice = MembersNotice { lost_access: vec!["acc_victor".into()], ..notice };
         let j = notice_json("v1", "Engineering", &notice);
         assert_eq!(j["reapplied"][0], change_words(&notice.reapplied[0]));

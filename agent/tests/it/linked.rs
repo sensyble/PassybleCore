@@ -10,7 +10,7 @@ use pass_agent::{
     Agent, AgentConfig, Consent, LinkedVaultConfig, LockKind, OwnVault, PasskeyChoice,
     PasswordPolicy, PasswordPolicyMode, TeamsSummary, Ui, VaultKind,
 };
-use pass_core::{Item, ItemKind, MemberRole, SharedKind, UserKeyset, Vault};
+use pass_core::{Item, ItemKind, MemberRole, PublicKeys, SharedKind, UserKeyset, Vault};
 use serde_json::{json, Value};
 
 #[derive(Default)]
@@ -21,9 +21,24 @@ struct TeamUi {
     password_policy: Mutex<Option<PasswordPolicy>>,
     own: Mutex<Option<Vec<OwnVault>>>,
     switched: Mutex<Vec<String>>,
+    /// What the service has published of the members' keys, whether this device remembers it, and the vaults it was asked
+    /// about.
+    published: Mutex<Vec<PublicKeys>>,
+    remembered: Mutex<bool>,
+    asked: Mutex<Vec<String>>,
 }
 
 impl Ui for TeamUi {
+    fn known_member_keys(&self, _vault: &Vault) -> Vec<PublicKeys> {
+        if !*self.remembered.lock().unwrap() {
+            return Vec::new();
+        }
+        self.published.lock().unwrap().clone()
+    }
+    fn member_keys(&self, config: &LinkedVaultConfig, _vault: &Vault) -> Vec<PublicKeys> {
+        self.asked.lock().unwrap().push(config.key.clone());
+        self.published.lock().unwrap().clone()
+    }
     fn request_unlock(&self) -> bool {
         false
     }
@@ -1555,4 +1570,104 @@ fn a_shared_vaults_file_waits_for_a_newer_server() {
     let told = &answer["result"]["files_waiting"][0];
     assert_eq!((&told["vault"], &told["reason"]), (&json!("eng vault"), &json!("server_too_old")));
     assert!(!told["message"].as_str().unwrap().is_empty());
+}
+
+/// Alice left "eng" while Dan waited for access, and Bob manages it now: the file as Alice's device left it.
+fn left_by_alice(t: &Setup, dan: &UserKeyset) -> (LinkedVaultConfig, Vec<u8>, String) {
+    let bob = t.agent.vault().unwrap().user_keyset(BOB).unwrap().unwrap().public_keys();
+    let old_dan = PublicKeys { kem_pub: None, sig2: None, ..dan.public_keys() };
+    let home = home_verifying(&bob);
+    home.pin_contact(old_dan.clone(), pass_core::PERSONAL_SCOPE, &old_dan.fingerprint())
+        .unwrap();
+    let org = Some("org_acme".to_string());
+    let vault = Vault::create_shared_for(&t.alice, SharedKind::Org, org, "alice", vec![old_dan.clone()]).unwrap();
+    vault.add_member(bob.clone(), MemberRole::Manage, None, &home).unwrap();
+    vault.add_member(old_dan, MemberRole::View, None, &home).unwrap();
+    vault.pq_upgrade_now(vec![bob]).unwrap();
+    vault.leave_shared().unwrap();
+    let file = vault.serialize().unwrap();
+    let mut cfg = configs(t.dir.path())[0].clone();
+    cfg.key = "o-acme/left".into();
+    cfg.path = t.dir.path().join("shared").join("left.vault");
+    cfg.writable = true;
+    std::fs::write(&cfg.path, &file).unwrap();
+    (cfg, file, vault.vault_id())
+}
+
+/// The key somebody who left still has is replaced with the members' published keys in the same list, whichever write
+/// comes first after the open. Without a service to ask, with what this device remembers.
+#[test]
+fn a_key_that_is_due_is_changed_at_the_first_write_and_nobody_is_left_out() {
+    let t = setup();
+    let dan = UserKeyset::generate("acc_dan").unwrap();
+    let (cfg, file, id) = left_by_alice(&t, &dan);
+    let before = Vault::open_shared(&file, &t.alice, None, "alice");
+    assert!(before.is_err(), "Alice is in the list no more");
+    *t.ui.published.lock().unwrap() = vec![dan.public_keys()];
+    *t.ui.remembered.lock().unwrap() = true;
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    let vault = t.agent.shared_vault(&id).unwrap();
+    vault.upsert(login("New", "bob", "pw", SITE)).unwrap();
+    t.agent.save_shared(&id).unwrap();
+
+    let info = vault.shared_info().unwrap();
+    assert_eq!(info.signed_by, BOB);
+    assert!(info.members.iter().all(|m| !m.waiting));
+    let stored = std::fs::read(&cfg.path).unwrap();
+    assert!(Vault::open_shared(&stored, &dan, None, "dan").is_ok());
+    let notices = t.agent.take_linked_notices();
+    let of_it: Vec<_> = notices.iter().filter(|n| n.vault_id == id).collect();
+    assert_eq!(of_it.len(), 1, "one change, told once");
+    assert!(of_it[0].notice.rotated_after_leave && of_it[0].notice.lost_access.is_empty());
+    // Written again: nothing left to do.
+    let epoch = info.key_epoch;
+    t.agent.save_shared(&id).unwrap();
+    assert_eq!(vault.shared_info().unwrap().key_epoch, epoch);
+    assert!(t.ui.asked.lock().unwrap().is_empty(), "a save doesn't wait for the service");
+}
+
+#[cfg(feature = "webdav")]
+#[test]
+fn a_sync_maintains_the_vaults_this_account_manages_before_it_uploads() {
+    let t = setup();
+    let dan = UserKeyset::generate("acc_dan").unwrap();
+    let (mut left, file, id) = left_by_alice(&t, &dan);
+    let on = |cfg: &mut LinkedVaultConfig, file: Vec<u8>| {
+        let (url, stored) = old_server(file);
+        cfg.webdav = Some(pass_core::WebDavConfig {
+            url,
+            username: "bob".into(),
+            password: "demo".into(),
+            pins: Vec::new(),
+        });
+        stored
+    };
+    let stored = on(&mut left, file);
+    // Bob only edits this one.
+    let mut eng = configs(t.dir.path())[0].clone();
+    eng.writable = true;
+    on(&mut eng, std::fs::read(&eng.path).unwrap());
+    // Nothing is remembered on this device: only the service knows Dan's keys.
+    *t.ui.published.lock().unwrap() = vec![dan.public_keys()];
+    t.agent.set_linked_vaults(vec![left.clone(), eng.clone()]);
+    t.agent.sync_shared(&eng.key).unwrap();
+    t.agent.sync_shared(&left.key).unwrap();
+    assert_eq!(*t.ui.asked.lock().unwrap(), [left.key.clone()]);
+
+    let vault = t.agent.shared_vault(&id).unwrap();
+    assert!(!vault.is_dirty() && !vault.sync_pending());
+    let uploaded = stored.lock().unwrap().clone();
+    assert!(Vault::open_shared(&uploaded, &dan, None, "dan").is_ok());
+    let local = std::fs::read(&left.path).unwrap();
+    assert!(Vault::open_shared(&local, &dan, None, "dan").is_ok());
+    let notices = t.agent.take_linked_notices();
+    let of_it: Vec<_> = notices.iter().filter(|n| n.vault_id == id).collect();
+    assert!(of_it.iter().any(|n| n.notice.rotated_after_leave));
+    assert!(of_it.iter().all(|n| n.notice.lost_access.is_empty()));
+
+    // The server takes no uploads from this account: nobody's keys are asked for.
+    left.writable = false;
+    t.agent.set_linked_vaults(vec![left.clone()]);
+    t.agent.sync_shared(&left.key).unwrap();
+    assert_eq!(t.ui.asked.lock().unwrap().len(), 1);
 }

@@ -75,6 +75,12 @@ export function leaveRows(view, kept = []) {
   }));
 }
 
+/**
+ * `kept` after `handover_leave` answered that the person didn't leave. When something changed, every vault is shown as it
+ * is now and asked about again: one they agreed to leave behind may be ready for the owner meanwhile.
+ */
+export const keptAfter = (kept, answer) => ((answer.failed || []).length ? kept : []);
+
 /** What `handover_leave` is told the person saw. */
 export function shownOnLeave(view, rows) {
   return {

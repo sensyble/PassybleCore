@@ -1931,9 +1931,12 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
   `pq_maintain` had its turn). The next refresh looks for their keys again. Before a change, the confirmation names the
   members with `unsigned_key` in the vaults it touches (`org_overview().at_risk`), and the vault's page lists them apart
   from those who can't open it (`pq.unsigned`, `pq.behind`).
-* **Apps**: the desktop (`desktop-app/src-tauri/src/teams_pq.rs`) runs `pq_maintain` after each refresh for vaults
-  it manages (the members' keys at most every 15 minutes per vault, only for members not yet ready) and on the
-  shared vault page, which shows the status line and "Upgrade now". The WebAssembly module exports `pqStatus`,
+* **Apps**: the desktop's agent (`agent/src/linked.rs`) runs `pq_maintain` for every vault this account manages and may
+  upload to: before each sync with the members' keys from the backend (`Ui::member_keys`: at most every 15 minutes per
+  vault, and only for members not yet ready), before each local save with those the device remembers
+  (`Ui::known_member_keys`). The app (`desktop-app/src-tauri/src/teams_pq.rs`) does so again after each refresh and on the
+  shared vault page, which shows the status line and "Upgrade now". A key that couldn't be replaced
+  (`MembersNotice::key_change_failed`) is said on the Teams page until the vault has another one. The WebAssembly module exports `pqStatus`,
   `pqMaintain` and `pqUpgradeNow`; UniFFI exports the three `Vault` methods and `QuantumStatus`.
 * **Servers and what they leave out** (desktop, extension, Android). Publishing asks the service first (`features.kem_keys` of `GET
   /v1/info` or `/api/v1/info`): one from before 0.2 refuses `kem_pub` and `sig2`, so it gets the classic keys alone

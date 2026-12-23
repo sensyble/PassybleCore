@@ -270,6 +270,12 @@ export function attentionCount(overview) {
 
 export function noticeLines(notice, nameOf) {
   const lines = [];
+  if (notice.key_change_failed) {
+    // Who left, when this device knows a name for them.
+    const listed = notice.left_account ? nameOf(notice.left_account) : "";
+    const person = notice.left || (listed !== notice.left_account ? listed : "");
+    lines.push({ kind: "key_failed", text: person ? t("teams.notice_key_failed", { person, vault: notice.name }) : t("teams.notice_key_failed_unnamed", { vault: notice.name }) });
+  }
   for (const text of notice.reapplied || []) lines.push({ kind: "reapplied", text: t("teams.notice_reapplied", { change: text }) });
   for (const text of notice.dropped || []) lines.push({ kind: "dropped", text: t("teams.notice_dropped", { change: text }) });
   if (notice.rotated_after_leave) lines.push({ kind: "rotated", text: t("teams.notice_rotated") });

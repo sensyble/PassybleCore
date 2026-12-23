@@ -219,7 +219,7 @@ export class TeamsView {
     if (gone) this.showMain();
     else if (this.page === "main") this.renderMain();
     else if (this.page === "vault" && this.vaultRef) this.showVault(this.vaultRef, { quiet: true });
-    const unnamed = new Set(((this.overview || {}).notices || []).filter((n) => (n.no_access || []).length).map((n) => n.vault_id));
+    const unnamed = new Set(((this.overview || {}).notices || []).filter((n) => (n.no_access || []).length || n.key_change_failed).map((n) => n.vault_id));
     const noticed = ((this.overview || {}).vaults || []).filter((v) => v.vault && unnamed.has(v.vault.id)).map((v) => v.org);
     const asks = [...noticed, ...(overviewVaultsToName(this.overview)), ...(((this.overview || {}).notifications || {}).confirm || []).map((x) => x.org)];
     if (asks.length) this.whenNamed(asks.filter(Boolean), () => { if (this.page === "main") this.renderMain(); });
@@ -352,10 +352,10 @@ export class TeamsView {
     for (const n of o.notices || []) {
       const lines = noticeLines(n, (a) => this.nameOf(a));
       rows.push(h("div", { class: "set-row teams-notice", role: "note" },
-        icon(n.rotated_after_leave ? "key" : "history", "set-ico"),
+        icon(n.rotated_after_leave || n.key_change_failed ? "key" : "history", "set-ico"),
         h("span", { class: "set-text" },
-          h("span", { class: "set-title", text: t("teams.notice_title", { vault: n.name }) }),
-          lines.map((l) => h("span", { class: `set-sub${l.kind === "dropped" || l.kind === "no_access" ? " warn" : ""}`, text: l.text })))));
+          h("span", { class: "set-label" }, h("span", { class: "set-title", text: t("teams.notice_title", { vault: n.name }) })),
+          lines.map((l) => h("span", { class: `set-sub${["dropped", "no_access", "key_failed"].includes(l.kind) ? " warn" : ""}`, text: l.text })))));
     }
     if ((o.notices || []).length || handoverOf(o).events.length) {
       rows.push(h("div", { class: "set-row set-actions-row" }, h("span", { class: "spacer" }),

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pass_core::{Item, ItemSummary, MemberRole, MembersNotice, PassError, SharedKind, Vault};
+use pass_core::{Item, ItemSummary, MemberRole, MembersNotice, PassError, PublicKeys, SharedKind, Vault};
 use serde::Serialize;
 
 use super::Agent;
@@ -996,9 +996,29 @@ impl Agent {
             .map(|o| o.key.clone())
     }
 
+    /// What an app does with a shared vault this account manages after every open, before it is
+    /// written or synced (docs/ARCHITECTURE.md, 15.5): a change that is due (a new key after a
+    /// manager left) is made here, with the members' published keys in the same list. `keys` is only
+    /// asked for such a vault. A failure is logged; the write that follows tries again. `true`: save
+    /// and upload the vault.
+    fn maintain_shared(&self, config: &LinkedVaultConfig, vault: &Vault, keys: impl FnOnce() -> Vec<PublicKeys>) -> bool {
+        // Nothing the server wouldn't take.
+        if !config.writable || vault.shared_role() != Some(MemberRole::Manage) || self.update_required() {
+            return false;
+        }
+        vault.pq_maintain(keys()).unwrap_or_else(|e| {
+            eprintln!("pass-agent: a shared vault's members list could not be brought up to date: {e}");
+            false
+        })
+    }
+
     /// Writes `vault` (a shared vault) to `path`. It stays marked to be saved if the write fails
     /// (or it changed meanwhile), so the next save writes it again.
     pub(super) fn write_shared(&self, path: &std::path::Path, vault: &Vault) -> Result<(), PassError> {
+        let config = self.state().linked.configs.iter().find(|c| c.path == path).cloned();
+        if let Some(config) = config {
+            self.maintain_shared(&config, vault, || self.ui.known_member_keys(vault));
+        }
         let snapshot = vault.save_snapshot()?;
         self.store
             .write(path, &snapshot.bytes)
@@ -1367,10 +1387,16 @@ impl Agent {
     /// An open shared vault the server takes uploads for has changes it hasn't seen (for the
     /// sync scheduler). `false` while locked.
     pub fn linked_sync_pending(&self) -> bool {
+        !self.linked_pending().is_empty()
+    }
+
+    /// The ids of the vaults behind [`Agent::linked_sync_pending`], each with its `Vault::revision`.
+    pub fn linked_pending(&self) -> Vec<(String, u64)> {
         let open = self.state().linked.listed_open();
-        open.iter().any(|o| {
-            o.config.as_ref().is_some_and(|c| c.writable) && o.open.vault.sync_pending()
-        })
+        open.iter()
+            .filter(|o| o.config.as_ref().is_some_and(|c| c.writable) && o.open.vault.sync_pending())
+            .map(|o| (o.open.id.clone(), o.open.vault.revision()))
+            .collect()
     }
 
     /// Records the use of `item_id` in the vault that holds it (`Vault::record_use`). In a shared
@@ -1421,6 +1447,19 @@ impl Agent {
     pub fn sync_shared(&self, key: &str) -> Result<Option<pass_core::SyncResult>, PassError> {
         if self.update_required() {
             return Ok(None);
+        }
+        // Before the sync's lock: asking the service may take a while, or end in signing out.
+        let (config, open) = {
+            let state = self.state();
+            let open = state.linked.open.iter().find(|o| o.key == key);
+            (state.linked.config(key).cloned(), open.map(|o| o.vault.clone()))
+        };
+        if let Some((config, vault)) = config.zip(open).filter(|(c, _)| c.webdav.is_some()) {
+            if self.maintain_shared(&config, &vault, || self.ui.member_keys(&config, &vault)) {
+                // Stored before it is uploaded.
+                let _one = self.shared_lock();
+                self.write_shared(&config.path, &vault)?;
+            }
         }
         let _one_at_a_time = self.sync_lock.lock().unwrap_or_else(|p| p.into_inner());
         let (config, open) = {

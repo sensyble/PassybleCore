@@ -2,7 +2,7 @@
 // left. The backend (`teams_handover.rs`) acts only on what the person answered here for exactly what they were shown.
 import { confirmDialog, errorText, h, holdDialog, icon, invoke, modal, mount, once, settingsGroup, settingsRow, t, toast } from "../lib.js";
 import { withFreshSignIn } from "./account-keys.js";
-import { askMember, choiceNote, leaveRows, onlyManager, outcomeLines, questionTexts, rowText, shownOnLeave, vaultState } from "./handover-model.js";
+import { askMember, choiceNote, keptAfter, leaveRows, onlyManager, outcomeLines, questionTexts, rowText, shownOnLeave, vaultState } from "./handover-model.js";
 import { leaveOrg, openConfirmKeysDialog } from "./teams-dialogs.js";
 
 const button = (label, onClick, cls = "") => h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: once(onClick) } }, label);
@@ -144,6 +144,7 @@ export function openLeaveDialog(org, first) {
             return;
           }
           view = r.view;
+          kept = keptAfter(kept, r);
           holdDialog(m.box, false);
           paint({ failed: r.failed || [], changed: !(r.failed || []).length });
         } catch (e) {

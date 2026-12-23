@@ -374,6 +374,13 @@ export class OrgAdminView {
     });
   }
 
+  /** `applyAgain` for the vault `id`, after naming who may lose access by it. Resolves false when the person cancels. */
+  async newKey(id, vault) {
+    const risks = this.risks((r) => r.vault_id === id);
+    const ok = !risks.length || (await confirmDialog({ title: t("admin.new_key_title", { vault }), text: riskBanners(risks), confirm: t("admin.new_key_make"), iconName: "key", safe: true }));
+    return ok && this.applyAgain(id);
+  }
+
   /**
    * Gives the open vaults their people again as the service has them now (`vault`: only that one): who lost access is
    * taken out, which makes a new key, and who is missing is added. Resolves whether anything changed.
@@ -408,7 +415,7 @@ export class OrgAdminView {
         valueClass: "warn",
         control: rowButton(t("common.try_again"), async () => {
           try {
-            if (await this.applyAgain(f.vault_id)) row.replaceWith(settingsRow("check", f.vault, { value: t("common.saved"), valueClass: "ok" }));
+            if (await (f.vault_id ? this.newKey(f.vault_id, f.vault) : this.applyAgain())) row.replaceWith(settingsRow("check", f.vault, { value: t("common.saved"), valueClass: "ok" }));
           } catch (e) {
             this.failed(e);
           }
@@ -838,7 +845,7 @@ export class OrgAdminView {
       value: v.needs_rotation ? t("admin.new_key_needed") : v.access ? accessSummary(v.access, this.org.kind) : null,
       valueClass: v.needs_rotation ? "warn" : "",
       control: [
-        v.needs_rotation && v.access ? rowButton(t("admin.new_key"), () => this.applyAgain(vaultId(v))
+        v.needs_rotation && v.access ? rowButton(t("admin.new_key"), () => this.newKey(vaultId(v), vaultName(v))
           .then((done) => { if (done) toast(t("admin.act_rotated", { target: vaultName(v) })); }, (e) => this.failed(e)), "tonal") : null,
         v.access ? rowButton(t("admin.access"), () => this.accessMatrix([v])) : null,
         rowButton(t("common.remove"), async () => {

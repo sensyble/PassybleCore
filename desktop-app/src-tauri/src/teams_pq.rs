@@ -24,6 +24,8 @@ type Res<T> = Result<T, String>;
 /// How often the automatic check asks the account service for one vault's members' keys.
 const CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
 
+const CHECK_CHANGE: Duration = Duration::from_secs(60);
+
 /// When each vault's members' keys were last fetched by the automatic check (this session).
 static CHECKED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
@@ -54,6 +56,36 @@ pub fn directory(app: &AppHandle, config: &LinkedVaultConfig, vault: &Vault) -> 
         .filter(|m| to_check.contains(&m.account))
         .filter_map(|m| listed_keys(app, config, &m.account, &m.fingerprint))
         .collect()
+}
+
+/// [`pass_agent::Ui::known_member_keys`]: what this PC has seen of [`accounts_to_check`], nobody asked.
+pub fn known_keys(vault: &Vault) -> Vec<PublicKeys> {
+    let Some(info) = vault.shared_info() else { return Vec::new() };
+    let to_check = accounts_to_check(&info);
+    let waiting = info.members.iter().filter(|m| to_check.contains(&m.account));
+    waiting.filter_map(|m| crate::known_keys::listed(&m.account, &m.fingerprint, None)).collect()
+}
+
+/// [`pass_agent::Ui::member_keys`], before a sync: the service is asked at most every [`CHECK_EVERY`] per vault, sooner
+/// ([`CHECK_CHANGE`]) while a change waits to be made.
+pub fn keys_for_sync(app: &AppHandle, config: &LinkedVaultConfig, vault: &Vault) -> Vec<PublicKeys> {
+    let nobody = vault.shared_info().is_none_or(|i| accounts_to_check(&i).is_empty());
+    let every = if vault.is_dirty() { CHECK_CHANGE } else { CHECK_EVERY };
+    if nobody || !check_due(&vault.vault_id(), every) {
+        return known_keys(vault);
+    }
+    directory(app, config, vault)
+}
+
+/// Whether the backend is to be asked again about this vault's members, and notes that it is.
+fn check_due(vault_id: &str, every: Duration) -> bool {
+    let mut checked = checked();
+    let checked = checked.get_or_insert_with(HashMap::new);
+    let due = checked.get(vault_id).is_none_or(|at| at.elapsed() >= every);
+    if due {
+        checked.insert(vault_id.to_string(), Instant::now());
+    }
+    due
 }
 
 /// Members who can't open a shared vault since its list changed on this device, for the person who manages it.
@@ -207,7 +239,8 @@ pub fn page_status(
         return status_of(vault, Vec::new(), false);
     }
     let dir = directory(app, config, vault);
-    if let Ok(true) = vault.pq_maintain(dir.clone()) {
+    // Not a change the server wouldn't take.
+    if config.writable && matches!(vault.pq_maintain(dir.clone()), Ok(true)) {
         if let Err(e) = save_and_upload(agent, &vault.vault_id(), &config.key) {
             crate::applog::plog!("teams: upload after the quantum-resistance upgrade failed: {e}");
         }
@@ -216,10 +249,10 @@ pub fn page_status(
     status_of(vault, dir, true)
 }
 
-/// After a sync of the shared vaults: in every open vault this account manages that isn't fully
-/// quantum-resistant, asks the backend for the keys of the members who aren't ready (at most every
-/// [`CHECK_EVERY`] per vault) and lets the core upgrade it or give waiting members access. Uploads
-/// what changed. Best effort: failures are logged and retried at a later refresh.
+/// After a sync of the shared vaults, in every open vault this account manages: lets the core make the change that is due,
+/// upgrade the vault or give waiting members access, with the keys of the members who aren't ready from the backend (asked
+/// at most every [`CHECK_EVERY`] per vault). Uploads what changed. Best effort: failures are logged and retried at a later
+/// refresh.
 pub fn maintain_all(app: &AppHandle, agent: &Agent) {
     // Read-only until the app is updated: no list changes, as no sync.
     if crate::app_versions::blocked() {
@@ -232,23 +265,20 @@ pub fn maintain_all(app: &AppHandle, agent: &Agent) {
         let Some(info) = vault.shared_info() else {
             continue;
         };
-        if info.role != MemberRole::Manage || accounts_to_check(&info).is_empty() {
+        if info.role != MemberRole::Manage {
             continue;
         }
-        let due = checked()
-            .get_or_insert_with(HashMap::new)
-            .get(&vault_ref.id)
-            .is_none_or(|at| at.elapsed() >= CHECK_EVERY);
-        if !due {
+        let nobody = accounts_to_check(&info).is_empty();
+        if !nobody && !check_due(&vault_ref.id, CHECK_EVERY) {
             continue;
         }
-        checked()
-            .get_or_insert_with(HashMap::new)
-            .insert(vault_ref.id.clone(), Instant::now());
         let Ok((vault, config, _)) = open_shared(agent, &vault_ref.id) else {
             continue;
         };
-        let dir = directory(app, &config, &vault);
+        if !config.writable {
+            continue;
+        }
+        let dir = if nobody { Vec::new() } else { directory(app, &config, &vault) };
         match vault.pq_maintain(dir) {
             Ok(true) => {
                 if let Err(e) = save_and_upload(agent, &vault_ref.id, &config.key) {

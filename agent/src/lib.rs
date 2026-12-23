@@ -580,6 +580,20 @@ pub trait Ui: Send + Sync {
     fn sync_now(&self) -> Option<SyncReport> {
         None
     }
+    /// The keys the members of shared vault `vault` have published, as far as this device remembers
+    /// them, for `Vault::pq_maintain` before the vault is written: a change that is due then leaves
+    /// nobody without access who needn't be. Only for a vault this account manages. Must not block
+    /// or call the agent. Default: none.
+    fn known_member_keys(&self, vault: &pass_core::Vault) -> Vec<pass_core::PublicKeys> {
+        let _ = vault;
+        Vec::new()
+    }
+    /// The same before the vault is synced: the service that keeps the vault may be asked. Blocks.
+    /// `config`: the vault's entry in the list. Default: [`Ui::known_member_keys`].
+    fn member_keys(&self, config: &LinkedVaultConfig, vault: &pass_core::Vault) -> Vec<pass_core::PublicKeys> {
+        let _ = config;
+        self.known_member_keys(vault)
+    }
     /// `vaults.own`: the user's own vaults on this device, for the browser extension's vault
     /// switcher. Must not block or prompt. `None` (the default): this host has only the one vault.
     fn own_vaults(&self) -> Option<Vec<OwnVault>> {

@@ -52,6 +52,10 @@ test("the confirmation of a change names who may lose access by it", () => {
   const admin = readFileSync(new URL("../views/teams-admin.js", import.meta.url), "utf8");
   assert.equal(admin.match(/riskBanners\(this\.risks/g).length, 6);
   assert.match(admin, /risks: this\.risksOf\(\["everyone"/);
+  // "New key" and its "Try again" ask first.
+  assert.match(admin, /const risks = this\.risks\(\(r\) => r\.vault_id === id\);/);
+  assert.equal(admin.match(/this\.newKey\(/g).length, 2);
+  assert.equal(admin.match(/this\.applyAgain\(/g).length, 2);
 });
 
 test("the texts about unconfirmed keys and lost access are in every language", () => {
