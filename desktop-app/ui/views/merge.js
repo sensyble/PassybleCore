@@ -5,7 +5,7 @@
 // Android apps of both are kept. The core picks which item's id stays. Secrets are dots until revealed.
 // One `merge_preview` gives each field's state and the core's default pick, so the merge rules live in one place.
 
-import { avatar, errorText, h, icon, iconButton, invoke, liveTotp, maskedCode, mount, t } from "../lib.js";
+import { avatar, emptyNote, errorText, h, icon, iconButton, invoke, liveTotp, maskedCode, mount, t } from "../lib.js";
 import { fieldRows, mergePicks, pickedTitle, pickerRows, unionRows } from "./merge-model.js";
 
 const PASSWORD_MASK = "••••••••••••";
@@ -324,7 +324,7 @@ export async function openMergePicker(item, summaries, { onPick, onClose, onErro
     mount(list,
       likely.length ? [h("div", { class: "section-title", text: t("merge.likely") }), likely.map(row)] : null,
       rest.length ? [h("div", { class: "section-title", text: likely.length ? t("merge.other_items") : t("merge.items") }), rest.map(row)] : null,
-      likely.length || rest.length ? null : h("div", { class: "empty", text: candidates.length ? t("merge.nothing_matches") : t("merge.no_other_items") }));
+      likely.length || rest.length ? null : h("div", { class: "empty" }, emptyNote("search", candidates.length ? t("quickpick.no_matches") : t("merge.no_other_items"))));
   };
   search.addEventListener("input", paint);
   search.addEventListener("keydown", (e) => {

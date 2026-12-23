@@ -3,7 +3,7 @@
 // form uses for a linked vault. Rust answers a few codes instead of errors (account-keys-model.js);
 // the dialogs ask for what is missing and try again.
 
-import { confirmDialog, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, modal, mount, once, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, dialogHead, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, loadingLine, modal, mount, once, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
 import {
   codeText,
   confirmsCode,
@@ -119,7 +119,7 @@ function askPassword() {
     const m = modal({ label: t("account_keys.password"), cls: "narrow", onClose: () => resolve(answer) });
     const pw = passwordField({ autocomplete: "current-password" });
     mount(m.box,
-      h("h2", { text: t("account_keys.enter_password") }),
+      dialogHead("lock", t("account_keys.enter_password")),
       formOf(async () => {
         if (!pw.input.value) throw new Error(t("unlock.enter_password"));
         answer = pw.input.value;
@@ -219,7 +219,7 @@ function openChangeDialog({ email = "", onDone = null } = {}) {
   const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email] });
   const others = h("input", { type: "checkbox", checked: true });
   mount(m.box,
-    h("h2", { text: t("account_keys.change_title") }),
+    dialogHead("lock", t("account_keys.change_title")),
     h("p", { class: "muted", text: t("account_keys.change_intro") }),
     formOf(async () => {
       if (!old.input.value) throw new Error(t("unlock.enter_password"));
@@ -240,7 +240,7 @@ function openSecretKeyDialog({ onDone = null } = {}) {
   const m = modal({ label: t("account_keys.new_secret_key_title") });
   const pw = passwordField({ autocomplete: "current-password" });
   mount(m.box,
-    h("h2", { text: t("account_keys.new_secret_key_title") }),
+    dialogHead("key", t("account_keys.new_secret_key_title")),
     h("p", { text: t("account_keys.new_secret_key_intro") }),
     formOf(async () => {
       if (!pw.input.value) throw new Error(t("unlock.enter_password"));
@@ -265,7 +265,7 @@ async function newRecoveryCode({ onDone = null } = {}) {
       done.disabled = !confirmed;
     });
     mount(m.box,
-      h("h2", { text: t("account_keys.new_recovery_title") }),
+      dialogHead("key", t("account_keys.new_recovery_title")),
       h("p", { text: t("account_keys.new_recovery_shown_once") }),
       h("div", { class: "fingerprint recovery-code" }, h("div", { class: "fp selectable mono", text: r.code })),
       h("p", { class: "muted", text: tn("account_keys.new_recovery_vaults", r.updated) }),
@@ -281,7 +281,7 @@ async function newRecoveryCode({ onDone = null } = {}) {
 export function openForgotDialog({ email = "", kept = false, onUnlocked = null } = {}) {
   const m = modal({ label: t("account_keys.forgot_title") });
   const body = h("div", { class: "col" });
-  mount(m.box, h("h2", { text: t("account_keys.forgot_title") }), body);
+  mount(m.box, dialogHead("lifeBuoy", t("account_keys.forgot_title")), body);
   const finish = (r) => {
     m.close();
     toast(t("account_keys.reset_done"));
@@ -412,7 +412,7 @@ export function showKeysDropped() {
     h("div", { class: "row" }, h("span", { class: "modal-icon danger" }, icon("shieldAlert")), h("h2", { class: "grow", text: t("account_keys.keys_dropped_title") })),
     h("div", { class: "banner error", role: "alert" }, icon("shieldAlert"), h("span", { class: "grow", text: t("account_keys.keys_dropped_text") })),
     h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
-      h("button", { class: "btn primary", type: "button", text: t("common.ok"), on: { click: () => m.close() } })));
+      h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => m.close() } })));
 }
 
 function showApprovedFingerprint(fingerprint) {
@@ -423,7 +423,7 @@ function showApprovedFingerprint(fingerprint) {
     h("p", { text: t("account_keys.approved_fingerprint") }),
     keyFingerprintBox(t("account_keys.fingerprint"), fingerprint),
     h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
-      h("button", { class: "btn primary", type: "button", text: t("common.ok"), on: { click: () => m.close() } })));
+      h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => m.close() } })));
 }
 
 /**
@@ -471,7 +471,7 @@ function openTypeCodeDialog(r, name) {
 function openAddDeviceDialog() {
   let timer = null;
   const m = modal({ label: t("account_keys.add_device_title"), onClose: () => clearTimeout(timer) });
-  const qrBox = h("div", { class: "kit-qr" }, h("div", { class: "hint", text: t("common.loading") }));
+  const qrBox = h("div", { class: "kit-qr" }, loadingLine());
   const list = h("div", { class: "col" });
   mount(m.box,
     h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("userPlus")), h("h2", { class: "grow", text: t("account_keys.add_device_title") })),

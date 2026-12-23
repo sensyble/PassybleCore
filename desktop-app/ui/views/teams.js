@@ -8,7 +8,7 @@
 // Every action is a Tauri command; a failure shows as a toast (a "locked" answer unlocks first
 // through `hooks.onError`). `teams-changed` (main.js → vault.js `teamsChanged`) reloads the page.
 
-import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, icon, iconButton, invoke, mount, once, settingsGroup, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, icon, iconButton, invoke, loadingRow, mount, once, settingsGroup, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 import { accountRow } from "./account.js";
 import { openLinkDialog, openUnlinkDialog, withAccountKey, withFreshSignIn } from "./account-keys.js";
 import { adminKeyRows, openKeyNotice } from "./account-reset.js";
@@ -104,7 +104,7 @@ export class TeamsView {
     this.title = h("h2", { class: "grow ellipsis", tabindex: "-1" });
     this.back = iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.goBack());
     this.refreshBtn = iconButton("sync", t("teams.refresh"), () => this.refresh());
-    this.body = h("div", { class: "settings" }, settingsRow("clock", t("common.loading"), {}));
+    this.body = h("div", { class: "settings" }, loadingRow());
     const inner = h("div", { class: "pane-inner settings-view teams-view" },
       h("div", { class: "pane-header" }, this.back, this.title, this.refreshBtn),
       this.body);
@@ -421,7 +421,7 @@ export class TeamsView {
   async showChoice(org) {
     const live = this.turn("choice");
     this.showTitle(t("handover.page_title", { team: org.name }));
-    mount(this.body, settingsRow("clock", t("common.loading"), {}));
+    mount(this.body, loadingRow());
     this.focus();
     let view;
     try {
@@ -835,7 +835,7 @@ export class TeamsView {
     const live = this.turn("vault");
     this.vaultRef = ref;
     this.showTitle(ref.name || t("teams.shared_vault"));
-    if (!quiet) mount(this.body, settingsRow("clock", t("common.loading"), {}));
+    if (!quiet) mount(this.body, loadingRow());
     // The newest row: the one it was opened from is as old as that click.
     const listed = ((this.overview && this.overview.vaults) || []).find((v) => this.vaultOf(v).id === ref.id);
     const row = listed || ref.row || {};
@@ -1069,7 +1069,7 @@ export class TeamsView {
   async showSend() {
     const live = this.turn("send");
     this.showTitle(t("send.title"));
-    mount(this.body, settingsRow("clock", t("common.loading"), {}));
+    mount(this.body, loadingRow());
     let sends;
     try {
       sends = await invoke("send_list");
@@ -1117,7 +1117,7 @@ export class TeamsView {
   async showEmergency() {
     const live = this.turn("emergency");
     this.showTitle(t("emergency.title"));
-    mount(this.body, settingsRow("clock", t("common.loading"), {}));
+    mount(this.body, loadingRow());
     let s;
     try {
       s = await invoke("emergency_status");

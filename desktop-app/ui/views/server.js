@@ -1,7 +1,7 @@
 // "Connect to Passyble Server": the pairing link input (paste, or read a QR code), the connection
 // check that shows what the link points at, and the dialog that connects the open vault.
 
-import { errorText, h, icon, invoke, modal, mount, t, toast } from "../lib.js";
+import { dialogHead, errorText, h, icon, invoke, modal, mount, t, toast } from "../lib.js";
 
 export function linkField(initial, onChange) {
   const id = `link-${Math.random().toString(36).slice(2)}`;
@@ -109,7 +109,7 @@ export class ServerDialog {
     this.m = modal({ label: t("server.title"), onClose: () => { if (current === this) current = null; } });
     mount(
       this.m.box,
-      h("h2", { text: t("server.title") }),
+      dialogHead("server", t("server.title")),
       h("p", { class: "muted", text: t("server.intro", { vault: options.vaultName || t("server.this_vault") }) }),
       this.link.el,
       h("div", { class: "row" }, this.checkBtn),

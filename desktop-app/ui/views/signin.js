@@ -9,7 +9,7 @@
 // Invite and reset links skip the form: "Choose your password" sets it with the one-time code. With two-factor on,
 // requests answer `{step: "two_factor"}` and are sent again with the code (each code works once).
 
-import { errorText, h, icon, iconButton, invoke, modal, mount, passwordField, t, toast, trustDialog } from "../lib.js";
+import { dialogHead, errorText, h, icon, iconButton, invoke, modal, mount, passwordField, t, toast, trustDialog } from "../lib.js";
 import { masterFeedback, masterIssueText, masterNames } from "./master-password-model.js";
 import { afterPasswordChange } from "./password-change.js";
 import { minStrength, strengthCheck } from "./teams-model.js";
@@ -806,7 +806,8 @@ export function openLinkDialog(link, onDone) {
 export function openChangePasswordDialog(options = {}) {
   let mode = options.signIn ? "signin" : "change"; // change | adopt | signin
   const body = h("div", { class: "col" });
-  const title = h("h2", { text: options.signIn ? t("vaults.sign_in_server") : t("signin.change_password") });
+  const head = dialogHead(options.signIn ? "logIn" : "lock", options.signIn ? t("vaults.sign_in_server") : t("signin.change_password"));
+  const title = head.querySelector("h2");
   const keys = (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -911,7 +912,7 @@ export function openChangePasswordDialog(options = {}) {
   const dialog = h(
     "div",
     { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title.textContent },
-    title,
+    head,
     body,
   );
   const backdrop = h("div", { class: "modal-backdrop" }, dialog);
@@ -960,7 +961,7 @@ export function openChangeMasterPasswordDialog(options = {}) {
   const backdrop = h(
     "div",
     { class: "modal-backdrop" },
-    h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": t("signin.change_master") }, h("h2", { text: t("signin.change_master") }), body),
+    h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": t("signin.change_master") }, dialogHead("lock", t("signin.change_master")), body),
   );
   document.addEventListener("keydown", keys);
   document.body.append(backdrop);

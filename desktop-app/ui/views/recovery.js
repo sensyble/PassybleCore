@@ -116,7 +116,7 @@ export function openCreateRecoveryDialog({ askPassword = true, replacing = false
   const m = modal({ label: t("recovery.title"), escape: () => !showing, onClose: () => onDone && onDone(created) });
   const title = h("h2", { class: "grow", text: replacing ? t("recovery.replace_title") : t("recovery.create_title") });
   const body = h("div", { class: "col" });
-  mount(m.box, h("div", { class: "row" }, title), body);
+  mount(m.box, h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("key")), title), body);
   const intro_ = [
     h("p", { text: intro || WHAT_IT_IS }),
     replacing ? h("p", { class: "muted", text: t("recovery.replace_note") }) : null,

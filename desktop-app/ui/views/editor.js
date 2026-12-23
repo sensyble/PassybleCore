@@ -7,7 +7,7 @@
 // Up front only what the item is; the rest sits under "More details" (closed for a new item, see `detailsOpen`).
 // A login's password is checked as typed (`password_check`, on this PC only); it only warns, saving is never blocked.
 
-import { confirmDialog, confirmDiscard, errorText, expiryText, formatCode, formatDate, formatNumber, h, icon, iconButton, modal, infoTip, invoke, keyLabel, mount, pressEscape, t, toast, tx } from "../lib.js";
+import { confirmDialog, confirmDiscard, dialogHead, errorText, expiryText, formatCode, formatDate, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, markInvalid, modal, mount, pressEscape, t, toast, tx } from "../lib.js";
 import { errorCode } from "./account-keys-model.js";
 import { generatorControls, generatorOptions, saveGeneratorOptions, usernamePanel } from "./generator.js";
 import { siteOf } from "./generator-model.js";
@@ -911,7 +911,7 @@ export class Editor {
         if (found && found.needs_passphrase) {
           passRow.hidden = false;
           error.textContent = t("errors.ssh_needs_passphrase");
-          pass.input.focus();
+          markInvalid(pass.input);
           return;
         }
         dialog.close();
@@ -925,7 +925,7 @@ export class Editor {
       }
     };
     mount(dialog.box, h("form", { class: "col", on: { submit: (e) => { e.preventDefault(); run(); } } },
-      h("h2", { text: t("typed.ssh_import") }),
+      dialogHead("download", t("typed.ssh_import")),
       h("p", { class: "hint", text: t("typed.private_key_hint") }),
       area.el,
       h("div", { class: "row" }, pick, file),
@@ -960,7 +960,7 @@ export class Editor {
       }
     };
     mount(dialog.box, h("form", { class: "col", on: { submit: (e) => { e.preventDefault(); run(); } } },
-      h("h2", { text: t("typed.ssh_generate") }),
+      dialogHead("key", t("typed.ssh_generate")),
       h("div", { class: "field" }, h("label", { for: algorithm.id, text: t("typed.ssh_algorithm") }), algorithm),
       h("div", { class: "field" }, h("label", { for: comment.id, text: t("typed.comment") }), comment,
         h("span", { class: "hint", text: t("typed.ssh_comment_hint") })),
@@ -998,7 +998,7 @@ export class Editor {
       }
     };
     mount(dialog.box, h("form", { class: "col", on: { submit: (e) => { e.preventDefault(); run(); } } },
-      h("h2", { text: t("typed.ssh_export") }),
+      dialogHead("upload", t("typed.ssh_export")),
       h("div", { class: "field" }, h("label", { for: pass.input.id, text: t("typed.ssh_export_passphrase") }), pass.el,
         h("span", { class: "hint", text: t("typed.ssh_export_hint") })),
       error,
@@ -1532,19 +1532,19 @@ export class Editor {
       this.error.textContent = t("editor.field_needs_name");
       this.showDetails(true);
       const el = this.fieldList.children[unnamed];
-      if (el) el.querySelector(".cf-name").focus();
+      if (el) markInvalid(el.querySelector(".cf-name"));
       return;
     }
     if (kind === "card" && year && (year < 2000 || year > 2099) && !(year >= 0 && year < 100)) {
       this.error.textContent = t("editor.year_four_digits");
-      this.cardYear.focus();
+      markInvalid(this.cardYear);
       return;
     }
     const titleOptional = (kind === "card" && dto.card.number.trim()) || (kind === "identity" && (identity.first_name || identity.last_name))
       || (isTypedKind(kind) && titleFromFields(kind, this.typedValues));
     if (!dto.title.trim() && !titleOptional) {
       this.error.textContent = t("editor.needs_title");
-      this.title.focus();
+      markInvalid(this.title);
       return;
     }
     // "Save in": `save_item` reads a new item's vault from the item itself (`ItemDto.vault_id`).

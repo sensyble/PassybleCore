@@ -11,7 +11,7 @@
 // (`item_secret`) and Copy copies it in Rust (`copy_field`), so the value never needs to pass through
 // the page. What is revealed resets when another item is opened.
 
-import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withShortcut } from "../lib.js";
+import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { autoStartFailed, forgetFailedStart, listMayAskHello } from "./unlock-model.js";
 import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS } from "./editor.js";
@@ -1166,7 +1166,7 @@ export class VaultView {
     try {
       items = query ? await invoke("search", { query, quiet }) : await invoke("list_items", { quiet });
     } catch (e) {
-      if (seq === this.searchSeq) mount(this.list, h("li", { class: "empty", text: errorText(e) }));
+      if (seq === this.searchSeq) mount(this.list, h("li", { class: "empty" }, emptyNote("alert", errorText(e))));
       return;
     }
     if (seq !== this.searchSeq) return;
@@ -1228,10 +1228,11 @@ export class VaultView {
     if (!items.length) {
       const filtered = this.hasItems();
       mount(this.list, h("li", { class: "empty" },
-        h("div", { text: filtered ? t("merge.nothing_matches") : t("vault.empty_list") }),
-        filtered && this.filterParts().length
-          ? h("button", { class: "btn small", type: "button", on: { click: () => this.clearFilters() } }, t("vault.filter_clear"))
-          : null));
+        filtered
+          ? emptyNote("search", t("quickpick.no_matches"), null, this.filterParts().length
+            ? h("button", { class: "btn small", type: "button", on: { click: () => this.clearFilters() } }, t("vault.filter_clear"))
+            : null)
+          : emptyNote("key", t("vault.empty_title"), t("vault.empty_text"))));
       return;
     }
     mount(
@@ -1264,7 +1265,7 @@ export class VaultView {
           h(
             "div",
             { class: "grow" },
-            h("div", { class: "title-line" }, h("span", { class: "title ellipsis", text: item.title }), rowBadges(item, this.vaultNameOf(item))),
+            h("div", { class: "title-line" }, h("span", { class: "title ellipsis", text: item.title || t("common.untitled") }), rowBadges(item, this.vaultNameOf(item))),
             h("div", { class: "sub ellipsis", text: rowSubtitle(item) }),
           ),
           star,
@@ -2265,7 +2266,7 @@ export class VaultView {
       h("h2", { text: t("typed.qr_title", { network }) }),
       svg,
       h("p", { class: "hint", text: t("typed.qr_hint") }),
-      h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "btn primary", type: "button", text: t("common.close"), on: { click: () => dialog.close() } }))));
+      h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => dialog.close() } }))));
     dialog.box.querySelector("button").focus();
   }
 
