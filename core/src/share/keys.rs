@@ -56,7 +56,7 @@ pub(crate) fn key_bytes(b64: &str) -> Result<[u8; KEY_BYTES]> {
 /// The message of a public keys' self-signature: `"pass/userkeys/v1:" + account_id + enc_pub +
 /// sig_pub + created_at`, the keys as their 32 raw bytes and `created_at` as 8 bytes big-endian.
 /// Everything after the account id has a fixed length, so the concatenation is unambiguous.
-fn self_signature_message(
+pub(crate) fn self_signature_message(
     account: &str,
     enc_pub: &[u8; KEY_BYTES],
     sig_pub: &[u8; KEY_BYTES],
@@ -807,6 +807,14 @@ fn member_vk_info(vault_id: &str, account: &str, key_epoch: u64) -> Vec<u8> {
     let mut info = b"pass/member-vk/v1:".to_vec();
     info.extend(serde_json::to_vec(&(vault_id, account, key_epoch)).expect("strings and a number"));
     info
+}
+
+/// Whether anything can be sealed to this X25519 public key. A few values (all zeros among them) give
+/// the same shared secret with every private key, and HPKE refuses them.
+pub(crate) fn usable_enc_pub(enc_pub: &[u8; KEY_BYTES]) -> bool {
+    let probe = x25519_dalek::StaticSecret::from([1; KEY_BYTES]);
+    let shared = probe.diffie_hellman(&x25519_dalek::PublicKey::from(*enc_pub));
+    shared.was_contributory()
 }
 
 /// Wraps `vk` for the member whose X25519 public key is `enc_pub` (HPKE base mode,

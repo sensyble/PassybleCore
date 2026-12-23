@@ -4,10 +4,10 @@
 //! by id alone.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pass_core::{Item, ItemSummary, MemberRole, MembersNotice, PassError, SharedKind, Vault};
+use pass_core::{Item, ItemSummary, MemberRole, MembersNotice, PassError, SharedKind, UnsentEdits, Vault};
 use serde::Serialize;
 
 use super::Agent;
@@ -35,11 +35,21 @@ pub struct LinkedVaultConfig {
     /// members and while the organisation's plan isn't live). False: sync only downloads and
     /// merges, never uploads, and nothing in the vault may be changed here.
     pub writable: bool,
+    /// The server lets this account change who has access (`whoami` `manage`, anew with every answer;
+    /// `true` for a vault that isn't on a Passyble server). False: no members list is made here
+    /// (`Vault::set_members_allowed`), whatever the list in the vault says about this account.
+    pub manage: bool,
     /// The organisation in the account service's registry, if any (display, policies).
     pub org: Option<String>,
 }
 
 impl LinkedVaultConfig {
+    /// Tells `vault` what the server takes from this account.
+    fn limit(&self, vault: &Vault) {
+        vault.set_members_allowed(self.manage);
+        vault.set_upload_allowed(self.writable);
+    }
+
     /// A local-only entry (no server): tests, and hosts that sync the file themselves.
     pub fn local(key: &str, name: &str, account: &str, path: PathBuf) -> LinkedVaultConfig {
         LinkedVaultConfig {
@@ -50,6 +60,7 @@ impl LinkedVaultConfig {
             #[cfg(feature = "webdav")]
             webdav: None,
             writable: true,
+            manage: true,
             org: None,
         }
     }
@@ -127,6 +138,20 @@ pub struct LinkedNotice {
     pub notice: MembersNotice,
 }
 
+/// This device's file of a shared vault held changes that never reached the server and couldn't be taken over
+/// into the current copy ([`pass_core::UnsentEdits`]), so it was kept beside it. For the app to tell the user
+/// once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptFile {
+    pub vault_id: String,
+    /// The vault's name in the list.
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// What the names of such files have after the vault's: `<name>-not-merged-<ms>.vault`.
+const NOT_MERGED: &str = "-not-merged-";
+
 /// What waits for the user in the app (`vaults.list` `teams`, from [`crate::Ui::teams_summary`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct TeamsSummary {
@@ -190,6 +215,7 @@ pub(crate) struct LinkedState {
     pub kept: Vec<(VaultRef, Arc<Vec<ItemSummary>>)>,
     runtime: HashMap<String, Runtime>,
     notices: Vec<LinkedNotice>,
+    kept_files: Vec<KeptFile>,
     /// The home vault's id, for its [`VaultRef`] while soft-locked (set by unlocks and by the
     /// list kept across a restart).
     pub home_id: Option<String>,
@@ -304,6 +330,7 @@ pub(crate) fn error_code(e: &PassError) -> &'static str {
         PassError::Network(_) if is("server.read_only_member") => "read_only_member",
         PassError::Network(_) if is("server.subscription_inactive") => "subscription_inactive",
         PassError::Network(_) if is("server.account_suspended") => "account_suspended",
+        PassError::Network(_) if is("server.members_manager_only") => "members_manager_only",
         PassError::Network(_) if is("server.no_vault_access") => "not_a_member",
         PassError::Network(_) | PassError::CertificateChanged(_) => "network",
         _ => "internal",
@@ -650,7 +677,7 @@ impl Agent {
     /// copy and closes (after saving) the ones no longer listed; locked, the list waits for the
     /// next unlock. Not activity.
     pub fn set_linked_vaults(&self, list: Vec<LinkedVaultConfig>) {
-        let dropped: Vec<(PathBuf, OpenShared)> = {
+        let (dropped, kept): (Vec<(PathBuf, OpenShared)>, Vec<OpenShared>) = {
             let mut state = self.state();
             let linked = &mut state.linked;
             let keys: Vec<String> = list.iter().map(|c| c.key.clone()).collect();
@@ -662,7 +689,7 @@ impl Agent {
                 .into_iter()
                 .filter_map(|o| Some((linked.config(&o.key)?.path.clone(), o)))
                 .collect();
-            linked.configs = list;
+            linked.configs = list.clone();
             linked.open = keep;
             linked.kept.retain(|(r, _)| {
                 linked
@@ -671,8 +698,13 @@ impl Agent {
                     .any(|(k, rt)| keys.contains(k) && rt.vault_id.as_deref() == Some(&r.id))
             });
             linked.runtime.retain(|k, _| keys.contains(k));
-            drop
+            (drop, linked.open.clone())
         };
+        for o in kept {
+            if let Some(config) = list.iter().find(|c| c.key == o.key) {
+                config.limit(&o.vault);
+            }
+        }
         for (path, o) in dropped {
             if o.vault.is_dirty() {
                 let _one = self.shared_lock();
@@ -1007,8 +1039,106 @@ impl Agent {
         Ok(())
     }
 
-    /// Remembers in the home vault what every open shared vault's members list is now (the trust
-    /// records and the unconfirmed member changes) and collects their members notices.
+    /// Before `vault`, opened from a download or made by the app, is written over the local copy at `path`:
+    /// takes over the user's edits in that copy which never left this device
+    /// ([`Vault::take_unsent_edits`]), also what the open vault it replaces has besides. `true` if there
+    /// were any. A copy that may hold edits that can't be taken over is kept beside it. `Err` if even that
+    /// doesn't work: then nothing may be written. Call with `shared_lock` held.
+    fn before_replacing(&self, key: &str, path: &Path, vault: &Arc<Vault>) -> Result<bool, PassError> {
+        let id = vault.vault_id();
+        let open: Vec<(Arc<Vault>, PathBuf)> = {
+            let state = self.state();
+            let replaced = state.linked.open.iter().filter(|o| o.key == key || o.id == id);
+            replaced
+                .filter(|o| !Arc::ptr_eq(&o.vault, vault))
+                .filter_map(|o| Some((o.vault.clone(), state.linked.config(&o.key)?.path.clone())))
+                .collect()
+        };
+        for (open, path) in open {
+            if open.is_dirty() {
+                self.write_shared(&path, &open)?;
+            }
+        }
+        match self.store.read(path) {
+            Ok(bytes) => self.take_or_keep(vault, path, bytes),
+            Err(_) if !self.store.exists(path) => Ok(false),
+            Err(e) => Err(super::io_err(e)),
+        }
+    }
+
+    /// The unsent edits in `bytes`, this device's copy of `vault` for `path`, go into `vault` (`true` if there
+    /// were any), or else `bytes` are kept beside `path`.
+    pub(super) fn take_or_keep(&self, vault: &Vault, path: &Path, bytes: Vec<u8>) -> Result<bool, PassError> {
+        let taken = vault.take_unsent_edits(bytes.clone());
+        if taken.keep_file() {
+            self.keep_file(path, &bytes, &vault.vault_id())?;
+        }
+        Ok(taken == UnsentEdits::Taken)
+    }
+
+    /// The files [`Agent::keep_file`] kept for the vault at `path`.
+    fn kept_files_of(&self, path: &Path) -> Vec<PathBuf> {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let prefix = format!("{}{NOT_MERGED}", stem.unwrap_or_default());
+        let kept = |p: &PathBuf| {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+            name.is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".vault"))
+        };
+        self.store.siblings(path).into_iter().filter(kept).collect()
+    }
+
+    /// Keeps `bytes`, a copy of the shared vault `vault_id` whose edits couldn't be taken over, beside `path`
+    /// and has the user told ([`Agent::take_kept_files`]). However many there are: each may have edits that
+    /// are nowhere else. Only [`Agent::retry_kept_files`] and deleting the vault remove one.
+    pub(super) fn keep_file(&self, path: &Path, bytes: &[u8], vault_id: &str) -> Result<(), PassError> {
+        let has_it = |p: &PathBuf| self.store.read(p).is_ok_and(|b| b == bytes);
+        if self.kept_files_of(path).iter().any(has_it) {
+            return Ok(());
+        }
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut ms = self.unix_ms().max(0);
+        let kept = loop {
+            let kept = path.with_file_name(format!("{stem}{NOT_MERGED}{ms}.vault"));
+            if !self.store.exists(&kept) {
+                break kept;
+            }
+            ms += 1;
+        };
+        self.store.write(&kept, bytes).map_err(super::io_err)?;
+        let mut state = self.state();
+        let config = state.linked.configs.iter().find(|c| c.path == path);
+        let name = config.map(|c| c.name.clone()).unwrap_or_default();
+        state.linked.kept_files.push(KeptFile {
+            vault_id: vault_id.to_string(),
+            name,
+            path: kept,
+        });
+        Ok(())
+    }
+
+    /// Edits in a file kept earlier may be taken over by now: the user may change the vault again, say.
+    fn retry_kept_files(&self, vault: &Vault, path: &Path) {
+        for kept in self.kept_files_of(path) {
+            let Ok(bytes) = self.store.read(&kept) else {
+                continue;
+            };
+            if vault.take_unsent_edits(bytes).keep_file() {
+                continue;
+            }
+            // Only once the vault with the edits is stored.
+            if !vault.is_dirty() || self.write_shared(path, vault).is_ok() {
+                let _ = self.store.remove(&kept);
+            }
+        }
+    }
+
+    /// The local copies kept since the last call because their changes couldn't be taken over.
+    pub fn take_kept_files(&self) -> Vec<KeptFile> {
+        std::mem::take(&mut self.state().linked.kept_files)
+    }
+
+    /// Remembers in the home vault the newest members list the server has of every open shared vault
+    /// (the trust records) and the unconfirmed member changes, and collects their members notices.
     fn remember_linked(&self) {
         let (home, open) = {
             let state = self.state();
@@ -1043,24 +1173,10 @@ impl Agent {
         }
     }
 
-    /// Before the home vault is saved ([`Agent::save`]): the home vault's records of every open
-    /// shared vault that changed (trust, unconfirmed member changes), so they go into the same
-    /// write.
-    pub(crate) fn remember_dirty_linked(&self) {
-        let open = {
-            let state = self.state();
-            if state.vault.is_none() {
-                return;
-            }
-            state.linked.open.clone()
-        };
-        if open.iter().any(|o| o.vault.is_dirty()) {
-            self.remember_linked();
-        }
-    }
-
-    /// After the home vault is saved ([`Agent::save`]): writes every open shared vault that
-    /// changed. Errors are logged; the vault stays marked to be saved and the next save writes it.
+    /// Before the home vault is saved ([`Agent::save`]): writes every open shared vault that
+    /// changed, then the home vault's records of them (trust, unconfirmed member changes), so they go
+    /// into its next write. In this order: a member change made by the write is in the records.
+    /// Errors are logged; the vault stays marked to be saved and the next save writes it.
     pub(crate) fn write_dirty_linked(&self) {
         let open = {
             let state = self.state();
@@ -1081,12 +1197,15 @@ impl Agent {
         if open.is_empty() {
             return;
         }
-        let _one = self.shared_lock();
-        for (path, o) in open {
-            if let Err(e) = self.write_shared(&path, &o.vault) {
-                eprintln!("pass-agent: could not save a shared vault: {e}");
+        {
+            let _one = self.shared_lock();
+            for (path, o) in open {
+                if let Err(e) = self.write_shared(&path, &o.vault) {
+                    eprintln!("pass-agent: could not save a shared vault: {e}");
+                }
             }
         }
+        self.remember_linked();
     }
 
     /// Opens every listed shared vault that has a local copy and isn't open yet, through the home
@@ -1120,7 +1239,12 @@ impl Agent {
                     Vault::open_shared_with_home(bytes, &home, &config.account, &device)
                 });
             match result {
-                Ok(vault) => opened.push((config.key.clone(), vault)),
+                Ok(vault) => {
+                    config.limit(&vault);
+                    let _one = self.shared_lock();
+                    self.retry_kept_files(&vault, &config.path);
+                    opened.push((config.key.clone(), vault));
+                }
                 Err(e) => errors.push((config.key.clone(), linked_error(&e))),
             }
         }
@@ -1153,6 +1277,7 @@ impl Agent {
                     .unwrap_or(VaultKind::Org);
                 if let Some(config) = configs.iter().find(|c| c.key == key) {
                     self.attach_file_cache(&vault, &config.path);
+                    config.limit(&vault);
                 }
                 let id = vault.vault_id();
                 let rt = Runtime {
@@ -1191,10 +1316,21 @@ impl Agent {
                 last_sync_ms: old.last_sync_ms,
                 ..rt
             };
-            linked
-                .open
-                .retain(|o| o.key != new.key && o.id != new.id);
+            let (replaced, open) = std::mem::take(&mut linked.open)
+                .into_iter()
+                .partition(|o| o.key == new.key || o.id == new.id);
+            linked.open = open;
+            // A request may still hold one of them and put an edit there (`retired.rs`).
+            let replaced: Vec<OpenShared> = replaced;
+            let late = replaced.iter().filter(|o| !Arc::ptr_eq(&o.vault, &new.vault));
+            let late: Vec<_> = late
+                .filter_map(|o| {
+                    let path = linked.config(&o.key)?.path.clone();
+                    Some(super::retired::Retired::shared(&o.vault, path))
+                })
+                .collect();
             linked.open.push(new);
+            state.retired.extend(late);
         }
         let order: Vec<String> = state.linked.configs.iter().map(|c| c.key.clone()).collect();
         state
@@ -1216,17 +1352,19 @@ impl Agent {
         let vault = self
             .shared_vault(vault_id)
             .ok_or_else(|| PassError::NotFound("that shared vault isn't open".into()))?;
-        self.remember_linked();
         {
             let _one = self.shared_lock();
             self.write_shared(&path, &vault)?;
         }
+        // Only now: a member change made by the write is in the records too.
+        self.remember_linked();
         self.save()
     }
 
     /// A shared vault just made (`Vault::create_shared`) or downloaded and opened by the app:
     /// written to `config.path`, listed (replacing an entry with the same key) and opened. Upload
-    /// it with [`Agent::sync_shared`].
+    /// it with [`Agent::sync_shared`]. The user's unsent edits in a local copy that is there already are
+    /// taken over first, or that copy is kept ([`Agent::take_kept_files`]).
     pub fn add_shared(
         &self,
         config: LinkedVaultConfig,
@@ -1236,8 +1374,10 @@ impl Agent {
         if !vault.is_shared() {
             return Err(PassError::InvalidInput("not a shared vault".into()));
         }
+        config.limit(&vault);
         {
             let _one = self.shared_lock();
+            self.before_replacing(&config.key, &config.path, &vault)?;
             self.write_shared(&config.path, &vault)?;
         }
         let key = config.key.clone();
@@ -1251,9 +1391,15 @@ impl Agent {
         self.save()
     }
 
-    /// Opens `bytes`, a downloaded file of listed shared vault `key` (its first download), through
-    /// the home vault, and keeps it as the local copy.
+    /// Opens `bytes`, a downloaded file of listed shared vault `key` (its first download, or the local copy
+    /// no longer opens), through the home vault, and keeps it as the local copy. Unsent edits in the one it
+    /// replaces: as [`Agent::add_shared`].
     pub fn open_shared_file(&self, key: &str, bytes: Vec<u8>) -> Result<(), PassError> {
+        self.open_download(key, bytes).map(|_| ())
+    }
+
+    /// [`Agent::open_shared_file`]: the vault, and whether it has unsent edits of the local copy now.
+    fn open_download(&self, key: &str, bytes: Vec<u8>) -> Result<(Arc<Vault>, bool), PassError> {
         let home = self.peek_vault().ok_or(PassError::InvalidPassword)?;
         let config = self
             .state()
@@ -1269,17 +1415,21 @@ impl Agent {
                 return Err(e);
             }
         };
-        {
+        config.limit(&vault);
+        let taken = {
             let _one = self.shared_lock();
+            let taken = self.before_replacing(key, &config.path, &vault)?;
             self.write_shared(&config.path, &vault)?;
-        }
-        self.adopt_opened(vec![(key.to_string(), vault)], Vec::new(), true);
+            taken
+        };
+        self.adopt_opened(vec![(key.to_string(), vault.clone())], Vec::new(), true);
         self.remember_linked();
-        self.save()
+        self.save()?;
+        Ok((vault, taken))
     }
 
     /// Drops shared vault `key` from the list (the user left it, or was removed); with
-    /// `delete_file` its local copy too.
+    /// `delete_file` its local copy too, and those kept beside it.
     pub fn remove_shared(&self, key: &str, delete_file: bool) {
         let (path, gone) = {
             let mut state = self.state();
@@ -1316,6 +1466,9 @@ impl Agent {
             let _one = self.shared_lock();
             if delete_file {
                 let _ = self.store.remove(&path);
+                for kept in self.kept_files_of(&path) {
+                    let _ = self.store.remove(&kept);
+                }
             } else if let Some(o) = gone.first() {
                 if let Err(e) = self.write_shared(&path, &o.vault) {
                     eprintln!("pass-agent: could not save a shared vault: {e}");
@@ -1483,30 +1636,58 @@ impl Agent {
         open: Option<Arc<Vault>>,
         webdav: pass_core::WebDavConfig,
     ) -> Result<Option<pass_core::SyncResult>, PassError> {
-        let Some(vault) = open else {
-            let bytes = pass_core::webdav_download(webdav)?;
-            let size = bytes.len() as u64;
-            self.open_shared_file(&config.key, bytes)?;
-            return Ok(Some(pass_core::SyncResult {
-                stats: Default::default(),
-                uploaded: false,
-                created_remote: false,
-                remote_bytes: Some(size),
-                files_waiting: None,
-            }));
+        let vault = match open {
+            Some(vault) => vault,
+            None => {
+                let bytes = pass_core::webdav_download(webdav.clone())?;
+                let size = bytes.len() as u64;
+                let (vault, taken) = self.open_download(&config.key, bytes)?;
+                if !taken {
+                    return Ok(Some(pass_core::SyncResult {
+                        stats: Default::default(),
+                        uploaded: false,
+                        created_remote: false,
+                        remote_bytes: Some(size),
+                        files_waiting: None,
+                    }));
+                }
+                // The edits the local copy still had go up now.
+                vault
+            }
         };
+        // Another device of the user may have seen a later members list than this open vault.
+        if let Some(home) = self.peek_vault() {
+            home.recall_trust_of(&vault);
+        }
         let result = self.exchange_shared(config, &vault, webdav);
+        self.note_members_refusal(config, &vault);
         // Kept whatever the exchange answered: it may have merged others' changes before it
         // failed.
-        self.remember_linked();
         {
             let _one = self.shared_lock();
             if vault.is_dirty() {
                 self.write_shared(&config.path, &vault)?;
             }
         }
+        self.remember_linked();
         self.save()?;
         result.map(Some)
+    }
+
+    /// The server refused a members list although `whoami` had said `manage`: it counts as `false` until
+    /// the next answer ([`Agent::set_linked_vaults`]). That one's `true` is then news for the vault, which
+    /// would otherwise make no list until it is opened again.
+    fn note_members_refusal(&self, config: &LinkedVaultConfig, vault: &Vault) {
+        if !config.manage || vault.members_allowed() {
+            return;
+        }
+        let mut state = self.state();
+        let mut configs = state.linked.configs.iter_mut();
+        if let Some(c) = configs.find(|c| c.key == config.key) {
+            c.manage = false;
+        }
+        drop(state);
+        vault.set_members_allowed(false);
     }
 
     fn exchange_shared(
@@ -1515,6 +1696,7 @@ impl Agent {
         vault: &Arc<Vault>,
         webdav: pass_core::WebDavConfig,
     ) -> Result<pass_core::SyncResult, PassError> {
+        config.limit(vault);
         if config.writable && vault.can_edit() {
             let mut result = pass_core::webdav_sync(vault.clone(), webdav.clone())?;
             // A lost member change applied again by the merge, or a key replaced after a manager

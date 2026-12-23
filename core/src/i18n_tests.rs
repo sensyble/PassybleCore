@@ -38,6 +38,13 @@ pub(crate) const APP_MATCHED_KEYS: &[&str] = &[
     "share.handover_other_manager",
     "share.handover_overtaken",
     "share.handover_stale",
+    // An older copy of a shared vault, and a member change that can't be uploaded.
+    "share.members_not_allowed",
+    "share.no_upload",
+    "share.old_copy",
+    "share.old_copy_changed",
+    "share.old_copy_items",
+    "share.old_copy_not_needed",
     // Taking a vault over without a handover: ask again, or there is nothing to ask.
     "share.takeover_changed",
     "share.takeover_not_needed",

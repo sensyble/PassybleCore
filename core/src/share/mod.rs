@@ -134,11 +134,25 @@ pub struct MemberInfo {
     /// In a quantum-resistant vault: listed, but without access until they update Passyble (a
     /// manager upgraded the vault while they used an older version). A manager's app gives it
     /// back on its own once they have published X-Wing keys ([`crate::Vault::pq_maintain`]). Also
-    /// for a member whose X-Wing key isn't signed by them, in a list by a test build of 0.2: they may
-    /// still have access, and lose it with the next change unless a manager's app saw their published
-    /// keys before.
+    /// for a member whose X-Wing key isn't signed by them, in a list by a test build of 0.2:
+    /// [`Self::unsigned_key`]. In a classic vault: a member whose key in the list is unusable, until
+    /// a manager replaces it: [`Self::unusable_key`].
     #[serde(default)]
     pub waiting: bool,
+    /// Tells the two kinds of `waiting` apart. `true`: this member may still open the vault, but nothing
+    /// shows that the X-Wing key in the list is theirs (somebody else may have put it there), so they are
+    /// without access after the next change of the members or the key unless a manager's app sees their
+    /// published keys first. `false` with `waiting`: no access.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub unsigned_key: bool,
+    /// Nothing can be encrypted for the key listed for this member, so they have no access, and an update
+    /// doesn't help: they sign in again, which makes them new keys, and a manager confirms those. Only in
+    /// a classic vault; `waiting` is `true` too. `waiting` without this and without `unsigned_key`: they
+    /// need to update Passyble, then a manager's app lets them in.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub unusable_key: bool,
 }
 
 /// A shared vault's members list and this device's place in it.
@@ -171,6 +185,15 @@ pub struct SharedInfo {
     /// + X25519) for every member and with nothing else.
     #[serde(default)]
     pub quantum_resistant: bool,
+    /// Somebody who left still has the vault key, and no manager's device has replaced it yet. Every
+    /// member sees this. Until one does, what anybody saves is encrypted with the old key.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub key_change_due: bool,
+    /// An older copy, open to read only ([`crate::Vault::open_old_copy`]).
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub old_copy: bool,
 }
 
 /// Whether a shared vault is quantum-resistant and who holds it back ([`crate::Vault::pq_status`]).
@@ -265,20 +288,55 @@ pub struct MembersNotice {
     /// Changes that lost and could not be applied again (no longer a manager, or the change no
     /// longer makes sense). The app tells the user.
     pub dropped: Vec<MemberChange>,
-    /// The vault key was rotated because the current list was signed by a manager who left (their
-    /// device made the key it replaces). Save and upload the vault.
+    /// The vault key was rotated because a manager who left still had it (their device made the key it
+    /// replaces). Save and upload the vault.
     pub rotated_after_leave: bool,
+    /// Accounts that could open the vault before and can't now, since one of these changes made a new
+    /// key and nothing shows that the X-Wing key listed for them is theirs (a list by a test build of
+    /// 0.2), or in a classic vault the key listed for them can't be used
+    /// ([`MemberInfo::unusable_key`]). They get it back as any waiting member
+    /// ([`MemberInfo::waiting`]). Take the notice after [`crate::Vault::pq_maintain`]: with their
+    /// published keys it keeps them in, or lets them back in, and only those still without access
+    /// are named.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = []))]
+    pub lost_access: Vec<String>,
+    /// A manager who left still has the vault key, and this device could not replace it. It tries again
+    /// with every save. Also said, once for each key, when this account is the only manager and the server
+    /// takes no new list from it: what is added goes up with that key. Until it works or another manager's device does it, what is added stays readable
+    /// for the one who left if they get the file. The app says so.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub key_change_failed: bool,
+    /// A new key the user asked for ([`crate::Vault::rotate_shared_key`],
+    /// [`crate::Vault::pq_upgrade_now`]) was given up, since the server takes no members list from this
+    /// account any more: the vault has the key from before again. The app says so.
+    #[serde(default)]
+    #[cfg_attr(feature = "uniffi", uniffi(default = false))]
+    pub own_key_change_undone: bool,
 }
 
 impl MembersNotice {
     pub(crate) fn is_empty(&self) -> bool {
-        self.reapplied.is_empty() && self.dropped.is_empty() && !self.rotated_after_leave
+        self.reapplied.is_empty()
+            && self.dropped.is_empty()
+            && !self.rotated_after_leave
+            && self.lost_access.is_empty()
+            && !self.key_change_failed
+            && !self.own_key_change_undone
     }
 
     pub(crate) fn absorb(&mut self, other: MembersNotice) {
         self.reapplied.extend(other.reapplied);
         self.dropped.extend(other.dropped);
         self.rotated_after_leave |= other.rotated_after_leave;
+        // A later try that worked settles it.
+        self.key_change_failed =
+            other.key_change_failed || (self.key_change_failed && !other.rotated_after_leave);
+        self.own_key_change_undone |= other.own_key_change_undone;
+        self.lost_access.extend(other.lost_access);
+        self.lost_access.sort();
+        self.lost_access.dedup();
     }
 }
 
@@ -292,6 +350,32 @@ pub struct ShareTrust {
     /// Digest of the vault's genesis.
     pub genesis: String,
     pub(crate) path: Vec<CertRef>,
+    /// Who manages the vault in the newest of these lists ([`manager_ids`]). `None` in a record by an app
+    /// up to 0.1.4, or with more than [`MAX_MANAGER_IDS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) managers: Option<Vec<String>>,
+}
+
+/// The most managers a [`ShareTrust`] names: about 1 KB, where a setting has room for 16.
+pub(crate) const MAX_MANAGER_IDS: usize = 64;
+
+/// The managers of a list for a [`ShareTrust`]: a short hash of the account and its signing key each,
+/// enough to recognise them and small enough to sync with the home vault's settings.
+pub(crate) fn manager_ids(vault_id: &str, managers: &[members::ManagerFile]) -> Option<Vec<String>> {
+    if managers.len() > MAX_MANAGER_IDS {
+        return None;
+    }
+    let ids = managers.iter();
+    Some(ids.map(|m| manager_id(vault_id, &m.account, &m.sig_pub)).collect())
+}
+
+fn manager_id(vault_id: &str, account: &str, sig_pub: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let who = serde_json::to_vec(&(vault_id, account, sig_pub)).expect("plain strings");
+    let hash = Sha256::new()
+        .chain_update(b"pass/manager/v1:")
+        .chain_update(who);
+    crate::encoding::b64_encode(&hash.finalize()[..12])
 }
 
 impl ShareTrust {
@@ -319,9 +403,18 @@ impl ShareTrust {
             .map_err(|_| crate::PassError::InvalidInput(crate::i18n::tr!("share.bad_trust")))
     }
 
-    /// Whether `self` is ahead of `other` ([`CertRef::order`]), for keeping the newer of two.
+    /// Whether the account with this signing key manages the vault in the newest list; `None` if this
+    /// record doesn't say.
+    pub(crate) fn is_manager(&self, vault_id: &str, account: &str, sig_pub: &str) -> Option<bool> {
+        let id = manager_id(vault_id, account, sig_pub);
+        self.managers.as_ref().map(|m| m.contains(&id))
+    }
+
+    /// Whether `self` is ahead of `other` ([`CertRef::order`]), or says more about the same list, for
+    /// keeping one of two.
     pub(crate) fn ahead_of(&self, other: &ShareTrust) -> bool {
         match (self.path.last(), other.path.last()) {
+            (Some(a), Some(b)) if a == b => self.managers.is_some() && other.managers.is_none(),
             (Some(a), Some(b)) => a.order() > b.order(),
             (Some(_), None) => true,
             _ => false,

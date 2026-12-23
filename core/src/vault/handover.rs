@@ -328,7 +328,8 @@ impl Vault {
     /// Seals the handover of this shared vault to the Team owner `owner`, for the day this user
     /// leaves the Team or is removed. Send both parts to the account service. Nothing changes in the
     /// vault, and nothing needs saving. Sync the vault first: the handover follows the list this copy
-    /// has, and is stale ([`Vault::handover_current`]) after the next change of access or key.
+    /// has, and is stale ([`Vault::handover_current`]) after the next change of access or key. While
+    /// such a change is due since the vault was opened, it is `share.handover_sync_first`.
     ///
     /// Refused, with nothing made, unless all of this holds:
     /// * this is a Team's shared vault, and this account is its only manager;
@@ -345,6 +346,7 @@ impl Vault {
     ) -> Result<Arc<VaultHandoverCreated>> {
         let (org, me, keyset) = {
             let inner = self.lock();
+            inner.refuse_old_copy()?;
             let (shared, org) = only_manager(&inner)?;
             (
                 org.to_string(),
@@ -445,8 +447,10 @@ impl Vault {
     /// `confirmed` is [`HandoverPreview::confirm`] of what the owner said yes to
     /// ([`Vault::handover_preview`]); with any other list than that one, nothing happens.
     ///
-    /// Then: save the vault, upload it with `If-Match` on the version `file` was, and only after
-    /// that upload call [`Vault::remember_trust_of`] on `home` and save it. If the upload meets a
+    /// Then: save the vault, upload it with `If-Match` on the version `file` was, call
+    /// [`Vault::remember_trust_of`] on `home` and save it. Before the upload that remembers the list
+    /// `file` came with and nothing newer, so the owner's other devices, and this one, can still use the
+    /// handover if the upload fails. If the upload meets a
     /// newer version, drop this vault, download again and start over with the preview: merging
     /// instead would lose what a member saved in between. Ask again only if `confirm` changed. On a
     /// device that comes second it opens the vault the first one finished.
@@ -495,8 +499,11 @@ impl Vault {
         // Not more than the file itself showed: the trust above came from its own first check.
         if let Some(shared) = vault.lock().shared.as_mut() {
             shared.anchored = c.anchored;
+            if !c.installed {
+                shared.only_published(&h.vault_id, c.trust.path);
+            }
         }
-        with_new_key(vault)
+        with_new_key(vault, home)
     }
 
     /// What the user is asked when a shared vault doesn't open with `share.handover_not_confirmed` and
@@ -553,22 +560,22 @@ impl Vault {
         if confirmed != c.confirm {
             return Err(PassError::Conflict(tr!("share.takeover_changed")));
         }
-        with_new_key(Self::open_shared_parsed(
-            c.parsed,
-            &c.keyset,
-            c.trust.as_ref(),
-            device_id,
-            true,
-        )?)
+        let vault =
+            Self::open_shared_parsed(c.parsed, &c.keyset, c.trust.as_ref(), device_id, true)?;
+        with_new_key(vault, home)
     }
 }
 
-/// Opening makes a new key when the signer left. Never hand out a vault still on the old one.
-fn with_new_key(vault: Arc<Vault>) -> Result<Arc<Vault>> {
-    let still_old = vault.lock().shared.as_ref().is_some_and(|s| {
-        s.role() == Some(MemberRole::Manage) && s.members.entry(&s.members.cert.signed_by).is_none()
-    });
-    if still_old {
+/// Makes the new key at once when the signer left. Never hands out a vault still on the old one.
+fn with_new_key(vault: Arc<Vault>, home: &Vault) -> Result<Arc<Vault>> {
+    let record = home.stored_share_trust(&vault.vault_id());
+    vault.lock().note_remembered(record);
+    vault.lock().settle_members();
+    let still_old = |inner: &Inner| {
+        let shared = inner.shared.as_ref();
+        shared.is_some_and(|s| s.needs_new_key(&inner.vault_id))
+    };
+    if still_old(&vault.lock()) {
         return Err(internal());
     }
     Ok(vault)
@@ -599,7 +606,9 @@ fn shown_members(
             inner
                 .shared
                 .iter()
-                .filter(|s| inner.vault_id == vault_id && s.genesis_digest == genesis)
+                .filter(|s| {
+                    inner.vault_id == vault_id && s.genesis_digest == genesis && s.old.is_none()
+                })
                 .flat_map(|s| &s.members.entries)
                 .cloned()
                 .collect()
@@ -698,6 +707,11 @@ impl Vault {
     fn seal_handover(&self, owner: &PublicKeys) -> Result<VaultHandoverCreated> {
         let inner = self.lock();
         let (shared, org) = only_manager(&inner)?;
+        shared.check_may_change_members()?;
+        // The list and the key are about to change: the handover would be stale from the start.
+        if inner.change_waits() {
+            return Err(PassError::InvalidInput(tr!("share.handover_sync_first")));
+        }
         let me = shared.account.clone();
         let (vault_id, base) = (&inner.vault_id, &shared.members);
         let key_epoch = base.cert.key_epoch;
@@ -791,6 +805,8 @@ struct CheckedHandover {
     /// creation or to what the owner's devices remember.
     trust: ShareTrust,
     anchored: bool,
+    /// The file came with the handover's list, or with a later one.
+    installed: bool,
     /// See [`HandoverPreview::finished`].
     finished: bool,
     /// The sender's entry in the file's own list.
@@ -849,6 +865,7 @@ fn check_handover(
         vault_id: h.vault_id.clone(),
         genesis: genesis_digest,
         path: verified.path,
+        managers: None,
     };
     let came_after = |digest: &str| trust.path.iter().any(|r| r.digest == digest);
     let sender = base.entry(&h.from).cloned();
@@ -895,6 +912,7 @@ fn check_handover(
         keyset,
         trust,
         anchored: verified.anchored,
+        installed,
         finished,
         sender,
         confirm: if finished { current } else { made },
