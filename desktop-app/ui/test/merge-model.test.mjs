@@ -174,8 +174,8 @@ test("dismissed suggestions stay quiet, new ones show", () => {
   assert.deepEqual(pendingSuggestions([s1, s2], ["l1|o1"]), [s2]);
   assert.deepEqual(pendingSuggestions([s1], null), [s1]);
   assert.deepEqual(pendingSuggestions(undefined, []), []);
-  assert.equal(hintText(1), "1 authenticator code can be added to its login.");
-  assert.equal(hintText(3), "3 authenticator codes can be added to your logins.");
+  assert.equal(hintText(1), "1 2FA code can be added to its login");
+  assert.equal(hintText(3), "3 2FA codes can be added to your logins");
 });
 
 test("the picker keeps the core's order and splits likely matches", () => {
@@ -206,8 +206,8 @@ test("the selection's toasts", () => {
   assert.equal(favoritesText(1, true), "Added to favorites");
   assert.equal(favoritesText(3, true), "Added 3 items to favorites");
   assert.equal(favoritesText(2, false), "Removed 2 items from favorites");
-  assert.equal(deletedText(1), "Moved 1 item to Trash");
-  assert.equal(deletedText(4), "Moved 4 items to Trash");
-  assert.equal(restoredText(1), "The item is back.");
-  assert.equal(restoredText(4), "4 items are back.");
+  assert.equal(deletedText(1), "Moved 1 item to trash");
+  assert.equal(deletedText(4), "Moved 4 items to trash");
+  assert.equal(restoredText(1), "The item is back");
+  assert.equal(restoredText(4), "4 items are back");
 });

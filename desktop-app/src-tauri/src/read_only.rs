@@ -3,7 +3,7 @@
 //! The agent refuses the browser's fills, saves and edits, the passkey provider, auto-type and sync itself. This
 //! gate does the same for the windows' own commands: every command runs through [`gate`], and while read-only only
 //! those in [`ALLOWED`] go through; every other one, a command added later and not listed included, answers
-//! "Passyble is read-only until you update." A test checks that every registered command is in exactly one of
+//! "Passyble is read-only until you update" A test checks that every registered command is in exactly one of
 //! [`ALLOWED`] and [`BLOCKED`].
 
 use std::sync::Arc;
@@ -228,6 +228,9 @@ pub const ALLOWED: &[&str] = &[
     "teams_overview",
     "teams_refresh",
     "shared_vault_info",
+    // An older copy of a shared vault opens to read only.
+    "shared_old_copy",
+    "shared_old_copy_open",
     "vault_items_vaults",
     "emergency_items",
     "org_overview",
@@ -241,7 +244,7 @@ pub const ALLOWED: &[&str] = &[
     "org_policies",
     "org_activity",
     "org_billing_open",
-    // Settings → Keyboard shortcuts (a setting on this PC), and Quick Access (search and copy).
+    // Settings → Keyboard shortcuts (a setting on this PC), and Quick access (search and copy).
     "shortcuts_state",
     "set_shortcut",
     "shortcuts_recording",
@@ -353,6 +356,7 @@ pub const BLOCKED: &[&str] = &[
     "teams_invite_answer",
     "shared_vault_rename",
     "shared_vault_leave",
+    "shared_old_copy_confirm",
     "shared_vault_pq_upgrade",
     "shared_trust_confirm",
     "shared_signer_pin",

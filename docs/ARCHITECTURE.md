@@ -259,7 +259,7 @@ account uses version 3, whose key is wrapped by the account key and opens with t
       "… (conflict)" (not translated: every device makes the same copy, so it can't depend on the device's
       language), with an id derived from the item's id and the losing version, so every device that sees the
       conflict makes the same copy and makes it once. It usually has the same site and username as the item,
-      so Settings → Find duplicates and the Merge sheet offer to fold it in; "Merge with…" works for any.
+      so Settings → Find duplicates and the Merge sheet offer to fold it in; "Merge with" works for any.
       Deleting it syncs like any delete, and an old copy of the vault merged later doesn't bring it back (the
       copy's tombstone is newer).
     * A value a merge makes (two histories or lists joined) gets a stamp of its own (device id U+0001 and 16
@@ -532,7 +532,7 @@ could exhaust memory; the input itself is capped at 50 MB.
    which fields differ, opaque choice ids with source and date). `find_duplicates` / `merge_items`
    (`duplicates.rs`) apply the same merge to logins already saved twice in the vault (same host + username,
    or same host + password without a username).
-   `pair.rs` merges two items the user picked (the list's multi-select, "Merge with…", and the suggestions
+   `pair.rs` merges two items the user picked (the list's multi-select, "Merge with", and the suggestions
    that pair an authenticator entry with its login): every single-value field from A or B, the rest
    united (attached files too; a value of a card, an identity or a typed kind that differs is kept as a custom field),
    the other item deleted with an in-memory `MergeUndo` for the Undo button.
@@ -1500,6 +1500,12 @@ private storage, the desktop's cache of linked vaults) confirms that one and not
 folder, on WebDAV or on Google Drive is no such copy, whoever wrote it last. **An app never offers `forget_share_trust` for a rollback**: it makes
 an old list, with whoever was removed since, the current one without a word, and forgets removals nobody has got yet.
 
+On the desktop: `Agent::old_copy`, `open_old_copy` and `confirm_old_copy` (`agent/src/linked.rs`), shown by `teams_old_copy.rs`
+and `ui/views/old-copy.js`. What opens or is confirmed is the very file the preview was made from. The device's own local copy
+comes first (`own_file`), then a download; only the own one is confirmed without the question about changed items. The window
+decides nothing for the person: about every member they choose, and `can_confirm` counts as `No` while the server
+takes no members list or upload from the account. Every sync tries the usual open first and drops the older copy once it works.
+
 **Which list wins**: of two genuine lists, the one later in the order (v2 list, key epoch, epoch, digest): a
 quantum-resistant list (§15.17) first. Along a chain
 both epochs only grow, so a list always beats the ones it was built on, and of two lists made at the same time
@@ -1565,6 +1571,10 @@ for a personal vault (§1):
   passes on `whoami`'s `manage` with `set_members_allowed`, and a refused upload counts as `false` too. While it is
   `false` no list is made here, neither for the user (`share.members_not_allowed`, to be shown) nor because one is due, nor for an upload.
   Items go up with the key everybody has, unless somebody who left has that key (`key_change_due`).
+  On the desktop the value is part of `LinkedVaultConfig` and is kept nowhere else: each `whoami` replaces it (a service that
+  doesn't say means `true`), a refusal holds until then, and while the service can't be reached the last answer counts. While it
+  is `false` the vault's page offers no change of the members. Edits that wait (`members_manager_only`) are shown as a state
+  and not as an error, and are tried every five minutes and with each edit.
 * **The key of somebody who left, and a server that says `manage: false`** (`Inner::upload_refused`). A manager's device
   replaces such a key before anything new goes up. The server could prevent that by saying that this account manages
   nothing, or by refusing one upload, and the new items would go to somebody who left. So if this account is a
@@ -2074,10 +2084,16 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
 * **Nobody loses access silently** (desktop, `ListChange` in `teams_pq.rs`): around every change to a list and every new
   key made on the device, members without a signed X-Wing key get it from the backend, before the change and once more
   after it. Who still can't open the vault then is named where the change was made, and in a notice on the Teams page that
-  stays until it is dismissed; also for keys the app or a sync made by itself. The next refresh looks for their keys again.
-* **Apps**: the desktop (`desktop-app/src-tauri/src/teams_pq.rs`) runs `pq_maintain` after each refresh for vaults
-  it manages (the members' keys at most every 15 minutes per vault, only for members not yet ready) and on the
-  shared vault page, which shows the status line and "Upgrade now". The WebAssembly module exports `pqStatus`,
+  stays until it is dismissed; also for keys the app or a sync made by itself (`MembersNotice::lost_access`, read after
+  `pq_maintain` had its turn). The next refresh looks for their keys again. Before a change, the confirmation names the
+  members with `unsigned_key` in the vaults it touches (`org_overview().at_risk`), and the vault's page lists them apart
+  from those who can't open it (`pq.unsigned`, `pq.behind`).
+* **Apps**: the desktop's agent (`agent/src/linked.rs`) runs `pq_maintain` for every vault this account manages and may
+  upload to: before each sync with the members' keys from the backend (`Ui::member_keys`: at most every 15 minutes per
+  vault, and only for members not yet ready), before each local save with those the device remembers
+  (`Ui::known_member_keys`). The app (`desktop-app/src-tauri/src/teams_pq.rs`) does so again after each refresh and on the
+  shared vault page, which shows the status line and "Upgrade now". A key that couldn't be replaced
+  (`MembersNotice::key_change_failed`) is said on the Teams page until the vault has another one. The WebAssembly module exports `pqStatus`,
   `pqMaintain` and `pqUpgradeNow`; UniFFI exports the three `Vault` methods and `QuantumStatus`.
 * **Servers and what they leave out** (desktop, extension, Android). Publishing asks the service first (`features.kem_keys` of `GET
   /v1/info` or `/api/v1/info`): one from before 0.2 refuses `kem_pub` and `sig2`, so it gets the classic keys alone

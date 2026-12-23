@@ -19,7 +19,7 @@ pub use files::FileRemote;
 pub(crate) use files::{OpenFile as OpenFileGrant, READ_GRANT as FILE_READ_GRANT};
 pub(crate) use linked::{payload, ListStamp, Listed, Opened};
 pub use linked::{
-    core_error_is, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig, PasswordPolicy, PasswordPolicyMode,
+    core_error_is, KeptFile, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig, OldCopy, PasswordPolicy, PasswordPolicyMode,
     TeamsSummary, VaultKind, VaultRef,
 };
 
@@ -1970,10 +1970,11 @@ impl Agent {
                 match result {
                     Ok(Some(_)) => report.synced += 1,
                     Ok(None) => {}
-                    Err(e) => report.failed.push(crate::SyncFailure {
-                        vault,
-                        reason: e.to_string(),
-                    }),
+                    Err(e) => {
+                        let waits = core_error_is(&e, "server.members_manager_only");
+                        let list = if waits { &mut report.waiting } else { &mut report.failed };
+                        list.push(crate::SyncFailure { vault, reason: e.to_string() });
+                    }
                 }
             }
         }

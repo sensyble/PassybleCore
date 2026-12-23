@@ -2,7 +2,7 @@
 // (account_keys/reset.rs and admin.rs). "Start fresh" is the last way back in: a 72-hour wait, then
 // new keys and a new Emergency Kit. Old vaults stay locked, not deleted.
 
-import { confirmDialog, errorText, formatDate, formatDateTime, h, icon, invoke, modal, mount, passwordField, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, dialogHead, errorText, formatDate, formatDateTime, h, icon, invoke, loadingLine, modal, mount, passwordField, settingsRow, t, tn, toast } from "../lib.js";
 import { adminKeyRow, errorCode, lockedWays, namesKey, resetStep, SECRET_KEY_NEEDED } from "./account-keys-model.js";
 import { askFingerprintMatch, button, cancelButton, choice, codeInput, field, formOf, openKitDialog, showKeysDropped, withAccountKey, withFreshSignIn } from "./account-keys.js";
 import { newPasswordFields } from "./signin.js";
@@ -14,7 +14,7 @@ export async function openStartFreshDialog({ email = "", onDone = null } = {}) {
   const m = modal({ label: t("account_reset.title") });
   const body = h("div", { class: "col" });
   mount(m.box, h("div", { class: "row" }, h("span", { class: "modal-icon danger" }, icon("alert")), h("h2", { class: "grow", text: t("account_reset.title") })), body);
-  mount(body, h("p", { class: "muted", text: t("common.loading") }));
+  mount(body, loadingLine());
 
   const explain = () => {
     mount(body,
@@ -43,7 +43,7 @@ export async function openStartFreshDialog({ email = "", onDone = null } = {}) {
       h("div", { class: "row modal-actions" },
         h("button", { class: "link", type: "button", text: t("account_reset.cancel_link"), on: { click: () => { m.close(); openCancelResetDialog(); } } }),
         h("span", { class: "spacer" }),
-        h("button", { class: "btn primary", type: "button", text: t("common.close"), on: { click: () => m.close() } })));
+        h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => m.close() } })));
   };
 
   const due = () => {
@@ -81,7 +81,7 @@ export async function openStartFreshDialog({ email = "", onDone = null } = {}) {
 export function openCancelResetDialog({ onDone = null } = {}) {
   const m = modal({ label: t("account_reset.cancel_title") });
   const body = h("div", { class: "col" });
-  mount(m.box, h("h2", { text: t("account_reset.cancel_title") }), body);
+  mount(m.box, dialogHead("lock", t("account_reset.cancel_title")), body);
   const finish = () => {
     m.close();
     toast(t("account_keys.push_account_key_reset_cancelled_body"));
@@ -264,7 +264,7 @@ export function openKeyNotice(notice, { onChanged = null } = {}) {
     h("p", { class: "muted", text: t("account_reset.key_changed_kept") }),
     h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
       h("button", { class: "btn", type: "button", text: t("account_reset.locked_short"), on: { click: () => { m.close(); dismiss(); openLockedListDialog({ onChanged }); } } }),
-      h("button", { class: "btn primary", type: "button", text: t("common.ok"), on: { click: () => { m.close(); dismiss(); } } })));
+      h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => { m.close(); dismiss(); } } })));
 }
 
 /**
@@ -326,7 +326,7 @@ export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = nu
   const m = modal({ label: t("account_admin.dialog_title") });
   const body = h("div", { class: "col" });
   mount(m.box, h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("lifeBuoy")), h("h2", { class: "grow", text: t("account_admin.dialog_title") })), body);
-  mount(body, h("p", { class: "muted", text: t("common.loading") }));
+  mount(body, loadingLine());
   let status;
   try {
     status = await invoke("account_admin_recovery_status");
@@ -403,7 +403,7 @@ export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = nu
 }
 
 /**
- * The rows of Teams and Family, Admin-assisted recovery, for an account with a Passyble password.
+ * The rows of Teams and Family, Account recovery, for an account with a Passyble password.
  * Resolves `false` when the account has none (the caller shows the vault rows instead).
  */
 export async function adminKeyRows(card, { reload = () => {}, failed = (e) => toast(errorText(e), "error") } = {}) {

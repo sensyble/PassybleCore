@@ -131,6 +131,7 @@ fn known_code_text(code: &str) -> Option<String> {
     use crate::i18n::tr;
     Some(match code {
         "read_only_member" => tr!("errors.teams_read_only_member"),
+        "members_manager_only" => tr!("teams.error_members_manager_only"),
         "subscription_inactive" => tr!("errors.teams_subscription_inactive"),
         "account_suspended" => tr!("errors.teams_account_suspended"),
         "cloud_managed" => tr!("errors.teams_cloud_managed"),
@@ -487,6 +488,10 @@ fn json_body(v: &Value) -> Option<(&'static str, Vec<u8>)> {
     Some(("application/json", v.to_string().into_bytes()))
 }
 
+fn manages_unless_told() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct WhoamiVault {
@@ -498,6 +503,8 @@ pub struct WhoamiVault {
     pub shared: bool,
     pub kind: Option<String>,
     pub writable: bool,
+    /// The server lets this account change who has access. An older server doesn't say: `true`.
+    #[serde(default = "manages_unless_told")]
     pub manage: bool,
     pub group: Option<String>,
     pub waiting_for_confirmation: bool,

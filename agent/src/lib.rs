@@ -35,8 +35,8 @@ pub mod timing;
 pub use agent::GDriveTarget;
 pub use agent::{
     core_error_is,
-    Agent, AgentConfig, AgentHost, FileRemote, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
-    LockKind, PasswordPolicy, PasswordPolicyMode, PendingOtp, TeamsSummary, Timers, VaultKind,
+    Agent, AgentConfig, AgentHost, FileRemote, KeptFile, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
+    LockKind, OldCopy, PasswordPolicy, PasswordPolicyMode, PendingOtp, TeamsSummary, Timers, VaultKind,
     VaultRef, WindowMatch, DELETE_UNDO_WINDOW, USE_SAVE_DELAY,
 };
 pub use ai::{
@@ -263,6 +263,10 @@ pub struct OwnVault {
 pub struct SyncReport {
     pub synced: u32,
     pub failed: Vec<SyncFailure>,
+    /// Nothing went wrong with these: their changes stay on this device until a manager's app has synced
+    /// (`server.members_manager_only`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<SyncFailure>,
     pub no_sync: bool,
 }
 
@@ -579,6 +583,20 @@ pub trait Ui: Send + Sync {
     /// ([`Agent::sync_report`]).
     fn sync_now(&self) -> Option<SyncReport> {
         None
+    }
+    /// The keys the members of shared vault `vault` have published, as far as this device remembers
+    /// them, for `Vault::pq_maintain` before the vault is written: a change that is due then leaves
+    /// nobody without access who needn't be. Only for a vault this account manages. Must not block
+    /// or call the agent. Default: none.
+    fn known_member_keys(&self, vault: &pass_core::Vault) -> Vec<pass_core::PublicKeys> {
+        let _ = vault;
+        Vec::new()
+    }
+    /// The same before the vault is synced: the service that keeps the vault may be asked. Blocks.
+    /// `config`: the vault's entry in the list. Default: [`Ui::known_member_keys`].
+    fn member_keys(&self, config: &LinkedVaultConfig, vault: &pass_core::Vault) -> Vec<pass_core::PublicKeys> {
+        let _ = config;
+        self.known_member_keys(vault)
     }
     /// `vaults.own`: the user's own vaults on this device, for the browser extension's vault
     /// switcher. Must not block or prompt. `None` (the default): this host has only the one vault.

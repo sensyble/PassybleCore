@@ -7,6 +7,7 @@
 
 import { formatDate, t, tn } from "../i18n.js";
 import { handoverAttention } from "./handover-model.js";
+import { hasOldCopy } from "./old-copy-model.js";
 import { noAccessText } from "./teams-pq-model.js";
 
 export const ROLES = ["manage", "edit", "view", "fill"];
@@ -161,6 +162,8 @@ export function linkedErrorText(error) {
       return t("teams.error_rollback");
     case "read_only_member":
       return t("teams.error_read_only_member");
+    case "members_manager_only":
+      return t("teams.error_members_manager_only");
     case "subscription_inactive":
       return t("teams.error_subscription_inactive");
     case "account_suspended":
@@ -173,7 +176,7 @@ export function linkedErrorText(error) {
 }
 
 /** Codes that are a state the user can live with (the vault still opens), not a failure. */
-const QUIET_ERRORS = new Set(["read_only_member", "subscription_inactive"]);
+const QUIET_ERRORS = new Set(["read_only_member", "subscription_inactive", "members_manager_only"]);
 
 /** A shared vault's state: `{ text, cls }` with `cls` "warn" for a problem. `ago(ms)` words a time. */
 export function linkedState(v, ago = (ms) => formatDate(ms)) {
@@ -262,16 +265,34 @@ export function attentionCount(overview) {
     + (n.removed || []).length
     + (overview.notices || []).length
     + handoverAttention(overview)
-    + (overview.vaults || []).filter(needsTrust).length
+    + (overview.vaults || []).filter((v) => needsTrust(v) || hasOldCopy(v)).length
     + (overview.vaults || []).filter((v) => !needsTrust(v) && signerState(v).state === "changed").length
     + ((overview.policy && overview.policy.violations) || []).length
     + (overview.keys && overview.keys.published === false ? 1 : 0);
 }
 
+/** A change in the backend's words, which name accounts by their id (`people`), with the names known here. */
+export function namedChange(text, people, nameOf) {
+  const ids = [...(people || [])].sort((a, b) => b.length - a.length);
+  if (!ids.length) return text;
+  const any = new RegExp(ids.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
+  return text.replace(any, (id) => nameOf(id) || id);
+}
+
 export function noticeLines(notice, nameOf) {
   const lines = [];
-  for (const text of notice.reapplied || []) lines.push({ kind: "reapplied", text: t("teams.notice_reapplied", { change: text }) });
-  for (const text of notice.dropped || []) lines.push({ kind: "dropped", text: t("teams.notice_dropped", { change: text }) });
+  const named = (text) => namedChange(text, notice.people, nameOf);
+  if (notice.kept_file) lines.push({ kind: "kept_file", text: t("teams.notice_kept_file", { vault: notice.name }) });
+  if (notice.own_key_change_undone) lines.push({ kind: "own_key_undone", text: t("teams.notice_own_key_undone", { vault: notice.name }) });
+  if (notice.key_change_failed) {
+    // Who left, when this device knows a name for them.
+    const listed = notice.left_account ? nameOf(notice.left_account) : "";
+    const person = notice.left || (listed !== notice.left_account ? listed : "");
+    lines.push({ kind: "key_failed", text: person ? t("teams.notice_key_failed", { person, vault: notice.name }) : t("teams.notice_key_failed_unnamed", { vault: notice.name }) });
+  }
+  for (const text of notice.reapplied || []) lines.push({ kind: "reapplied", text: t("teams.notice_reapplied", { change: named(text) }) });
+  for (const text of notice.dropped || []) lines.push({ kind: "dropped", text: t("teams.notice_dropped", { change: named(text) }) });
+  for (const a of notice.not_removed || []) lines.push({ kind: "not_removed", text: t("teams.notice_not_removed", { person: nameOf(a) || a, vault: notice.name }) });
   if (notice.rotated_after_leave) lines.push({ kind: "rotated", text: t("teams.notice_rotated") });
   if ((notice.no_access || []).length) lines.push({ kind: "no_access", text: noAccessText(notice.name, notice.no_access, nameOf) });
   return lines;

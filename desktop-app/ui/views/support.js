@@ -2,7 +2,7 @@
 // without a vault or read-only (people who can't get in need it most). Signed in: the account's tickets.
 // Otherwise guest tickets, confirmed once by e-mail. The pure rules are in support-model.js.
 
-import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, listen, modal, mount, t, tn, toast } from "../lib.js";
+import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, listen, loadingLine, modal, mount, settingsRow, t, tn, toast } from "../lib.js";
 import { accountRow } from "./account.js";
 import {
   BODY_MAX, diagnosticsLines, formatCode, NAME_MAX, parseCodeInput, problemMessage, SUBJECT_MAX, sortTickets, ticketProblems,
@@ -186,7 +186,7 @@ class SupportDialog {
   }
 
   loading() {
-    mount(this.m.box, this.header(t("support.title")), h("p", { class: "muted", text: t("common.loading") }));
+    mount(this.m.box, this.header(t("support.title")), loadingLine());
   }
 
   header(title, back = false) {
@@ -198,7 +198,9 @@ class SupportDialog {
   }
 
   actions(...buttons) {
-    return h("div", { class: "row modal-actions wrap" }, buttons.filter(Boolean).slice(0, -1), h("span", { class: "spacer" }), buttons.filter(Boolean).slice(-1));
+    const all = buttons.filter(Boolean);
+    // The last two are Cancel (or Close, Back) and the main button; what comes before stands apart on the left.
+    return h("div", { class: "row modal-actions wrap" }, all.slice(0, -2), h("span", { class: "spacer" }), all.slice(-2));
   }
 
   refresh() {
@@ -208,7 +210,7 @@ class SupportDialog {
   showList() {
     this.turn("list");
     const s = this.status || {};
-    this.listEl = h("div", { class: "col support-list", "aria-live": "polite" }, h("p", { class: "muted", text: t("common.loading") }));
+    this.listEl = h("div", { class: "col support-list", "aria-live": "polite" }, loadingLine());
     const intro = s.signed_in
       ? t("support.intro_signed_in", { email: s.email || "" })
       : t("support.intro_guest");
@@ -241,7 +243,7 @@ class SupportDialog {
     this.tickets = tickets;
     const errors = (answer.errors || []).map((e) => h("div", { class: "banner warn", text: errorText(e) }));
     if (!tickets.length) {
-      mount(this.listEl, errors, h("p", { class: "muted", text: t("support.no_tickets") }));
+      mount(this.listEl, errors, h("div", { class: "card set-card" }, settingsRow("lifeBuoy", t("support.no_tickets"))));
       return;
     }
     mount(this.listEl, errors, h("div", { class: "card set-card" }, tickets.map((ticket) => this.ticketRow(ticket))));

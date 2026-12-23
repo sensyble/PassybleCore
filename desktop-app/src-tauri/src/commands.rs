@@ -2478,7 +2478,7 @@ pub async fn change_master_password(
         // The file now; the vault stays dirty if this fails, so the next save retries.
         agent
             .save()
-            .map_err(|e| tr!("errors.password_changed_not_saved", error = pass_err(e)))?;
+            .map_err(|e| tr!("errors.password_changed_not_saved", error = crate::errors::inline(pass_err(e))))?;
         if let Ok(id) = vaults::active_id(&state) {
             crate::health::note_master_password_changed(&state, &id);
         }
@@ -2489,7 +2489,7 @@ pub async fn change_master_password(
             Ok(Some(_)) => result["synced"] = json!(true),
             Ok(None) => {}
             Err(e) => {
-                result["warning"] = json!(tr!("warnings.password_changed_not_uploaded", error = e));
+                result["warning"] = json!(tr!("warnings.password_changed_not_uploaded", error = crate::errors::inline(e)));
             }
         }
         if let Ok(id) = vaults::active_id(&state) {

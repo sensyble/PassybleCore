@@ -10,7 +10,7 @@ use pass_agent::{
     Agent, AgentConfig, AgentHost, Consent, LinkedVaultConfig, LockKind, OwnVault, PasskeyChoice,
     PasswordPolicy, PasswordPolicyMode, TeamsSummary, Ui, VaultKind,
 };
-use pass_core::{Item, ItemKind, MemberRole, SharedKind, UserKeyset, Vault};
+use pass_core::{Item, ItemKind, MemberRole, PublicKeys, SharedKind, UserKeyset, Vault};
 use serde_json::{json, Value};
 
 #[derive(Default)]
@@ -21,9 +21,24 @@ struct TeamUi {
     password_policy: Mutex<Option<PasswordPolicy>>,
     own: Mutex<Option<Vec<OwnVault>>>,
     switched: Mutex<Vec<String>>,
+    /// What the service has published of the members' keys, whether this device remembers it, and the vaults it was asked
+    /// about.
+    published: Mutex<Vec<PublicKeys>>,
+    remembered: Mutex<bool>,
+    asked: Mutex<Vec<String>>,
 }
 
 impl Ui for TeamUi {
+    fn known_member_keys(&self, _vault: &Vault) -> Vec<PublicKeys> {
+        if !*self.remembered.lock().unwrap() {
+            return Vec::new();
+        }
+        self.published.lock().unwrap().clone()
+    }
+    fn member_keys(&self, config: &LinkedVaultConfig, _vault: &Vault) -> Vec<PublicKeys> {
+        self.asked.lock().unwrap().push(config.key.clone());
+        self.published.lock().unwrap().clone()
+    }
     fn request_unlock(&self) -> bool {
         false
     }
@@ -1627,6 +1642,109 @@ fn a_shared_vaults_file_waits_for_a_newer_server() {
     assert!(!told["message"].as_str().unwrap().is_empty());
 }
 
+/// Alice left "eng" while Dan waited for access, and Bob manages it now: the file as Alice's device left it.
+fn left_by_alice(t: &Setup, dan: &UserKeyset) -> (LinkedVaultConfig, Vec<u8>, String) {
+    let bob = t.agent.vault().unwrap().user_keyset(BOB).unwrap().unwrap().public_keys();
+    let old_dan = PublicKeys { kem_pub: None, sig2: None, ..dan.public_keys() };
+    let home = home_verifying(&bob);
+    home.pin_contact(old_dan.clone(), pass_core::PERSONAL_SCOPE, &old_dan.fingerprint())
+        .unwrap();
+    let org = Some("org_acme".to_string());
+    let vault = Vault::create_shared_for(&t.alice, SharedKind::Org, org, "alice", vec![old_dan.clone()]).unwrap();
+    vault.add_member(bob.clone(), MemberRole::Manage, None, &home).unwrap();
+    vault.add_member(old_dan, MemberRole::View, None, &home).unwrap();
+    vault.pq_upgrade_now(vec![bob]).unwrap();
+    vault.leave_shared().unwrap();
+    let file = vault.serialize().unwrap();
+    let mut cfg = configs(t.dir.path())[0].clone();
+    cfg.key = "o-acme/left".into();
+    cfg.path = t.dir.path().join("shared").join("left.vault");
+    cfg.writable = true;
+    std::fs::write(&cfg.path, &file).unwrap();
+    (cfg, file, vault.vault_id())
+}
+
+/// The key somebody who left still has is replaced with the members' published keys in the same list, whichever write
+/// comes first after the open. Without a service to ask, with what this device remembers.
+#[test]
+fn a_key_that_is_due_is_changed_at_the_first_write_and_nobody_is_left_out() {
+    let t = setup();
+    let dan = UserKeyset::generate("acc_dan").unwrap();
+    let (cfg, file, id) = left_by_alice(&t, &dan);
+    let before = Vault::open_shared(&file, &t.alice, None, "alice");
+    assert!(before.is_err(), "Alice is in the list no more");
+    *t.ui.published.lock().unwrap() = vec![dan.public_keys()];
+    *t.ui.remembered.lock().unwrap() = true;
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    let vault = t.agent.shared_vault(&id).unwrap();
+    vault.upsert(login("New", "bob", "pw", SITE)).unwrap();
+    t.agent.save_shared(&id).unwrap();
+
+    let info = vault.shared_info().unwrap();
+    assert_eq!(info.signed_by, BOB);
+    assert!(info.members.iter().all(|m| !m.waiting));
+    let stored = std::fs::read(&cfg.path).unwrap();
+    assert!(Vault::open_shared(&stored, &dan, None, "dan").is_ok());
+    let notices = t.agent.take_linked_notices();
+    let of_it: Vec<_> = notices.iter().filter(|n| n.vault_id == id).collect();
+    assert_eq!(of_it.len(), 1, "one change, told once");
+    assert!(of_it[0].notice.rotated_after_leave && of_it[0].notice.lost_access.is_empty());
+    // Written again: nothing left to do.
+    let epoch = info.key_epoch;
+    t.agent.save_shared(&id).unwrap();
+    assert_eq!(vault.shared_info().unwrap().key_epoch, epoch);
+    assert!(t.ui.asked.lock().unwrap().is_empty(), "a save doesn't wait for the service");
+}
+
+#[cfg(feature = "webdav")]
+#[test]
+fn a_sync_maintains_the_vaults_this_account_manages_before_it_uploads() {
+    let t = setup();
+    let dan = UserKeyset::generate("acc_dan").unwrap();
+    let (mut left, file, id) = left_by_alice(&t, &dan);
+    let on = |cfg: &mut LinkedVaultConfig, file: Vec<u8>| {
+        let (url, stored) = old_server(file);
+        cfg.webdav = Some(pass_core::WebDavConfig {
+            url,
+            username: "bob".into(),
+            password: "demo".into(),
+            pins: Vec::new(),
+        });
+        stored
+    };
+    let stored = on(&mut left, file);
+    // Bob only edits this one.
+    let mut eng = configs(t.dir.path())[0].clone();
+    eng.writable = true;
+    let eng_file = std::fs::read(&eng.path).unwrap();
+    on(&mut eng, eng_file);
+    // Nothing is remembered on this device: only the service knows Dan's keys.
+    *t.ui.published.lock().unwrap() = vec![dan.public_keys()];
+    t.agent.set_linked_vaults(vec![left.clone(), eng.clone()]);
+    t.agent.sync_shared(&eng.key).unwrap();
+    t.agent.sync_shared(&left.key).unwrap();
+    assert_eq!(*t.ui.asked.lock().unwrap(), [left.key.clone()]);
+
+    let vault = t.agent.shared_vault(&id).unwrap();
+    assert!(!vault.is_dirty() && !vault.sync_pending());
+    let uploaded = stored.lock().unwrap().clone();
+    assert!(Vault::open_shared(&uploaded, &dan, None, "dan").is_ok());
+    let local = std::fs::read(&left.path).unwrap();
+    assert!(Vault::open_shared(&local, &dan, None, "dan").is_ok());
+    let notices = t.agent.take_linked_notices();
+    let of_it: Vec<_> = notices.iter().filter(|n| n.vault_id == id).collect();
+    assert!(of_it.iter().any(|n| n.notice.rotated_after_leave));
+    assert!(of_it.iter().all(|n| n.notice.lost_access.is_empty()));
+
+    // The server takes no uploads, or no members list, from this account: nobody's keys are asked for.
+    for (writable, manage) in [(false, true), (true, false)] {
+        (left.writable, left.manage) = (writable, manage);
+        t.agent.set_linked_vaults(vec![left.clone()]);
+        t.agent.sync_shared(&left.key).unwrap();
+        assert_eq!(t.ui.asked.lock().unwrap().len(), 1);
+    }
+}
+
 /// The server takes no uploads of the vault (the plan has ended). Alice left with the key: Bob's
 /// device makes no new key nobody could get, and says so when he removes somebody. Once uploads work
 /// again, the new key is made and uploaded.
@@ -2228,4 +2346,142 @@ fn a_file_that_cant_be_read_isnt_replaced() {
     agent.sync_shared(&u.cfg.key).unwrap();
     let eng = agent.shared_vault(&u.t.eng.1).unwrap();
     assert_eq!(titles(&eng), ["Deploy (eng)", "Gone", "New"]);
+}
+
+/// Bob manages Engineering, and his devices know a list with a newer key than the file on the server has, which
+/// is all there is. This device's own copy has "Unsent", which nobody else has.
+#[cfg(feature = "webdav")]
+fn only_an_older_copy() -> Unsent {
+    let u = unsent();
+    u.alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    u.phone_saw_alices();
+    let agent = u.restart(Some("rollback"));
+    assert!(agent.sync_shared(&u.cfg.key).unwrap().unwrap().uploaded);
+    let eng = agent.shared_vault(&u.t.eng.1).unwrap();
+    eng.upsert(login("Unsent", "bob", "pw", SITE)).unwrap();
+    agent.save_and_lock_as(LockKind::Full).unwrap();
+    let older = u.server.lock().unwrap().clone();
+    u.alice.merge_remote(older.clone()).unwrap();
+    u.alice.rotate_shared_key().unwrap();
+    u.phone_saw_alices();
+    *u.server.lock().unwrap() = older;
+    u
+}
+
+#[cfg(feature = "webdav")]
+#[test]
+fn an_older_copy_is_open_to_read_until_the_server_has_a_newer_file() {
+    let u = only_an_older_copy();
+    let newer = u.alice.upload_copy().unwrap().0;
+    let own = std::fs::read(&u.cfg.path).unwrap();
+    let agent = u.restart(Some("rollback"));
+    let found = agent.old_copy(&u.cfg.key).unwrap();
+    assert!(found.own_file && found.preview.key_replaced_since);
+    assert_eq!(found.preview.can_confirm, pass_core::CanConfirm::Yes);
+    assert!(agent.shared_vault(&u.t.eng.1).is_none());
+
+    agent.open_old_copy(&u.cfg.key).unwrap();
+    let old = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert!(old.is_old_copy());
+    assert_eq!(titles(&old), ["Deploy (eng)", "Gone", "New", "Unsent"]);
+    let read_only = || {
+        let status = &agent.linked_status()[0];
+        assert!(status.open && !status.vault.as_ref().unwrap().can_edit);
+        assert_eq!(status.error.as_ref().unwrap().code, "rollback");
+        assert!(old.upsert(login("Not here", "bob", "pw", SITE)).is_err());
+        assert!(agent.save_shared(&u.t.eng.1).is_err());
+        assert!(!agent.linked_sync_pending());
+    };
+    read_only();
+    agent.save().unwrap();
+    // The server still has nothing newer: it stays open, and nothing is stored.
+    assert!(agent.sync_shared(&u.cfg.key).is_err());
+    assert!(Arc::ptr_eq(&old, &agent.shared_vault(&u.t.eng.1).unwrap()));
+    read_only();
+    assert!(std::fs::read(&u.cfg.path).unwrap() == own);
+
+    *u.server.lock().unwrap() = newer;
+    agent.sync_shared(&u.cfg.key).unwrap();
+    let eng = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert!(!eng.is_old_copy() && agent.linked_status()[0].error.is_none());
+    for v in [&eng, &u.on_server()] {
+        assert_eq!(titles(v), ["Deploy (eng)", "Gone", "New", "Unsent"]);
+    }
+    assert!(u.kept().is_empty());
+    // Nothing to look at any more.
+    let e = agent.old_copy(&u.cfg.key).unwrap_err();
+    assert!(pass_agent::core_error_is(&e, "share.old_copy_not_needed"), "{e}");
+}
+
+#[cfg(feature = "webdav")]
+#[test]
+fn a_manager_makes_this_devices_older_copy_the_current_vault() {
+    let u = only_an_older_copy();
+    let agent = u.restart(Some("rollback"));
+    let confirm = |confirmed: &str| agent.confirm_old_copy(&u.cfg.key, confirmed, false, Vec::new(), |_, _| Vec::new());
+    let found = agent.old_copy(&u.cfg.key).unwrap().preview;
+    let e = confirm("something else").unwrap_err();
+    assert!(pass_agent::core_error_is(&e, "share.old_copy_changed"), "{e}");
+    assert!(agent.shared_vault(&u.t.eng.1).is_none());
+
+    // Only this device writes its file, so nobody is asked about its items.
+    confirm(&found.confirm).unwrap();
+    let eng = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert!(!eng.is_old_copy() && !eng.is_dirty() && !eng.sync_pending());
+    let info = eng.shared_info().unwrap();
+    assert!(info.key_epoch > found.remembered_key_epoch);
+    for v in [&eng, &u.on_server()] {
+        assert_eq!(titles(v), ["Deploy (eng)", "Gone", "New", "Unsent"]);
+        assert_eq!(v.shared_info().unwrap().epoch, info.epoch);
+    }
+    assert!(agent.linked_status()[0].error.is_none());
+    assert!(u.kept().is_empty());
+    agent.save_and_lock_as(LockKind::Full).unwrap();
+    drop(agent);
+    assert!(u.restart(None).shared_vault(&u.t.eng.1).is_some());
+}
+
+/// Whoever keeps the server's file could have changed it, with the key of somebody who left.
+#[cfg(feature = "webdav")]
+#[test]
+fn a_downloaded_older_copy_needs_a_word_about_its_items() {
+    let u = only_an_older_copy();
+    std::fs::remove_file(&u.cfg.path).unwrap();
+    let agent = u.restart(None);
+    assert!(agent.sync_shared(&u.cfg.key).is_err());
+    let found = agent.old_copy(&u.cfg.key).unwrap();
+    assert!(!found.own_file && found.preview.key_replaced_since);
+    let confirm = |items| {
+        let remove = vec!["acc_alice".to_string()];
+        agent.confirm_old_copy(&u.cfg.key, &found.preview.confirm, items, remove, |_, _| Vec::new())
+    };
+    let e = confirm(false).unwrap_err();
+    assert!(pass_agent::core_error_is(&e, "share.old_copy_items"), "{e}");
+    assert!(!u.cfg.path.exists());
+    confirm(true).unwrap();
+    let eng = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert_eq!(titles(&eng), ["Deploy (eng)", "Gone", "New"]);
+    assert_eq!(eng.shared_info().unwrap().members.len(), 1);
+    // Alice was struck out.
+    let file = u.server.lock().unwrap().clone();
+    assert!(Vault::open_shared(&file, &u.t.alice, None, "alice").is_err());
+}
+
+/// The server says that Bob doesn't manage the vault: no list is made, and he hears it.
+#[cfg(feature = "webdav")]
+#[test]
+fn an_older_copy_is_not_confirmed_against_the_servers_word() {
+    for (manage, writable, key) in [
+        (false, true, "share.members_not_allowed"),
+        (true, false, "share.no_upload"),
+    ] {
+        let mut u = only_an_older_copy();
+        (u.cfg.manage, u.cfg.writable) = (manage, writable);
+        let (own, there) = (std::fs::read(&u.cfg.path).unwrap(), u.server.lock().unwrap().clone());
+        let agent = u.restart(Some("rollback"));
+        let found = agent.old_copy(&u.cfg.key).unwrap().preview;
+        let e = agent.confirm_old_copy(&u.cfg.key, &found.confirm, true, Vec::new(), |_, _| Vec::new()).unwrap_err();
+        assert!(pass_agent::core_error_is(&e, key), "{e}");
+        assert!(std::fs::read(&u.cfg.path).unwrap() == own && *u.server.lock().unwrap() == there);
+    }
 }

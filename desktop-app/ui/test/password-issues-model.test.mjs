@@ -9,17 +9,17 @@ import { checkContext, issueText, passwordFeedback } from "../views/password-iss
 const answer = (issues, score = 1) => ({ score, label: "weak", entropy_bits: 20, vault_checked: true, issues });
 
 test("issueText: one plain sentence per code", () => {
-  assert.equal(issueText({ code: "common", severity: "high" }), "This is one of the most common passwords.");
-  assert.equal(issueText({ code: "weak", severity: "high" }), "This password is easy to guess.");
-  assert.equal(issueText({ code: "reused", severity: "high", count: 1 }), "You use this password for 1 other login.");
-  assert.equal(issueText({ code: "reused", severity: "high", count: 3 }), "You use this password for 3 other logins.");
-  assert.equal(issueText({ code: "reused", severity: "high" }), "You use this password for 1 other login.", "a missing count reads as one");
-  assert.equal(issueText({ code: "used_before", severity: "medium" }), "You used this password before for this login.");
-  assert.equal(issueText({ code: "contains_username", severity: "medium", name: "alex" }), "This password contains your username.");
-  assert.equal(issueText({ code: "contains_site", severity: "medium", name: "github" }), "This password contains the site's name.");
-  assert.equal(issueText({ code: "short", severity: "low", min_length: 12 }), "Short: use at least 12 characters.");
-  assert.equal(issueText({ code: "short", severity: "low", min_length: 16 }), "Short: use at least 16 characters.");
-  assert.equal(issueText({ code: "short", severity: "low" }), "Short: use at least 12 characters.");
+  assert.equal(issueText({ code: "common", severity: "high" }), "This is one of the most common passwords");
+  assert.equal(issueText({ code: "weak", severity: "high" }), "This password is easy to guess");
+  assert.equal(issueText({ code: "reused", severity: "high", count: 1 }), "You use this password for 1 other login");
+  assert.equal(issueText({ code: "reused", severity: "high", count: 3 }), "You use this password for 3 other logins");
+  assert.equal(issueText({ code: "reused", severity: "high" }), "You use this password for 1 other login", "a missing count reads as one");
+  assert.equal(issueText({ code: "used_before", severity: "medium" }), "You used this password before for this login");
+  assert.equal(issueText({ code: "contains_username", severity: "medium", name: "alex" }), "This password contains your username");
+  assert.equal(issueText({ code: "contains_site", severity: "medium", name: "github" }), "This password contains the site's name");
+  assert.equal(issueText({ code: "short", severity: "low", min_length: 12 }), "Short: use at least 12 characters");
+  assert.equal(issueText({ code: "short", severity: "low", min_length: 16 }), "Short: use at least 16 characters");
+  assert.equal(issueText({ code: "short", severity: "low" }), "Short: use at least 12 characters");
   assert.equal(issueText({ code: "something_new", severity: "high" }), "", "a code from a newer core is left out");
   assert.equal(issueText(null), "");
 });
@@ -32,7 +32,7 @@ test("passwordFeedback: issues in the core's order, the fix for high and medium 
     { code: "short", severity: "low", min_length: 12 },
   ]), "password1");
   assert.deepEqual(fb.issues.map((i) => [i.code, i.severity]), [["common", "high"], ["reused", "high"], ["short", "low"]]);
-  assert.equal(fb.issues[1].text, "You use this password for 2 other logins.");
+  assert.equal(fb.issues[1].text, "You use this password for 2 other logins");
   assert.equal(fb.strong, "");
   assert.equal(fb.fix, true);
 

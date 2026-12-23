@@ -584,7 +584,7 @@ fn errors_read_well() {
     assert_eq!(AuthError::SignInAgain.message(), sign_in_again());
     assert_eq!(
         AuthError::Cancelled.message(),
-        "Google sign-in was cancelled."
+        "Google sign-in was cancelled"
     );
     let c = client();
     assert!(!format!("{c:?}").contains("GOCSPX"));
@@ -843,7 +843,7 @@ fn commit_fails_loudly_when_the_token_did_not_stick() {
     // No sign-in at all for that account: the vault isn't set up without one.
     *guard(&PENDING) = None;
     let err = commit("never.signed.in@example.invalid").unwrap_err();
-    assert_eq!(err, "Sign in with Google first.");
+    assert_eq!(err, "Sign in with Google first");
     forget_access(refused);
     forget_access(lost);
 }

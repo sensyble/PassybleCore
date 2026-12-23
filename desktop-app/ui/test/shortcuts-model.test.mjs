@@ -148,7 +148,7 @@ test("the window's keys on a Mac: Cmd, Control stays Control", () => {
   assert.equal(mac(press("KeyF", { ctrlKey: true })), null);
   assert.equal(mac(press("KeyN", { ctrlKey: true })), null);
   assert.equal(mac(press("KeyF", { ctrlKey: true, metaKey: true })), null);
-  // Backspace alone deletes a character; Forward Delete isn't Move to Trash here.
+  // Backspace alone deletes a character; Forward Delete isn't Move to trash here.
   assert.equal(mac(press("Backspace", {}, "Backspace")), null);
   assert.equal(mac(press("Delete", {}, "Delete")), null);
   assert.equal(mac(press("KeyQ", { metaKey: true })), null);
