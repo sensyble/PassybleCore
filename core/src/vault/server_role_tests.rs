@@ -574,6 +574,12 @@ fn a_manager_again_changes_members_again() {
         s.bob.set_member_role(ALICE, MemberRole::Manage).unwrap();
         s.alice.merge_remote(sent(&s.bob)).unwrap();
         s.alice.remove_member(CAROL).unwrap();
+        // Or the app hears of both changes on the server.
+        assert!(s.alice.note_members_refused());
+        s.alice.set_members_allowed(false);
+        assert!(s.alice.has_refused_list());
+        s.alice.set_members_allowed(true);
+        assert!(!s.alice.has_refused_list());
         // Or the server took the refused list after all.
         assert!(s.alice.note_members_refused());
         assert!(s.alice.has_refused_list());
