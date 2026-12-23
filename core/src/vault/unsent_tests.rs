@@ -485,6 +485,17 @@ fn nobody_else_can_say_that_a_list_is_only_here() {
             let v = open_with_home(serde_json::to_vec(&file).unwrap(), &home).unwrap();
             assert_eq!(remembered(&home, &v), made[1].1, "{i}");
         }
+        // Nor what this device itself said about an earlier list, although the key is the same.
+        let v = open_with_home(base.clone(), &home_of(&t)).unwrap();
+        v.set_member_role(CAROL, MemberRole::View).unwrap();
+        let earlier = json(&bytes(&v));
+        v.set_member_role(CAROL, MemberRole::Edit).unwrap();
+        let mut file = json(&bytes(&v));
+        file["local_list"] = earlier["local_list"].clone();
+        let home = home_of(&t);
+        open_with_home(base.clone(), &home).unwrap();
+        let mixed = open_with_home(serde_json::to_vec(&file).unwrap(), &home).unwrap();
+        assert_eq!(remembered(&home, &mixed), epochs(&v).0);
         // Nor does it leave the device.
         assert!(json(&sent(&v)).get("local_list").is_none());
     }
