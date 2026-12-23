@@ -388,6 +388,39 @@ fn only_a_list_the_server_has_is_remembered() {
     }
 }
 
+/// What an app uploads by itself has nothing that only this device needs, unlike the file it stores.
+#[test]
+fn an_upload_copy_has_nothing_only_this_device_needs() {
+    let local = ["local_list", "local_members", "sync", "breach_watch"];
+    for t in teams() {
+        let home = home_of(&t);
+        let v = open_with_home(sent(&t.vault), &home).unwrap();
+        sent(&v);
+        v.rotate_shared_key().unwrap();
+        let has = |file: &[u8], part: &str| {
+            let json: serde_json::Value = serde_json::from_slice(file).unwrap();
+            json.get(part).is_some()
+        };
+        let own = bytes(&v);
+        assert!(has(&own, "local_list") && has(&own, "sync"));
+        let copy = v.upload_copy_marked().unwrap();
+        for part in local {
+            assert!(!has(&copy.file, part), "{part}");
+        }
+        assert!(!String::from_utf8_lossy(&copy.file).contains("local_list"));
+
+        // The mark counts as an upload: the list is remembered, and the user's phone opens the file.
+        let epoch = epochs(&v).0;
+        home.remember_trust_of(&v).unwrap();
+        assert_eq!(remembered(&home, &v), epoch - 1);
+        v.mark_uploaded(&copy.mark);
+        assert!(v.is_dirty(), "the file on this device says so too");
+        home.remember_trust_of(&v).unwrap();
+        assert_eq!(remembered(&home, &v), epoch);
+        assert!(open_on_phone(copy.file, &synced(&home)).is_ok());
+    }
+}
+
 /// The laptop makes a list that never gets to the server: the plan has ended, the uploads fail, or the
 /// laptop is lost. The phone still opens what the server has, and so does the laptop its own file.
 #[test]

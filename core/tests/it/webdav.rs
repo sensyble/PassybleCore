@@ -750,6 +750,7 @@ struct Shared {
     store: Arc<Mutex<Store>>,
     config: WebDavConfig,
     alice: Arc<Vault>,
+    alice_keys: UserKeyset,
     bob: Arc<Vault>,
     carol: UserKeyset,
 }
@@ -769,7 +770,8 @@ fn shared() -> Shared {
     let (store, config) = setup(true);
     webdav_sync(vault.clone(), config.clone()).unwrap();
     let file = webdav_download(config.clone()).unwrap();
-    let alice = Vault::open_shared(&file, &alice, None, "alice").unwrap();
+    let alice_keys = alice;
+    let alice = Vault::open_shared(&file, &alice_keys, None, "alice").unwrap();
     webdav_sync(alice.clone(), config.clone()).unwrap();
     let mut s = store.lock().unwrap();
     s.keep_members = true;
@@ -779,6 +781,7 @@ fn shared() -> Shared {
         store,
         config,
         alice,
+        alice_keys,
         bob: vault,
         carol,
     }
@@ -884,6 +887,56 @@ fn a_list_merged_before_is_looked_at_again() {
     assert!(s.sync().unwrap().uploaded);
     assert_eq!(s.requests(), [req("GET", 200), req("PUT", 201)]);
     assert_eq!(s.carol_reads(), ["Mine", "Router"]);
+}
+
+/// Alice leaves as a manager, in a second copy of her stored file as the apps do. The list without her goes up although
+/// she can't edit the vault any more by then, also on top of a list Bob made meanwhile, and no merge brings her back.
+#[test]
+fn a_managers_leave_is_uploaded_and_stays() {
+    for bob_was_faster in [false, true] {
+        let s = shared();
+        s.store.lock().unwrap().keep_members = false;
+        let own = s.alice.serialize().unwrap();
+        let account = s.alice.shared_info().unwrap().account;
+        let keys = s.alice_keys.clone();
+        let leave = || {
+            let copy = Vault::open_shared(&own, &keys, None, "alice").unwrap();
+            copy.leave_shared().unwrap();
+            assert!(!copy.can_edit() && copy.sync_pending());
+            copy
+        };
+        let named = |v: &Vault| v.shared_info().unwrap().members.iter().any(|m| m.account == account);
+
+        // The server is down: neither the file on her device nor the open vault knows of it, and she can try again.
+        s.store.lock().unwrap().reject = Some((503, "text/plain", Vec::new()));
+        assert!(webdav_sync(leave(), s.config.clone()).is_err());
+        s.store.lock().unwrap().reject = None;
+        assert!(named(&s.alice) && !s.alice.sync_pending());
+        assert!(!s.sync().unwrap().uploaded);
+
+        if bob_was_faster {
+            s.bob.rotate_shared_key().unwrap();
+            s.bob.rotate_shared_key().unwrap();
+            assert!(webdav_sync(s.bob.clone(), s.config.clone()).unwrap().uploaded);
+        }
+        let copy = leave();
+        assert!(webdav_sync(copy.clone(), s.config.clone()).unwrap().uploaded);
+        assert!(!named(&copy) && !copy.sync_pending());
+        assert!(!webdav_sync(copy.clone(), s.config.clone()).unwrap().uploaded);
+        assert!(!named(&copy));
+        let file = webdav_download(s.config.clone()).unwrap();
+        assert!(!named(&Vault::open_shared(&file, &s.carol, None, "carol").unwrap()));
+
+        // The vault she still has open finds out by the next sync.
+        match s.sync() {
+            Err(PassError::Crypto(m)) => assert!(core_message_is(m, "share.removed".into())),
+            other => panic!("{other:?}"),
+        }
+        // Bob's app replaces the key she has.
+        webdav_sync(s.bob.clone(), s.config.clone()).unwrap();
+        assert!(s.bob.take_members_notice().unwrap().rotated_after_leave);
+        assert!(!named(&s.bob));
+    }
 }
 
 /// A server that refuses whatever it gets is asked twice at most.
