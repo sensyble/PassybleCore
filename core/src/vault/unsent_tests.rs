@@ -404,15 +404,16 @@ fn a_change_that_was_never_stored_comes_back_until_it_is() {
     }
 }
 
-/// Two changes: the first one's list was stored, the second's wasn't. Somebody else then builds on the
-/// first, which confirms that one only.
+/// Two changes: the first one's list was stored, the second's wasn't. Both stay unconfirmed: if
+/// somebody else builds on the first, that one is confirmed and the second is made again; if a
+/// concurrent list wins, both are.
 #[test]
 fn a_change_that_was_never_stored_outlives_the_one_before_it() {
     for t in teams() {
         let bob = add_bob(&t);
         let home = home_of(&t);
-        let v = open_with_home(bytes(&t.vault), &home).unwrap();
-        v.upsert(login("Printer")).unwrap();
+        let base = bytes(&t.vault);
+        let v = open_with_home(base.clone(), &home).unwrap();
         v.set_member_role(MALLORY, MemberRole::Edit).unwrap();
         let first = bytes(&v);
         v.set_member_role(CAROL, MemberRole::View).unwrap();
@@ -421,13 +422,20 @@ fn a_change_that_was_never_stored_outlives_the_one_before_it() {
         assert!(v.lock().change_due());
         home.remember_trust_of(&v).unwrap();
 
-        let bob = open(&first, &bob).unwrap();
-        bob.rotate_shared_key().unwrap();
-        let v = open_with_home(bytes(&bob), &home).unwrap();
-        bytes(&v);
-        assert_eq!(role_of(&v, CAROL), MemberRole::View);
-        let notice = v.take_members_notice().unwrap();
-        assert_eq!(notice.reapplied, [role(CAROL, MemberRole::View)]);
+        let second = role(CAROL, MemberRole::View);
+        let both = vec![role(MALLORY, MemberRole::Edit), second.clone()];
+        for (file, again) in [(&first, vec![second]), (&base, both)] {
+            let bob = open(file, &bob).unwrap();
+            bob.rotate_shared_key().unwrap();
+            let v = open_with_home(bytes(&bob), &synced(&home)).unwrap();
+            bytes(&v);
+            assert_eq!(role_of(&v, MALLORY), MemberRole::Edit);
+            assert_eq!(role_of(&v, CAROL), MemberRole::View);
+            let mut reapplied = v.take_members_notice().unwrap().reapplied;
+            // The one that was due already comes first.
+            reapplied.sort_by_key(|c| *c == role(CAROL, MemberRole::View));
+            assert_eq!(reapplied, again);
+        }
     }
 }
 

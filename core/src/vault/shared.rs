@@ -673,10 +673,9 @@ impl Inner {
         if let Some(i) = pending.iter().rposition(|(d, _)| chain.contains(d)) {
             pending.drain(..=i);
         }
-        let keep = match pending.last() {
-            Some((d, _)) if Some(d) == current.as_ref() => pending.pop(),
-            _ => None,
-        };
+        // Not always the last: the lists after it may never have been stored.
+        let made_current = pending.iter().position(|(d, _)| Some(d) == current.as_ref());
+        let keep = made_current.map(|i| pending.remove(i));
         lost.append(&mut pending);
         let lost = lost.into_iter().flat_map(|(_, changes)| changes).collect();
         let (redo, dropped) = classify_lost(&shared.members, &shared.account, lost);
