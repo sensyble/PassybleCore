@@ -4087,7 +4087,7 @@
     "one": "{count} change older than what this PC knows",
     "other": "{count} changes older than what this PC knows"
   },
-  "oldcopy.manager_unknown": "This PC can't tell whether you still manage this vault. If you no longer do, the other members' devices won't follow your new key.",
+  "oldcopy.manager_unknown": "This PC can't tell whether you still manage this vault. If you no longer do, your new key may not reach the other members.",
   "oldcopy.member_unusable_sub": "{person} has to sign in to Passyble again, and a manager then confirms the new key",
   "teams.key_due_title": "The key of {vault} has to be replaced",
   "teams.key_due_sub": "Somebody who left still has it and may be able to read what is added. Don't add anything secret until a manager has opened Passyble.",

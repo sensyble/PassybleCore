@@ -4197,7 +4197,7 @@
     "many": "{count} modifications de retard sur ce que ce PC connaît",
     "other": "{count} modifications de retard sur ce que ce PC connaît"
   },
-  "oldcopy.manager_unknown": "Ce PC ne peut pas savoir si vous gérez encore ce coffre. Si ce n’est plus le cas, les appareils des autres membres ne suivront pas votre nouvelle clé.",
+  "oldcopy.manager_unknown": "Ce PC ne peut pas savoir si vous gérez encore ce coffre. Si ce n’est plus le cas, votre nouvelle clé risque de ne pas parvenir aux autres membres.",
   "oldcopy.member_unusable_sub": "{person} doit se reconnecter à Passyble, puis un gestionnaire confirme la nouvelle clé",
   "teams.key_due_title": "La clé de {vault} doit être remplacée",
   "teams.key_due_sub": "Quelqu’un qui est parti l’a encore et peut peut-être lire ce qui est ajouté. N’ajoutez rien de secret avant qu’un gestionnaire ait ouvert Passyble.",

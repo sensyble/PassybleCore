@@ -6,7 +6,7 @@ import test from "node:test";
 
 import {
   compareFingerprints, defaultSaveVault, filterByVault, fingerprintGroups, fingerprintsMatch, itemCaps,
-  saveVaultChoices, shareTargets, showVaultNames, validVaultFilter,
+  saveVaultChoices, shareTargets, sharedVaultLine, showVaultNames, shownRole, validVaultFilter,
 } from "../views/teams-model.js";
 import { changedAccess, csvInviteRows, csvPreview, grantRole, parseCsv, setGrant, ssoReady, validEmail } from "../views/admin-model.js";
 
@@ -242,4 +242,15 @@ test("admin recovery: the quantum-resistant key's status for admins and members"
   assert.equal(recoveryMemberQuantum({ enrolled: true, quantum: false }), "");
   assert.ok(recoveryMemberQuantum({ enrolled: true, quantum: true }));
   assert.notEqual(recoveryMemberQuantum({ enrolled: true, quantum: true, upgrade_pending: true }), recoveryMemberQuantum({ enrolled: true, quantum: true }));
+});
+
+test("a manager the service takes no members list from reads as what it can still do", () => {
+  assert.equal(shownRole("manage", { shown_role: "edit" }), "edit");
+  assert.equal(shownRole("manage", { shown_role: "view" }), "view");
+  assert.equal(shownRole("manage", {}), "manage");
+  assert.equal(shownRole("view", { shown_role: "edit" }), "view");
+  const line = (shown_role) => sharedVaultLine({ my_role: "manage", shown_role }, () => "").text.split(" · ")[0];
+  assert.equal(line("manage"), "Can manage");
+  assert.equal(line("edit"), "Can edit");
+  assert.equal(line("view"), "Can view");
 });
