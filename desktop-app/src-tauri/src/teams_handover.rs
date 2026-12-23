@@ -1314,10 +1314,12 @@ impl<H: Host> Keeper<'_, H> {
                     (q, file.etag, vault)
                 }
             };
-            let bytes = vault.serialize().map_err(pass_err)?;
+            // Not this device's own file: that has parts only this device needs.
+            let (bytes, mark) = vault.upload_copy().map_err(pass_err)?;
             if shared_file::replace(&webdav, &bytes, &etag)? == Put::Changed {
                 continue;
             }
+            vault.mark_uploaded(&mark);
             let vault_id = vault.vault_id();
             self.adopt(&config, &home, vault)?;
             // Members the preview showed as waiting get access now if their app published its keys.
