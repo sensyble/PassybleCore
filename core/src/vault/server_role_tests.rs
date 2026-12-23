@@ -799,6 +799,13 @@ fn the_only_managers_edits_go_up_and_she_is_told_once() {
         let alice = open_with_home(server.clone(), &home).unwrap();
         alice.set_members_allowed(false);
         assert_eq!(told(&alice), None);
+        // What was said is stored, also if nothing else changed.
+        let unchanged = open_with_home(server.clone(), &home).unwrap();
+        unchanged.set_members_allowed(false);
+        unchanged.mark_saved(unchanged.save_snapshot().unwrap().generation);
+        assert!(!unchanged.is_dirty());
+        unchanged.upload_copy().unwrap();
+        assert!(unchanged.is_dirty());
         alice.upsert(login("Mine")).unwrap();
         bytes(&alice);
         assert_eq!(told(&alice), None, "nothing has gone up");
@@ -1067,5 +1074,100 @@ fn a_list_that_doesnt_verify_is_looked_at_once() {
         s.alice.merge_remote(server).unwrap();
         assert!(!s.alice.looks_again() && s.alice.has_refused_list());
         assert!(s.alice.lock().shared.as_ref().unwrap().members == own);
+    }
+}
+
+fn leaving(v: &Vault) -> Vec<String> {
+    v.lock().shared.as_ref().unwrap().notes.leaving.clone()
+}
+
+/// Only a manager who left with a list that lost counts as gone: not one whose other change lost, and not one
+/// who was let in again right after.
+#[test]
+fn a_manager_who_is_still_in_the_list_can_sign() {
+    for t in teams() {
+        let bob_keys = add_bob(&t);
+        let base = sent(&t.vault);
+        let bob = open(&base, &bob_keys).unwrap();
+        bob.set_member_role(CAROL, MemberRole::View).unwrap();
+        let bobs = bytes(&bob);
+        t.vault.rotate_shared_key().unwrap();
+        let alices = sent(&t.vault);
+        for files in [[&alices, &bobs], [&bobs, &alices]] {
+            let carol = open(files[0], &t.carol).unwrap();
+            carol.merge_remote(files[1].clone()).unwrap();
+            assert!(leaving(&carol).is_empty());
+        }
+
+        // Bob leaves, and the next list has him again.
+        let bob = open(&alices, &bob_keys).unwrap();
+        bob.leave_shared().unwrap();
+        let left = bytes(&bob);
+        let carol = open(&left, &t.carol).unwrap();
+        let entry = members_of(&alices).entry(BOB).unwrap().clone();
+        let again = relisted(&carol, &t.alice, |entries, _, _| entries.push(entry));
+        assert!(has(&open(&again, &t.alice).unwrap(), BOB));
+        carol.merge_remote(again).unwrap();
+        assert!(has(&carol, BOB) && leaving(&carol).is_empty());
+    }
+}
+
+/// A new key the user asked for lost to a newer one of somebody else: the vault has a new key all the same.
+#[test]
+fn a_new_key_that_lost_to_a_newer_one_is_not_given_up() {
+    for t in teams() {
+        let s = scene(t);
+        s.alice.rotate_shared_key().unwrap();
+        s.bob.rotate_shared_key().unwrap();
+        s.bob.rotate_shared_key().unwrap();
+        s.alice.merge_remote(sent(&s.bob)).unwrap();
+        assert_eq!(s.alice.export_vault_key(), s.bob.export_vault_key());
+        assert!(s.alice.take_members_notice().is_none());
+        s.alice.remove_member(CAROL).unwrap();
+        let server = s.demoted();
+        s.alice.set_members_allowed(false);
+        s.alice.merge_remote(server).unwrap();
+        let notice = s.alice.take_members_notice().unwrap();
+        assert_eq!(notice.dropped, [remove(CAROL)]);
+        assert!(!notice.own_key_change_undone);
+    }
+}
+
+/// Alice's new key was given up, and she read that somebody who left still has the old one. Later she is the
+/// only manager, and still may not change the members: that is no news.
+#[test]
+fn what_was_said_of_a_key_when_its_change_was_given_up_isnt_said_again() {
+    for t in teams() {
+        let bob_keys = add_bob(&t);
+        let server = bytes(&mallory_left(&t, &sent(&t.vault)));
+        let alice = open_with_home(server.clone(), &home_of(&t)).unwrap();
+        assert!(alice.pq_maintain(Vec::new()).unwrap());
+        let role_in = |entries: &mut Vec<MemberFile>, who: &str, role: MemberRole| {
+            let entry = entries.iter_mut().find(|e| e.account == who).unwrap();
+            entry.role = role.as_str().into();
+        };
+        // Bob's app didn't replace the key either.
+        let other = open_with_home(server.clone(), &home_of(&t)).unwrap();
+        other.set_upload_allowed(false);
+        let demoted = relisted(&other, &bob_keys, |entries, _, _| {
+            role_in(entries, ALICE, MemberRole::Edit)
+        });
+        alice.set_members_allowed(false);
+        alice.take_members_notice();
+        alice.merge_remote(demoted.clone()).unwrap();
+        assert!(has_list_of(&alice, &demoted));
+        assert!(alice.take_members_notice().unwrap().key_change_failed);
+
+        let other = open_with_home(demoted.clone(), &home_of(&t)).unwrap();
+        other.set_upload_allowed(false);
+        let alone = relisted(&other, &bob_keys, |entries, _, _| {
+            role_in(entries, ALICE, MemberRole::Manage);
+            role_in(entries, BOB, MemberRole::Edit);
+        });
+        alice.merge_remote(alone.clone()).unwrap();
+        alice.upsert(login("Mine")).unwrap();
+        assert!(server_takes(&alone, &sent(&alice)));
+        assert!(alice.shared_info().unwrap().key_change_due);
+        assert!(alice.take_members_notice().is_none());
     }
 }

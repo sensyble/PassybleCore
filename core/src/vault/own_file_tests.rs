@@ -210,16 +210,47 @@ fn a_file_without_unsent_edits_brings_nothing() {
         assert!(!fresh.is_dirty());
 
         // What others wrote is never taken, also when this copy lacks it.
-        let older = on_pc(&bytes(&team_vault_without_alices(&t)), &t.carol);
+        let older = on_pc(&bytes(&team_vault_without(&t, "Alice's")), &t.carol);
         assert_eq!(older.take_unsent_edits(merged), UnsentEdits::None);
         assert!(!titles(&older).contains(&"Alice's".to_string()));
     }
 }
 
-/// `t`'s vault as a server that went back to before "Alice's" would send it.
-fn team_vault_without_alices(t: &Team) -> Arc<Vault> {
+/// Carol's own versions that the copy from the server has, had, or doesn't need.
+#[test]
+fn edits_that_arrived_are_not_taken_again() {
+    for t in teams() {
+        let carol = carols(&t);
+        edit(&carol, "Router", |i| i.password = "carols".into());
+        let own = bytes(&carol);
+        // Alice went on from it.
+        t.vault.merge_remote(uploaded(&carol)).unwrap();
+        edit(&t.vault, "Router", |i| i.username = "alice".into());
+        carol.upsert(login("Mine")).unwrap();
+        t.vault.merge_remote(uploaded(&carol)).unwrap();
+        let synced = bytes(&carol);
+        new_list(&t, true);
+        let fresh = on_pc(&uploaded(&t.vault), &t.carol);
+        assert_eq!(fresh.take_unsent_edits(own), UnsentEdits::None);
+        assert!(!fresh.is_dirty());
+
+        // Everything in the file was on the server once, and one of Carol's isn't any more.
+        let fresh = on_pc(&bytes(&team_vault_without(&t, "Mine")), &t.carol);
+        assert_eq!(fresh.take_unsent_edits(synced), UnsentEdits::None);
+        assert!(!titles(&fresh).contains(&"Mine".to_string()));
+
+        // A deletion of what isn't there.
+        let fresh = on_pc(&bytes(&team_vault_without(&t, "Old")), &t.carol);
+        delete(&carol, "Old");
+        assert_eq!(fresh.take_unsent_edits(bytes(&carol)), UnsentEdits::None);
+        assert!(!fresh.is_dirty());
+    }
+}
+
+/// `t`'s vault as a server that has no trace of the item `title` would send it.
+fn team_vault_without(t: &Team, title: &str) -> Arc<Vault> {
     let mut file: Value = serde_json::from_slice(&bytes(&t.vault)).unwrap();
-    let id = item(&t.vault, "Alice's").id;
+    let id = item(&t.vault, title).id;
     let items = file["items"].as_array_mut().unwrap();
     items.retain(|i| i["id"] != id.as_str());
     open(&serde_json::to_vec(&file).unwrap(), &t.alice).unwrap()
@@ -370,9 +401,24 @@ fn attachments_that_wait_for_upload_come_along() {
             new_list(&t, true);
             let fresh = on_pc(&uploaded(&t.vault), &t.carol);
             assert!(fresh.attachments_pending().is_empty());
+            assert!(!fresh.is_dirty());
             assert_eq!(fresh.take_unsent_edits(own.clone()), UnsentEdits::Taken);
+            assert!(fresh.is_dirty());
             assert_eq!(fresh.attachments_pending(), waiting);
             assert_eq!(fresh.take_unsent_edits(own), UnsentEdits::None);
+
+            // Uploaded, but the vault file never followed: it is looked after as before.
+            carol.files_state(|s| {
+                s.local.pending.clear();
+                s.local.sent.insert(waiting[0].clone(), 1);
+            });
+            carol.upsert(login("New")).unwrap();
+            let fresh = on_pc(&uploaded(&t.vault), &t.carol);
+            assert_eq!(fresh.take_unsent_edits(bytes(&carol)), UnsentEdits::Taken);
+            fresh.files_state(|s| {
+                assert!(s.local.pending.is_empty());
+                assert_eq!(s.local.sent.get(&waiting[0]), Some(&1));
+            });
         }
     }
 }

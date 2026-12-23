@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pass_agent::{
-    Agent, AgentConfig, Consent, LinkedVaultConfig, LockKind, OwnVault, PasskeyChoice,
+    Agent, AgentConfig, AgentHost, Consent, LinkedVaultConfig, LockKind, OwnVault, PasskeyChoice,
     PasswordPolicy, PasswordPolicyMode, TeamsSummary, Ui, VaultKind,
 };
 use pass_core::{Item, ItemKind, MemberRole, SharedKind, UserKeyset, Vault};
@@ -2054,6 +2054,8 @@ fn adding_a_vault_over_its_own_copy_keeps_the_edits() {
     // Over the open one, with an edit not saved yet, and one a request makes later.
     eng.upsert(login("Newer", "bob", "pw", SITE)).unwrap();
     agent.add_shared(u.cfg.clone(), download()).unwrap();
+    let now = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert_eq!(titles(&now), ["Deploy (eng)", "Gone", "New", "Newer"]);
     eng.upsert(login("Late", "bob", "pw", SITE)).unwrap();
     agent.save().unwrap();
     let now = agent.shared_vault(&u.t.eng.1).unwrap();
@@ -2161,4 +2163,60 @@ fn an_open_vault_learns_what_the_users_other_devices_saw() {
     assert_ne!(vault.share_trust(), phone.share_trust());
     t.agent.sync_shared(&cfg.key).unwrap();
     assert_eq!(vault.share_trust(), phone.share_trust());
+}
+
+/// The files on disk, of which one can't be read for now.
+#[cfg(feature = "webdav")]
+#[derive(Default)]
+struct HalfReadable(Mutex<Option<std::path::PathBuf>>);
+
+#[cfg(feature = "webdav")]
+impl pass_agent::store::VaultStore for HalfReadable {
+    fn read(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        if self.0.lock().unwrap().as_deref() == Some(path) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        pass_agent::store::FileStore.read(path)
+    }
+    fn exists(&self, path: &std::path::Path) -> bool {
+        pass_agent::store::FileStore.exists(path)
+    }
+    fn write(&self, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+        pass_agent::store::FileStore.write(path, bytes)
+    }
+    fn stamp(&self, path: &std::path::Path) -> Option<pass_agent::store::Stamp> {
+        pass_agent::store::FileStore.stamp(path)
+    }
+    fn remove(&self, path: &std::path::Path) -> std::io::Result<()> {
+        pass_agent::store::FileStore.remove(path)
+    }
+    fn siblings(&self, path: &std::path::Path) -> Vec<std::path::PathBuf> {
+        pass_agent::store::FileStore.siblings(path)
+    }
+}
+
+/// Another program has the file open, say: nobody knows what is in it, so nothing is written over it.
+#[cfg(feature = "webdav")]
+#[test]
+fn a_file_that_cant_be_read_isnt_replaced() {
+    let u = unsent();
+    let own = std::fs::read(&u.cfg.path).unwrap();
+    let store = Arc::new(HalfReadable::default());
+    *store.0.lock().unwrap() = Some(u.cfg.path.clone());
+    let dir = u.t.dir.path();
+    let config = AgentConfig::new(dir.join("pass.vault"), "bob-laptop".into(), Duration::from_secs(900));
+    let agent = Agent::with_host(config, u.t.ui.clone(), AgentHost::hosted(store.clone()));
+    agent.set_linked_vaults(vec![u.cfg.clone()]);
+    agent.unlock("demo master").unwrap();
+    let home = agent.vault().unwrap();
+    let file = u.server.lock().unwrap().clone();
+    let download = Vault::open_shared_with_home(file, &home, BOB, "bob-laptop").unwrap();
+    assert!(agent.add_shared(u.cfg.clone(), download).is_err());
+    assert!(agent.sync_shared(&u.cfg.key).is_err());
+    assert!(std::fs::read(&u.cfg.path).unwrap() == own);
+
+    *store.0.lock().unwrap() = None;
+    agent.sync_shared(&u.cfg.key).unwrap();
+    let eng = agent.shared_vault(&u.t.eng.1).unwrap();
+    assert_eq!(titles(&eng), ["Deploy (eng)", "Gone", "New"]);
 }
