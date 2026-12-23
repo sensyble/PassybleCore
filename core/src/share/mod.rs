@@ -277,6 +277,17 @@ pub struct GroupMember {
     pub role: MemberRole,
 }
 
+/// A shared vault's file for an app that uploads it itself: [`crate::Vault::upload_copy_marked`].
+#[cfg(feature = "sync-core")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct UploadCopy {
+    /// The encrypted file for the server, without what only this device needs.
+    pub file: Vec<u8>,
+    /// For [`crate::Vault::mark_uploaded`] once the server has it.
+    pub mark: String,
+}
+
 /// What a merge or an open did to the members list on this device's behalf, for a notice
 /// ("Your change to Engineering was applied again"): [`crate::Vault::take_members_notice`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

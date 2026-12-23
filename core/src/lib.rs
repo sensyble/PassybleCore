@@ -232,6 +232,8 @@ pub use share::{
     RecoveryApproval, RecoveryEnrollment, RecoveryRequest, RecoveryRequestPublic, ShareTrust,
     SharedInfo, SharedKind, UserKeyset,
 };
+#[cfg(feature = "sync-core")]
+pub use share::UploadCopy;
 pub use vault::{
     AdminRecoveryStatus, CanConfirm, OldCopyPreview, UnsentEdits, MAX_PINNED_VAULTS,
 };

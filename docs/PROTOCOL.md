@@ -874,7 +874,10 @@ fn Vault::confirm_old_copy(home: &Vault, confirmed: &str, items_may_be_changed: 
                            directory: Vec<PublicKeys>) -> Result<SharedInfo>
     // a manager: a new list and key on top of what is remembered; then save, upload, remember_trust_of. share.old_copy_changed:
     // preview again; share.old_copy_items: key_replaced_since needs items_may_be_changed; share.not_manager
-// Rust only, for an app that uploads by itself: upload_copy() -> Result<(Vec<u8>, String /* mark */)>, mark_uploaded(mark)
+// For an app that uploads by itself (never serialize(), which has what only this device needs):
+record UploadCopy { file: Vec<u8>, mark: String }
+fn Vault::upload_copy_marked() -> Result<UploadCopy>   // Rust also: upload_copy() -> Result<(Vec<u8>, String /* mark */)>
+fn Vault::mark_uploaded(mark: &str)          // the server has it: store again if dirty, then home.remember_trust_of(shared)
 fn Vault::is_shared() -> bool
 fn Vault::shared_info() -> Option<SharedInfo>
 fn Vault::shared_role() -> Option<MemberRole>
