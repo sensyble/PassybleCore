@@ -109,6 +109,31 @@ test("English uses one word for one thing", () => {
   assert.deepEqual(found, []);
 });
 
+test("a translation keeps to one word for one thing", () => {
+  // The word that lost, and the one every text uses.
+  const SPLIT = {
+    "de.json": [[/Zwei-Faktor-Authentifizierung/, "Zwei-Faktor-Anmeldung"]],
+    "es.json": [[/autenticación en dos pasos/, "inicio de sesión en dos pasos"]],
+    "fr.json": [[/deux facteurs/, "validation en deux étapes"]],
+    "hi.json": [[/प्रमाणीकरण|यूज़रनेम|यूज़र नाम|रीसायकल बिन/, "दो-चरणीय साइन इन, उपयोगकर्ता नाम, ट्रैश"]],
+    "id.json": [[/\bpasskey/i, "kunci sandi"]],
+    "ja.json": [[/安全なメモ|項目/, "セキュアノート, アイテム"]],
+    "zh-CN.json": [[/保管库|保险库|恢复代码/, "密码库, 恢复码"]],
+  };
+  for (const [file, words] of Object.entries(SPLIT)) {
+    const found = texts(file).filter(([key]) => !native.test(key)).flatMap(([key, text]) => words.filter(([re]) => re.test(text)).map(([, use]) => `${key}: ${text} (${use})`));
+    assert.deepEqual(found, [], file);
+  }
+});
+
+test("removing a vault here and deleting it everywhere aren't mixed up", () => {
+  // The two texts had changed places in every translation. The long one tells of the undo.
+  for (const file of languages) {
+    const all = Object.fromEntries(texts(file));
+    assert.ok(all["settings.remove_here_info"].length > 2 * all["settings.delete_account_value"].length, file);
+  }
+});
+
 test("three dots only while something runs, one character", () => {
   const RUNNING = /working|waiting|creating|testing|loading|checking|connecting|unlocking|looking|syncing|installing|downloading|backing_up|scanning|confirm_hello|recording|updating|request_/;
   const INSIDE = {
