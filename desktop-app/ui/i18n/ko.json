@@ -1536,6 +1536,9 @@
   "vault.filter": "필터",
   "vault.filter_show": "표시",
   "vault.filter_clear": "필터 지우기",
+  "vault.filter_outside": {
+    "other": "이 필터 밖에 {count}개 더 있음"
+  },
   "vault.filter_showing": "필터: {filter}",
   "vault.has_totp": "2FA 코드 있음",
   "vault.locked_title": "잠김: 비밀번호, 2FA 코드, 메모가 숨겨져 있어요. 클릭하면 잠금을 해제해요.",

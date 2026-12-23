@@ -1536,6 +1536,9 @@
   "vault.filter": "Filter",
   "vault.filter_show": "Tampilkan",
   "vault.filter_clear": "Hapus filter",
+  "vault.filter_outside": {
+    "other": "{count} lagi di luar filter ini"
+  },
   "vault.filter_showing": "Filter: {filter}",
   "vault.has_totp": "Memiliki kode 2FA",
   "vault.locked_title": "Terkunci: kata sandi, kode 2FA, dan catatan disembunyikan. Klik untuk membuka kunci.",

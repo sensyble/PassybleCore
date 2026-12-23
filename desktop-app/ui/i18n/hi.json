@@ -1592,6 +1592,10 @@
   "vault.filter": "फ़िल्टर",
   "vault.filter_show": "दिखाएं",
   "vault.filter_clear": "फ़िल्टर हटाएं",
+  "vault.filter_outside": {
+    "one": "इस फ़िल्टर के बाहर {count} और",
+    "other": "इस फ़िल्टर के बाहर {count} और"
+  },
   "vault.filter_showing": "फ़िल्टर: {filter}",
   "vault.has_totp": "2FA कोड है",
   "vault.locked_title": "लॉक है: पासवर्ड, 2FA कोड और नोट छिपे हैं। अनलॉक करने के लिए क्लिक करें।",

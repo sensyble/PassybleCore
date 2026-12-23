@@ -1536,6 +1536,9 @@
   "vault.filter": "絞り込み",
   "vault.filter_show": "表示",
   "vault.filter_clear": "絞り込みを解除",
+  "vault.filter_outside": {
+    "other": "この絞り込みの外にあと {count} 件"
+  },
   "vault.filter_showing": "絞り込み: {filter}",
   "vault.has_totp": "2FA コードあり",
   "vault.locked_title": "ロック中: パスワード、2FA コード、メモは非表示です。クリックしてロックを解除します。",

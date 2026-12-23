@@ -619,6 +619,11 @@ export class Editor {
         kind),
       h("div", { class: "card editor-card" },
         h("div", { class: "field" }, h("label", { for: "e-title", text: t("field.title") }), titleField),
+        // In sight, not under "More details": a private login saved into a shared vault is seen by all its members.
+        this.vaultSelect
+          ? h("div", { class: "field" }, h("label", { for: "e-vault", text: t("editor.save_in") }), this.vaultSelect,
+              h("span", { class: "hint", text: t("editor.save_in_hint") }))
+          : null,
         this.loginMain,
         this.cardFields,
         this.identityFields,
@@ -626,10 +631,6 @@ export class Editor {
         this.notesMain,
         this.detailsToggle),
       this.details = h("div", { class: "more-body", id: detailsId }, h("div", { class: "card editor-card" },
-        this.vaultSelect
-          ? h("div", { class: "field" }, h("label", { for: "e-vault", text: t("editor.save_in") }), this.vaultSelect,
-              h("span", { class: "hint", text: t("editor.save_in_hint") }))
-          : null,
         this.loginMore,
         this.notesMore,
         h("div", { class: "col" },

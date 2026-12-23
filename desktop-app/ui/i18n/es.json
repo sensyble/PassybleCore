@@ -1646,6 +1646,11 @@
   "vault.filter": "Filtrar",
   "vault.filter_show": "Mostrar",
   "vault.filter_clear": "Quitar filtro",
+  "vault.filter_outside": {
+    "one": "{count} más fuera de este filtro",
+    "many": "{count} más fuera de este filtro",
+    "other": "{count} más fuera de este filtro"
+  },
   "vault.filter_showing": "Filtro: {filter}",
   "vault.has_totp": "Tiene código 2FA",
   "vault.locked_title": "Bloqueada: las contraseñas, los códigos 2FA y las notas están ocultos. Haz clic para desbloquear.",

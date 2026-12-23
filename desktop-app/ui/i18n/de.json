@@ -1592,6 +1592,10 @@
   "vault.filter": "Filter",
   "vault.filter_show": "Anzeigen",
   "vault.filter_clear": "Filter zurücksetzen",
+  "vault.filter_outside": {
+    "one": "{count} weiterer außerhalb dieses Filters",
+    "other": "{count} weitere außerhalb dieses Filters"
+  },
   "vault.filter_showing": "Filter: {filter}",
   "vault.has_totp": "Hat 2FA-Code",
   "vault.locked_title": "Gesperrt: Passwörter, 2FA-Codes und Notizen sind ausgeblendet. Klicke zum Entsperren.",

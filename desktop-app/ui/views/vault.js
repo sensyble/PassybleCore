@@ -1246,6 +1246,30 @@ export class VaultView {
     return [...items.filter((i) => i.favorite), ...items.filter((i) => !i.favorite)];
   }
 
+  /** How many matches of the search the filter keeps out of the list. */
+  outsideFilter() {
+    return this.itemsQuery && this.filterParts().length ? this.items.length - this.visibleItems().length : 0;
+  }
+
+  /** Under a search's matches: those the filter hides, one click away. */
+  outsideRow() {
+    const n = this.outsideFilter();
+    if (!n) return null;
+    return h("li", { class: "list-more", role: "presentation" },
+      h("button", { class: "btn small ghost", type: "button", title: t("vault.filter_clear"), on: { click: () => { this.clearFilters(); this.search.focus(); } } },
+        tn("vault.filter_outside", n)));
+  }
+
+  /** Shows a login that was just added in the list: a search or filter that hides it goes. An edited one can leave its filter. */
+  async revealAdded(id) {
+    if (this.visibleItems().some((i) => i.id === id)) return;
+    const searched = !this.items.some((i) => i.id === id) && !!this.search.value;
+    this.clearFilters();
+    if (!searched) return;
+    this.search.value = "";
+    await this.reload();
+  }
+
   /** Whether the vault has items at all: a search that finds none doesn't make it empty. */
   hasItems() {
     return this.items.length > 0 || (!!this.itemsQuery && this.allItems.length > 0);
@@ -1261,9 +1285,10 @@ export class VaultView {
     if (this.tagCount) this.tagCount.textContent = this.countText;
     if (!items.length) {
       const filtered = this.hasItems();
+      const outside = this.outsideFilter();
       mount(this.list, h("li", { class: "empty" },
         filtered
-          ? emptyNote("search", t("quickpick.no_matches"), null, this.filterParts().length
+          ? emptyNote("search", t("quickpick.no_matches"), outside ? tn("vault.filter_outside", outside) : null, this.filterParts().length
             ? h("button", { class: "btn small", type: "button", on: { click: () => this.clearFilters() } }, t("vault.filter_clear"))
             : null)
           : emptyNote("key", t("vault.empty_title"), t("vault.empty_text"))));
@@ -1307,6 +1332,7 @@ export class VaultView {
           more,
         );
       }),
+      this.outsideRow(),
     );
     watchIcons(this.list);
     this.keepPlace(place);
@@ -2775,7 +2801,8 @@ export class VaultView {
         this.selectedId = saved.id;
         this.editor = null;
         this.showDetail(saved);
-        this.reload();
+        const added = !(item && item.id);
+        this.reload().then(() => added && this.revealAdded(saved.id));
       },
       // The newer version instead of what was typed (the item changed while it was edited).
       onNewer: (id) => {

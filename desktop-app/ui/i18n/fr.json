@@ -1648,6 +1648,11 @@
   "vault.filter": "Filtrer",
   "vault.filter_show": "Afficher",
   "vault.filter_clear": "Effacer le filtre",
+  "vault.filter_outside": {
+    "one": "{count} de plus hors de ce filtre",
+    "many": "{count} de plus hors de ce filtre",
+    "other": "{count} de plus hors de ce filtre"
+  },
   "vault.filter_showing": "Filtre : {filter}",
   "vault.has_totp": "Avec code 2FA",
   "vault.locked_title": "Verrouillé : les mots de passe, codes 2FA et notes sont masqués. Cliquez pour déverrouiller.",

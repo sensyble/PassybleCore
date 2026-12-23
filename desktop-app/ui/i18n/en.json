@@ -1595,6 +1595,10 @@
   "vault.filter": "Filter",
   "vault.filter_show": "Show",
   "vault.filter_clear": "Clear filter",
+  "vault.filter_outside": {
+    "one": "{count} more outside this filter",
+    "other": "{count} more outside this filter"
+  },
   "vault.filter_showing": "Filter: {filter}",
   "vault.has_totp": "Has 2FA code",
   "vault.locked_title": "Locked: passwords, 2FA codes and notes are hidden. Click to unlock.",
