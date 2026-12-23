@@ -529,8 +529,8 @@ pub(crate) fn settle_notices(
         let mut told_as = teams::notice_json(&vault_id, &name, &notice);
         let info = vault.as_ref().and_then(|v| v.shared_info());
         // Another manager may have removed them too.
-        if let (Some(info), Some(left)) = (&info, told_as["not_removed"].as_array_mut()) {
-            left.retain(|a| info.members.iter().any(|m| *a == m.account.as_str()));
+        if let Some(left) = told_as["not_removed"].as_array_mut() {
+            left.retain(|a| info.iter().flat_map(|i| &i.members).any(|m| *a == m.account.as_str()));
         }
         let info = info.filter(|_| notice.key_change_failed);
         if let (Some(vault), Some(info)) = (vault, info) {

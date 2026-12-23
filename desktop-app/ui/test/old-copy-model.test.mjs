@@ -62,9 +62,9 @@ test("changes that wait for a manager's app are no failure", () => {
   const v = { name: "Ops", open: true, error: { code: "members_manager_only", message: "x" } };
   assert.deepEqual(linkedState(v), { text: "Changes stay on this PC until a manager's app has synced", cls: "" });
   assert.equal(attentionCount({ visible: true, vaults: [v] }), 0);
-  const waiting = { vault: "", reason: "Changes to Ops stay on this PC until a manager's app has synced", waiting: true };
-  assert.deepEqual(syncToast({ synced: 1, failed: [waiting] }), { text: waiting.reason, kind: "" });
-  assert.equal(syncToast({ failed: [{ vault: "Family", reason: "Can't reach the server" }, waiting] }).kind, "error");
+  const waiting = { vault: "Ops", reason: "Changes stay on this PC until a manager's app has synced" };
+  assert.deepEqual(syncToast({ synced: 1, waiting: [waiting] }), { text: "Changes to Ops stay on this PC until a manager's app has synced", kind: "" });
+  assert.equal(syncToast({ failed: [{ vault: "Family", reason: "Can't reach the server" }], waiting: [waiting] }).kind, "error");
 });
 
 test("every part of a notice about the members list is said, with names", () => {

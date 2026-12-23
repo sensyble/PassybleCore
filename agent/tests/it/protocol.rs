@@ -4519,8 +4519,8 @@ fn sync_now_syncs_through_the_app_and_needs_the_vault_unlocked() {
         failed: vec![SyncFailure {
             vault: "Family".into(),
             reason: "Can't reach the server".into(),
-            waiting: false,
         }],
+        waiting: vec![SyncFailure { vault: "Work".into(), reason: "Waits".into() }],
         no_sync: false,
     };
     let ui = Arc::new(FakeUi {
@@ -4540,6 +4540,7 @@ fn sync_now_syncs_through_the_app_and_needs_the_vault_unlocked() {
         json!({
             "synced": 1,
             "failed": [{ "vault": "Family", "reason": "Can't reach the server" }],
+            "waiting": [{ "vault": "Work", "reason": "Waits" }],
             "no_sync": false,
         })
     );

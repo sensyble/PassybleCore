@@ -535,7 +535,6 @@ pub fn sync_all(app: &AppHandle) -> (pass_agent::SyncReport, Option<serde_json::
             report.failed.push(SyncFailure {
                 vault: home_name,
                 reason: crate::gdrive::sign_in_again(),
-                waiting: false,
             });
         } else {
             match sync_with_linked(app, false, &mut linked) {
@@ -547,8 +546,7 @@ pub fn sync_all(app: &AppHandle) -> (pass_agent::SyncReport, Option<serde_json::
                 Err(reason) => report.failed.push(SyncFailure {
                     vault: home_name,
                     reason,
-                    waiting: false,
-                }),
+                    }),
             }
         }
     }
@@ -581,7 +579,6 @@ fn add_linked(
     configs: &[pass_agent::LinkedVaultConfig],
     linked: LinkedResults,
 ) {
-    let mut waiting = Vec::new();
     for (key, result) in linked {
         let vault = configs
             .iter()
@@ -591,23 +588,18 @@ fn add_linked(
         match result {
             Ok(Some(_)) => report.synced += 1,
             Ok(None) => {}
-            // The sentence names the vault.
             Err(e) if pass_agent::core_error_is(&e, "server.members_manager_only") => {
-                waiting.push(pass_agent::SyncFailure {
-                    vault: String::new(),
-                    reason: crate::i18n::tr!("teams.sync_waiting", vault = vault),
-                    waiting: true,
+                report.waiting.push(pass_agent::SyncFailure {
+                    vault,
+                    reason: crate::i18n::tr!("teams.error_members_manager_only"),
                 })
             }
             Err(e) => report.failed.push(pass_agent::SyncFailure {
                 vault,
                 reason: crate::errors::friendly(e),
-                waiting: false,
             }),
         }
     }
-    // What went wrong comes first.
-    report.failed.extend(waiting);
 }
 
 /// What a "Sync now" outside the main window says: synced, the first failure, or no sync set up.
@@ -618,7 +610,10 @@ pub fn report_text(report: &pass_agent::SyncReport) -> String {
     match report.failed.first() {
         Some(f) if f.vault.trim().is_empty() => f.reason.clone(),
         Some(f) => crate::i18n::tr!("sync.failed_one", vault = f.vault, reason = f.reason),
-        None => crate::i18n::tr!("sync.done"),
+        None => match report.waiting.first() {
+            Some(w) => crate::i18n::tr!("teams.sync_waiting", vault = w.vault),
+            None => crate::i18n::tr!("sync.done"),
+        },
     }
 }
 
@@ -669,9 +664,8 @@ mod tests {
             failed: vec![SyncFailure {
                 vault: "Family".into(),
                 reason: "Can't reach the server.".into(),
-                waiting: false,
             }],
-            no_sync: false,
+            ..Default::default()
         };
         assert_eq!(
             report_text(&failed),
@@ -709,13 +703,13 @@ mod tests {
         };
         let mut report = pass_agent::SyncReport::default();
         add_linked(&mut report, &[], vec![("acme/eng".into(), Err(waits()))]);
-        assert!(report.failed[0].waiting);
+        assert!(report.failed.is_empty());
         assert_eq!(report_text(&report), "Changes to acme/eng stay on this PC until a manager's app has synced");
         // What did go wrong is said first.
-        let mut report = pass_agent::SyncReport::default();
         let offline = Err(pass_core::PassError::Network("offline".into()));
-        add_linked(&mut report, &[], vec![("acme/eng".into(), Err(waits())), ("other/x".into(), offline)]);
-        assert_eq!(report.failed.iter().map(|f| f.waiting).collect::<Vec<_>>(), [false, true]);
+        add_linked(&mut report, &[], vec![("other/x".into(), offline)]);
+        assert!(report_text(&report).starts_with("Couldn't sync other/x"), "{}", report_text(&report));
+        assert_eq!(report.waiting.len(), 1);
     }
 
     #[test]

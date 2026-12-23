@@ -72,8 +72,10 @@ export function syncToast(result) {
   const failed = result.failed || [];
   if (failed.length) {
     const f = failed[0];
-    return { text: f.vault ? t("sync.failed_one", { vault: f.vault, reason: f.reason }) : f.reason, kind: f.waiting ? "" : "error" };
+    return { text: f.vault ? t("sync.failed_one", { vault: f.vault, reason: f.reason }) : f.reason, kind: "error" };
   }
+  const [waits] = result.waiting || [];
+  if (waits) return { text: t("teams.sync_waiting", { vault: waits.vault }), kind: "" };
   const c = result.changes;
   const changes = c ? (c.added || 0) + (c.updated || 0) + (c.deleted || 0) : 0;
   if (changes) return { text: t("settings.synced_toast", { added: c.added || 0, updated: c.updated || 0, deleted: c.deleted || 0 }), kind: "" };

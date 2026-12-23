@@ -980,7 +980,7 @@ export class VaultView {
         return;
       }
       const shown = syncToast(r);
-      const failed = (r.failed || []).some((f) => !f.waiting);
+      const failed = (r.failed || [])[0];
       this.syncStatus(failed ? { last_error: shown.text } : { last_sync_ms: Date.now() });
       toast(shown.text, shown.kind);
       this.reload();

@@ -1181,6 +1181,11 @@ fn a_removal_that_was_given_up_names_only_who_is_still_in_the_vault() {
 fn a_vault_with_a_change_to_make_is_handed_over_later() {
     let acme = Acme::new();
     let (home, mia) = (acme.mia.home(), acme.mia.keyset().public_keys());
+    // Core looks at the choice first.
+    let olga = acme.olga.keyset().public_keys();
+    pin(&home, &olga);
+    let choice = HandoverChoice { choice: HandoverDecision::Allow, owner: OLGA.into(), owner_fingerprint: olga.fingerprint(), at: 1 };
+    home.set_handover_choice(ORG, choice).unwrap();
     let max = UserKeyset::generate("acc_max").unwrap();
     let his = crate::contact_pins::tests::home();
     pin(&his, &mia);
@@ -1189,7 +1194,7 @@ fn a_vault_with_a_change_to_make_is_handed_over_later() {
     vault.leave_shared().unwrap();
     let opened = Vault::open_shared_with_home(vault.serialize().unwrap(), &home, MIA, "laptop").unwrap();
     assert!(opened.sync_pending());
-    let Err(e) = opened.handover_create(acme.olga.keyset().public_keys(), &home) else {
+    let Err(e) = opened.handover_create(olga, &home) else {
         panic!("made with the old key");
     };
     assert!(core_error_is(&e, "share.handover_sync_first"));

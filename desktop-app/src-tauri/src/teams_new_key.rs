@@ -465,11 +465,11 @@ mod tests {
         };
         assert_eq!(
             refused(|v| v.set_upload_allowed(false)),
-            "This shared vault can't be uploaded right now, so who has access stays as it is. Nobody was added or removed"
+            "This shared vault can't be uploaded right now, so who has access stays as it is. Nobody was added or removed."
         );
         assert_eq!(
             refused(|v| v.set_members_allowed(false)),
-            "The server says you don't manage this shared vault, so who has access stays as it is. Nobody was added or removed"
+            "The server says you don't manage this shared vault, so who has access stays as it is. Nobody was added or removed."
         );
     }
 

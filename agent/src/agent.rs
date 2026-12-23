@@ -1959,7 +1959,6 @@ impl Agent {
                 Err(e) => report.failed.push(crate::SyncFailure {
                     vault: self.ui.vault_name().unwrap_or_default(),
                     reason: e.to_string(),
-                    waiting: false,
                 }),
             }
             for (key, result) in self.sync_linked() {
@@ -1971,11 +1970,11 @@ impl Agent {
                 match result {
                     Ok(Some(_)) => report.synced += 1,
                     Ok(None) => {}
-                    Err(e) => report.failed.push(crate::SyncFailure {
-                        vault,
-                        reason: e.to_string(),
-                        waiting: core_error_is(&e, "server.members_manager_only"),
-                    }),
+                    Err(e) => {
+                        let waits = core_error_is(&e, "server.members_manager_only");
+                        let list = if waits { &mut report.waiting } else { &mut report.failed };
+                        list.push(crate::SyncFailure { vault, reason: e.to_string() });
+                    }
                 }
             }
         }

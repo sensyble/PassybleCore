@@ -263,18 +263,18 @@ pub struct OwnVault {
 pub struct SyncReport {
     pub synced: u32,
     pub failed: Vec<SyncFailure>,
+    /// Nothing went wrong with these: their changes stay on this device until a manager's app has synced
+    /// (`server.members_manager_only`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<SyncFailure>,
     pub no_sync: bool,
 }
 
 /// A vault [`SyncReport`] couldn't sync: its name and the reason, in words for the user.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SyncFailure {
     pub vault: String,
     pub reason: String,
-    /// Nothing went wrong: its changes stay on this device until a manager's app has synced
-    /// (`server.members_manager_only`).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub waiting: bool,
 }
 
 /// Why a secret is about to leave the vault, or a change go in: the line under "Confirm it's you"
