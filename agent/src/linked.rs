@@ -1043,24 +1043,11 @@ impl Agent {
         }
     }
 
-    /// Before the home vault is saved ([`Agent::save`]): the home vault's records of every open
-    /// shared vault that changed (trust, unconfirmed member changes), so they go into the same
-    /// write.
-    pub(crate) fn remember_dirty_linked(&self) {
-        let open = {
-            let state = self.state();
-            if state.vault.is_none() {
-                return;
-            }
-            state.linked.open.clone()
-        };
-        if open.iter().any(|o| o.vault.is_dirty()) {
-            self.remember_linked();
-        }
-    }
-
-    /// After the home vault is saved ([`Agent::save`]): writes every open shared vault that
-    /// changed. Errors are logged; the vault stays marked to be saved and the next save writes it.
+    /// Before the home vault is saved ([`Agent::save`]): writes every open shared vault that
+    /// changed, then the home vault's records of them (trust, unconfirmed member changes), so they go
+    /// into its next write. In this order: the home vault remembers no members list that isn't
+    /// stored, and a new key made by the write is in its records. Errors are logged; the vault stays
+    /// marked to be saved and the next save writes it.
     pub(crate) fn write_dirty_linked(&self) {
         let open = {
             let state = self.state();
@@ -1081,12 +1068,15 @@ impl Agent {
         if open.is_empty() {
             return;
         }
-        let _one = self.shared_lock();
-        for (path, o) in open {
-            if let Err(e) = self.write_shared(&path, &o.vault) {
-                eprintln!("pass-agent: could not save a shared vault: {e}");
+        {
+            let _one = self.shared_lock();
+            for (path, o) in open {
+                if let Err(e) = self.write_shared(&path, &o.vault) {
+                    eprintln!("pass-agent: could not save a shared vault: {e}");
+                }
             }
         }
+        self.remember_linked();
     }
 
     /// Opens every listed shared vault that has a local copy and isn't open yet, through the home
@@ -1216,11 +1206,12 @@ impl Agent {
         let vault = self
             .shared_vault(vault_id)
             .ok_or_else(|| PassError::NotFound("that shared vault isn't open".into()))?;
-        self.remember_linked();
         {
             let _one = self.shared_lock();
             self.write_shared(&path, &vault)?;
         }
+        // Only now: the home vault remembers no members list that isn't stored.
+        self.remember_linked();
         self.save()
     }
 
@@ -1498,13 +1489,13 @@ impl Agent {
         let result = self.exchange_shared(config, &vault, webdav);
         // Kept whatever the exchange answered: it may have merged others' changes before it
         // failed.
-        self.remember_linked();
         {
             let _one = self.shared_lock();
             if vault.is_dirty() {
                 self.write_shared(&config.path, &vault)?;
             }
         }
+        self.remember_linked();
         self.save()?;
         result.map(Some)
     }

@@ -520,8 +520,8 @@ fn a_change_in_two_lists_is_made_whole_or_not_at_all() {
         },
     ];
 
-    // Nothing can be wrapped for the key listed for Dan. Making Bob a manager needs no wrap, so only
-    // the second list, with its new vault key, fails.
+    // Nothing can be wrapped for the key listed for Dan. That doesn't keep Alice, or the others, on the
+    // old vault key: Dan alone goes without.
     let file = {
         let mut json: Value = serde_json::from_slice(&bytes(&vault)).unwrap();
         let inner = vault.lock();
@@ -544,12 +544,19 @@ fn a_change_in_two_lists_is_made_whole_or_not_at_all() {
         serde_json::to_vec(&json).unwrap()
     };
     let broken = open(&file, &alice).unwrap();
+    assert_eq!(waiting(&broken.shared_info().unwrap()), ["acc_dan"]);
+    // One change of several that isn't possible: none is made.
     let before = state(&broken);
-    assert!(broken.change_members(promote_and_leave.clone()).is_err());
+    let mut with_nobody = promote_and_leave.clone();
+    with_nobody.push(MemberChange::Remove {
+        account: "acc_nobody".into(),
+    });
+    assert!(broken.change_members(with_nobody).is_err());
     assert!(state(&broken) == before, "Bob isn't a manager either");
-    assert!(broken
-        .set_member_role("acc_bob", MemberRole::Manage)
-        .is_ok());
+    let info = broken.change_members(promote_and_leave.clone()).unwrap();
+    assert_eq!(waiting(&info), ["acc_dan"]);
+    let opened = open(&bytes(&broken), &bob).unwrap();
+    assert_eq!(opened.shared_role(), Some(MemberRole::Manage));
 
     // Made whole, also when both lists need a new key.
     let mut changes = promote_and_leave;

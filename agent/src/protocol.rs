@@ -556,9 +556,21 @@ struct FindPasskeyParams {
     allow_credentials: Vec<CredentialRef>,
 }
 
-/// WebAuthn `userVerification: "required"`, case-sensitive. Missing or unknown values are weaker.
-fn uv_required(value: &Option<String>) -> bool {
-    value.as_deref() == Some("required")
+/// WebAuthn `userVerification`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UserVerification {
+    Required,
+    Preferred,
+    Discouraged,
+}
+
+/// Case-sensitive; missing or unknown values are "preferred", as in WebAuthn.
+fn user_verification(value: &Option<String>) -> UserVerification {
+    match value.as_deref() {
+        Some("required") => UserVerification::Required,
+        Some("discouraged") => UserVerification::Discouraged,
+        _ => UserVerification::Preferred,
+    }
 }
 
 /// The default RP ID is the origin's host, as in WebAuthn. `origin` must be a
@@ -858,18 +870,22 @@ impl Agent {
 
     /// [`Self::verified`] for a passkey request. With `userVerification: "required"` anything but
     /// a real verification is `not_supported`, so the extension falls back to the browser's own
-    /// WebAuthn.
+    /// WebAuthn. With "preferred" the user is asked where that is possible.
     fn verified_for_passkey(
         &self,
         reason: Reason,
-        required: bool,
+        wanted: UserVerification,
         item: Option<&str>,
     ) -> Result<bool, RpcError> {
-        if !required {
-            return match item {
-                Some(item) => self.verified_item(reason, item, ItemSecret::Passkey),
-                None => self.verified(reason),
-            };
+        match (wanted, item) {
+            (UserVerification::Required, _) => {}
+            (UserVerification::Preferred, _) => {
+                return verification_result(self.ui.prefer_verification(&reason, item));
+            }
+            (UserVerification::Discouraged, Some(item)) => {
+                return self.verified_item(reason, item, ItemSecret::Passkey);
+            }
+            (UserVerification::Discouraged, None) => return self.verified(reason),
         }
         match self.ui.require_verification(&reason) {
             Verification::Verified => Ok(true),
@@ -1407,7 +1423,7 @@ impl Agent {
             Reason::SavePasskey {
                 site: rp_id.clone(),
             },
-            uv_required(&p.authenticator_selection.user_verification),
+            user_verification(&p.authenticator_selection.user_verification),
             None,
         )?;
         crate::timing::mark("passkey: verified");
@@ -1519,7 +1535,7 @@ impl Agent {
             Reason::PasskeySignIn {
                 site: rp_id.clone(),
             },
-            uv_required(&p.user_verification),
+            user_verification(&p.user_verification),
             Some(&matches[index].item_id),
         )?;
         crate::timing::mark("passkey: verified");

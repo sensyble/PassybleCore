@@ -1122,7 +1122,8 @@ fn known_limit_an_old_file_with_its_handover_opens_if_the_owner_says_yes() {
     assert_eq!(asked.not_seen, [ED, VIC]);
     let branch = t.open(&old, &made).unwrap();
     assert!(Vault::open_shared(&bytes(&branch), &t.vic, None, "vic").is_ok());
-    // Not if one of Olga's devices saw the list without Vic.
+    // Not if one of Olga's devices saw the list without Vic, which is stored by then.
+    bytes(&t.vault);
     t.olga_home.remember_trust_of(&t.vault).unwrap();
     assert!(err_is(t.preview(&old, &made), "share.members_rollback"));
 
@@ -1539,11 +1540,10 @@ fn sealing_looks_at_the_managers_and_its_own_signature_again() {
     ));
 }
 
-/// Gives `t` a vault no new key can be made for: its file.
-fn vault_without_a_new_key(t: &mut Team) -> Vec<u8> {
+/// Gives `t` a vault whose list has a key for Vic that nothing can be wrapped for: its file.
+fn vault_with_an_unusable_key(t: &mut Team) -> Vec<u8> {
     let file = bytes(&t.vault);
     let base = parsed(&file).members.unwrap();
-    // Vic's listed key is one nothing can be wrapped for, so making a new vault key fails.
     let mut entries = base.entries.clone();
     let vic = entries.iter_mut().find(|e| e.account == VIC).unwrap();
     vic.enc_pub = b64_encode(&[0u8; 32]);
@@ -1565,16 +1565,40 @@ fn vault_without_a_new_key(t: &mut Team) -> Vec<u8> {
     .unwrap();
     let file = with_members(&file, &list);
     t.vault = Vault::open_shared(&file, &t.mia, None, "mia").unwrap();
-    assert!(t.vault.rotate_shared_key().is_err());
     file
+}
+
+/// `v` has a key Mia doesn't have, and only Vic goes without it.
+fn new_key_without_vic(v: &Vault, t: &Team) {
+    assert_ne!(v.export_vault_key(), t.vault.export_vault_key());
+    let members = v.shared_info().unwrap().members;
+    let waiting = members.iter().filter(|m| m.waiting);
+    assert_eq!(waiting.map(|m| &m.account).collect::<Vec<_>>(), [VIC]);
+}
+
+#[test]
+fn an_unusable_key_in_the_list_does_not_stop_the_handover() {
+    let mut t = team_with(false, None);
+    let file = vault_with_an_unusable_key(&mut t);
+    let made = t.create().unwrap();
+    new_key_without_vic(&t.open(&file, &made).unwrap(), &t);
 }
 
 #[test]
 fn a_vault_that_got_no_new_key_is_not_handed_out() {
-    let mut t = team_with(false, None);
-    let file = vault_without_a_new_key(&mut t);
-    let made = t.create().unwrap();
-    assert!(err_is(t.open(&file, &made), "error.internal"));
+    for pq in [true, false] {
+        let t = team_with(pq, Some(MemberRole::View));
+        let left = left_in_one_list(&t, &bytes(&t.vault));
+        let open = || {
+            let file = parsed(&left);
+            Vault::open_shared_parsed(file, &t.olga, None, "olga", true).unwrap()
+        };
+        // Keys that can't sign for Olga.
+        let broken = open();
+        broken.lock().shared.as_mut().unwrap().keyset = keys(OLGA);
+        assert!(err_is(with_new_key(broken), "error.internal"));
+        assert!(with_new_key(open()).is_ok());
+    }
 }
 
 // The question before it.
@@ -2276,12 +2300,12 @@ fn without_the_list_before_nothing_is_asked_or_opened() {
 }
 
 #[test]
-fn a_takeover_that_got_no_new_key_is_not_handed_out() {
+fn an_unusable_key_in_the_list_does_not_stop_a_takeover() {
     let mut t = team_with(false, None);
-    let file = vault_without_a_new_key(&mut t);
+    let file = vault_with_an_unusable_key(&mut t);
     let left = left_in_one_list(&t, &file);
     let confirm = ask(&t, &left).unwrap().confirm;
-    assert!(err_is(take(&t, &left, &confirm), "error.internal"));
+    new_key_without_vic(&take(&t, &left, &confirm).unwrap(), &t);
 }
 
 // The X-Wing keys in the list, and how far back it can be checked.
@@ -2424,5 +2448,26 @@ fn a_history_that_cannot_be_checked_fully_is_marked() {
         assert_eq!(t.preview(&file, &made).unwrap().anchored, anchored);
         let left = left_in_one_list(&t, &file);
         assert_eq!(ask(&t, &left).unwrap().anchored, anchored);
+    }
+}
+
+/// Ed managed the vault with Mia and left with the key, so Mia's next save makes another. A handover
+/// made before that would be stale from the start.
+#[test]
+fn no_handover_while_the_vault_needs_a_new_key() {
+    for pq in [true, false] {
+        let t = team_with(pq, None);
+        allow(&t.mia_home, &t.olga);
+        t.vault.set_member_role(ED, MemberRole::Manage).unwrap();
+        let eds = Vault::open_shared(&bytes(&t.vault), &t.ed, None, "ed").unwrap();
+        eds.leave_shared().unwrap();
+        let mia = Vault::open_shared_with_home(bytes(&eds), &t.mia_home, MIA, "mia").unwrap();
+        let create = || mia.handover_create(t.olga.public_keys(), &t.mia_home);
+        assert!(err_is(create(), "share.handover_sync_first"));
+        assert!(mia.pq_maintain(Vec::new()).unwrap());
+        let made = create().unwrap();
+        assert!(mia.handover_current(made.handover.clone()));
+        bytes(&mia);
+        assert!(mia.handover_current(made.handover.clone()));
     }
 }

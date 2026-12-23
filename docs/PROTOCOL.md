@@ -795,9 +795,11 @@ enum MemberRole { Manage, Edit, View, Fill }
 enum SharedKind { Org /* department or family vault */, Direct /* "Shared with Bob" */ }
 record MemberInfo { account, role: MemberRole, group: Option<String> /* "via Engineering" */, fingerprint, added_by, added_at,
                     waiting: bool /* no access until a manager's app sees their published X-Wing keys (pq_maintain); also a
-                                     member whose X-Wing key isn't signed by them (file version 4, a 0.2 test build) */,
-                    unsigned_key: bool = false /* with waiting: such a member. Still opens the vault, until the next change of
-                                                  the members or the key. waiting without it: no access */ }
+                                     member whose X-Wing key isn't signed by them (file version 4, a 0.2 test build), and in a classic vault one whose
+                                     listed key is unusable */,
+                    unsigned_key: bool = false /* with waiting: a key without the member's signature. They may still open the
+                                                  vault, until the next change of the members or the key. waiting without
+                                                  it: no access */ }
 record SharedInfo { vault_id, kind, org: Option<String>, created_by, created_at, epoch: u64, key_epoch: u64, signed_by,
                     account /* this device's */, role, members: Vec<MemberInfo>,
                     anchored: bool /* false: first use, show the signer */,
@@ -808,7 +810,10 @@ enum MemberChange { Add { keys: PublicKeys, role, group: Option<String> }, SetRo
                     SetGroup { account, group }, ReplaceKeys { keys } /* rotates */, Remove { account } /* rotates */ }
 record GroupMember { keys: PublicKeys, role: MemberRole }
 record MembersNotice { reapplied: Vec<MemberChange>, dropped: Vec<MemberChange>, rotated_after_leave: bool,
-                       lost_access: Vec<String> = [] /* accounts that can't open the vault since that new key; waiting now */ }
+                       lost_access: Vec<String> = [] /* accounts that can't open the vault since that new key; waiting now.
+                                                         Take the notice after pq_maintain */,
+                       key_change_failed: bool = false /* somebody who left has the key and it couldn't be replaced: say so;
+                                                          the next save tries again */ }
 
 // Home vault (a personal vault): the keyset and the trust records, as vault settings.
 fn Vault::ensure_user_keyset(account: &str) -> Result<UserKeyset>      // made (or the keys of another id reused); save after
@@ -816,7 +821,8 @@ fn Vault::publish_keys_for(account: &str) -> Result<PublicKeys>         // the b
 fn Vault::keys_need_publish(account: &str, published: Option<PublicKeys>) -> Result<bool>   // after each sync of the home vault
 fn Vault::user_keyset(account: &str) -> Result<Option<UserKeyset>>
 fn Vault::store_user_keyset(keyset: &UserKeyset) -> Result<()>
-fn Vault::remember_trust_of(shared: &Vault) -> Result<bool>   // after each sync of and member change in `shared`; save the home vault
+fn Vault::remember_trust_of(shared: &Vault) -> Result<bool>   // after `shared` is stored and uploaded; then save the home vault.
+    // Remembers the newest list that is stored somewhere, never one that is only in memory (ARCHITECTURE.md §15.4);
     // also keeps `shared`'s unconfirmed member changes in the home vault's local file (never uploaded), which
     // open_shared_with_home takes back, so a change that loses to a concurrent one after a restart is applied again
 fn Vault::forget_share_trust(vault_id: &str) -> Result<()>     // after the user confirmed the signer
@@ -827,7 +833,10 @@ fn Vault::forget_share_trust(vault_id: &str) -> Result<()>     // after the user
 constructor Vault::create_shared(keyset: &UserKeyset, kind: SharedKind, org: Option<String>, device_id: &str) -> Result<Vault>
 constructor Vault::open_shared_with_home(file: Vec<u8>, home: &Vault, account: &str, device_id: &str) -> Result<Vault>
     // Crypto: list not signed by a manager / not a member / other keys / can't be tied to what this device knows;
-    // Conflict: an older list than this user's devices accepted (download again), or another vault under this id
+    // Conflict: an older list than this user's devices accepted (download again), or another vault under this id.
+    // is_dirty() right after it: a change is due (a new key after a manager left, a lost member change). Then, in this
+    // order: pq_maintain(directory) for a manager, serialize / save_snapshot + mark_saved, store, upload (If-Match),
+    // take_members_notice, home.remember_trust_of(shared), save home (ARCHITECTURE.md §15.5)
 fn Vault::is_shared() -> bool
 fn Vault::shared_info() -> Option<SharedInfo>
 fn Vault::shared_role() -> Option<MemberRole>
@@ -844,9 +853,11 @@ fn Vault::rotate_shared_key() -> Result<SharedInfo>
 fn Vault::sync_group(group: &str, members: Vec<GroupMember>, home: &Vault) -> Result<Option<SharedInfo>>
 // directory: the members' PublicKeys from the backend, as they are; a kem_pub counts only with its sig2 (the list keeps both)
 fn Vault::pq_status(directory: Vec<PublicKeys>) -> Option<QuantumStatus>
-fn Vault::pq_maintain(directory: Vec<PublicKeys>) -> Result<bool>          // a manager, after open and sync; true: save and upload
+fn Vault::pq_maintain(directory: Vec<PublicKeys>) -> Result<bool>          // a manager, after every open and sync, also with
+    // nobody waiting (it makes the change an open found due); true: save and upload
 fn Vault::pq_upgrade_now(directory: Vec<PublicKeys>) -> Result<SharedInfo>
-fn Vault::take_members_notice() -> Option<MembersNotice>   // after merge_remote / open: lost changes applied again, a new key
+fn Vault::take_members_notice() -> Option<MembersNotice>   // after merge_remote, or after open + pq_maintain + save: lost
+    // changes applied again, a new key
 fn Vault::copy_item_to(id: &str, target: &Vault) -> Result<Item>   // new id; history, passkeys, dates kept
 fn Vault::move_item_to(id: &str, target: &Vault) -> Result<Item>   // then deletes the original for good
 
@@ -1424,7 +1435,7 @@ only from there). The agent then skips `Ui::confirm_passkey_create` (the desktop
 the passkey with login `itemId`, which must be one of the site's logins (`passkey.create_options`' `candidates`;
 another site's or an unknown item is `url_mismatch`, nothing is saved), or, with `null`, as the window's "Create a
 new login" (the site's login with that username, else a new one). The excluded check, the per-fill check
-(`Ui::verify_user`, `userVerification: "required"`: `Ui::require_verification`) and the UV flag are as without
+(`Ui::verify_user`, or by `userVerification`, see **UV flag**) and the UV flag are as without
 it. Without `consent` (older extensions, the content script not running in that frame) the desktop app asks in its
 window as before. After a save the agent calls `Ui::vault_changed`: open windows reload and the desktop app brings
 the Windows passkey provider's list of passkeys up to date at once, so a passkey saved in the browser is also offered
@@ -1439,7 +1450,11 @@ The RP ID rules of ARCHITECTURE.md §7 apply on top.
 password / Windows Hello unlock this very request asked for), `Allowed` (no per-fill policy, or within its grace
 period) or `Refused` (→ `cancelled`). The authenticator data's UV flag is set only for `Verified`, in `passkey.create`
 (also inside the attestation object) and in `passkey.get`; consent in the dialog alone is user presence (UP).
-Per-fill verification therefore matters to relying parties that require `userVerification: "required"`.
+`userVerification` decides who is asked: `"required"` is `Ui::require_verification` (only `Verified` will do, else
+`not_supported`); `"preferred"`, missing or unknown is `Ui::prefer_verification`; `"discouraged"` is the per-fill check
+alone. The desktop app asks for Windows Hello for `"preferred"` too, whatever the per-fill policy and its grace period
+say, because many sites check the UV flag all the same; the unlock this very request asked for counts instead, and
+without Windows Hello the per-fill check decides (no UV flag).
 
 `passkey.get` params: `{ "origin", "id"?, "credentialId"?, "rpId", "challenge", "allowCredentials": [ { "id" } ], "userVerification", "crossOrigin", "extensions"? }`
 result: `{ "credentialId", "clientDataJSON", "authenticatorData", "signature", "userHandle", "clientExtensionResults" }`
@@ -1456,7 +1471,7 @@ passkey picked there. Otherwise (an older extension, a frame where the content s
 own WebAuthn (a phone, a security key, the browser's passkeys); Cancel is `cancelled` (`NotAllowedError`). Error
 `not_found` when the vault holds no matching passkey (or none on that login). The extension then falls back to the
 browser's native WebAuthn. The per-fill check is `Ui::verify_item` with `ItemSecret::Passkey` and the login of the
-chosen passkey (`userVerification: "required"`: `Ui::require_verification`, as before).
+chosen passkey (`"required"` and `"preferred"`: see **UV flag**).
 
 ### Linked vaults (Teams, Family, direct shares)
 
@@ -2220,8 +2235,8 @@ open with `set_linked_vaults(Vec<LinkedVaultConfig>)` (`key` "<owner>/<vault>", 
 account id), `path` of the local copy, `webdav` (URL, device token, pins), `writable` (whoami), `org`), after every
 unlock and refresh; the agent opens each local copy through the home vault (`Vault::open_shared_with_home`) when
 the home vault unlocks or the list changes, locks them with it (a soft lock keeps their lists in memory only),
-writes them beside it on every save (`save()` also writes changed shared vaults, and the home vault's trust records
-and unconfirmed member changes of them first), and forgets them when `reconfigure` moves to another vault.
+writes them beside it on every save (`save()` also writes changed shared vaults, first, and the home vault's trust records
+and unconfirmed member changes of them with the home vault), and forgets them when `reconfigure` moves to another vault.
 `linked_status()` (per vault: `vault: Option<VaultRef>`, `open`, `items`, `error` with a `teams_errors` code,
 `last_sync_ms`, `writable`), `open_vaults()` (home first), `home_ref()`, `shared_vault(vault_id)` (members
 changes; then `save_shared(vault_id)`), `vault_of_item(id)`, `all_summaries()`, `default_save_vault(url)`,

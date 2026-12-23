@@ -328,7 +328,8 @@ impl Vault {
     /// Seals the handover of this shared vault to the Team owner `owner`, for the day this user
     /// leaves the Team or is removed. Send both parts to the account service. Nothing changes in the
     /// vault, and nothing needs saving. Sync the vault first: the handover follows the list this copy
-    /// has, and is stale ([`Vault::handover_current`]) after the next change of access or key.
+    /// has, and is stale ([`Vault::handover_current`]) after the next change of access or key. While
+    /// such a change is due since the vault was opened, it is `share.handover_sync_first`.
     ///
     /// Refused, with nothing made, unless all of this holds:
     /// * this is a Team's shared vault, and this account is its only manager;
@@ -490,14 +491,8 @@ impl Vault {
         // The handover itself is checked by now: what still fails here is the file's fault.
         // Nobody asks about a finished one, so it opens as any shared vault does.
         let asked = !c.finished;
-        let vault = Self::open_shared_parsed(
-            c.parsed,
-            &c.keyset,
-            Some(&c.trust),
-            device_id,
-            asked,
-            Vec::new(),
-        )?;
+        let vault =
+            Self::open_shared_parsed(c.parsed, &c.keyset, Some(&c.trust), device_id, asked)?;
         // Not more than the file itself showed: the trust above came from its own first check.
         if let Some(shared) = vault.lock().shared.as_mut() {
             shared.anchored = c.anchored;
@@ -565,13 +560,13 @@ impl Vault {
             c.trust.as_ref(),
             device_id,
             true,
-            Vec::new(),
         )?)
     }
 }
 
-/// Opening makes a new key when the signer left. Never hand out a vault still on the old one.
+/// Makes the new key at once when the signer left. Never hands out a vault still on the old one.
 fn with_new_key(vault: Arc<Vault>) -> Result<Arc<Vault>> {
+    vault.lock().settle_members();
     let still_old = |inner: &Inner| {
         let shared = inner.shared.as_ref();
         shared.is_some_and(|s| s.needs_new_key(&inner.vault_id))
@@ -706,6 +701,10 @@ impl Vault {
     fn seal_handover(&self, owner: &PublicKeys) -> Result<VaultHandoverCreated> {
         let inner = self.lock();
         let (shared, org) = only_manager(&inner)?;
+        // The list and the key are about to change: the handover would be stale from the start.
+        if inner.change_due() {
+            return Err(PassError::InvalidInput(tr!("share.handover_sync_first")));
+        }
         let me = shared.account.clone();
         let (vault_id, base) = (&inner.vault_id, &shared.members);
         let key_epoch = base.cert.key_epoch;

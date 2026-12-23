@@ -1454,10 +1454,18 @@ A list is genuine when every step is signed by someone allowed to sign it:
 **Trust record** (`ShareTrust`: the vault id, the genesis digest and the path of accepted certificates, the newest
 last, at most 64) is kept in the home vault (`share.trust.v1.` + 32 hex digits of SHA-256(vault id)), so the
 user's devices share it; `Vault::open_shared_with_home` reads and updates it, `Vault::share_trust` gives the
-current one after a merge. Opening refuses another genesis under the remembered id (`Conflict`), a list older
+current one after a merge. It never names a list that exists only in memory: a list counts once it was read from a file
+or another copy, handed out by `Vault::serialize`, or known to be stored (`Vault::mark_saved`) or uploaded (a sync).
+Otherwise an app that stops before it stores a change would leave a record ahead of every file there is, and all of the
+user's devices would refuse the vault as a rollback. Opening refuses another genesis under the remembered id (`Conflict`), a list older
 than the newest accepted one (`Conflict`, "older than one your devices already opened": a rollback), and a newer
 list that can't be tied to the path because more than 64 changes happened since (`Crypto`, ask a manager; the app
 may `forget_share_trust` after the user confirmed the signer's fingerprint with them).
+
+Test builds of 0.2 (and older versions after an ordinary leave) could leave such a record. It holds only epochs and a
+digest, so a device can't tell its own lost list from a newer one the host keeps back, and the check stays as it is.
+Another manager's next lists, once they are later in the order below, open again; or the user confirms the list with the
+person who signed it, and the app calls `Vault::forget_share_trust` and opens the vault again.
 
 **Which list wins**: of two genuine lists, the one later in the order (v2 list, key epoch, epoch, digest): a
 quantum-resistant list (§15.17) first. Along a chain
@@ -1493,16 +1501,34 @@ for a personal vault (§1):
   `Remove` of someone still there. A change the winner already made is neither; one that no longer makes sense (the
   person was removed meanwhile, or added with other keys), or any change once the account no longer manages the
   vault, is dropped. `Vault::take_members_notice` reports both (`MembersNotice { reapplied, dropped,
-  rotated_after_leave, lost_access }`), so the app can say "Your change to Engineering was applied again" or "... couldn't be
+  rotated_after_leave, lost_access, key_change_failed }`), so the app can say "Your change to Engineering was applied again" or "... couldn't be
   applied". Save and upload after a merge with a notice. The unconfirmed changes survive a restart: the home
   vault keeps them in its local file only (`local_members`, sealed with the home vault's key, never in the uploaded
   copy, like the WebDAV sync state), written by `Vault::remember_trust_of` (call it after every member change and
-  every sync, then save the home vault) and taken back by `Vault::open_shared_with_home`. On that open, changes the
-  opened list was built on are confirmed, the change that made the current list stays unconfirmed, and any other
-  change lost to a list merged in before the restart is applied again at once (with its notice). If somebody who left
-  has the key (§15.6), the list with the changes applied again also gets a new one; if they can't be applied, a list with
-  the new key alone follows. A list that needs the user's yes first (`share.handover_not_confirmed`) is refused before
+  every sync, once the shared vault is stored, then save the home vault) and taken back by
+  `Vault::open_shared_with_home`. On that open, changes the opened list was built on are confirmed, the change that made
+  the current list stays unconfirmed, and any other change (lost to a list merged in before the restart, or in a list that
+  was never stored) is due again. If somebody who left has the key (§15.6), the list with the changes applied again also
+  gets a new one; if they can't be applied, a list with the new key alone follows. A list that needs the user's yes first (`share.handover_not_confirmed`) is refused before
   any of this.
+* **Opening only marks such a change** (`Inner::change_due`): the vault is dirty and `sync_pending`, and otherwise still
+  what the file says. The change is made right before the vault is next written, whichever way (`Inner::encode_file` makes
+  every file: a save, a snapshot, an upload), or by `pq_maintain`, which puts the published X-Wing keys into the same
+  list. So nothing is encrypted with a key somebody outside has, and an app that opens a vault and closes it again
+  leaves nothing behind and makes no key nobody else has. A merge makes the change at once. A handover is refused while
+  one is due (`share.handover_sync_first`).
+* **What an app does after opening a shared vault**, in this order (after a merge from step 2 on):
+  1. `open_shared_with_home`.
+  2. For a vault this account manages: `pq_maintain(directory)`, also when the vault is quantum-resistant already and
+     nobody waits (an empty directory will do then).
+  3. If `is_dirty()`: `serialize()` (or `save_snapshot()`), store the file, `mark_saved` for a snapshot, and upload it with
+     `If-Match`; on a conflict download, merge and repeat.
+  4. `take_members_notice()`, and show it.
+  5. `remember_trust_of(shared)` on the home vault, then save and sync the home vault.
+
+  An app that leaves out step 3 is still able to open the vault next time, but the key somebody who left has stays in use.
+  Only the upload in step 3 makes a list the other devices can get: a home vault synced before it can name a list that is
+  only on this device, and the others then wait for the upload.
 * The members certificate's signature is mixed into the sync fingerprint, and `remote_is_behind` re-uploads a
   copy with another list.
 
@@ -1525,8 +1551,11 @@ user hasn't pinned (§15.16); `change_members` takes the others and refuses thos
 * A list always keeps a manager. A manager may **leave** (`Vault::leave_shared`, a `Remove` of their own account)
   while another manager remains: a new list without them, with a new key wrapped for everyone else (it has to be made
   by the leaving device, which re-encrypts the vault for the upload). Since the one who left knows that key, the first
-  remaining manager whose device opens or merges a list signed by someone no longer in it replaces the key once more
-  (`MembersNotice::rotated_after_leave`). Until then items saved by others are readable with the leaver's key, by the
+  remaining manager whose device writes the vault after opening or merging a list signed by someone no longer in it
+  replaces the key once more (`MembersNotice::rotated_after_leave`). If that fails, the vault is still saved, the notice
+  says `key_change_failed`, and every later save tries again. A member whose listed key nothing can be wrapped for doesn't
+  stop it: they alone go without (`MemberInfo::waiting`; a classic list, which has a wrap for everyone, gets one for a
+  random key), until a manager replaces their keys. Until then items saved by others are readable with the leaver's key, by the
   leaver with the host's help. "Signed by someone no longer in it" is asked of the current list and of every one
   before it with the same key epoch (`key_known_outside`), because apps up to 0.1.4 could put a change of their own on
   top of the leave and keep the key: such a vault gets its new key when a manager opens it with a later app. Only
@@ -1589,6 +1618,8 @@ recovery code ("it opens with your Passyble account").
 | Another vault presented under a known id | the genesis digest in the trust record and in every signature | `another_genesis_under_the_same_id_is_refused` |
 | Two managers change members at once | the order of §15.4; the losing manager's device applies its lost changes again, or drops and reports them | `two_managers_changing_members_at_once_converge`, `a_removal_wins_over_a_concurrent_change_and_no_item_is_lost`, `two_concurrent_removals_keep_both_keys_and_every_item`, `a_lost_member_change_is_applied_again_and_reported`, `a_lost_change_that_no_longer_makes_sense_is_dropped`, `a_lost_change_is_dropped_when_its_manager_no_longer_manages`, `a_change_built_on_is_not_applied_twice`, `a_lost_member_change_is_applied_again_after_a_restart`, `a_change_lost_before_the_restart_is_applied_again_on_open`, `a_confirmed_change_is_not_applied_again_on_open` |
 | A manager who left keeps reading what is added later (they made the key their leave rotated to) | the next remaining manager replaces the key, together with changes of their own that they apply again, and also later if an older app kept it; a lost leave is applied again | `a_manager_can_leave_and_the_next_manager_replaces_the_key`, `a_lost_leave_is_applied_again`, `a_change_applied_again_after_a_leave_comes_with_a_new_key`, `a_vault_that_kept_the_key_of_somebody_who_left_gets_a_new_one_once`, `a_made_up_leave_in_the_file_changes_nothing` |
+| A device makes a new list and stops before anybody else can get it, and the user's devices refuse every file there is | the trust record names stored lists only, and opening makes none (§15.4, §15.5) | `unsent_tests.rs`: `opening_and_closing_leaves_the_vault_open_for_every_device`, `only_a_stored_list_is_remembered` |
+| A manager lists an unusable key for somebody and leaves, so that no new key can be made | only that member goes without | `unsent_tests.rs`: `an_unusable_key_of_one_member_does_not_keep_the_old_key` |
 | A first open of a list that can't reach the genesis | `anchored: false` and the signer's fingerprint to compare | `a_list_from_beyond_the_remembered_chain_is_not_trusted_blindly`, `the_signer_and_their_fingerprint_are_shown` |
 | Many random changes and syncs | the same order everywhere | `members_and_items_converge_for_random_histories` |
 | Harvest now, decrypt later: recorded wraps opened by a future quantum computer | version 5: X-Wing wraps only, never next to a classic one (§15.17) | `shared_pq_tests.rs`: `the_vault_upgrades_on_its_own_once_every_member_has_updated`, `version_4_lists_take_x_wing_wraps_only` |
@@ -1760,7 +1791,7 @@ The personal vault and every shared vault are open side by side; the apps search
 Everything of §15 to §17 is exported through UniFFI (Android, iOS; PROTOCOL.md §1) and through the WebAssembly
 module for the browser extension and the secure-send open page (EXTENSION_VAULT.md §16). The keyset is an object in
 both (its private keys never cross into Kotlin, Swift or JavaScript); the trust record stays in the home vault
-(`Vault::remember_trust_of` after each sync).
+(`Vault::remember_trust_of` after each sync, once the shared vault is stored: the order is in §15.5).
 
 ### 15.16 Pinned contact keys (`share/contacts.rs`, `vault/contacts.rs`)
 
@@ -1838,12 +1869,13 @@ beside it. Personal and linked vaults (versions 1 and 3) don't change.
   or the list doesn't verify; the file version must match), but no key is wrapped for a `kem_pub` without a valid
   `kem_sig`. The next list a manager's device signs is version 5: it takes the signed keys from the published ones
   `pq_maintain` got, and a member without one waits. To avoid that, the core reports such members as `waiting`
-  (`MemberInfo`, `QuantumStatus::behind`) from the start, although they still have access (`MemberInfo::unsigned_key`
-  says which kind of waiting it is): the apps then fetch their
+  (`MemberInfo`, `QuantumStatus::behind`) from the start, although they may still have access (`MemberInfo::unsigned_key`
+  says which kind of waiting it is; a key somebody planted looks the same as one the member's own test build listed): the apps then fetch their
   published keys by themselves, and `pq_maintain` writes the version 5 list once it has the
   keys of everyone who has a wrap. The first version 5 list after a version 4 one always has a new vault key, since the
   old one was wrapped for keys nobody vouched for. A change before that takes their access until the next `pq_maintain`;
-  the change's `SharedInfo` names them, and `MembersNotice::lost_access` after a change the core made by itself. A manager can't leave a vault whose other managers would all have to wait
+  the change's `SharedInfo` names them, and `MembersNotice::lost_access` after a change the core made by itself (take the notice after `pq_maintain`, which can
+  prevent it or give the access back; it names only those still without). A manager can't leave a vault whose other managers would all have to wait
   (`share.last_manager`). The test builds refuse version 5 before they upload anything; with version 4 they would have
   dropped `kem_sig`, taken the list for a broken one and uploaded their older list over it.
 * **Chains** go from v1 to v2, never back: the chain of a v2 list keeps the v1 certificates before it, and a v1

@@ -229,6 +229,7 @@
   "share.needs_verified_keys": "Personen oder neue Schlüssel hinzuzufügen braucht Schlüssel, die du geprüft hast",
   "share.handover_no_team": "dieser geteilte Tresor gehört zu keinem Team",
   "share.handover_other_manager": "jemand anderes verwaltet diesen geteilten Tresor ebenfalls, deshalb wird er nicht übergeben",
+  "share.handover_sync_first": "speichere und synchronisiere diesen geteilten Tresor zuerst, bevor du ihn übergibst",
   "share.handover_to_self": "dir gehört dieses Team, deshalb gibt es niemanden, dem der geteilte Tresor übergeben werden kann",
   "share.handover_not_allowed": "du hast nicht erlaubt, dass dieser Team-Besitzer deine geteilten Tresore bekommt, deshalb wurde nichts vorbereitet",
   "share.handover_stale": "was für die Übergabe dieses geteilten Tresors vorbereitet wurde, ist veraltet und kann nicht verwendet werden",

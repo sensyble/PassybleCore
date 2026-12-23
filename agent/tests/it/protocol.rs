@@ -23,6 +23,9 @@ struct FakeUi {
     /// `Some(answer)`: record `verify_user` calls and answer with it. `None`: the default hook.
     verify: Option<bool>,
     verifications: Mutex<Vec<String>>,
+    /// `prefer_verification`: `Some(answer)` replaces the default; the login of each call.
+    preferred: Option<Verification>,
+    preferred_calls: Mutex<Vec<Option<String>>>,
     /// `require_verification`: `Some(answer)` records the call and answers `Verified` / `Refused`.
     /// `None` models a PC without Windows Hello, whatever `verify` says.
     required: Option<bool>,
@@ -204,6 +207,16 @@ impl Ui for FakeUi {
             ItemSecret::Code { follows_fill: true } => Verification::Allowed,
             _ => self.verify_user(reason),
         }
+    }
+    fn prefer_verification(&self, reason: &Reason, passkey_of: Option<&str>) -> Verification {
+        self.preferred_calls
+            .lock()
+            .unwrap()
+            .push(passkey_of.map(str::to_string));
+        self.preferred.unwrap_or_else(|| match passkey_of {
+            Some(item_id) => self.verify_item(reason, item_id, ItemSecret::Passkey),
+            None => self.verify_user(reason),
+        })
     }
     fn require_verification(&self, reason: &Reason) -> Verification {
         self.required_calls.lock().unwrap().push(reason.to_string());
@@ -2114,6 +2127,43 @@ fn preferred_and_discouraged_user_verification_keep_the_ordinary_flow() {
         assert!(uv_flag(&reg["result"]["authenticatorData"]), "{uv:?}");
         assert!(ui.required_calls.lock().unwrap().is_empty());
     }
+}
+
+#[test]
+fn preferred_user_verification_asks_where_the_host_can() {
+    // No per-fill policy (`verify: None`), but the host can verify: asked, and the UV flag is set. A site
+    // that says nothing prefers it too.
+    for uv in [None, Some("preferred"), Some("bogus")] {
+        let ui = Arc::new(FakeUi {
+            preferred: Some(Verification::Verified),
+            ..Default::default()
+        });
+        let (_dir, agent) = setup(ui.clone());
+        agent.create_vault("master").unwrap();
+        let reg = call(&agent, "passkey.create", uv_create_params(uv));
+        assert!(uv_flag(&reg["result"]["authenticatorData"]), "{uv:?}");
+        let get = call(&agent, "passkey.get", uv_get_params(uv));
+        assert!(uv_flag(&get["result"]["authenticatorData"]), "{uv:?}");
+        let item = agent.vault().unwrap().items()[0].id.clone();
+        assert_eq!(*ui.preferred_calls.lock().unwrap(), [None, Some(item)]);
+        assert!(ui.required_calls.lock().unwrap().is_empty());
+
+        // A site that doesn't want it: nobody is asked, no flag.
+        let get = call(&agent, "passkey.get", uv_get_params(Some("discouraged")));
+        assert!(!uv_flag(&get["result"]["authenticatorData"]));
+        assert_eq!(ui.preferred_calls.lock().unwrap().len(), 2);
+    }
+
+    // The user says no to Windows Hello: cancelled, nothing saved.
+    let ui = Arc::new(FakeUi {
+        preferred: Some(Verification::Refused),
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui);
+    agent.create_vault("master").unwrap();
+    let reg = call(&agent, "passkey.create", uv_create_params(Some("preferred")));
+    assert_eq!(code(&reg), "cancelled", "{reg}");
+    assert!(agent.vault().unwrap().items().is_empty());
 }
 
 // ---- editing from the extension popup ----------------------------------------------------------

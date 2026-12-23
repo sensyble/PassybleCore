@@ -803,6 +803,77 @@ fn a_shared_vault_made_here_is_listed_and_saved() {
     assert!(t.agent.take_linked_notices().is_empty());
 }
 
+/// Alice, the other manager, left with the key. Bob's copy can't be written, so his new key is on no
+/// disk: the home vault must not remember it, or no copy of the vault would open any more.
+#[test]
+fn a_new_key_that_cant_be_saved_leaves_the_vault_open_for_next_time() {
+    // On another thread: an agent that waits for its own locks fails here instead of hanging.
+    let (done, wait) = std::sync::mpsc::channel();
+    let test = std::thread::spawn(move || {
+        new_key_that_cant_be_saved();
+        let _ = done.send(());
+    });
+    let timeout = std::sync::mpsc::RecvTimeoutError::Timeout;
+    assert_ne!(
+        wait.recv_timeout(Duration::from_secs(300)),
+        Err(timeout),
+        "a save waits for a lock forever"
+    );
+    test.join().unwrap();
+}
+
+fn new_key_that_cant_be_saved() {
+    let t = setup();
+    let path = configs(t.dir.path())[0].path.clone();
+    let bob = t.agent.vault().unwrap().user_keyset(BOB).unwrap().unwrap();
+    let as_alice = |file: Vec<u8>| Vault::open_shared(&file, &t.alice, None, "alice").unwrap();
+    let alice = as_alice(std::fs::read(&path).unwrap());
+    alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    alice.leave_shared().unwrap();
+    let left = alice.serialize().unwrap();
+    let left_with = alice.shared_info().unwrap().key_epoch;
+    t.agent.save_and_lock_as(LockKind::Full).unwrap();
+    drop(t.agent);
+    std::fs::write(&path, &left).unwrap();
+
+    let start = || {
+        let agent = agent_at(t.dir.path(), t.ui.clone());
+        agent.set_linked_vaults(configs(t.dir.path()));
+        agent.unlock("demo master").unwrap();
+        agent
+    };
+    let blocker = path.with_extension("vault.tmp");
+    std::fs::create_dir(&blocker).unwrap();
+    for _ in 0..2 {
+        let agent = start();
+        let eng = agent.shared_vault(&t.eng.1).expect("it opens");
+        assert!(eng.is_dirty());
+        agent.save().unwrap();
+        assert!(eng.is_dirty(), "still to be written");
+        let _ = agent.save_and_lock_as(LockKind::Full);
+        assert!(std::fs::read(&path).unwrap() == left);
+    }
+    std::fs::remove_dir(&blocker).unwrap();
+
+    let agent = start();
+    agent.save().unwrap();
+    let eng = agent.shared_vault(&t.eng.1).unwrap();
+    assert!(!eng.is_dirty());
+    assert_eq!(eng.shared_info().unwrap().key_epoch, left_with + 1);
+    let notices = agent.take_linked_notices();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].notice.rotated_after_leave);
+    agent.save_and_lock_as(LockKind::Full).unwrap();
+    drop(agent);
+    // The home vault's file has the new list from the same save.
+    let file = std::fs::read(t.dir.path().join("pass.vault")).unwrap();
+    let home = Vault::unlock(file, "demo master".into(), "x".into()).unwrap();
+    assert!(Vault::open_shared_with_home(left, &home, BOB, "x").is_err());
+    let now = std::fs::read(&path).unwrap();
+    assert!(Vault::open_shared(&now, &bob, None, "bob").is_ok());
+    assert!(start().shared_vault(&t.eng.1).is_some());
+}
+
 /// The shared vaults' lists are kept for the next start beside the home vault's (DPAPI), shown
 /// soft-locked with their roles, and deleted with it.
 #[cfg(windows)]
