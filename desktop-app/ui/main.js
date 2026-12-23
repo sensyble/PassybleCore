@@ -297,18 +297,18 @@ async function otpauthFlush() {
 }
 
 let askingQuit = false;
-/** Quit: at once with nothing unsaved, else after the user chose to discard it. */
-async function answerQuit(unsaved) {
+/** Quit: at once with nothing unsaved, else after the user agreed. `kept`: the edit is a draft that outlives the quit. */
+async function answerQuit(unsaved, kept = false) {
   invoke("quit_answer", { ask: unsaved }).catch(() => {});
   if (!unsaved || askingQuit) return;
   askingQuit = true;
   const quit = await confirmDialog({
     title: t("main.quit_unsaved"),
-    text: t("editor.discard_text"),
+    text: t(kept ? "main.quit_kept" : "editor.discard_text"),
     confirm: t("tray.quit"),
     cancel: t("editor.keep_editing"),
     iconName: "alert",
-    danger: true,
+    danger: !kept,
   });
   askingQuit = false;
   if (quit) invoke("quit_answer", { ask: false }).catch(() => {});
@@ -387,7 +387,11 @@ listen("breach-alert", (p) => {
 listen("show-health", openHealth);
 listen("lock-state", refresh);
 // Quit asks the window first (leaving.rs), and the X says that unsaved changes are still here.
-listen("quit-asked", () => answerQuit(!!view && !!view.unsaved && view.unsaved()));
+listen("quit-asked", async () => {
+  const unsaved = !!view && !!view.unsaved && view.unsaved();
+  if (unsaved && view.keepEdit) await view.keepEdit();
+  answerQuit(unsaved, unsaved && !!view.editKept && view.editKept());
+});
 listen("main-hidden", () => {
   if (view && view.unsaved && view.unsaved()) invoke("unsaved_kept").catch(() => {});
 }).catch(() => {});

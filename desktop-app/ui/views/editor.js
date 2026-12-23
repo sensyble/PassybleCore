@@ -12,9 +12,10 @@ import { errorCode } from "./account-keys-model.js";
 import { generatorControls, generatorOptions, saveGeneratorOptions, usernamePanel } from "./generator.js";
 import { siteOf } from "./generator-model.js";
 import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, mergeEdit, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "./editor-model.js";
+import { DraftKeeper } from "./drafts-model.js";
 import { CLASSIC_KINDS, formValues, isTypedKind, KIND_ICONS, kindLabel, selectOptions, sshCanSign, sshFileName, TYPED_KINDS, titleFromFields, typedForm, typedHeading, typedSave, typedTitlePlaceholder } from "./item-types-model.js";
 import { checkContext, passwordFeedback } from "./password-issues-model.js";
-import { saveVaultChoices, vaultRoleLabel } from "./teams-model.js";
+import { itemVaultId, saveVaultChoices, vaultRoleLabel } from "./teams-model.js";
 import { AttachmentsSection } from "./attachments.js";
 import { hidden, isMac, platformName } from "../platform.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
@@ -168,7 +169,7 @@ function partName(key, kind) {
 }
 
 /** What `mergeEdit` found new in the other version, one row per name: `[{ label, secret, text, both }]`. */
-function newerRows(theirs, fresh) {
+export function newerRows(theirs, fresh) {
   const rows = new Map();
   for (const { key, value, both } of theirs) {
     const name = partName(key, fresh.kind);
@@ -186,14 +187,15 @@ function newerRows(theirs, fresh) {
 
 /**
  * The item changed while it was edited: what is new in the other version, and what to do with the edit. Resolves
- * "save" (both together), "newer" (the edit is dropped) or "keep" (back to the form; also Esc).
+ * "save" (both together), "newer" (the edit is dropped) or "keep" (back to the form; also Esc). `draft`: the edit is a
+ * draft that isn't in a form yet, so "save" goes on editing and "keep" leaves it for later.
  */
-function openChangedDialog(rows) {
+export function openChangedDialog(rows, { draft = false } = {}) {
   return new Promise((resolve) => {
     let answer = "keep";
     const m = modal({ label: t("editor.conflict_title"), cls: "compare", onClose: () => resolve(answer) });
     const button = (label, cls, value) => h("button", { class: `btn ${cls}`.trim(), type: "button", text: label, on: { click: () => { answer = value; m.close(); } } });
-    const keep = button(t("editor.keep_editing"), "", "keep");
+    const keep = button(draft ? t("common.cancel") : t("editor.keep_editing"), "", "keep");
     mount(m.box,
       h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("history")), h("h2", { class: "grow", text: t("editor.conflict_title") })),
       h("p", { text: t("editor.conflict_text") }),
@@ -210,7 +212,7 @@ function openChangedDialog(rows) {
         button(t("editor.conflict_discard"), "danger", "newer"),
         h("span", { class: "spacer" }),
         keep,
-        button(t("editor.conflict_save"), "primary", "save")));
+        button(draft ? t("editor.keep_editing") : t("editor.conflict_save"), "primary", "save")));
     keep.focus();
   });
 }
@@ -401,6 +403,8 @@ export function tagEditor(initial, onChange) {
       if (input.value.trim()) add(input.value);
       return [...tags];
     },
+    /** The tags without ending the one being typed. */
+    peek: () => (input.value.trim() ? [...tags, input.value.trim()] : [...tags]),
   };
 }
 
@@ -408,7 +412,8 @@ export class Editor {
   /**
    * @param {object|null} item the item's full copy (`get_item_for_edit`), or null for a new one
    * @param {{kind?: string, tags?: string[], vaults?: object[], vault?: string}} options a new item's kind and tags;
-   * with shared vaults open, the vaults it can be saved in and the one chosen first
+   * with shared vaults open, the vaults it can be saved in and the one chosen first. `drafts`: `{ put, discard }`, to
+   * keep what is typed until it is saved
    */
   constructor(pane, item, hooks, options = {}) {
     this.pane = pane;
@@ -437,6 +442,69 @@ export class Editor {
     // To tell what the user changed from what changed elsewhere, if the item did meanwhile (`mergeEdit`).
     this.loaded = item ? JSON.parse(JSON.stringify(item)) : null;
     this.untouched = item ? JSON.parse(JSON.stringify(this.collect())) : null;
+    this.vaultId = (item && itemVaultId(item)) || "";
+    this.keepDrafts(options.drafts, "");
+  }
+
+  get dirty() {
+    return !!this.edited;
+  }
+
+  set dirty(on) {
+    this.edited = on;
+    if (on && this.keeper) this.keeper.changed();
+  }
+
+  /** Writes what is typed as a draft (drafts-model.js), so that a lock doesn't lose it. */
+  keepDrafts(drafts, id) {
+    if (this.keeper) this.keeper.stop();
+    this.drafts = drafts || null;
+    this.keeper = drafts
+      ? new DraftKeeper({
+          id,
+          put: drafts.put,
+          discard: drafts.discard,
+          input: () => {
+            const mine = this.collect({ peek: true });
+            return {
+              vault_id: this.item.id ? this.vaultId : this.saveVault || "",
+              item_id: this.item.id || "",
+              kind: this.item.kind,
+              title: mine.title,
+              base_updated_at: (this.loaded && this.loaded.updated_at) || 0,
+              base: this.untouched || {},
+              mine,
+            };
+          },
+        })
+      : null;
+  }
+
+  /**
+   * Goes on with an edit that wasn't saved: `item` is the form with it, `draftId` its draft; without one it is a start
+   * (a generated password) that nothing kept yet.
+   */
+  resume(item, draftId = "") {
+    this.item = JSON.parse(JSON.stringify(item));
+    this.item.card = this.item.card || {};
+    this.item.identity = this.item.identity || {};
+    this.typedValues = formValues(this.item, this.item.kind);
+    this.fieldRows = (this.item.fields || []).map((f) => ({ name: f.name || "", value: f.value || "", kind: f.kind || "text" }));
+    this.detailsShown = this.detailsShown || detailsOpen(this.item);
+    this.keepDrafts(this.drafts, draftId);
+    this.render();
+    if (draftId) {
+      mount(this.back, icon("history"), h("span", { class: "grow", text: t("editor.draft_back") }),
+        h("button", { class: "btn small", type: "button", text: t("editor.discard_confirm"), on: { click: () => this.cancel() } }));
+      this.back.hidden = false;
+    }
+    if (draftId) this.edited = true;
+    else this.dirty = true;
+  }
+
+  /** The form was left without saving, by the user's choice. */
+  dropDraft() {
+    if (this.keeper) this.keeper.end();
   }
 
   render() {
@@ -617,6 +685,7 @@ export class Editor {
       h("div", { class: "pane-header" },
         this.heading = h("h2", { class: "grow" }),
         kind),
+      this.back = h("div", { class: "locked-note draft-note", role: "status", hidden: true }),
       h("div", { class: "card editor-card" },
         h("div", { class: "field" }, h("label", { for: "e-title", text: t("field.title") }), titleField),
         // In sight, not under "More details": a private login saved into a shared vault is seen by all its members.
@@ -674,6 +743,12 @@ export class Editor {
       else this.save();
     };
     document.addEventListener("keydown", this.keys);
+    // The window goes away or behind another one: what was typed is written now.
+    this.away = () => {
+      if (this.keeper && this.isOpen()) this.keeper.flush();
+    };
+    window.addEventListener("blur", this.away);
+    document.addEventListener("visibilitychange", this.away);
 
     mount(this.pane, h("div", { class: "pane-inner" }, form));
     this.showDetails(this.detailsShown);
@@ -1421,6 +1496,11 @@ export class Editor {
   detachKeys() {
     if (this.keys) document.removeEventListener("keydown", this.keys);
     this.keys = null;
+    if (this.away) {
+      window.removeEventListener("blur", this.away);
+      document.removeEventListener("visibilitychange", this.away);
+      this.away = null;
+    }
     this.closePopup();
   }
 
@@ -1446,11 +1526,12 @@ export class Editor {
     }
     this.dirty = false;
     this.detachKeys();
+    this.dropDraft();
     this.hooks.onCancel();
   }
 
-  /** The item as the form has it now. */
-  collect() {
+  /** The item as the form has it now. `peek`: without ending a tag that is being typed. */
+  collect({ peek = false } = {}) {
     const it = this.item;
     const kind = it.kind;
     const identity = {};
@@ -1482,7 +1563,7 @@ export class Editor {
       fields: this.fieldRows
         .filter((f) => f.name.trim() || f.value)
         .map((f) => ({ name: f.name.trim(), value: f.value, kind: f.kind })),
-      tags: this.tags.values(),
+      tags: peek ? this.tags.peek() : this.tags.values(),
       ai_access: this.aiShare.checked ? this.aiMode.value : null,
     };
   }
@@ -1512,6 +1593,7 @@ export class Editor {
       if (choice === "newer") {
         this.dirty = false;
         this.detachKeys();
+        this.dropDraft();
         this.hooks.onNewer(dto.id);
         return null;
       }
@@ -1561,6 +1643,7 @@ export class Editor {
       if (!saved) return;
       this.dirty = false;
       this.detachKeys();
+      this.dropDraft();
       toast(t("common.saved"));
       this.hooks.onSaved(saved);
     } catch (e) {

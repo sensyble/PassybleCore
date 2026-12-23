@@ -826,6 +826,15 @@ label.set-row, .set-row.set-toggle { cursor: default; }
 .page-lead { max-width: 600px; }
 .set-row.set-foot { min-height: 64px; }
 .pane-header > .btn.icon { margin-left: -8px; }
+/* Unsaved edits that were kept: on their item, on the start page, and in the editor they are back in. */
+.draft-slot { display: flex; flex-direction: column; gap: var(--sp-2); align-self: stretch; }
+.draft-slot:empty { display: none; }
+.draft-note { flex-wrap: wrap; row-gap: 4px; text-align: left; }
+.draft-note > .grow { flex: 1 1 150px; white-space: normal; }
+.draft-note > .actions { display: flex; gap: 4px; margin-left: auto; }
+.gen-secret { overflow-wrap: anywhere; }
+.gen-row { flex-wrap: wrap; row-gap: 4px; }
+.gen-row > .value { flex: 1 1 190px; }
 /* Share and "..." of an item's page: in the header's own row and gaps. */
 .page-actions { display: contents; }
 

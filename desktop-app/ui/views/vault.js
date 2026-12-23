@@ -14,8 +14,11 @@
 import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withoutStop, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { autoStartFailed, forgetFailedStart, listMayAskHello } from "./unlock-model.js";
-import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS } from "./editor.js";
+import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS, newerRows, openChangedDialog } from "./editor.js";
+import { draftOf, FLUSH_LIMIT_MS, layDraft, newDrafts } from "./drafts-model.js";
+import { mergeEdit } from "./editor-model.js";
 import { generatorPanel } from "./generator.js";
+import { recentlyGenerated } from "./generated.js";
 import { openExportDialog } from "./export.js";
 import { HealthView } from "./health.js";
 import { matchesFilter, rowSubtitle, tagTree, unverifiedCopy } from "./items-model.js";
@@ -69,6 +72,7 @@ import {
   itemVaultId,
   linkedErrorText,
   passwordNotices,
+  saveVaultChoices,
   shareTargets,
   showVaultNames,
   validVaultFilter,
@@ -177,6 +181,9 @@ function lockedCap(label, onClick) {
 }
 
 const TAGS_SHOWN = 3;
+/** The draft of the editor a lock closed. Kept over a full lock, which builds this view anew; only its id. */
+let setAside = null;
+
 export class VaultView {
   constructor(root, status, onLockChange) {
     this.root = root;
@@ -187,6 +194,8 @@ export class VaultView {
     this.filter = "all";
     this.tagFilter = null;
     this.allItems = [];
+    /** Edits that were never saved (`drafts_list`). */
+    this.drafts = [];
     // Items whose star is being changed.
     this.starring = new Set();
     this.selectedId = null;
@@ -354,6 +363,7 @@ export class VaultView {
     this.loadTeams();
     this.loadAccount();
     this.search.focus();
+    if (!this.locked) this.bringEditBack();
   }
 
   async loadAccount() {
@@ -759,14 +769,14 @@ export class VaultView {
       return;
     }
     if (this.locked) this.openLockMenu();
-    else invoke("lock");
+    else this.lockNow();
   }
 
   openLockMenu() {
     const actions = [];
     if (!this.locked) {
       const keeps = !(this.status && this.status.keep_list === false);
-      actions.push(["lock", t("tray.lock"), () => invoke("lock"), "", keeps ? t("vault.lock_keeps_list") : ""]);
+      actions.push(["lock", t("tray.lock"), () => this.lockNow(), "", keeps ? t("vault.lock_keeps_list") : ""]);
     }
     actions.push(["lock", t("tray.lock_completely"), () => this.lockCompletely(), "", t("vault.lock_completely_hint")]);
     const r = this.lockBtn.getBoundingClientRect();
@@ -774,13 +784,106 @@ export class VaultView {
   }
 
   /** "Lock completely" (Ctrl+Shift+L): also forgets the copy kept for the next start; no Windows Hello right away (the user locked on purpose). */
-  lockCompletely() {
-    // A lock never waits for an answer: unsaved changes go, and the toast says so.
-    if (this.unsaved()) toast(t("vault.edit_discarded"), "", 6000);
+  async lockCompletely() {
+    // A lock never waits for an answer: an edit comes back after the unlock, what no draft keeps goes, and the toast says which.
+    await this.keepEdit();
+    if (this.unsaved()) toast(t(this.editKept() ? "vault.edit_kept" : "vault.edit_discarded"), "", 6000);
     Promise.resolve(invoke("lock", { full: true, forget: true })).catch(() => {});
   }
 
+  async lockNow() {
+    await this.keepEdit();
+    Promise.resolve(invoke("lock")).catch(() => {});
+  }
+
+  /** Writes the open edit's draft before the window locks; a slow drive never holds the lock up. */
+  async keepEdit() {
+    const keeper = this.mode === "edit" && this.editor && this.editor.keeper;
+    if (keeper) await Promise.race([keeper.flush(), new Promise((r) => { setTimeout(r, FLUSH_LIMIT_MS); })]);
+  }
+
+  /** Whether the open edit is kept as a draft: a lock or Quit doesn't lose it. */
+  editKept() {
+    return this.mode === "edit" && !!this.editor && !!this.editor.keeper && this.editor.keeper.kept;
+  }
+
+  /** The open edit goes with the lock: its draft comes back after the unlock (`bringEditBack`). */
+  setEditAside() {
+    const { editor } = this;
+    if (this.mode !== "edit" || !editor || !editor.keeper) return;
+    editor.keeper.stop();
+    if (editor.dirty && editor.keeper.id) setAside = editor.keeper.id;
+  }
+
+  /** The drafts, for the pages that offer them. */
+  async loadDrafts() {
+    const seq = (this.draftSeq = (this.draftSeq || 0) + 1);
+    const drafts = this.locked ? [] : await invoke("drafts_list").catch(() => []);
+    if (seq !== this.draftSeq || this.destroyed) return;
+    this.drafts = Array.isArray(drafts) ? drafts : [];
+    this.paintDrafts();
+  }
+
+  /** After an unlock: the editor that was open before the lock opens again, unless the user is on to something else. */
+  async bringEditBack() {
+    const id = setAside;
+    setAside = null;
+    const asked = this.unlockingFor;
+    await this.loadDrafts();
+    const draft = id && this.drafts.find((d) => d.id === id);
+    if (!draft || asked || this.destroyed || this.locked) return;
+    if ((this.mode !== "empty" && this.mode !== "detail") || document.querySelector(".modal-backdrop, .menu")) return;
+    this.openDraft(draft);
+  }
+
+  /** What the page on show offers: the item's own unsaved changes, or on the start page the new items nobody saved. */
+  paintDrafts() {
+    const slot = this.draftSlot;
+    if (!slot || !slot.isConnected) return;
+    const list = this.locked ? [] : this.mode === "detail" ? [draftOf(this.drafts, this.current && this.current.id)].filter(Boolean)
+      : this.mode === "empty" ? newDrafts(this.drafts) : [];
+    mount(slot, list.map((d) => h("div", { class: "locked-note draft-note", role: "note" },
+      icon("history"),
+      h("div", { class: "grow" },
+        d.item_id ? null : h("div", { class: "ellipsis", text: d.title || (KINDS.find(([k]) => k === d.kind) || KINDS[0])[1] }),
+        h("div", { class: d.item_id ? "" : "faint", text: `${t(d.item_id ? "draft.unsaved" : "draft.new_unsaved")} · ${agoText(d.changed_at)}` })),
+      h("div", { class: "actions" },
+        h("button", { class: "btn small ghost", type: "button", text: t("editor.discard_confirm"), on: { click: () => this.discardDraft(d) } }),
+        h("button", { class: "btn small", type: "button", text: t("editor.keep_editing"), on: { click: () => this.openDraft(d) } })))));
+  }
+
+  async discardDraft(draft) {
+    if (!(await confirmDiscard())) return;
+    await invoke("draft_discard", { id: draft.id }).catch((e) => toast(errorText(e), "error"));
+    this.loadDrafts();
+  }
+
+  /** Goes on with a draft: in the item's editor, or in a new item's. */
+  openDraft(draft) {
+    if (this.locked) return this.withUnlock(() => this.openDraft(draft));
+    return this.leave(() => (draft.item_id ? this.edit({ id: draft.item_id }) : this.edit(null, draft.kind, { draft })));
+  }
+
+  /**
+   * The form with draft `d` in it, for an editor that opened on the item as it is now. What changed on both sides is the
+   * user's choice; null: they left the draft for later, or dropped it.
+   */
+  async draftForm(d, editor) {
+    const { base, mine, summary } = d;
+    const form = editor.collect({ peek: true });
+    const edited = layDraft(form, mine, base);
+    if (!summary.base_changed || !summary.item_id) return edited;
+    const before = layDraft(form, base, mine);
+    const merged = mergeEdit({ loaded: before, fresh: form, base: before, mine: edited });
+    const rows = newerRows(merged.theirs, form);
+    if (!rows.length) return merged.item;
+    const choice = await openChangedDialog(rows, { draft: true });
+    if (choice === "newer") invoke("draft_discard", { id: summary.id }).catch(() => {});
+    return choice === "save" ? merged.item : null;
+  }
+
   destroy() {
+    this.setEditAside();
     this.destroyed = true;
     this.rail.destroy();
     setTitlebarTools();
@@ -802,6 +905,9 @@ export class VaultView {
     this.stopLive();
     this.reveal = hidden();
     const lostEdit = !!this.unsaved();
+    const kept = this.editKept();
+    this.setEditAside();
+    this.drafts = [];
     const id = (this.mode === "detail" || this.mode === "edit") && this.selectedId ? this.selectedId : null;
     if (this.importView && this.mode === "import") this.importView.destroy();
     this.editor = null;
@@ -815,11 +921,12 @@ export class VaultView {
     } else {
       this.showEmpty();
     }
-    if (lostEdit) toast(t("vault.edit_discarded"), "", 6000);
+    if (lostEdit) toast(t(kept ? "vault.edit_kept" : "vault.edit_discarded"), "", 6000);
     this.reload();
   }
 
   onUnlocked() {
+    this.bringEditBack();
     if (this.unlockDialog) this.unlockDialog.done(true);
     this.reload();
     this.loadTeams();
@@ -862,7 +969,13 @@ export class VaultView {
 
   /** Runs `action` with the vault unlocked, after the unlock dialog if needed; cancelled means nothing happens. */
   async withUnlock(action) {
-    if (this.locked && !(await this.unlock({ hello: true }))) return undefined;
+    if (this.locked) {
+      // The unlock is for `action`: an edit set aside is offered, not opened over it.
+      this.unlockingFor = true;
+      const open = await this.unlock({ hello: true });
+      this.unlockingFor = false;
+      if (!open) return undefined;
+    }
     if (this.destroyed) return undefined;
     return action();
   }
@@ -1423,7 +1536,7 @@ export class VaultView {
     switch (name) {
       case "search": this.search.focus(); this.search.select(); return true;
       case "new": this.newItem("login"); return true;
-      case "lock": if (!this.locked) invoke("lock"); return true;
+      case "lock": if (!this.locked) this.lockNow(); return true;
       case "lock_full": this.lockCompletely(); return true;
       case "settings": this.showSettings(); return true;
       case "help": this.showSettings({ page: "help" }); return true;
@@ -1488,6 +1601,7 @@ export class VaultView {
     return confirmDiscard().then((discard) => {
       this.askingLeave = false;
       if (!discard || this.destroyed) return undefined;
+      if (this.mode === "edit" && this.editor && this.editor.dropDraft) this.editor.dropDraft();
       // `go` may pass through other guarded steps: the user has answered for all of them.
       this.leaving = true;
       try {
@@ -1532,6 +1646,7 @@ export class VaultView {
       this.pane,
       h("div", { class: "center-screen" },
         h("div", { class: "empty-wrap" },
+        this.draftSlot = h("div", { class: "draft-slot" }),
         this.getStarted ? this.getStarted.el : null,
         h("div", { class: "empty-state" },
           h("span", { class: "empty-icon" }, icon(any ? "key" : "plus")),
@@ -1546,6 +1661,7 @@ export class VaultView {
             autoTypeKeys ? [h("dt", {}, h("kbd", { text: keyLabel(autoTypeKeys) })), h("dd", { text: t("vault.auto_type_any") })] : null),
           h("p", { class: "faint", text: t("vault.drop_hint") })))),
     );
+    this.paintDrafts();
   }
 
   tutorialContext() {
@@ -2646,6 +2762,7 @@ export class VaultView {
           fav,
           caps.edit ? h("button", { class: "btn", type: "button", title: withShortcut(t("common.edit"), "Mod+E"), on: { click: () => this.edit(item) } }, icon("edit"), t("common.edit")) : null,
           this.pageActions = h("span", { class: "page-actions" })),
+        this.draftSlot = h("div", { class: "draft-slot" }),
         lockedNote,
         roleNote ? h("div", { class: "locked-note role-note", role: "note" }, icon(caps.fillOnly ? "fill" : "eye"), h("span", { class: "grow", text: roleNote })) : null,
         this.tagChips(item),
@@ -2669,6 +2786,7 @@ export class VaultView {
       ),
     );
     this.paintPageActions();
+    this.paintDrafts();
     watchIcons(this.pane);
   }
 
@@ -2772,9 +2890,12 @@ export class VaultView {
     }
   }
 
-  async edit(item, kind = "login") {
-    if (this.locked) return this.withUnlock(() => this.edit(item, kind));
+  /** `draft`: the draft of a new item to go on with; `fill`: a new item's first values. An item's own draft is always gone on with. */
+  async edit(item, kind = "login", { draft = null, fill = null } = {}) {
+    if (this.locked) return this.withUnlock(() => this.edit(item, kind, { draft, fill }));
     let shown = null;
+    const own = item && item.id ? draftOf(this.drafts, item.id) : draft;
+    let opened = null;
     if (item && item.id) {
       const { mode, selectedId } = this;
       // Edit the current version, whole (card number and codes, hidden fields), not the copy
@@ -2787,6 +2908,14 @@ export class VaultView {
         return;
       }
       // Meanwhile the user opened something else, or a second Edit got here first.
+      if (this.destroyed || this.locked || this.mode !== mode || this.selectedId !== selectedId) return;
+    }
+    if (own) {
+      const { mode, selectedId } = this;
+      // Gone meanwhile (saved in another window, too old): the editor opens without it.
+      opened = await invoke("draft_open", { id: own.id }).catch(() => null);
+      // A new item's vault is chosen among the open ones: right after an unlock they aren't known yet.
+      if (opened && !own.item_id && !this.openVaults.length) await this.loadTeams();
       if (this.destroyed || this.locked || this.mode !== mode || this.selectedId !== selectedId) return;
     }
     this.stopLive();
@@ -2825,8 +2954,27 @@ export class VaultView {
       kind,
       tags: this.tagFilter ? [this.tagFilter] : [],
       vaults: this.openVaults,
-      vault: defaultSaveVault(this.openVaults, this.vaultFilter),
+      vault: (opened && saveVaultChoices(this.openVaults).some((v) => v.id === opened.summary.vault_id) && opened.summary.vault_id)
+        || defaultSaveVault(this.openVaults, this.vaultFilter),
+      drafts: {
+        put: (d) => invoke("draft_put", { draft: d }),
+        discard: (id) => {
+          this.drafts = this.drafts.filter((d) => d.id !== id);
+          return invoke("draft_discard", { id }).then(() => this.loadDrafts());
+        },
+      },
     });
+    if (fill) editor.resume(layDraft(editor.collect({ peek: true }), fill));
+    if (!opened) return;
+    const form = await this.draftForm(opened, editor);
+    if (this.editor !== editor || this.mode !== "edit") return;
+    if (form) {
+      editor.resume(form, opened.summary.id);
+      return;
+    }
+    this.editor = null;
+    this.showDetail(shown);
+    this.loadDrafts();
   }
 
   newItem(kind = "login") {
@@ -2900,14 +3048,24 @@ export class VaultView {
     this.leavePane();
     this.mode = "generator";
     const close = () => this.showEmpty();
+    const recent = recentlyGenerated({
+      onSave: (password, site) => this.leave(() => {
+        this.selectedId = null;
+        this.renderList();
+        this.edit(null, "login", { fill: { password, ...(site ? { urls: [`https://${site}`] } : {}) } });
+      }),
+      onOpen: (id) => this.showItem(id),
+    });
     const inner = h("div", { class: "pane-inner generator-page" },
       h("div", { class: "pane-header" },
         iconButton("back", withShortcut(t("common.back"), t("keys.esc")), close),
         h("h2", { class: "grow", text: t("rail.generator") })),
       h("p", { class: "muted", text: t("rail.generator_intro") }),
-      generatorPanel(null),
+      generatorPanel({ onCopied: () => recent.load() }),
       h("div", { class: "row" },
-        h("button", { class: "btn", type: "button", on: { click: () => this.showSettings({ page: "generator" }) } }, icon("mail"), t("settings.generator"))));
+        h("button", { class: "btn", type: "button", on: { click: () => this.showSettings({ page: "generator" }) } }, icon("mail"), t("settings.generator"))),
+      recent.el);
+    recent.load();
     inner.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".modal-backdrop")) {
         e.preventDefault();
