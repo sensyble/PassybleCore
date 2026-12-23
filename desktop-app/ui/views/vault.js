@@ -118,6 +118,21 @@ const softLocked = (status) => !!(status && status.locked && status.soft_locked)
 
 const PASSWORD_MASK = "••••••••••••";
 
+/** The first row in sight and how far it is scrolled; null for a list without rows. */
+export function listPlace(list) {
+  const edge = list.getBoundingClientRect().top;
+  const row = [...list.children].find((li) => li.dataset && li.dataset.id && li.getBoundingClientRect().bottom > edge);
+  return row ? { id: row.dataset.id, by: edge - row.getBoundingClientRect().top, top: list.scrollTop } : null;
+}
+
+/** Puts that row back where it was; a row that is gone leaves the list at the same height. */
+export function restorePlace(list, place) {
+  if (!place) return;
+  list.scrollTop = place.top;
+  const row = place.top > 0 ? [...list.children].find((li) => li.dataset && li.dataset.id === place.id) : null;
+  if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top + place.by;
+}
+
 /** Nothing revealed. `values`: secrets fetched for Show, by field name. */
 const hidden = (id = null) => ({ id, password: false, totp: false, values: {} });
 
@@ -1235,6 +1250,7 @@ export class VaultView {
           : emptyNote("key", t("vault.empty_title"), t("vault.empty_text"))));
       return;
     }
+    const place = listPlace(this.list);
     mount(
       this.list,
       items.map((item) => {
@@ -1274,8 +1290,24 @@ export class VaultView {
       }),
     );
     watchIcons(this.list);
+    this.keepPlace(place);
+  }
+
+  /**
+   * Where the list stands after it was drawn again: at the open item if another one was opened or the list shows
+   * something else (a search, a filter), else where it was, whatever a sync or a Ctrl+click changed.
+   */
+  keepPlace(place) {
+    const shows = JSON.stringify([this.itemsQuery || "", this.filter, this.vaultFilter, this.tagFilter]);
     const sel = this.list.querySelector(".selected");
+    if (shows === this.placeShows) {
+      restorePlace(this.list, place);
+      if (!sel || this.selectedId === this.placeAt) return;
+    }
+    this.placeShows = shows;
+    this.placeAt = sel ? this.selectedId : null;
     if (sel) sel.scrollIntoView({ block: "nearest" });
+    else this.list.scrollTop = 0;
   }
 
   rowStar(item) {
