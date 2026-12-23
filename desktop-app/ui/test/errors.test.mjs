@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { friendlyError, isHelloCancelled, LOCKED_ERROR } from "../errors.js";
+import { asMessage, friendlyError, isHelloCancelled, LOCKED_ERROR, withoutStop } from "../errors.js";
 import { t } from "../i18n.js";
 
 const GENERIC = t("errors.generic");
@@ -57,4 +57,21 @@ test("a cancelled Windows Hello is told apart from a real failure", () => {
   assert.equal(isHelloCancelled("wrong master password"), false);
   assert.equal(isHelloCancelled(""), false);
   assert.equal(isHelloCancelled(null), false);
+});
+
+test("asMessage: one sentence loses its full stop, two keep theirs", () => {
+  assert.equal(asMessage("Wrong master password."), "Wrong master password");
+  assert.equal(asMessage("Wrong master password"), "Wrong master password");
+  assert.equal(asMessage("The server is busy. Try again."), "The server is busy. Try again.");
+  assert.equal(asMessage("Passyble 0.2.0 can't open pass.example.com."), "Passyble 0.2.0 can't open pass.example.com");
+  assert.equal(asMessage("マスターパスワードが違います。"), "マスターパスワードが違います");
+  assert.equal(asMessage("サーバーが混み合っています。もう一度お試しください。"), "サーバーが混み合っています。もう一度お試しください。");
+  assert.equal(asMessage("पासवर्ड गलत है।"), "पासवर्ड गलत है");
+  assert.equal(asMessage(null), "");
+});
+
+test("withoutStop: an error that goes inside another message", () => {
+  assert.equal(withoutStop("The server is busy. Try again."), "The server is busy. Try again");
+  assert.equal(withoutStop("Waiting..."), "Waiting...");
+  assert.equal(withoutStop(undefined), "");
 });

@@ -228,7 +228,7 @@ mod imp {
         let mut result = after_password_unlock(&app_state(app), &agent, &id);
         // Upload now, so a failure shows up here rather than in the background sync.
         if let Err(e) = agent.sync() {
-            result["warning"] = json!(tr!("warnings.not_uploaded_yet", error = connect_err(e)));
+            result["warning"] = json!(tr!("warnings.not_uploaded_yet", error = crate::errors::inline(connect_err(e))));
         }
         Ok(result)
     }

@@ -389,7 +389,7 @@ pub(crate) mod imp {
             match agent.sync() {
                 Ok(_) => result["uploaded"] = json!(true),
                 Err(e) => {
-                    result["warning"] = json!(tr!("warnings.ready_not_uploaded", error = err(e)));
+                    result["warning"] = json!(tr!("warnings.ready_not_uploaded", error = crate::errors::inline(err(e))));
                 }
             }
         } else {
@@ -744,9 +744,9 @@ pub(crate) mod imp {
         let synced = crate::background::sync_now(app);
         if let Err(e) = &synced {
             result["warning"] = json!(if unchanged {
-                tr!("warnings.signed_in_not_synced", error = e)
+                tr!("warnings.signed_in_not_synced", error = crate::errors::inline(e))
             } else {
-                tr!("warnings.new_password_not_uploaded", error = e)
+                tr!("warnings.new_password_not_uploaded", error = crate::errors::inline(e))
             });
         }
         if let Some(before) = before {
@@ -835,7 +835,7 @@ pub(crate) mod imp {
             },
         };
         if s.vault_url.is_none() {
-            return Err(tr!("errors.password_set_no_vault", reason = no_vault()));
+            return Err(tr!("errors.password_set_no_vault", reason = crate::errors::sentence(&no_vault())));
         }
         *pending() = Some(s.clone());
         if kind == "reset" {

@@ -3,7 +3,7 @@
 // The last row, "Generate new password" (the only one, selected, when nothing matches), saves a new
 // login for the app and types the new password into the window (quickpick_generate).
 
-import { errorText, escapeHides, h, icon, invoke, listen, mount, t, toast, tx } from "./lib.js";
+import { emptyNote, errorText, escapeHides, h, icon, invoke, listen, mount, t, toast, tx } from "./lib.js";
 import { itemAvatar, watchIcons } from "./siteicons.js";
 
 const root = document.getElementById("root");
@@ -74,7 +74,7 @@ function renderList() {
   if (!items.length) {
     mount(
       list,
-      h("li", { class: "empty small", role: "presentation", text: input.value ? t("quickpick.no_matches") : t("quickpick.no_window_match") }),
+      h("li", { class: "empty", role: "presentation" }, emptyNote("search", input.value ? t("quickpick.no_matches") : t("quickpick.no_window_match"))),
       generateRow(0),
     );
     return;
@@ -94,7 +94,7 @@ function renderList() {
         h(
           "div",
           { class: "grow" },
-          h("div", { class: "title ellipsis", text: item.title }),
+          h("div", { class: "title ellipsis", text: item.title || t("common.untitled") }),
           h("div", { class: "sub ellipsis", text: item.username || item.url || "" }),
         ),
       ),

@@ -7,7 +7,7 @@
 // front within 2 s the state turns "stalled" / "unfocused" and the buttons here cancel it. The
 // agent blocks on these until answered; closing the window or Esc counts as "no".
 
-import { h, icon, invoke, listen, mount, onShown, errorText, passwordField, t, tx } from "./lib.js";
+import { asMessage, h, icon, invoke, listen, mount, onShown, errorText, passwordField, t, tx } from "./lib.js";
 import { itemAvatar, watchIcons } from "./siteicons.js";
 
 const root = document.getElementById("root");
@@ -259,7 +259,7 @@ function renderChoose(data) {
 }
 
 function helloStatus(data, waiting) {
-  if (data.state === "failed") return data.error || t("prompt.hello_failed");
+  if (data.state === "failed") return asMessage(data.error) || t("prompt.hello_failed");
   if (data.state === "stalled") return t("prompt.hello_stalled");
   if (data.state === "unfocused") return t("prompt.hello_unfocused");
   return waiting;
@@ -360,9 +360,9 @@ function renderVerify(data) {
           },
         },
       },
-      data.error ? h("p", { class: "error-text", role: "alert", text: data.error }) : null,
       h("div", { class: "field" }, h("label", { for: "verify-master", text: t("unlock.master_password") }), pw.el),
-      h("div", { class: "actions" }, counter(), h("span", { class: "spacer" }), cancel, retry, confirm),
+      data.error ? h("p", { class: "error-text", role: "alert", text: asMessage(data.error) }) : null,
+      h("div", { class: "actions decisions" }, counter(), h("span", { class: "spacer" }), cancel, retry, confirm),
     );
   }
   mount(

@@ -4,7 +4,7 @@
 // approvals (Teams) and the activity log. One section at a time, listed in the sidebar as in Settings; the first one has
 // who waits for a manager. Logic in admin-model.js.
 
-import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, invoke, modal, mount, once, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, invoke, loadingRow, modal, mount, once, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
 import {
   accessSummary,
   activityActor,
@@ -73,7 +73,7 @@ export class OrgAdminView {
     this.events = [];
     this.next = null;
     this.running = new Set();
-    mount(el, settingsRow("clock", t("common.loading"), {}));
+    mount(el, loadingRow());
     this.reload();
   }
 
@@ -1027,7 +1027,7 @@ export class OrgAdminView {
   recoveryGroup() {
     const card = h("div", { class: "set-rows" });
     const load = () => {
-      mount(card, settingsRow("clock", t("common.loading"), {}));
+      mount(card, loadingRow());
       invoke("org_admin_recovery_requests", { org: this.org.id }).then((list) => {
         if (this.destroyed) return;
         const reqs = Array.isArray(list) ? list : (list && list.requests) || [];

@@ -137,7 +137,7 @@ test("everybody not compared is marked, whoever they are", () => {
 
 test("a handover that can't be used is given up only by the person", () => {
   assert.match(stuckText({ person: "Ben", label: "Legal", give_up: false }), /isn't ready yet/);
-  assert.match(stuckText({ person: "Ben", label: "Legal", give_up: true, unreadable: true }), /can't be read any more/);
+  assert.match(stuckText({ person: "Ben", label: "Legal", give_up: true, unreadable: true }), /can't be read anymore/);
   const page = source("teams.js");
   assert.match(page, /s\.give_up\s*\n?\s*\? rowButton\(t\("handover\.give_up"\)/);
   // One place sends it, after a confirmation that opens on Cancel.

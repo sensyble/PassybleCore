@@ -44,6 +44,24 @@ function generic(detail) {
   return t("errors.generic");
 }
 
+const STOP = /[.\u3002\u0964]$/;
+
+/** `text` without its final full stop, to be put inside another sentence or followed by one. */
+export function withoutStop(text) {
+  const s = String(text || "").trim();
+  return /\.\.\.$/.test(s) ? s : s.replace(STOP, "");
+}
+
+/**
+ * A message as every window shows it: a single sentence has no full stop, two or more keep theirs.
+ * The core's, the server's and the app's own texts come with and without one.
+ */
+export function asMessage(text) {
+  const s = String(text || "").trim();
+  const bare = withoutStop(s);
+  return /[.?!]["\u201d)\u00bb\u201c]?\s+\S|[\u3002\uff01\uff1f\u0964]["\u201d\u300d\uff09]?\s*\S|\n/.test(bare) ? s : bare;
+}
+
 /** A rejected command (or any error) as plain language. Catches what Rust (errors.rs) did not word. */
 export function friendlyError(e) {
   // A JavaScript exception (TypeError, a DOMException, ...): a bug, never something to show.
@@ -81,5 +99,5 @@ export function friendlyError(e) {
   if (/^(invalid input: )?2fa_required/.test(lower)) return t("errors.two_factor_required");
   if (/^(invalid input: )?2fa_invalid/.test(lower)) return t("errors.two_factor_invalid");
   if (looksTechnical(text)) return generic(text);
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return asMessage(text.charAt(0).toUpperCase() + text.slice(1));
 }

@@ -49,6 +49,12 @@ pub(crate) fn sentence(s: &str) -> String {
     }
 }
 
+/// `s` without its final full stop, for a message that puts it in brackets or goes on after it.
+pub(crate) fn inline(s: impl AsRef<str>) -> String {
+    let s = s.as_ref().trim();
+    s.strip_suffix(['.', '。', '।']).unwrap_or(s).to_string()
+}
+
 /// The host in a network error text (`https://h:8443/…`), for "Can't reach h:8443".
 fn host_in(message: &str) -> Option<String> {
     let start = message.find("://")? + 3;
@@ -259,6 +265,13 @@ mod tests {
     fn a_vault_rekeyed_on_another_device_says_to_unlock_with_the_new_password() {
         let synced = PassError::Crypto("remote vault uses a different key".into());
         assert_eq!(friendly(synced), tr!("errors.password_changed_elsewhere"));
+    }
+
+    #[test]
+    fn a_reason_inside_a_message_has_no_stop_of_its_own() {
+        assert_eq!(inline("The server is busy. Try again."), "The server is busy. Try again");
+        assert_eq!(inline("サーバーが混み合っています。"), "サーバーが混み合っています");
+        assert_eq!(inline("No stop"), "No stop");
     }
 
     #[test]

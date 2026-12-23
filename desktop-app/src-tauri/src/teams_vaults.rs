@@ -810,7 +810,7 @@ pub async fn shared_vault_rename(app: AppHandle, vault_id: String, label: String
         agent.set_linked_vaults(configs);
         teams::emit_changed(&app);
         told.map(|()| json!({}))
-            .map_err(|reason| tr!("errors.teams_renamed_here_only", reason = reason))
+            .map_err(|reason| tr!("errors.teams_renamed_here_only", reason = crate::errors::sentence(&reason)))
     })
     .await
 }

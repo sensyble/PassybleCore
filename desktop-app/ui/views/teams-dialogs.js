@@ -283,7 +283,7 @@ export function openNeedsCompareDialog(needs, { names = {}, onCompare }) {
       h("p", { class: "muted", text: t("contacts.needs_text") }),
       card,
       h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
-        h("button", { class: "btn primary", type: "button", text: t("common.close"), on: { click: () => m.close() } })));
+        h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => m.close() } })));
   });
 }
 

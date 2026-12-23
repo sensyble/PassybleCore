@@ -2,7 +2,7 @@
 // account's recent security activity. The QR code of the authenticator secret is drawn from Rust's module grid,
 // never by a web service. The 10 recovery codes are shown once; Done only after "I saved them".
 
-import { agoText, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, loadingRow, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
 import { eventText } from "./items-model.js";
 import { twoFactorField } from "./signin.js";
 
@@ -265,7 +265,7 @@ export class SecurityActivity {
 
   async load() {
     this.loaded = true;
-    mount(this.el, settingsRow("clock", t("common.loading"), {}));
+    mount(this.el, loadingRow());
     let r;
     try {
       r = await invoke("server_security_events", { limit: 50 });

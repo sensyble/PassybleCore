@@ -429,7 +429,7 @@ mod tests {
         let saved: Result<String, String> = Ok("Contoso".into());
         assert_eq!(
             generated_message(&saved, true, true),
-            "Saved to Passyble as \"Contoso\". Password typed and copied (clears in 45 s)."
+            "Saved to Passyble as “Contoso”. Password typed and copied, clears in 45 s."
         );
         assert!(generated_message(&saved, true, false).contains("copied"));
         let failed: Result<String, String> = Err("The vault is locked".into());

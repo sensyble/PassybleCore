@@ -79,10 +79,10 @@ fn pass_server_account(app: &AppHandle, id: &str) -> Option<(String, String)> {
 fn save_and_sync(app: &AppHandle, agent: &pass_agent::Agent, what: &str) -> Res<Option<String>> {
     agent
         .save()
-        .map_err(|e| tr!("warnings.done_not_saved", what = what, error = pass_err(e)))?;
+        .map_err(|e| tr!("warnings.done_not_saved", what = what, error = crate::errors::inline(pass_err(e))))?;
     Ok(crate::background::sync_now(app)
         .err()
-        .map(|e| tr!("warnings.done_not_uploaded", what = what, error = e)))
+        .map(|e| tr!("warnings.done_not_uploaded", what = what, error = crate::errors::inline(e))))
 }
 
 /// A new recovery code for the unlocked vault. `password` may be left out only right after the vault was

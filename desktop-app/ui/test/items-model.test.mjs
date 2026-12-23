@@ -120,7 +120,7 @@ test("security events in plain words", () => {
   });
   const failed = eventText({ event: "sign_in_failed", actor: "anonymous", detail: "2fa" });
   assert.equal(failed.title, "Failed sign-in");
-  assert.equal(failed.detail, "wrong two-factor code");
+  assert.equal(failed.detail, "wrong authenticator code");
   assert.equal(failed.warn, true);
   const changed = eventText({ event: "password_changed", actor: "user", detail: "old_password", count: 2 });
   assert.equal(changed.detail, "with the old password · 2 other devices signed out");
