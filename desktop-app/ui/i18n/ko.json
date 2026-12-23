@@ -1870,6 +1870,8 @@
   "tray.generate": "비밀번호 생성(복사)",
   "tray.sync_now": "지금 동기화",
   "tray.quit": "Passyble 종료",
+  "tray.unsaved_kept": "저장하지 않은 변경 사항이 아직 열려 있어요",
+  "main.quit_unsaved": "저장하지 않고 종료할까요?",
   "tray.generated_copied": "생성한 비밀번호를 복사했어요. 45초 뒤에 지워져요.",
   "tray.generate_failed": "비밀번호를 생성하거나 복사하지 못했어요. 다시 시도하세요.",
   "tray.tooltip_unlocked": "Passyble(잠금 해제됨)",

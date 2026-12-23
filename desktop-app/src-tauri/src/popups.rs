@@ -105,6 +105,8 @@ pub fn hide(app: &AppHandle, label: &str) {
     }
     if label == "main" {
         set_dock_icon(app, false);
+        // With unsaved changes it says that they are still open (leaving.rs).
+        let _ = app.emit_to("main", "main-hidden", ());
     }
     crate::front::hidden(label);
     if let Some(window) = app.get_webview_window(label) {

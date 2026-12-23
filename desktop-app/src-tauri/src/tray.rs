@@ -159,7 +159,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "generate" => generate_and_copy(app),
             "sync" => sync_now(app),
             "breach_cancel" => crate::health::cancel(app),
-            "quit" => quit(app),
+            "quit" => crate::leaving::quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -334,8 +334,8 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// Passyble without windows behind, which every later start would hand over to.
 const EXIT_LOCK: Duration = Duration::from_secs(15);
 
-/// Quit from the tray or the menu bar. The work is done on a thread of its own: saving can wait for a slow drive.
-pub fn quit(app: &AppHandle) {
+/// Ends Passyble, after leaving.rs asked about unsaved changes. The work is done on a thread of its own: saving can wait for a slow drive.
+pub fn quit_now(app: &AppHandle) {
     static QUITTING: AtomicBool = AtomicBool::new(false);
     if QUITTING.swap(true, Ordering::SeqCst) {
         // Chosen again while the vault is still being saved.

@@ -1994,6 +1994,8 @@
   "tray.generate": "Générer un mot de passe (copier)",
   "tray.sync_now": "Synchroniser maintenant",
   "tray.quit": "Quitter Passyble",
+  "tray.unsaved_kept": "Vos modifications non enregistrées sont toujours ouvertes",
+  "main.quit_unsaved": "Quitter sans enregistrer ?",
   "tray.generated_copied": "Mot de passe généré copié, effacé dans 45 s",
   "tray.generate_failed": "Impossible de générer ou de copier un mot de passe. Réessayez.",
   "tray.tooltip_unlocked": "Passyble (déverrouillé)",

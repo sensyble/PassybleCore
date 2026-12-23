@@ -1992,6 +1992,8 @@
   "tray.generate": "Generar contraseña (copiar)",
   "tray.sync_now": "Sincronizar ahora",
   "tray.quit": "Salir de Passyble",
+  "tray.unsaved_kept": "Tus cambios sin guardar siguen abiertos",
+  "main.quit_unsaved": "¿Salir sin guardar?",
   "tray.generated_copied": "Contraseña generada copiada; se borra en 45 s",
   "tray.generate_failed": "No se pudo generar o copiar una contraseña. Inténtalo de nuevo.",
   "tray.tooltip_unlocked": "Passyble (desbloqueado)",

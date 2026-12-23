@@ -1870,6 +1870,8 @@
   "tray.generate": "Buat kata sandi (salin)",
   "tray.sync_now": "Sinkronkan sekarang",
   "tray.quit": "Keluar dari Passyble",
+  "tray.unsaved_kept": "Perubahan Anda yang belum disimpan masih terbuka",
+  "main.quit_unsaved": "Keluar tanpa menyimpan?",
   "tray.generated_copied": "Kata sandi yang dibuat disalin, dihapus dalam 45 dtk",
   "tray.generate_failed": "Tidak dapat membuat atau menyalin kata sandi. Coba lagi.",
   "tray.tooltip_unlocked": "Passyble (terbuka)",

@@ -116,6 +116,8 @@ pub const ALLOWED: &[&str] = &[
     "perf_painted",
     // Keys and clicks in the window keep the vault open; nothing changes.
     "note_input",
+    "quit_answer",
+    "unsaved_kept",
     "window_snap_layouts",
     "get_started",
     "get_started_show",

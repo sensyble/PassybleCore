@@ -17,7 +17,7 @@
 // An otpauth:// link (Rust keeps it): the vault unlocks first, then the confirmation. Without a
 // vault: a message.
 
-import { errorText, h, icon, invoke, listen, onShown, pressEscape, setProblemReporter, t, toast } from "./lib.js";
+import { confirmDialog, errorText, h, icon, invoke, listen, onShown, pressEscape, setProblemReporter, t, toast } from "./lib.js";
 import { watchInput } from "./activity.js";
 import { isMac, setPlatform } from "./platform.js";
 import { appKeyCommand } from "./views/app-keys.js";
@@ -296,6 +296,24 @@ async function otpauthFlush() {
   else invoke("otpauth_cancel", { id: link.id }).catch(() => {});
 }
 
+let askingQuit = false;
+/** Quit: at once with nothing unsaved, else after the user chose to discard it. */
+async function answerQuit(unsaved) {
+  invoke("quit_answer", { ask: unsaved }).catch(() => {});
+  if (!unsaved || askingQuit) return;
+  askingQuit = true;
+  const quit = await confirmDialog({
+    title: t("main.quit_unsaved"),
+    text: t("editor.discard_text"),
+    confirm: t("tray.quit"),
+    cancel: t("editor.keep_editing"),
+    iconName: "alert",
+    danger: true,
+  });
+  askingQuit = false;
+  if (quit) invoke("quit_answer", { ask: false }).catch(() => {});
+}
+
 // An export file dropped on the window opens the import preview (Rust keeps the path).
 let overlay = null;
 function showDropOverlay(show) {
@@ -368,6 +386,11 @@ listen("breach-alert", (p) => {
 // The breach notification was clicked.
 listen("show-health", openHealth);
 listen("lock-state", refresh);
+// Quit asks the window first (leaving.rs), and the X says that unsaved changes are still here.
+listen("quit-asked", () => answerQuit(!!view && !!view.unsaved && view.unsaved()));
+listen("main-hidden", () => {
+  if (view && view.unsaved && view.unsaved()) invoke("unsaved_kept").catch(() => {});
+}).catch(() => {});
 listen("vaults-changed", refresh);
 // Hidden in the tray, the window may have slept through an unlock.
 onShown(refresh);

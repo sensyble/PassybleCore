@@ -4,6 +4,8 @@ const COMMANDS: &[&str] = &[
     "status",
     "perf_painted",
     "note_input",
+    "quit_answer",
+    "unsaved_kept",
     "ai_tools_state",
     "ai_tools_revoke",
     "ai_tools_clear_log",

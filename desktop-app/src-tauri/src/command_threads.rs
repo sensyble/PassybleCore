@@ -50,11 +50,13 @@ pub const PROMPTS: &[&str] = &[
     "quickpick_choose",
     "quickpick_generate",
     "quickpick_state",
+    "quit_answer",
     "server_signin_cancel",
     "take_auto_hello",
     "totp_popup_copy",
     "totp_popup_state",
     "totp_popup_type",
+    "unsaved_kept",
 ];
 
 /// Everything that reads or changes the vault, the settings or a list of its own, in order.

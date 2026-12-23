@@ -1870,6 +1870,8 @@
   "tray.generate": "パスワードを生成（コピー）",
   "tray.sync_now": "今すぐ同期",
   "tray.quit": "Passyble を終了",
+  "tray.unsaved_kept": "保存していない変更はまだ開いています",
+  "main.quit_unsaved": "保存せずに終了しますか？",
   "tray.generated_copied": "生成したパスワードをコピーしました。45 秒後に消去されます。",
   "tray.generate_failed": "パスワードを生成またはコピーできませんでした。もう一度お試しください。",
   "tray.tooltip_unlocked": "Passyble（ロック解除中）",

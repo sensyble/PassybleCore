@@ -1472,11 +1472,12 @@ export class VaultView {
     return true;
   }
 
-  /** Whether the editor, Settings or a Team's policies have changes that aren't saved. */
+  /** Whether the editor, Settings, a Team's policies or an import's review have changes that aren't saved. */
   unsaved() {
     return (this.mode === "edit" && !!this.editor && this.editor.dirty)
       || (this.mode === "settings" && !!this.settingsView && this.settingsView.unsaved())
-      || (this.mode === "teams" && !!this.teamsView && this.teamsView.unsaved());
+      || (this.mode === "teams" && !!this.teamsView && this.teamsView.unsaved())
+      || (this.mode === "import" && !!this.importView && this.importView.unsaved());
   }
 
   /** Runs `go` at once, or, with unsaved changes, only after the user chose to discard them. */

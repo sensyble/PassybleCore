@@ -1932,6 +1932,8 @@
   "tray.generate": "पासवर्ड बनाएं (कॉपी)",
   "tray.sync_now": "अभी सिंक करें",
   "tray.quit": "Passyble बंद करें",
+  "tray.unsaved_kept": "आपके बिना सेव किए बदलाव अब भी खुले हैं",
+  "main.quit_unsaved": "सेव किए बिना बंद करें?",
   "tray.generated_copied": "बनाया गया पासवर्ड कॉपी किया गया, 45 सेकंड में साफ़ हो जाएगा",
   "tray.generate_failed": "पासवर्ड बनाया या कॉपी नहीं किया जा सका। दोबारा कोशिश करें।",
   "tray.tooltip_unlocked": "Passyble (अनलॉक)",

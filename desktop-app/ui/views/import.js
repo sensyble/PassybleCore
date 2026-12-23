@@ -5,7 +5,7 @@
 // reviewed as groups with a "Merge" switch and, when passwords differ, which one to keep. Settings → Import →
 // Find duplicates shows the same review for logins saved twice and for authenticator codes that belong to a login.
 
-import { agoText, avatar, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, passwordField, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { agoText, avatar, confirmDiscard, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, passwordField, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 
 const HOW_TO = [
   ["Google Authenticator", t("import.howto.google_authenticator")],
@@ -83,6 +83,13 @@ class ClashReview {
     this.shown = 0;
     /** The master switch as last set: groups not shown (over the preview cap) follow it. */
     this.masterOn = true;
+    /** Something was decided here: leaving asks first. */
+    this.touched = false;
+  }
+
+  changed() {
+    this.touched = true;
+    this.onChange();
   }
 
   element() {
@@ -123,7 +130,7 @@ class ClashReview {
     for (const s of this.state.values()) s.merge = on;
     for (const g of this.groups.slice(0, this.shown)) this.refreshCard(g);
     this.paintMaster();
-    this.onChange();
+    this.changed();
   }
 
   /** The master switch keeps its own setting (the default for every group); its line says how many merge. */
@@ -169,7 +176,7 @@ class ClashReview {
       seg.append(h("button", {
         type: "button", role: "radio", dataset: { id: c.id }, text: choiceLabel(c, choices),
         title: c.modified_at ? t("import.last_changed", { date: dateText(c.modified_at) }) : (c.source === "import" ? t("import.no_date") : null),
-        on: { click: () => { st[field] = c.id; paint(); this.onChange(); } },
+        on: { click: () => { st[field] = c.id; paint(); this.changed(); } },
       }));
     }
     paint();
@@ -185,7 +192,7 @@ class ClashReview {
           st.merge = sw.checked;
           this.refreshCard(g);
           this.paintMaster();
-          this.onChange();
+          this.changed();
         },
       },
     });
@@ -253,9 +260,22 @@ export class ImportView {
     if (cancel) invoke("import_cancel").catch(() => {});
   }
 
+  /** Decisions of a review that weren't carried out, or links pasted and not looked at yet. */
+  unsaved() {
+    return !this.destroyed && ((!!this.review && this.review.touched) || (!!this.paste && this.paste.isConnected && !!this.paste.value.trim()));
+  }
+
+  /** Runs `go` at once, or, with unsaved decisions, only after the user chose to discard them. */
+  async leave(go) {
+    if (this.unsaved() && !(await confirmDiscard())) return;
+    if (!this.destroyed) go();
+  }
+
   close() {
-    this.destroy();
-    this.hooks.onClose();
+    return this.leave(() => {
+      this.destroy();
+      this.hooks.onClose();
+    });
   }
 
   header(title) {
@@ -265,6 +285,7 @@ export class ImportView {
   }
 
   renderStart(error) {
+    this.review = null;
     this.paste = h("textarea", {
       class: "input mono", rows: "4", spellcheck: "false", autocomplete: "off",
       placeholder: "otpauth-migration://offline?data=…\notpauth://totp/…",
@@ -483,7 +504,7 @@ export class ImportView {
           : null,
         hidden ? h("div", { class: "faint", text: tn("import.and_more", hidden) }) : null,
         h("div", { class: "row sticky-actions" }, summary, h("span", { class: "spacer" }),
-          h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => { invoke("import_cancel").catch(() => {}); this.renderStart(); } } }),
+          h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => this.leave(() => { invoke("import_cancel").catch(() => {}); this.renderStart(); }) } }),
           importBtn),
       ),
     );
@@ -511,6 +532,7 @@ export class ImportView {
             }
           : {};
         const r = await invoke("import_commit", args);
+        this.review = null;
         const done = { added: formatNumber(r.added), merged: formatNumber(r.merged), skipped: formatNumber(r.skipped) };
         toast(r.skipped ? t("import.done_skipped", done) : t("import.done", done), "", 5000);
         this.hooks.onImported && this.hooks.onImported();
@@ -566,6 +588,7 @@ export class ImportView {
     const summary = h("span", { class: "import-summary" });
     const mergeBtn = h("button", { class: "btn primary", type: "button", on: { click: () => this.mergeDuplicates(review, mergeBtn) } });
     const review = groups.length ? new ClashReview(groups, { mode: "vault", onChange: () => update() }) : null;
+    this.review = review;
     const update = () => {
       const on = groups.filter((g) => review.state.get(g.id).merge);
       const removed = on.reduce((n, g) => n + g.item_ids.length - 1, 0);
@@ -586,7 +609,7 @@ export class ImportView {
                 h("h3", { class: "set-head", text: t("import.review_duplicates", { count: formatNumber(groups.length) }) }),
                 review.element()),
               h("div", { class: "row sticky-actions" }, summary, h("span", { class: "spacer" }),
-                h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => this.renderStart() } }),
+                h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => this.leave(() => this.renderStart()) } }),
                 mergeBtn),
             ]
           : suggestions.length

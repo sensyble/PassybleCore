@@ -40,6 +40,7 @@ mod hello;
 mod i18n;
 mod import;
 mod known_keys;
+mod leaving;
 mod merge;
 mod native_messaging;
 mod otpauth;
@@ -368,6 +369,8 @@ fn main() {
             commands::status,
             webview_memory::perf_painted,
             commands::note_input,
+            leaving::quit_answer,
+            leaving::unsaved_kept,
             commands::vault_suggestions,
             commands::pick_vault_file,
             commands::pick_vault_save,

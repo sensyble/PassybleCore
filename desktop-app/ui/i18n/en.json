@@ -1935,6 +1935,8 @@
   "tray.generate": "Generate password (copy)",
   "tray.sync_now": "Sync now",
   "tray.quit": "Quit Passyble",
+  "tray.unsaved_kept": "Your unsaved changes are still open",
+  "main.quit_unsaved": "Quit without saving?",
   "tray.generated_copied": "Generated password copied, clears in 45 s",
   "tray.generate_failed": "Couldn't generate or copy a password. Try again.",
   "tray.tooltip_unlocked": "Passyble (unlocked)",

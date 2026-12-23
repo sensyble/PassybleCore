@@ -110,3 +110,64 @@ test("Enter in the pickers waits for the search that is on its way", () => {
   assert.match(read("quickpick.js"), /if \(searching\) searching\.then\(\(\) => \{ if \(!searching\) choose\(selected\); \}\);/);
   assert.match(read("quickaccess.js"), /else if \(searching\) searching\.then\(\(\) => \{ if \(!searching\) act\(selected, what\); \}\);/);
 });
+
+test("the decisions of an import's review count as unsaved until they are carried out", async () => {
+  const source = read("views/import.js");
+  const view = (answer) => {
+    const asked = [];
+    const make = new Function("confirmDiscard", `return { ${method(source, "unsaved")}\n  }, ${method(source, "leave")}\n  }, ${method(source, "close")}\n  } };`);
+    const v = make(() => { asked.push(1); return Promise.resolve(answer); });
+    let closed = 0;
+    Object.assign(v, { asked, review: { touched: false }, paste: null, destroy() { this.destroyed = true; }, hooks: { onClose: () => { closed += 1; } }, closed: () => closed });
+    return v;
+  };
+  const looked = view(false);
+  await looked.close();
+  assert.deepEqual([looked.asked.length, looked.closed()], [0, 1], "only looked at: no question");
+  const kept = view(false);
+  kept.review.touched = true;
+  assert.equal(kept.unsaved(), true);
+  await kept.close();
+  assert.deepEqual([kept.asked.length, kept.closed()], [1, 0]);
+  const dropped = view(true);
+  dropped.review = null;
+  dropped.paste = { isConnected: true, value: "otpauth-migration://offline?data=x" };
+  await dropped.close();
+  assert.deepEqual([dropped.asked.length, dropped.closed()], [1, 1]);
+
+  // Every decision marks the review, and an import that went through isn't asked about.
+  assert.equal(source.match(/this\.changed\(\);/g).length, 3);
+  assert.equal(source.match(/this\.onChange\(\);/g).length, 1);
+  assert.match(method(source, "commit"), /await invoke\("import_commit", args\);\n\s+this\.review = null;/);
+  const vault = leaver({ dirty: false, answer: () => Promise.resolve(false) }).view;
+  Object.assign(vault, { mode: "import", editor: null, importView: { unsaved: () => true } });
+  assert.equal(vault.unsaved(), true);
+});
+
+test("Quit asks once about unsaved changes, and the X says they are still open", async () => {
+  const main = read("main.js");
+  const start = main.indexOf("let askingQuit = false;");
+  const body = main.slice(start, main.indexOf("\n}\n", start) + 3);
+  const run = (answers) => {
+    const sent = [];
+    const asked = [];
+    const answerQuit = new Function("invoke", "confirmDialog", "t", `${body}\nreturn answerQuit;`)(
+      async (command, args) => { sent.push([command, args.ask]); }, () => { asked.push(1); return answers.shift(); }, (k) => k);
+    return { answerQuit, sent, asked };
+  };
+  const clean = run([]);
+  await clean.answerQuit(false);
+  assert.deepEqual([clean.sent, clean.asked.length], [[["quit_answer", false]], 0]);
+  const keep = run([Promise.resolve(false)]);
+  await keep.answerQuit(true);
+  assert.deepEqual(keep.sent, [["quit_answer", true]], "Keep editing: Passyble stays");
+  let resolve;
+  const twice = run([new Promise((r) => { resolve = r; })]);
+  const first = twice.answerQuit(true);
+  await twice.answerQuit(true);
+  assert.equal(twice.asked.length, 1, "Quit chosen again brings the same question up");
+  resolve(true);
+  await first;
+  assert.deepEqual(twice.sent.at(-1), ["quit_answer", false]);
+  assert.match(main, /listen\("main-hidden", \(\) => \{\n {2}if \(view && view\.unsaved && view\.unsaved\(\)\) invoke\("unsaved_kept"\)/);
+});

@@ -10,6 +10,8 @@
         "core:event:default",
         "allow-perf-painted",
         "allow-note-input",
+        "allow-quit-answer",
+        "allow-unsaved-kept",
         "allow-status",
         "allow-ai-tools-state",
         "allow-ai-tools-revoke",
