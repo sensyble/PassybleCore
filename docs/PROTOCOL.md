@@ -2285,6 +2285,8 @@ changes; then `save_shared(vault_id)`), `vault_of_item(id)`, `all_summaries()`, 
 download), `remove_shared(key, delete_file)`, `transfer_item(id, target_vault_id, remove)` (move or copy, saves
 both), `sync_linked()` / `sync_shared(key)` (`webdav_sync` for vaults the account may change, otherwise download
 and merge only; a members list that changed on this device's behalf is uploaded at once; not in read-only mode),
+`leave_shared(key)` (a manager leaves: the list without them goes up, or nothing changes on this device; the service is
+told only after `Ok(true)`),
 `take_linked_notices()` (`MembersNotice` per vault, once), `linked_sync_pending()`. Auto-type (`match_window`),
 the platform passkey provider (`platform_passkey_*`, `passkey_metadata`) and use counts span every open vault; a
 use in a vault the account can't upload to stays on this device.

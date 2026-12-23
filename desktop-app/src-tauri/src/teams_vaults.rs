@@ -816,6 +816,16 @@ pub fn save_and_upload(agent: &Agent, vault_id: &str, key: &str) -> Res<()> {
     Ok(())
 }
 
+/// The list without this account, which manages the vault, goes to the server. An error means that the vault is as
+/// before, here and there: nobody may be told that this account left.
+pub(crate) fn upload_leave(agent: &Agent, key: &str) -> Res<()> {
+    match agent.leave_shared(key) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(tr!("errors.teams_new_key_not_there")),
+        Err(e) => Err(pass_err(e)),
+    }
+}
+
 #[tauri::command]
 pub async fn teams_overview(app: AppHandle) -> Res<Value> {
     blocking(move || Ok(overview(&app))).await
@@ -995,11 +1005,14 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             {
                 return Err(reason);
             }
+            if config.webdav.is_none() {
+                return Err(tr!("errors.teams_sign_in_first"));
+            }
             let change = crate::teams_pq::ListChange::start(&app, &agent, &vault, &config.key);
-            vault.leave_shared().map_err(pass_err)?;
-            save_and_upload(&agent, &vault_id, &config.key)?;
+            upload_leave(&agent, &config.key)?;
             // This account can't help them any more, but may tell the ones who stay.
-            no_access = change.after(&agent, &vault, &config.key);
+            let left = agent.shared_vault(&vault_id).unwrap_or(vault);
+            no_access = change.after(&agent, &left, &config.key);
         }
         match backend_of(&app, &config) {
             Some(b @ Backend::Server { .. }) => {

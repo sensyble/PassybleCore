@@ -1777,6 +1777,142 @@ fn a_manager_who_leaves_uploads_the_list_without_them() {
     let members = alice.shared_info().unwrap().members;
     let members: Vec<_> = members.iter().map(|m| m.account.as_str()).collect();
     assert_eq!(members, ["acc_alice"], "the list without Bob isn't on the server");
+    // There is nothing more to upload, and the next sync doesn't bring Bob back.
+    t.agent.sync_shared(&cfg.key).unwrap();
+    assert_eq!(*stored.lock().unwrap(), uploaded);
+    assert_eq!(vault.shared_role(), None);
+}
+
+/// "eng" on a server, where Alice made Bob a manager. `refuse`: [`refusing_server`].
+#[cfg(feature = "webdav")]
+fn bob_manages(t: &Setup, refuse: Arc<Mutex<bool>>) -> (LinkedVaultConfig, Arc<Mutex<Vec<u8>>>) {
+    let mut cfg = configs(t.dir.path())[0].clone();
+    let file = std::fs::read(&cfg.path).unwrap();
+    let alice = Vault::open_shared(&file, &t.alice, None, "alice").unwrap();
+    alice.set_member_role(BOB, MemberRole::Manage).unwrap();
+    let (url, stored) = refusing_server(alice.serialize().unwrap(), refuse);
+    cfg.webdav = Some(pass_core::WebDavConfig {
+        url,
+        username: "bob".into(),
+        password: "demo".into(),
+        pins: Vec::new(),
+    });
+    (cfg.writable, cfg.manage) = (true, true);
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    t.agent.sync_shared(&cfg.key).unwrap();
+    (cfg, stored)
+}
+
+#[cfg(feature = "webdav")]
+fn members_on(t: &Setup, stored: &Mutex<Vec<u8>>) -> Vec<String> {
+    let alice = Vault::open_shared(&stored.lock().unwrap(), &t.alice, None, "alice").unwrap();
+    alice.shared_info().unwrap().members.into_iter().map(|m| m.account).collect()
+}
+
+#[cfg(feature = "webdav")]
+#[test]
+fn a_leave_that_does_not_reach_the_server_changes_nothing() {
+    let t = setup();
+    let refuse = Arc::new(Mutex::new(false));
+    let (cfg, stored) = bob_manages(&t, refuse.clone());
+    let vault = t.agent.shared_vault(&t.eng.1).unwrap();
+    let epoch = vault.shared_info().unwrap().epoch;
+    let before = stored.lock().unwrap().clone();
+
+    *refuse.lock().unwrap() = true;
+    let e = t.agent.leave_shared(&cfg.key).unwrap_err();
+    assert!(pass_agent::core_error_is(&e, "server.members_manager_only"), "{e}");
+    *refuse.lock().unwrap() = false;
+    // Neither here, nor with a later sync, nor after a lock.
+    t.agent.sync_shared(&cfg.key).unwrap();
+    assert_eq!(*stored.lock().unwrap(), before);
+    let own = std::fs::read(&cfg.path).unwrap();
+    let home = t.agent.peek_vault().unwrap();
+    let own = Vault::open_shared_with_home(own, &home, BOB, "pc").unwrap();
+    for v in [t.agent.shared_vault(&t.eng.1).unwrap(), own] {
+        assert_eq!(v.shared_role(), Some(MemberRole::Manage));
+        assert_eq!(v.shared_info().unwrap().epoch, epoch);
+        assert!(!v.sync_pending());
+    }
+
+    // The service says "manage" once more, and this time it works.
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    assert!(t.agent.leave_shared(&cfg.key).unwrap());
+    assert_eq!(members_on(&t, &stored), ["acc_alice"]);
+    // Alice's app sees by that list who left, and replaces the key they made.
+    let alice = Vault::open_shared(&stored.lock().unwrap(), &t.alice, None, "alice").unwrap();
+    assert!(alice.take_members_notice().unwrap().rotated_after_leave);
+    // The service can still be told after an error there: the vault is open, without a role.
+    let left = t.agent.shared_vault(&t.eng.1).unwrap();
+    assert_eq!((left.shared_role(), left.sync_pending()), (None, false));
+}
+
+#[cfg(feature = "webdav")]
+#[test]
+fn a_leave_goes_up_with_the_last_edits_and_after_what_others_did() {
+    let t = setup();
+    let (cfg, stored) = bob_manages(&t, Arc::default());
+    let vault = t.agent.shared_vault(&t.eng.1).unwrap();
+    vault.upsert(login("From Bob", "bob", "pw", SITE)).unwrap();
+    let alice = Vault::open_shared(&stored.lock().unwrap(), &t.alice, None, "alice").unwrap();
+    alice.upsert(login("From Alice", "alice", "pw", SITE)).unwrap();
+    *stored.lock().unwrap() = alice.serialize().unwrap();
+    assert!(t.agent.leave_shared(&cfg.key).unwrap());
+    assert_eq!(members_on(&t, &stored), ["acc_alice"]);
+    let alice = Vault::open_shared(&stored.lock().unwrap(), &t.alice, None, "alice").unwrap();
+    let titles: Vec<_> = alice.items().into_iter().map(|i| i.title).collect();
+    for title in ["From Alice", "From Bob"] {
+        assert!(titles.iter().any(|t| t == title), "{title} is missing: {titles:?}");
+    }
+}
+
+/// Alice's list made at the same time wins over the one without Bob, and still has Bob.
+#[cfg(feature = "webdav")]
+#[test]
+fn a_list_that_wins_over_a_leave_does_not_bring_the_leaver_back() {
+    let t = setup();
+    let (cfg, stored) = bob_manages(&t, Arc::default());
+    let vault = t.agent.shared_vault(&t.eng.1).unwrap();
+    vault.leave_shared().unwrap();
+    let alice = Vault::open_shared(&stored.lock().unwrap(), &t.alice, None, "alice").unwrap();
+    alice.rotate_shared_key().unwrap();
+    alice.rotate_shared_key().unwrap();
+    *stored.lock().unwrap() = alice.serialize().unwrap();
+    t.agent.sync_shared(&cfg.key).unwrap();
+    assert_eq!(members_on(&t, &stored), ["acc_alice"]);
+    assert_eq!(vault.shared_role(), None);
+}
+
+/// The only manager can't leave, and who doesn't manage the vault makes no list: nothing is uploaded.
+#[cfg(feature = "webdav")]
+#[test]
+fn only_a_manager_who_may_leave_uploads_a_list() {
+    let t = setup();
+    let (mut cfg, stored) = bob_manages(&t, Arc::default());
+    let before = stored.lock().unwrap().clone();
+    // The server takes no list, or no upload at all, from Bob.
+    for (writable, manage) in [(true, false), (false, true)] {
+        (cfg.writable, cfg.manage) = (writable, manage);
+        t.agent.set_linked_vaults(vec![cfg.clone()]);
+        assert!(t.agent.leave_shared(&cfg.key).is_err());
+        assert_eq!(*stored.lock().unwrap(), before);
+    }
+    (cfg.writable, cfg.manage) = (true, true);
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+
+    let alice = Vault::open_shared(&before, &t.alice, None, "alice").unwrap();
+    for (role, code) in [(MemberRole::View, "share.not_manager"), (MemberRole::Edit, "share.not_manager")] {
+        alice.set_member_role(BOB, role).unwrap();
+        let file = alice.serialize().unwrap();
+        *stored.lock().unwrap() = file.clone();
+        let e = t.agent.leave_shared(&cfg.key).unwrap_err();
+        assert!(pass_agent::core_error_is(&e, code), "{e}");
+        assert_eq!(*stored.lock().unwrap(), file);
+    }
+    // Without a server there is nobody to give the list to.
+    cfg.webdav = None;
+    t.agent.set_linked_vaults(vec![cfg.clone()]);
+    assert!(!t.agent.leave_shared(&cfg.key).unwrap());
 }
 
 /// The server takes no uploads of the vault (the plan has ended). Alice left with the key: Bob's
