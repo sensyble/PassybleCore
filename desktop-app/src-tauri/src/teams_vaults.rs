@@ -978,26 +978,30 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
         }
         // Signed as a manager, but not one for the server: left as any other member does.
         let manages = manages(&config, &info);
-        let managers = info
+        let managers: Vec<&str> = info
             .members
             .iter()
             .filter(|m| m.role == MemberRole::Manage)
-            .count();
+            .map(|m| m.account.as_str())
+            .collect();
         let mut no_access = Vec::new();
         // Passyble Cloud: asked before the members list changes, so a refusal changes nothing.
         let mut at_service = None;
-        if let (Some(b @ Backend::Cloud { .. }), Some(org)) = (
-            backend_of(&app, &config),
-            config.org.as_deref().or(info.org.as_deref()),
-        ) {
+        let backend = backend_of(&app, &config);
+        let org = config.org.as_deref().or(info.org.as_deref());
+        // Nobody could be told after the list without this account is on the server.
+        if manages && !matches!((&backend, org), (Some(Backend::Server { .. }), _) | (Some(Backend::Cloud { .. }), Some(_))) {
+            return Err(tr!("errors.teams_sign_in_first"));
+        }
+        if let (Some(b @ Backend::Cloud { .. }), Some(org)) = (&backend, org) {
             if manages {
                 let overview = crate::account::with_api(&app, |api, _| api.overview(org))?;
-                crate::teams_admin::may_leave(&overview, &vault_id, b.account_id())?;
+                crate::teams_admin::may_leave(&overview, &vault_id, b.account_id(), &managers)?;
             }
             at_service = Some(crate::teams_admin::service_vault_id(&app, org, &vault_id)?);
         }
         if manages {
-            if managers < 2 {
+            if managers.len() < 2 {
                 return Err(tr!("errors.teams_last_manager"));
             }
             let org = info.org.clone().or_else(|| config.org.clone());
@@ -1014,7 +1018,7 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             let left = agent.shared_vault(&vault_id).unwrap_or(vault);
             no_access = change.after(&agent, &left, &config.key);
         }
-        match backend_of(&app, &config) {
+        match backend {
             Some(b @ Backend::Server { .. }) => {
                 b.api()
                     .remove_member(&config.key, b.account_id())
