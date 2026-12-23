@@ -147,9 +147,10 @@ async function review(code, back) {
   );
   const detailOf = (m) => [matchDetail(m), m.vault_name].filter(Boolean).join(" · ");
   const choices = h("div", { class: "col otpauth-choices" });
+  // "New login" first: it must not sit below a long list of matches.
   const renderChoices = () => mount(choices,
-    matches.map((m) => row(m.id, m.title, detailOf(m), m.suggested)),
-    row(NEW_LOGIN, t("qrscan.new_login"), newLoginTitle(code), false));
+    row(NEW_LOGIN, t("qrscan.new_login"), newLoginTitle(code), false),
+    matches.map((m) => row(m.id, m.title, detailOf(m), m.suggested)));
 
   // "Another login": search over the logins the user may change.
   const results = h("div", { class: "col qr-results" });

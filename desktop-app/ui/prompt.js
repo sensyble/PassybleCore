@@ -133,11 +133,13 @@ function renderCreate(data) {
   const select = h(
     "select",
     { class: "input", id: "attach" },
+    h("option", { value: "", text: t("prompt.create_login") }),
     candidates.map((c) =>
       h("option", { value: c.id, text: c.username ? t("prompt.title_user", { title: c.title, username: c.username }) : c.title }),
     ),
-    h("option", { value: "", text: t("prompt.create_login") }),
   );
+  // Listed first, but a matching login stays the preselected one.
+  select.value = candidates[0]?.id ?? "";
   const save = h("button", { class: "btn primary", type: "submit", text: t("prompt.save_passkey") });
   const cancel = h("button", {
     class: "btn",
