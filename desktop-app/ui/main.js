@@ -18,6 +18,7 @@
 // vault: a message.
 
 import { errorText, h, icon, invoke, listen, onShown, pressEscape, setProblemReporter, t, toast } from "./lib.js";
+import { watchInput } from "./activity.js";
 import { isMac, setPlatform } from "./platform.js";
 import { appKeyCommand } from "./views/app-keys.js";
 import { startTitlebar } from "./titlebar.js";
@@ -36,6 +37,7 @@ import { VaultView } from "./views/vault.js";
 
 const root = document.getElementById("root");
 startTitlebar();
+watchInput(window, () => invoke("note_input").catch(() => {}));
 let view = null;
 let viewName = "";
 // Counts the `status` calls: answers can arrive out of order, and an old one must not undo a newer one.

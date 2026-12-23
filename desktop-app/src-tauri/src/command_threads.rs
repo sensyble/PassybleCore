@@ -101,6 +101,7 @@ pub const ORDERED: &[&str] = &[
     "merge_pair",
     "merge_preview",
     "merge_suggestions",
+    "note_input",
     "otpauth_cancel",
     "otpauth_commit",
     "otpauth_handler_claim",

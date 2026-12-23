@@ -3063,6 +3063,15 @@ pub fn quickpick_generate(app: AppHandle) -> Res<()> {
     Ok(())
 }
 
+/// The user typed or clicked in the main window (activity.js, at most every few seconds): the auto-lock's time
+/// starts again, also while a long note is written and nothing else is asked of the vault.
+#[tauri::command]
+pub fn note_input(app: AppHandle) {
+    if let Some(agent) = app_state(&app).agent() {
+        agent.note_activity();
+    }
+}
+
 #[tauri::command]
 pub fn hide_window(app: AppHandle, window: WebviewWindow) {
     let state = app_state(&app);

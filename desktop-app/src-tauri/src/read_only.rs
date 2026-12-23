@@ -114,6 +114,8 @@ pub const ALLOWED: &[&str] = &[
     "passkey_provider_open",
     "i18n_state",
     "perf_painted",
+    // Keys and clicks in the window keep the vault open; nothing changes.
+    "note_input",
     "window_snap_layouts",
     "get_started",
     "get_started_show",

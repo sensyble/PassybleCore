@@ -367,6 +367,7 @@ fn main() {
         .invoke_handler(read_only::gate(tauri::generate_handler![
             commands::status,
             webview_memory::perf_painted,
+            commands::note_input,
             commands::vault_suggestions,
             commands::pick_vault_file,
             commands::pick_vault_save,

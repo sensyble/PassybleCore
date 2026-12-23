@@ -3,6 +3,7 @@
 const COMMANDS: &[&str] = &[
     "status",
     "perf_painted",
+    "note_input",
     "ai_tools_state",
     "ai_tools_revoke",
     "ai_tools_clear_log",

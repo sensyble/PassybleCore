@@ -9,6 +9,7 @@
       "permissions": [
         "core:event:default",
         "allow-perf-painted",
+        "allow-note-input",
         "allow-status",
         "allow-ai-tools-state",
         "allow-ai-tools-revoke",
