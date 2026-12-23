@@ -26,6 +26,8 @@ use crate::share::members::{
     wrap_member_key_pq, CertFile, CertRef, GenesisFile, MemberFile, MembersFile, Rejected, SignedKem, Verified, MAX_MEMBERS,
 };
 use crate::share::contacts::PERSONAL_SCOPE;
+#[cfg(feature = "sync-core")]
+use crate::share::UploadCopy;
 use crate::share::{
     manager_ids, GroupMember, MemberChange, MemberInfo, MemberRole, MembersNotice, QuantumStatus,
     ShareTrust, SharedInfo, SharedKind,
@@ -2119,17 +2121,6 @@ impl Vault {
         self.snapshot()
     }
 
-    /// The server took the [`Vault::upload_copy`] with this mark: its members list is one the user's
-    /// other devices can get. Then store the vault again if it is dirty, and
-    /// [`Vault::remember_trust_of`]. An older mark than the last one does nothing.
-    #[cfg(feature = "sync-core")]
-    pub fn mark_uploaded(&self, mark: &str) {
-        let mut inner = self.lock();
-        if inner.note_members_uploaded(mark) {
-            inner.mark_dirty();
-        }
-    }
-
     /// The server refused an upload since this account may not change the members list. `true` if a sync
     /// should look at the server's list once more: this vault may go back to it.
     #[cfg(feature = "webdav")]
@@ -2299,6 +2290,28 @@ impl Vault {
             self.delete_permanently(id.to_string())?;
         }
         Ok(added)
+    }
+}
+
+/// For an app that uploads a shared vault's file by itself: Android taking a vault over (UniFFI).
+#[cfg(feature = "sync-core")]
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl Vault {
+    /// [`Vault::upload_copy`] as a record. Never upload [`Vault::serialize`]: that is the file for this
+    /// device.
+    pub fn upload_copy_marked(&self) -> Result<UploadCopy> {
+        let (file, mark) = self.upload_copy()?;
+        Ok(UploadCopy { file, mark })
+    }
+
+    /// The server took the [`Vault::upload_copy`] with this mark: its members list is one the user's
+    /// other devices can get. Then store the vault again if it is dirty, and
+    /// [`Vault::remember_trust_of`]. An older mark than the last one does nothing.
+    pub fn mark_uploaded(&self, mark: &str) {
+        let mut inner = self.lock();
+        if inner.note_members_uploaded(mark) {
+            inner.mark_dirty();
+        }
     }
 }
 
