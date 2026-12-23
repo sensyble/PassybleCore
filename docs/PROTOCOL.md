@@ -799,12 +799,24 @@ record MemberInfo { account, role: MemberRole, group: Option<String> /* "via Eng
                                      listed key is unusable */,
                     unsigned_key: bool = false /* with waiting: a key without the member's signature. They may still open the
                                                   vault, until the next change of the members or the key. waiting without
-                                                  it: no access */ }
+                                                  it: no access */,
+                    unusable_key: bool = false /* with waiting, classic vaults only: the listed key can't be used. An update
+                                                  doesn't help: they sign in again, and a manager confirms their new keys */ }
 record SharedInfo { vault_id, kind, org: Option<String>, created_by, created_at, epoch: u64, key_epoch: u64, signed_by,
                     account /* this device's */, role, members: Vec<MemberInfo>,
                     anchored: bool /* false: first use, show the signer */,
                     signer_fingerprint: Option<String> /* of signed_by; None when they left the list */,
-                    quantum_resistant: bool /* file version 5 (or 4): X-Wing wraps only, ARCHITECTURE.md §15.17 */ }
+                    quantum_resistant: bool /* file version 5 (or 4): X-Wing wraps only, ARCHITECTURE.md §15.17 */,
+                    key_change_due: bool = false /* somebody who left has the key until a manager's device writes the vault;
+                                                    every member sees it */,
+                    old_copy: bool = false /* open_old_copy: to read only */ }
+enum CanConfirm { Yes, No, Unknown /* a record by an app up to 0.1.4 doesn't say: allowed, the app says so */ }
+record OldCopyPreview { signed_by, signer_fingerprint: Option<String>, signer_status: PinStatus,
+                        epoch: u64, key_epoch: u64, quantum_resistant: bool, remembered_epoch: u64, remembered_key_epoch: u64,
+                        remembered_quantum_resistant: bool, accepted_before: bool, lists_behind: Option<u64>,
+                        key_replaced_since: bool /* items may have been changed by somebody who left: say it, ask */,
+                        written_at: i64 /* what the file says; nobody signs it */, role: MemberRole, can_confirm: CanConfirm,
+                        members: Vec<MemberInfo>, pins: Vec<MemberPin>, changes: Vec<MemberChange>, confirm: String }
 record QuantumStatus { quantum_resistant: bool, behind: Vec<String>, can_upgrade: bool, can_grant: bool }
 enum MemberChange { Add { keys: PublicKeys, role, group: Option<String> }, SetRole { account, role },
                     SetGroup { account, group }, ReplaceKeys { keys } /* rotates */, Remove { account } /* rotates */ }
@@ -821,11 +833,14 @@ fn Vault::publish_keys_for(account: &str) -> Result<PublicKeys>         // the b
 fn Vault::keys_need_publish(account: &str, published: Option<PublicKeys>) -> Result<bool>   // after each sync of the home vault
 fn Vault::user_keyset(account: &str) -> Result<Option<UserKeyset>>
 fn Vault::store_user_keyset(keyset: &UserKeyset) -> Result<()>
-fn Vault::remember_trust_of(shared: &Vault) -> Result<bool>   // after `shared` is stored and uploaded; then save the home vault.
-    // Remembers the newest list that is stored somewhere, never one that is only in memory (ARCHITECTURE.md §15.4);
+fn Vault::remember_trust_of(shared: &Vault) -> Result<bool>   // at any time, best after each sync; then save the home vault.
+    // Remembers the newest list the server has, never one that is only on this device (ARCHITECTURE.md §15.4);
     // also keeps `shared`'s unconfirmed member changes in the home vault's local file (never uploaded), which
     // open_shared_with_home takes back, so a change that loses to a concurrent one after a restart is applied again
-fn Vault::forget_share_trust(vault_id: &str) -> Result<()>     // after the user confirmed the signer
+fn Vault::forget_share_trust(vault_id: &str) -> Result<()>     // after the user confirmed the signer (share.members_unverified);
+    // not for share.members_rollback: that is old_copy_preview
+fn Vault::old_copy_preview(file: Vec<u8>, account: &str) -> Result<OldCopyPreview>   // after share.members_rollback; changes nothing.
+    // Conflict share.old_copy_not_needed: open it as usual
 // Rust only: stored_share_trust(vault_id) -> Option<ShareTrust>, remember_share_trust(&ShareTrust) -> Result<bool>,
 // Vault::open_shared(&[u8], &UserKeyset, Option<&ShareTrust>, &str), Vault::share_trust() -> Option<ShareTrust>.
 
@@ -835,8 +850,31 @@ constructor Vault::open_shared_with_home(file: Vec<u8>, home: &Vault, account: &
     // Crypto: list not signed by a manager / not a member / other keys / can't be tied to what this device knows;
     // Conflict: an older list than this user's devices accepted (download again), or another vault under this id.
     // is_dirty() right after it: a change is due (a new key after a manager left, a lost member change). Then, in this
-    // order: pq_maintain(directory) for a manager, serialize / save_snapshot + mark_saved, store, upload (If-Match),
-    // take_members_notice, home.remember_trust_of(shared), save home (ARCHITECTURE.md §15.5)
+    // order: set_members_allowed, set_upload_allowed, pq_maintain(directory) for a manager, save_snapshot + store + mark_saved, sync, store again
+    // if dirty, take_members_notice, home.remember_trust_of(shared), save home (ARCHITECTURE.md §15.5)
+fn Vault::set_upload_allowed(allowed: bool)  // false: the server takes no uploads of it. No member change is then made here:
+    // share.no_upload (InvalidInput) has to be shown, nobody was added or removed
+fn Vault::set_members_allowed(allowed: bool) // whoami's `manage`, after every open and every whoami; true for a vault that
+    // isn't on a Passyble server. false: no members list is made here, whatever the signed list says. A change the user asks
+    // for is share.members_not_allowed (InvalidInput): show it, nobody was added or removed. Items sync as usual. If this
+    // device made a list already, the next sync goes back to the server's, once that no longer has this account as a manager
+    // (MembersNotice.dropped), and until then fails with server.members_manager_only (Network). Item edits stay in the vault.
+    // The same error while somebody who left has the key and another manager in the signed list could replace it; if this
+    // account is the only one, the vault goes up and MembersNotice.key_change_failed says so once
+fn Vault::members_allowed() -> bool          // false after a sync in which the server refused a list, too: then pass false to
+    // set_members_allowed, so that the next whoami's true counts again
+fn Vault::recall_trust_of(shared: &Vault)    // on the home vault, before every sync of shared: what the user's other devices saw
+fn Vault::take_unsent_edits(own_file: Vec<u8>) -> UnsentEdits // on the vault just opened from a download, before it is stored over
+    // own_file, which no longer opens: None, Taken: write over it (Taken: store and upload). Unproven, Unreadable, NotAllowed:
+    // nothing was taken, keep own_file under another name first and tell the user
+constructor Vault::open_old_copy(file: Vec<u8>, home: &Vault, account: &str, device_id: &str) -> Result<Vault>   // to read only:
+    // everything else is InvalidInput share.old_copy. Try open_shared_with_home with every new download
+fn Vault::is_old_copy() -> bool
+fn Vault::confirm_old_copy(home: &Vault, confirmed: &str, items_may_be_changed: bool, remove: Vec<String>,
+                           directory: Vec<PublicKeys>) -> Result<SharedInfo>
+    // a manager: a new list and key on top of what is remembered; then save, upload, remember_trust_of. share.old_copy_changed:
+    // preview again; share.old_copy_items: key_replaced_since needs items_may_be_changed; share.not_manager
+// Rust only, for an app that uploads by itself: upload_copy() -> Result<(Vec<u8>, String /* mark */)>, mark_uploaded(mark)
 fn Vault::is_shared() -> bool
 fn Vault::shared_info() -> Option<SharedInfo>
 fn Vault::shared_role() -> Option<MemberRole>
@@ -993,7 +1031,10 @@ come back from every server call and from WebDAV sync (`webdav_sync`, `webdav_do
 instead of reading a plain "authentication failed": `read_only_member` (a view or fill member's upload),
 `subscription_inactive` (the organisation's plan ended: read-only), `account_suspended`, `cloud_managed` (a
 self-hosted route on Passyble Cloud), `no_vault_access` (no longer a member), `not_vault_manager`,
-`member_via_group` (access through a department). `SHARED_VAULT_ERRORS` (Rust) lists them.
+`member_via_group` (access through a department), `members_manager_only` (the upload has another members list than
+the server's, and this account doesn't manage the vault there: the changes stay on this device and go out once a
+manager's app has synced; `webdav_sync` first tries to go back to the server's list, ARCHITECTURE.md §15.5).
+`SHARED_VAULT_ERRORS` (Rust) lists them.
 
 ## 2. Desktop agent IPC (agent ⇄ native host ⇄ extension)
 
@@ -1550,7 +1591,7 @@ the vault that holds it. With one vault open the extension shows no vault names.
 `no_keyset` (the account's keys aren't in this home vault: set up sharing on this device first), `not_a_member`
 (removed from the vault), `keys_mismatch` (shared with other keys of this account), `untrusted` (a members list
 this device can't check: compare the manager's fingerprint in the desktop app), `rollback` (an older list than this
-device accepted), `read_only_member`, `subscription_inactive`, `account_suspended`, `network`, `internal`.
+device accepted), `read_only_member`, `members_manager_only` (the server doesn't take this device's members list; the vault stays open and usable), `subscription_inactive`, `account_suspended`, `network`, `internal`.
 Older extensions treat unknown error codes as a failed request, which is what they are.
 
 **Other methods across vaults.** `logins.find`, `logins.search`, `passkey.find`, `icons.get`, `cards.list`,

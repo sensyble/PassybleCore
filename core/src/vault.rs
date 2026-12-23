@@ -29,6 +29,10 @@ mod contacts;
 pub(crate) use contacts::test_home_pinning;
 mod field_merge;
 mod handover;
+mod local_list;
+mod net_change;
+mod old_copy;
+mod own_file;
 mod pins;
 mod shared;
 mod teams;
@@ -37,6 +41,8 @@ pub use account::{
 };
 use account::{AccountRecoveryCopy, AccountSlot};
 use field_merge::{ItemMeta, Joined, Side, META_KEY};
+pub use old_copy::{CanConfirm, OldCopyPreview};
+pub use own_file::UnsentEdits;
 pub use pins::MAX_PINNED_VAULTS;
 pub use teams::AdminRecoveryStatus;
 use shared::SharedState;
@@ -396,6 +402,10 @@ pub(crate) struct VaultFile {
     /// one after the app restarted is still applied again. Older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_members: Option<Sealed>,
+    /// This device's own file of a shared vault only, never uploaded: whether the server has its members
+    /// list, and unconfirmed member changes ([`local_list::LocalList`]). Older clients drop it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_list: Option<Sealed>,
     /// Local file only, never uploaded or exported: this device's automatic breach-check state
     /// ([`crate::breach_watch`]), sealed with the vault key (AAD [`breach_watch_aad`]). Older
     /// clients drop it; the checks then start over.
@@ -665,7 +675,7 @@ fn local_files_aad(vault_id: &str) -> Vec<u8> {
 
 /// Unconfirmed member changes of shared vaults, kept in the home vault: by shared vault id, the
 /// digest of the list each change made and the changes, the oldest first.
-pub(crate) type PendingMembers = BTreeMap<String, Vec<(String, Vec<crate::share::MemberChange>)>>;
+pub(crate) type PendingMembers = BTreeMap<String, local_list::PendingChanges>;
 
 fn prev_key_aad(vault_id: &str) -> Vec<u8> {
     format!("pass/prevkey/v1:{vault_id}").into_bytes()
@@ -1528,6 +1538,202 @@ impl Inner {
         item
     }
 
+    /// The items of `remote`, sealed with `remote_key`, for [`Vault::merge_parsed`].
+    fn merge_items(
+        &mut self,
+        remote: &VaultFile,
+        remote_key: &Key,
+        same_key: bool,
+        on_old_key: OnOldKey,
+    ) -> Result<MergeStats> {
+        let mut review = OldKeyReview {
+            key_id: key_id(remote_key),
+            budget: 0,
+            passkeys: KnownPasskeys::new(),
+        };
+        if matches!(on_old_key, OnOldKey::Review) {
+            review.budget = MAX_QUARANTINED.saturating_sub(self.quarantined_count());
+            review.passkeys = self.known_passkeys();
+        }
+
+        let mut stats = MergeStats::default();
+        // Passwords of the version that lost a merge that the winner shows no sign of having
+        // seen ([`unseen_passwords`]): kept in the winner's password history below.
+        let mut rescued: BTreeMap<String, Rescue> = BTreeMap::new();
+        for remote_record in &remote.items {
+            match on_old_key {
+                OnOldKey::Merge => {}
+                // The members who stay follow the new list and re-encrypt their own edits.
+                OnOldKey::Ignore => {
+                    stats.unchanged += 1;
+                    continue;
+                }
+                OnOldKey::Review => {
+                    self.review_old_key_record(
+                        remote,
+                        remote_key,
+                        &mut review,
+                        remote_record,
+                        &mut stats,
+                    );
+                    continue;
+                }
+            }
+            if self.join_record(remote, remote_key, same_key, remote_record, &mut stats) {
+                continue;
+            }
+            // The whole-item rule: a tombstone on either side, or a version without merge
+            // metadata (an older client's, a conflict copy, a legacy record).
+            let remote_version = (remote_record.updated_at, remote_record.device_id.as_str());
+            let newer = match self.records.get(&remote_record.id) {
+                None => true,
+                Some(local) => remote_version > local.version(),
+            };
+            if !newer {
+                stats.unchanged += 1;
+                // An older version of an item this vault has: ours wins. If it is an edit made
+                // without having seen ours (another device's concurrent change), its password
+                // must not vanish with it. Only strictly older live records are opened, so an
+                // ordinary sync (the same versions on both sides) decrypts nothing here. The one
+                // exception is a rescue version ([`RESCUE_MARK`]) of the same item on both
+                // sides: two devices may each have rescued other passwords into it, so both are
+                // read and joined into the next one.
+                let local = self.records.get(&remote_record.id).filter(|local| {
+                    remote_version < local.version()
+                        || (remote_version == local.version() && is_rescue(&local.device_id))
+                });
+                let local_item = local.and_then(|local| local.item.as_ref());
+                let local_has_meta = local.is_some_and(|local| local.meta.is_some());
+                if let (Some(local_item), false) = (local_item, remote_record.deleted) {
+                    if let Ok((older, true)) =
+                        decrypt_record(&remote.vault_id, remote_key, remote_record)
+                    {
+                        if let Some(older) = older.item {
+                            let rescue = Rescue {
+                                passwords: unseen_passwords(&older, local_item),
+                                losers: if local_has_meta { Vec::new() } else { vec![older] },
+                            };
+                            if !rescue.is_empty() {
+                                let entry = rescued.entry(remote_record.id.clone()).or_default();
+                                entry.passwords.extend(rescue.passwords);
+                                entry.losers.extend(rescue.losers);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            let decrypted = decrypt_record(&remote.vault_id, remote_key, remote_record);
+            let (mut record, authentic) = match decrypted {
+                Ok(decrypted) => decrypted,
+                // A damaged copy of an item this vault has (e.g. an old ciphertext given a new
+                // timestamp): keep ours, and the next sync uploads it over the damaged one.
+                Err(PassError::Corrupt(_)) if self.records.contains_key(&remote_record.id) => {
+                    stats.unchanged += 1;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            // A version nobody vouches for (an older client's record, or cleartext metadata
+            // edited by the file's host: a forged tombstone, a bumped timestamp) may add an item
+            // this vault has never seen, but never replaces or deletes one it has. The next sync
+            // uploads this vault's version over it (`remote_is_behind`).
+            if !authentic && self.records.contains_key(&record.id) {
+                stats.unchanged += 1;
+                continue;
+            }
+            if !same_key {
+                // Re-encrypted with the current key on the next save.
+                record.sealed = None;
+            }
+            // A passkey's WebAuthn PRF secret never changes (src/prf.rs): a copy of a passkey
+            // this vault has, with another key, keeps ours (sealed again on the next save).
+            if let (Some(local), Some(remote_item)) = (
+                self.records.get(&record.id).and_then(|r| r.item.as_ref()),
+                record.item.as_mut(),
+            ) {
+                if crate::prf::keep_prf_secrets(&local.passkeys, &mut remote_item.passkeys) {
+                    record.sealed = None;
+                }
+            }
+            let existed = self
+                .records
+                .get(&record.id)
+                .is_some_and(|r| r.item.is_some());
+            match (&record.item, existed) {
+                (None, true) => stats.deleted += 1,
+                (None, false) => stats.unchanged += 1,
+                (Some(_), true) => stats.updated += 1,
+                (Some(_), false) => stats.added += 1,
+            }
+            // The remote version replaces ours: keep our password if it never saw it.
+            let local_item = self.records.get(&record.id).and_then(|r| r.item.as_ref());
+            if let (Some(kept), Some(local_item)) = (record.item.as_ref(), local_item) {
+                let rescue = Rescue {
+                    passwords: unseen_passwords(local_item, kept),
+                    losers: if record.meta.is_some() {
+                        Vec::new()
+                    } else {
+                        vec![local_item.clone()]
+                    },
+                };
+                if !rescue.is_empty() {
+                    let entry = rescued.entry(record.id.clone()).or_default();
+                    entry.passwords.extend(rescue.passwords);
+                    entry.losers.extend(rescue.losers);
+                }
+            }
+            self.note_ts(record.updated_at);
+            self.records.insert(record.id.clone(), record);
+            self.changed();
+        }
+        // Each rescued password goes into the winning version's history, as a new version of the
+        // item right after the winner's ([`RESCUE_MARK`]), which the next sync spreads. Every
+        // device that sees the same versions makes the same rescue (password, date and order are
+        // fixed), so the copies agree, and nothing is rescued twice: afterwards the password is in
+        // the history.
+        // A winner without merge metadata also gets what only newer clients write
+        // ([`carry_over`]) from the versions it beat.
+        for (id, rescue) in rescued {
+            let Some(winner) = self.records.get(&id) else {
+                continue;
+            };
+            let Some(item) = winner.item.as_ref() else {
+                continue;
+            };
+            let mut kept = with_rescued(item, &rescue.passwords);
+            if winner.meta.is_none() {
+                for lost in &rescue.losers {
+                    carry_over(&mut kept, lost);
+                }
+            }
+            if kept == *item {
+                continue;
+            }
+            let ts = winner.updated_at;
+            let device_id = format!("{}{RESCUE_MARK}", winner.device_id);
+            kept.updated_at = ts;
+            // The winner's merge metadata, for the rescue version, with the password part
+            // (whose history the rescue changed) under a stamp of its own: an edit made on top of
+            // the winner without having seen the rescue doesn't drop the rescued passwords.
+            let meta = winner
+                .meta
+                .as_ref()
+                .map(|meta| field_merge::rescued(meta, &kept, (ts, device_id.clone())));
+            let record = Record {
+                id: id.clone(),
+                updated_at: ts,
+                device_id,
+                item: Some(kept),
+                sealed: None,
+                meta,
+            };
+            self.records.insert(id, record);
+            self.changed();
+        }
+        Ok(stats)
+    }
+
     /// Whether the record `id` holds a quarantined copy ([`quarantine_copy`]), live or in the
     /// trash.
     fn quarantined(&self, id: &str) -> bool {
@@ -2092,9 +2298,19 @@ impl Inner {
     ///
     /// A new vault key that is due ([`Inner::change_due`]) is made first.
     fn encode_file(&mut self, local: bool) -> Result<Vec<u8>> {
-        self.settle_members();
+        self.refuse_old_copy()?;
+        if local {
+            self.settle_members();
+        } else {
+            self.settle_for_upload();
+        }
         let mut file = self.seal_all()?;
         if local {
+            if let Some(shared) = self.shared.as_mut() {
+                let list =
+                    shared.local_list(&self.vault_id, &self.device_id, &self.vk, &file.items)?;
+                file.local_list = Some(list);
+            }
             file.sync = self.sync.clone();
             if !self.pending_members.is_empty() {
                 let json = Zeroizing::new(
@@ -2212,6 +2428,7 @@ impl Inner {
                 items,
                 sync: None,
                 local_members: None,
+                local_list: None,
                 breach_watch: None,
                 local_files: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
@@ -2238,6 +2455,7 @@ impl Inner {
                 items,
                 sync: None,
                 local_members: None,
+                local_list: None,
                 breach_watch: None,
                 local_files: None,
                 previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
@@ -2263,6 +2481,7 @@ impl Inner {
             items,
             sync: None,
             local_members: None,
+            local_list: None,
             breach_watch: None,
             local_files: None,
             previous_keys: self.previous_keys.iter().map(|(_, s)| s.clone()).collect(),
@@ -2541,6 +2760,10 @@ impl Vault {
     #[cfg(feature = "sync-core")]
     pub(crate) fn snapshot(&self) -> Result<(Vec<u8>, String)> {
         let mut inner = self.lock();
+        if inner.upload_refused() {
+            return Err(PassError::Network(tr!("server.members_manager_only")));
+        }
+        inner.note_key_stays();
         let bytes = inner.encode_file(false)?;
         let fingerprint = inner.fingerprint();
         inner.note_members_sent(&fingerprint);
@@ -2820,7 +3043,6 @@ impl Vault {
         inner.purge_expired(now_ms());
         let bytes = inner.encode_file(true)?;
         inner.dirty = false;
-        inner.note_members_stored();
         Ok(bytes)
     }
 
@@ -2831,7 +3053,6 @@ impl Vault {
         let mut inner = self.lock();
         inner.purge_expired(now_ms());
         let bytes = inner.encode_file(true)?;
-        inner.note_members_snapshot();
         Ok(SaveSnapshot {
             bytes,
             generation: inner.dirty_generation,
@@ -2842,7 +3063,6 @@ impl Vault {
     /// dirty flag, unless something changed since that snapshot was taken.
     pub fn mark_saved(&self, generation: u64) {
         let mut inner = self.lock();
-        inner.note_members_written(generation);
         if inner.dirty_generation == generation {
             inner.dirty = false;
         }
@@ -2850,7 +3070,8 @@ impl Vault {
 
     /// True when the vault has changes that are not saved to its file yet.
     pub fn is_dirty(&self) -> bool {
-        self.lock().dirty
+        let inner = self.lock();
+        inner.dirty && !inner.is_old_copy()
     }
 
     /// True when this vault holds changes the sync server had not seen as of the last successful
@@ -2858,13 +3079,14 @@ impl Vault {
     /// don't count here; see [`Vault::usage_sync_pending`] and [`Vault::usage_sync_due`].
     pub fn sync_pending(&self) -> bool {
         let inner = self.lock();
-        inner.change_due() || inner.unsynced().0
+        !inner.is_old_copy() && (inner.change_due() || inner.unsynced().0)
     }
 
     /// True when this vault has usage counts the sync server hasn't seen. The next sync (for any
     /// reason) uploads them; on their own they wait for [`Vault::usage_sync_due`].
     pub fn usage_sync_pending(&self) -> bool {
-        self.lock().unsynced().1
+        let inner = self.lock();
+        !inner.is_old_copy() && inner.unsynced().1
     }
 
     /// True when usage counts have waited for a sync for [`USAGE_SYNC_INTERVAL_MS`] (6 hours) at
@@ -3548,6 +3770,12 @@ impl Vault {
     pub(crate) fn check_writable(&self) -> Result<()> {
         self.lock().check_writable()
     }
+
+    /// `Err` for an older copy of a shared vault ([`Vault::open_old_copy`]): it isn't synced, nor are its
+    /// files uploaded or cleaned up by what it knows.
+    pub(crate) fn refuse_old_copy(&self) -> Result<()> {
+        self.lock().refuse_old_copy()
+    }
 }
 
 /// Settings kept in the vault ([`crate::settings`]).
@@ -3688,6 +3916,7 @@ impl Vault {
         if remote.vault_id != inner.vault_id || remote.is_shared() != inner.shared.is_some() {
             return Err(PassError::Conflict(tr!("vault.different_vault")));
         }
+        inner.refuse_old_copy()?;
         if inner.shared.is_some() {
             // The members list first: a newer list may bring a new key, which the items below
             // are then merged with.
@@ -3718,191 +3947,7 @@ impl Vault {
         } else {
             OnOldKey::Review
         };
-        let mut review = OldKeyReview {
-            key_id: key_id(&remote_key),
-            budget: 0,
-            passkeys: KnownPasskeys::new(),
-        };
-        if matches!(on_old_key, OnOldKey::Review) {
-            review.budget = MAX_QUARANTINED.saturating_sub(inner.quarantined_count());
-            review.passkeys = inner.known_passkeys();
-        }
-
-        let mut stats = MergeStats::default();
-        // Passwords of the version that lost a merge that the winner shows no sign of having
-        // seen ([`unseen_passwords`]): kept in the winner's password history below.
-        let mut rescued: BTreeMap<String, Rescue> = BTreeMap::new();
-        for remote_record in &remote.items {
-            match on_old_key {
-                OnOldKey::Merge => {}
-                // The members who stay follow the new list and re-encrypt their own edits.
-                OnOldKey::Ignore => {
-                    stats.unchanged += 1;
-                    continue;
-                }
-                OnOldKey::Review => {
-                    inner.review_old_key_record(
-                        remote,
-                        &remote_key,
-                        &mut review,
-                        remote_record,
-                        &mut stats,
-                    );
-                    continue;
-                }
-            }
-            if inner.join_record(remote, &remote_key, same_key, remote_record, &mut stats) {
-                continue;
-            }
-            // The whole-item rule: a tombstone on either side, or a version without merge
-            // metadata (an older client's, a conflict copy, a legacy record).
-            let remote_version = (remote_record.updated_at, remote_record.device_id.as_str());
-            let newer = match inner.records.get(&remote_record.id) {
-                None => true,
-                Some(local) => remote_version > local.version(),
-            };
-            if !newer {
-                stats.unchanged += 1;
-                // An older version of an item this vault has: ours wins. If it is an edit made
-                // without having seen ours (another device's concurrent change), its password
-                // must not vanish with it. Only strictly older live records are opened, so an
-                // ordinary sync (the same versions on both sides) decrypts nothing here. The one
-                // exception is a rescue version ([`RESCUE_MARK`]) of the same item on both
-                // sides: two devices may each have rescued other passwords into it, so both are
-                // read and joined into the next one.
-                let local = inner.records.get(&remote_record.id).filter(|local| {
-                    remote_version < local.version()
-                        || (remote_version == local.version() && is_rescue(&local.device_id))
-                });
-                let local_item = local.and_then(|local| local.item.as_ref());
-                let local_has_meta = local.is_some_and(|local| local.meta.is_some());
-                if let (Some(local_item), false) = (local_item, remote_record.deleted) {
-                    if let Ok((older, true)) =
-                        decrypt_record(&remote.vault_id, &remote_key, remote_record)
-                    {
-                        if let Some(older) = older.item {
-                            let rescue = Rescue {
-                                passwords: unseen_passwords(&older, local_item),
-                                losers: if local_has_meta { Vec::new() } else { vec![older] },
-                            };
-                            if !rescue.is_empty() {
-                                let entry = rescued.entry(remote_record.id.clone()).or_default();
-                                entry.passwords.extend(rescue.passwords);
-                                entry.losers.extend(rescue.losers);
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            let decrypted = decrypt_record(&remote.vault_id, &remote_key, remote_record);
-            let (mut record, authentic) = match decrypted {
-                Ok(decrypted) => decrypted,
-                // A damaged copy of an item this vault has (e.g. an old ciphertext given a new
-                // timestamp): keep ours, and the next sync uploads it over the damaged one.
-                Err(PassError::Corrupt(_)) if inner.records.contains_key(&remote_record.id) => {
-                    stats.unchanged += 1;
-                    continue;
-                }
-                Err(e) => return Err(e),
-            };
-            // A version nobody vouches for (an older client's record, or cleartext metadata
-            // edited by the file's host: a forged tombstone, a bumped timestamp) may add an item
-            // this vault has never seen, but never replaces or deletes one it has. The next sync
-            // uploads this vault's version over it (`remote_is_behind`).
-            if !authentic && inner.records.contains_key(&record.id) {
-                stats.unchanged += 1;
-                continue;
-            }
-            if !same_key {
-                // Re-encrypted with the current key on the next save.
-                record.sealed = None;
-            }
-            // A passkey's WebAuthn PRF secret never changes (src/prf.rs): a copy of a passkey
-            // this vault has, with another key, keeps ours (sealed again on the next save).
-            if let (Some(local), Some(remote_item)) = (
-                inner.records.get(&record.id).and_then(|r| r.item.as_ref()),
-                record.item.as_mut(),
-            ) {
-                if crate::prf::keep_prf_secrets(&local.passkeys, &mut remote_item.passkeys) {
-                    record.sealed = None;
-                }
-            }
-            let existed = inner
-                .records
-                .get(&record.id)
-                .is_some_and(|r| r.item.is_some());
-            match (&record.item, existed) {
-                (None, true) => stats.deleted += 1,
-                (None, false) => stats.unchanged += 1,
-                (Some(_), true) => stats.updated += 1,
-                (Some(_), false) => stats.added += 1,
-            }
-            // The remote version replaces ours: keep our password if it never saw it.
-            let local_item = inner.records.get(&record.id).and_then(|r| r.item.as_ref());
-            if let (Some(kept), Some(local_item)) = (record.item.as_ref(), local_item) {
-                let rescue = Rescue {
-                    passwords: unseen_passwords(local_item, kept),
-                    losers: if record.meta.is_some() {
-                        Vec::new()
-                    } else {
-                        vec![local_item.clone()]
-                    },
-                };
-                if !rescue.is_empty() {
-                    let entry = rescued.entry(record.id.clone()).or_default();
-                    entry.passwords.extend(rescue.passwords);
-                    entry.losers.extend(rescue.losers);
-                }
-            }
-            inner.note_ts(record.updated_at);
-            inner.records.insert(record.id.clone(), record);
-            inner.changed();
-        }
-        // Each rescued password goes into the winning version's history, as a new version of the
-        // item right after the winner's ([`RESCUE_MARK`]), which the next sync spreads. Every
-        // device that sees the same versions makes the same rescue (password, date and order are
-        // fixed), so the copies agree, and nothing is rescued twice: afterwards the password is in
-        // the history.
-        // A winner without merge metadata also gets what only newer clients write
-        // ([`carry_over`]) from the versions it beat.
-        for (id, rescue) in rescued {
-            let Some(winner) = inner.records.get(&id) else {
-                continue;
-            };
-            let Some(item) = winner.item.as_ref() else {
-                continue;
-            };
-            let mut kept = with_rescued(item, &rescue.passwords);
-            if winner.meta.is_none() {
-                for lost in &rescue.losers {
-                    carry_over(&mut kept, lost);
-                }
-            }
-            if kept == *item {
-                continue;
-            }
-            let ts = winner.updated_at;
-            let device_id = format!("{}{RESCUE_MARK}", winner.device_id);
-            kept.updated_at = ts;
-            // The winner's merge metadata, for the rescue version, with the password part
-            // (whose history the rescue changed) under a stamp of its own: an edit made on top of
-            // the winner without having seen the rescue doesn't drop the rescued passwords.
-            let meta = winner
-                .meta
-                .as_ref()
-                .map(|meta| field_merge::rescued(meta, &kept, (ts, device_id.clone())));
-            let record = Record {
-                id: id.clone(),
-                updated_at: ts,
-                device_id,
-                item: Some(kept),
-                sealed: None,
-                meta,
-            };
-            inner.records.insert(id, record);
-            inner.changed();
-        }
+        let stats = inner.merge_items(remote, &remote_key, same_key, on_old_key)?;
         // A header wrapping an older key is never adopted, whatever its timestamp, and neither is
         // one the vault key doesn't vouch for (VaultFile::header_auth): the file's host could
         // otherwise replace the wrapped key or the KDF parameters (or replay an old password's

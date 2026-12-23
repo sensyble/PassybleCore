@@ -34,6 +34,19 @@ fn bytes(v: &Vault) -> Vec<u8> {
     v.serialize().unwrap()
 }
 
+/// The server has what `v` has.
+fn uploaded(v: &Vault) -> Vec<u8> {
+    let (file, mark) = v.upload_copy().unwrap();
+    v.mark_uploaded(&mark);
+    file
+}
+
+/// The same home vault on the user's other device, which has what was uploaded of it.
+fn synced(home: &Vault) -> Arc<Vault> {
+    let key = home.export_vault_key();
+    Vault::unlock_with_key(home.snapshot().unwrap().0, key, "phone".into()).unwrap()
+}
+
 fn json(file: &[u8]) -> Value {
     serde_json::from_slice(file).unwrap()
 }
@@ -1020,11 +1033,12 @@ fn any_later_list_or_key_makes_it_stale() {
         change(&t);
         assert!(!t.vault.handover_current(made.handover.clone()), "{what}");
         let new = bytes(&t.vault);
+        let before = t.vault.lock_fingerprint_for_tests();
         assert!(
             err_is(t.open(&new, &made), "share.handover_stale"),
             "{what}"
         );
-        assert_eq!(bytes(&t.vault), new);
+        assert_eq!(t.vault.lock_fingerprint_for_tests(), before);
         // A new handover follows the new list; with the file from before it, the download is what
         // is old, not the handover.
         if what != "a second manager" {
@@ -1122,8 +1136,8 @@ fn known_limit_an_old_file_with_its_handover_opens_if_the_owner_says_yes() {
     assert_eq!(asked.not_seen, [ED, VIC]);
     let branch = t.open(&old, &made).unwrap();
     assert!(Vault::open_shared(&bytes(&branch), &t.vic, None, "vic").is_ok());
-    // Not if one of Olga's devices saw the list without Vic, which is stored by then.
-    bytes(&t.vault);
+    // Not if one of Olga's devices saw the list without Vic, which the server has by then.
+    uploaded(&t.vault);
     t.olga_home.remember_trust_of(&t.vault).unwrap();
     assert!(err_is(t.preview(&old, &made), "share.members_rollback"));
 
@@ -1596,8 +1610,8 @@ fn a_vault_that_got_no_new_key_is_not_handed_out() {
         // Keys that can't sign for Olga.
         let broken = open();
         broken.lock().shared.as_mut().unwrap().keyset = keys(OLGA);
-        assert!(err_is(with_new_key(broken), "error.internal"));
-        assert!(with_new_key(open()).is_ok());
+        assert!(err_is(with_new_key(broken, &t.olga_home), "error.internal"));
+        assert!(with_new_key(open(), &t.olga_home).is_ok());
     }
 }
 
@@ -2105,6 +2119,98 @@ fn a_used_handover_does_not_answer_for_a_later_one() {
     }
 }
 
+/// The server doesn't know yet that Olga manages the vault, and refuses the file with the handover's list.
+/// The old list, without her as a manager, doesn't undo the handover.
+#[test]
+fn a_handover_waits_for_the_server_to_know_the_new_manager() {
+    for (pq, role) in [
+        (true, None),
+        (true, Some(MemberRole::Edit)),
+        (false, None),
+        (false, Some(MemberRole::View)),
+    ] {
+        let t = team_with(pq, role);
+        let file = uploaded(&t.vault);
+        let made = t.create().unwrap();
+        let v = t.open(&file, &made).unwrap();
+        v.upsert(login("Olga's")).unwrap();
+        let before = v.shared_info();
+        v.set_members_allowed(false);
+        assert!(v.upload_copy().is_err());
+        v.merge_remote(file).unwrap();
+        assert_eq!(v.shared_info(), before);
+        assert_eq!(v.shared_role(), Some(MemberRole::Manage));
+        assert!(v.take_members_notice().is_none_or(|n| n.dropped.is_empty()));
+        v.set_members_allowed(true);
+        let ed = Vault::open_shared(&uploaded(&v), &t.ed, None, "ed").unwrap();
+        assert!(titles(&ed).contains(&"Olga's".to_string()));
+
+        // Nor does somebody seal one whom the server takes no list from.
+        t.vault.set_members_allowed(false);
+        assert!(err_is(t.create(), "share.members_not_allowed"));
+    }
+}
+
+/// The owner's app remembers the vault before it is uploaded, and the upload fails. What is remembered is the
+/// list the server has: the handover can be used again, here and on the owner's other device.
+#[test]
+fn a_handover_whose_upload_failed_can_be_used_again() {
+    for (pq, role, stored) in [
+        (true, None, true),
+        (true, Some(MemberRole::View), false),
+        (false, None, false),
+        (false, Some(MemberRole::View), true),
+    ] {
+        let t = team_with(pq, role);
+        let file = uploaded(&t.vault);
+        let made = t.create().unwrap();
+        let first = t.open(&file, &made).unwrap();
+        if stored {
+            bytes(&first);
+        }
+        t.olga_home.remember_trust_of(&first).unwrap();
+        let on_server = t.vault.share_trust();
+        assert!(on_server.is_some());
+        assert_eq!(t.olga_home.stored_share_trust(&first.vault_id()), on_server);
+
+        // Neither the restarted app nor a second try is stopped by it.
+        let own = bytes(&first);
+        let again =
+            Vault::open_shared_with_home(own.clone(), &t.olga_home, OLGA, "olga-pc").unwrap();
+        assert_eq!(again.shared_info(), first.shared_info());
+        assert_eq!(again.share_trust(), on_server);
+        // Opened with the handover, its own file says the same.
+        let finished = t.open(&own, &made).unwrap();
+        assert_eq!(finished.share_trust(), on_server);
+        assert!(!t.preview(&file, &made).unwrap().finished);
+        assert!(t.open(&file, &made).is_ok());
+        let phone = synced(&t.olga_home);
+        let secret = made.release_secret();
+        let second = t.open_as(&file, &made.handover, &secret, &phone).unwrap();
+        assert_eq!(second.shared_role(), Some(MemberRole::Manage));
+
+        // Once it is uploaded, that is the list to remember.
+        let finished = uploaded(&second);
+        phone.remember_trust_of(&second).unwrap();
+        assert_eq!(
+            phone.stored_share_trust(&first.vault_id()),
+            second.share_trust()
+        );
+        assert_ne!(second.share_trust(), on_server);
+        assert!(err_is(
+            t.open_as(&file, &made.handover, &secret, &phone),
+            "share.members_rollback"
+        ));
+        // And the first device goes on with what the other one did.
+        assert!(t.open(&finished, &made).is_ok());
+        again.merge_remote(finished).unwrap();
+        t.olga_home.remember_trust_of(&again).unwrap();
+        let ed = Vault::open_shared(&uploaded(&again), &t.ed, None, "ed").unwrap();
+        ed.merge_remote(uploaded(&second)).unwrap();
+        assert_eq!(titles(&ed), ["Router"]);
+    }
+}
+
 // The same question without a handover.
 
 /// `file` with the list in which Mia makes Olga the manager and is gone.
@@ -2208,11 +2314,45 @@ fn without_a_handover_it_opens_after_the_same_question() {
         ));
         copy.merge_remote(after.clone()).unwrap();
         assert!(Vault::open_shared(&after, &t.ed, None, "ed").is_ok());
+        uploaded(&taken);
         t.olga_home.remember_trust_of(&taken).unwrap();
         // The old one can't be offered again.
         assert!(err_is(ask(&t, &left), "share.members_rollback"));
         assert!(err_is(
             take(&t, &left, &asked.confirm),
+            "share.members_rollback"
+        ));
+    }
+}
+
+/// As with a handover: the list that is remembered before the upload is the one that was downloaded.
+#[test]
+fn a_takeover_whose_upload_failed_can_be_done_again() {
+    for (pq, stored) in [(true, true), (true, false), (false, true), (false, false)] {
+        let t = team_with(pq, Some(MemberRole::View));
+        let left = left_in_one_list(&t, &uploaded(&t.vault));
+        let confirm = ask(&t, &left).unwrap().confirm;
+        let first = take(&t, &left, &confirm).unwrap();
+        if stored {
+            bytes(&first);
+        }
+        t.olga_home.remember_trust_of(&first).unwrap();
+        let trust = t.olga_home.stored_share_trust(&first.vault_id()).unwrap();
+        assert_eq!(trust.path.last().unwrap().digest, confirm);
+
+        let own = bytes(&first);
+        let again = Vault::open_shared_with_home(own, &t.olga_home, OLGA, "olga-pc").unwrap();
+        assert_eq!(again.shared_info(), first.shared_info());
+        assert_eq!(ask(&t, &left).unwrap().confirm, confirm);
+        assert!(take(&t, &left, &confirm).is_ok());
+        let phone = synced(&t.olga_home);
+        let asked = phone.takeover_preview(left.clone(), OLGA, None).unwrap();
+        let second =
+            Vault::open_takeover(left.clone(), &phone, OLGA, "phone", &asked.confirm).unwrap();
+        uploaded(&second);
+        phone.remember_trust_of(&second).unwrap();
+        assert!(err_is(
+            phone.takeover_preview(left, OLGA, None),
             "share.members_rollback"
         ));
     }
@@ -2287,6 +2427,7 @@ fn without_the_list_before_nothing_is_asked_or_opened() {
         path: vec![cert_ref(&vault_id, &genesis, &list.cert).unwrap()],
         vault_id,
         genesis,
+        managers: None,
     };
     for known in [false, true] {
         if known {

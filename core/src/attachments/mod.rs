@@ -937,6 +937,7 @@ impl Vault {
     /// stored is no error, so it never keeps the vault file from being written: it stays pending
     /// and [`Vault::attachments_waiting`] says why. Save the vault afterwards.
     pub fn attachments_upload(&self, remote: Arc<dyn BlobStore>) -> Result<u32> {
+        self.refuse_old_copy()?;
         let remote = Blocking(remote.as_ref());
         let entered = ready(entering_storage(self, &remote, FOLDER));
         let uploaded = ready(upload_pending(self, &remote, FOLDER));
@@ -959,6 +960,7 @@ impl Vault {
     /// in the last 24 hours, and drops unreferenced blobs from the cache. Returns how many blobs
     /// were deleted from `remote`. Save the vault afterwards.
     pub fn attachments_collect(&self, remote: Arc<dyn BlobStore>, now_ms: i64) -> Result<u32> {
+        self.refuse_old_copy()?;
         let remote = Blocking(remote.as_ref());
         ready(gc::collect(self, &remote, now_ms, true, true))
     }
@@ -1006,6 +1008,7 @@ impl Vault {
         remote: Arc<dyn BlobStore>,
         now_ms: i64,
     ) -> Result<u32> {
+        self.refuse_old_copy()?;
         let remote = Blocking(remote.as_ref());
         ready(gc::collect(self, &remote, now_ms, true, false))
     }

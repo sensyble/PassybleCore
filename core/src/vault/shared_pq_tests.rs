@@ -793,7 +793,8 @@ fn each_member_adds_about_3_kb_to_a_version_4_file() {
                 .collect(),
         )
         .unwrap();
-        bytes(&v).len()
+        // As uploaded: this device's own file also has the changes nobody else confirmed yet.
+        v.snapshot().unwrap().0.len()
     };
     let per_member = (size(true) - size(false)) / 11;
     assert!(

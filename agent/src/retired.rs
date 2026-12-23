@@ -106,7 +106,11 @@ impl Agent {
         let _one = self.shared_lock();
         if let Some(open) = self.shared_vault(&vault.vault_id()) {
             let late = vault.save_snapshot()?;
-            open.merge_remote(late.bytes)?;
+            // The open one may have another members list and key by now: then the merge takes no items.
+            let merged = open.merge_remote(late.bytes.clone());
+            if merged.is_err() || !open.is_on_current_key(late.bytes.clone()) {
+                self.take_or_keep(&open, &path, late.bytes)?;
+            }
             vault.mark_saved(late.generation);
             return self.write_shared(&path, &open);
         }
@@ -114,7 +118,13 @@ impl Agent {
             return forgotten();
         }
         let bytes = self.store.read(&path).map_err(super::io_err)?;
-        vault.merge_remote(bytes)?;
+        if let Err(e) = vault.merge_remote(bytes) {
+            // Not this one's file any more (removed from the vault meanwhile, say).
+            let late = vault.save_snapshot()?;
+            self.keep_file(&path, &late.bytes, &vault.vault_id())?;
+            vault.mark_saved(late.generation);
+            return Err(e);
+        }
         self.write_shared(&path, vault)
     }
 }

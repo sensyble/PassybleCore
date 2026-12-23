@@ -28,6 +28,18 @@ pub(super) fn bytes(v: &Vault) -> Vec<u8> {
     v.serialize().unwrap()
 }
 
+/// The server has `v`'s file now, this one.
+pub(super) fn sent(v: &Vault) -> Vec<u8> {
+    let (file, fingerprint) = v.snapshot().unwrap();
+    v.set_sync_state(crate::vault::SyncState {
+        url: "demo".into(),
+        etag: None,
+        fingerprint,
+        bytes: None,
+    });
+    file
+}
+
 pub(super) fn members_of(file: &[u8]) -> MembersFile {
     parse_file(file).unwrap().members.unwrap()
 }
@@ -44,7 +56,8 @@ pub(super) fn err_is(r: Result<impl std::fmt::Debug>, key: &str) -> bool {
             | PassError::Conflict(t)
             | PassError::InvalidInput(t)
             | PassError::NotFound(t)
-            | PassError::Corrupt(t),
+            | PassError::Corrupt(t)
+            | PassError::Network(t),
         ) => t,
         other => panic!("expected {key}, got {other:?}"),
     };
