@@ -329,6 +329,46 @@ fn a_swapped_file_brings_nothing_in() {
     }
 }
 
+/// Neither file has anything unsent. That says nothing about this vault: it lacks all of the first one, and the
+/// second only has its id.
+#[test]
+fn a_synced_file_of_another_vault_is_kept() {
+    for t in teams() {
+        let carol = carols(&t);
+        let own = bytes(&carol);
+        let fresh = on_pc(&uploaded(&t.vault), &t.carol);
+        assert_eq!(fresh.take_unsent_edits(own.clone()), UnsentEdits::None);
+
+        let other = Vault::create_shared(&t.carol, SharedKind::Org, None, PC).unwrap();
+        other.upsert(login("Other")).unwrap();
+        uploaded(&other);
+        assert_eq!(
+            fresh.take_unsent_edits(bytes(&other)),
+            UnsentEdits::Unproven
+        );
+
+        let id = fresh.vault_id();
+        let genesis = crate::share::members::sign_genesis(&id, &t.carol, 1, "org", None).unwrap();
+        let mut same_id: Value = serde_json::from_slice(&own).unwrap();
+        same_id["genesis"] = serde_json::to_value(genesis).unwrap();
+        // Also with items that aren't here at all.
+        for items in [None, Some(&other)] {
+            if let Some(other) = items {
+                let other: Value = serde_json::from_slice(&bytes(other)).unwrap();
+                same_id["items"] = other["items"].clone();
+            }
+            let file = serde_json::to_vec(&same_id).unwrap();
+            assert_eq!(fresh.take_unsent_edits(file), UnsentEdits::Unproven);
+        }
+        // Or without saying which vault it is of.
+        same_id.as_object_mut().unwrap().remove("genesis").unwrap();
+        same_id["items"] = Value::Array(Vec::new());
+        let file = serde_json::to_vec(&same_id).unwrap();
+        assert!(fresh.take_unsent_edits(file).keep_file());
+        assert!(!fresh.is_dirty());
+    }
+}
+
 #[test]
 fn a_damaged_file_changes_nothing() {
     for t in teams() {

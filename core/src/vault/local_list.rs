@@ -65,7 +65,7 @@ impl PendingChanges {
 #[serde(default)]
 pub(super) struct Notes {
     /// The `vk_commitment` of the key about which the user was told that somebody who left has it
-    /// ([`super::SharedState::note_key_stays`]).
+    /// ([`super::Vault::take_members_notice`]).
     pub(super) told_key: Option<String>,
     /// Digests of the lists, not on the server yet, with a new key the user asked for.
     pub(super) own_keys: Vec<String>,

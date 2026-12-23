@@ -217,7 +217,6 @@ impl SharedState {
             self.notice.rotated_after_leave = false;
             if key_known_outside(vault_id, &self.genesis_digest, &self.members) {
                 self.notice.key_change_failed = true;
-                self.notes.told_key = Some(self.members.cert.vk_commitment.clone());
             }
         }
     }
@@ -240,13 +239,22 @@ impl SharedState {
     }
 
     /// The vault goes up with a key that somebody who left has, since nobody else could replace it
-    /// ([`Inner::upload_refused`]). The user is told, once for each key. `true` if that is news.
-    fn note_key_stays(&mut self, vault_id: &str) -> bool {
+    /// ([`Inner::upload_refused`]). The user is told, once for each key: until the app has taken the notice
+    /// ([`SharedState::note_told`]) that stays to be done, also after a restart.
+    fn note_key_stays(&mut self, vault_id: &str) {
+        let told = self.notes.told_key.as_ref() == Some(&self.members.cert.vk_commitment);
+        self.notice.key_change_failed |= !told && self.key_stays(vault_id);
+    }
+
+    /// The app has `notice` now, to tell the user. `true` if that is to be remembered.
+    fn note_told(&mut self, vault_id: &str, notice: &MembersNotice) -> bool {
         let key = Some(&self.members.cert.vk_commitment);
-        let news = self.key_stays(vault_id) && self.notes.told_key.as_ref() != key;
+        // The key may have been replaced since: nobody has been told anything about the new one.
+        let news = notice.key_change_failed
+            && self.notes.told_key.as_ref() != key
+            && key_known_outside(vault_id, &self.genesis_digest, &self.members);
         if news {
             self.notes.told_key = key.cloned();
-            self.notice.key_change_failed = true;
         }
         news
     }
@@ -1208,9 +1216,8 @@ impl Inner {
     /// [`SharedState::note_key_stays`], for a file that goes up.
     #[cfg(feature = "sync-core")]
     pub(super) fn note_key_stays(&mut self) {
-        let shared = self.shared.as_mut();
-        if shared.is_some_and(|s| s.note_key_stays(&self.vault_id)) {
-            self.mark_dirty();
+        if let Some(shared) = self.shared.as_mut() {
+            shared.note_key_stays(&self.vault_id);
         }
     }
 
@@ -1867,15 +1874,20 @@ impl Vault {
     /// nothing happened or for a personal vault. After an open it is complete once the vault was
     /// written: ask after [`Vault::pq_maintain`] and the save, not before.
     pub fn take_members_notice(&self) -> Option<MembersNotice> {
-        let mut inner = self.lock();
+        let mut guard = self.lock();
+        let inner = &mut *guard;
         let shared = inner.shared.as_mut().filter(|s| s.old.is_none())?;
         let mut notice = std::mem::take(&mut shared.notice);
+        let told = shared.note_told(&inner.vault_id, &notice);
         // Only those who are still without it.
         let waits = |account: &String| {
             let entry = shared.members.entry(account);
             entry.is_some_and(|e| no_access(&shared.members, e))
         };
         notice.lost_access.retain(waits);
+        if told {
+            inner.mark_dirty();
+        }
         (!notice.is_empty()).then_some(notice)
     }
 

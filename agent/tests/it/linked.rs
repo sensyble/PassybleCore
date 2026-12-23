@@ -2053,7 +2053,7 @@ fn a_synced_copy_is_replaced_without_a_word() {
 }
 
 /// Somebody who was removed, or a damaged disk: what is there isn't taken over, and isn't thrown away
-/// either. A few such files are kept.
+/// either, however many such files there are.
 #[cfg(feature = "webdav")]
 #[test]
 fn a_file_that_isnt_this_devices_own_is_kept_beside_and_brings_nothing_in() {
@@ -2095,10 +2095,19 @@ fn a_file_that_isnt_this_devices_own_is_kept_beside_and_brings_nothing_in() {
             }
             agent.save_and_lock_as(LockKind::Full).unwrap();
         }
-        assert_eq!(u.kept().len(), (i + 1).min(5));
+        assert_eq!(u.kept().len(), i + 1);
     }
-    // The newest.
-    assert!(std::fs::read(u.kept().last().unwrap()).unwrap() == damaged[5]);
+    let kept: Vec<Vec<u8>> = u.kept().iter().map(|p| std::fs::read(p).unwrap()).collect();
+    assert!(std::iter::once(&swapped).chain(&damaged).all(|bytes| kept.contains(bytes)));
+
+    // One without an edit the vault lacks goes when the vault opens, and no other.
+    let done = u.kept()[0].with_file_name("eng-not-merged-1.vault");
+    std::fs::write(&done, u.server.lock().unwrap().clone()).unwrap();
+    let agent = u.restart(None);
+    assert!(agent.shared_vault(&u.t.eng.1).is_some());
+    assert!(!done.exists());
+    assert_eq!(u.kept().len(), 7);
+    agent.save_and_lock_as(LockKind::Full).unwrap();
 
     // Deleting the vault from this device takes them along.
     let agent = u.restart(None);

@@ -799,21 +799,41 @@ fn the_only_managers_edits_go_up_and_she_is_told_once() {
         let alice = open_with_home(server.clone(), &home).unwrap();
         alice.set_members_allowed(false);
         assert_eq!(told(&alice), None);
-        // What was said is stored, also if nothing else changed.
-        let unchanged = open_with_home(server.clone(), &home).unwrap();
-        unchanged.set_members_allowed(false);
-        unchanged.mark_saved(unchanged.save_snapshot().unwrap().generation);
-        assert!(!unchanged.is_dirty());
-        unchanged.upload_copy().unwrap();
-        assert!(unchanged.is_dirty());
+        // Until the app has asked for the notice nobody has read it: it comes again after a restart. Then
+        // that is stored, also if nothing else changed.
+        let mut unchanged = open_with_home(server.clone(), &home).unwrap();
+        for taken in [false, false, true, true] {
+            unchanged.set_members_allowed(false);
+            unchanged.upload_copy().unwrap();
+            unchanged.upload_copy().unwrap();
+            unchanged.mark_saved(unchanged.save_snapshot().unwrap().generation);
+            assert!(!unchanged.is_dirty());
+            if taken {
+                let first = told(&unchanged).is_some();
+                assert_eq!(unchanged.is_dirty(), first);
+                assert_eq!(told(&unchanged), None);
+            }
+            unchanged = open_with_home(bytes(&unchanged), &home).unwrap();
+        }
+        assert_eq!(
+            unchanged
+                .lock()
+                .shared
+                .as_ref()
+                .unwrap()
+                .notes
+                .told_key
+                .as_ref(),
+            Some(&members_of(&server).cert.vk_commitment)
+        );
         alice.upsert(login("Mine")).unwrap();
         bytes(&alice);
         assert_eq!(told(&alice), None, "nothing has gone up");
         let file = sent(&alice);
         assert!(server_takes(&server, &file));
         assert_eq!(titles(&open(&file, &t.carol).unwrap()), ["Mine", "Router"]);
-        assert!(alice.is_dirty());
         assert_eq!(told(&alice), Some(true));
+        assert!(alice.is_dirty());
         alice.upsert(login("Next")).unwrap();
         sent(&alice);
         assert_eq!(told(&alice), None);
@@ -840,6 +860,24 @@ fn the_only_managers_edits_go_up_and_she_is_told_once() {
         restarted.upsert(login("After Bob")).unwrap();
         sent(&restarted);
         assert_eq!(told(&restarted), Some(true));
+    }
+}
+
+/// Alice's phone replaced the key before the app on her PC asked for the notice. That says nothing about the new
+/// key, which the next one who leaves has.
+#[test]
+fn a_late_notice_about_an_old_key_counts_for_that_one_only() {
+    for t in teams() {
+        let server = bytes(&mallory_left(&t, &sent(&t.vault)));
+        let alice = open_with_home(server.clone(), &home_of(&t)).unwrap();
+        alice.set_members_allowed(false);
+        sent(&alice);
+        let phone = open(&server, &t.alice).unwrap();
+        alice.merge_remote(sent(&phone)).unwrap();
+        assert!(!alice.shared_info().unwrap().key_change_due);
+        assert!(alice.take_members_notice().unwrap().key_change_failed);
+        let told = alice.lock().shared.as_ref().unwrap().notes.told_key.clone();
+        assert_eq!(told, None);
     }
 }
 
