@@ -35,6 +35,11 @@ export function shownRole(signed, row) {
   return signed === "manage" && row && row.shown_role ? row.shown_role : signed;
 }
 
+/** The own role in open vault `v` (`vault_items_vaults`), as the lists of vaults to choose from show it. */
+export function vaultRoleLabel(v) {
+  return roleLabel(shownRole(v.role, v));
+}
+
 export function roleHint(role) {
   switch (role) {
     case "manage":

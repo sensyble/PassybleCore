@@ -607,6 +607,11 @@ pub(crate) fn shown_role(manage: bool, writable: bool, role: MemberRole) -> Memb
     }
 }
 
+/// [`shown_role`] in the vault of `config`.
+fn role_here(config: Option<&LinkedVaultConfig>, role: MemberRole) -> MemberRole {
+    config.map_or(role, |c| shown_role(c.manage, c.writable, role))
+}
+
 pub fn overview(app: &AppHandle) -> Value {
     let state = app_state(app);
     let agent = state.agent();
@@ -632,9 +637,8 @@ pub fn overview(app: &AppHandle) -> Value {
                     v["members_count"] = json!(info.as_ref().map(|i| i.members.len()));
                     v["my_role"] = role_str(s.vault.as_ref().and_then(|r| r.role));
                     let config = configs.iter().find(|c| c.key == s.key);
-                    let shown = s.vault.as_ref().and_then(|r| r.role);
-                    let shown = shown.map(|role| config.map_or(role, |c| shown_role(c.manage, c.writable, role)));
-                    v["shown_role"] = role_str(shown);
+                    let role = s.vault.as_ref().and_then(|r| r.role);
+                    v["shown_role"] = role_str(role.map(|role| role_here(config, role)));
                     v["old_copy"] = json!(only_older(&s, info.as_ref()));
                     v["kind"] = json!(s.vault.as_ref().map(|r| r.kind));
                     v["anchored"] = json!(info.as_ref().map(|i| i.anchored));
@@ -810,6 +814,16 @@ pub fn save_and_upload(agent: &Agent, vault_id: &str, key: &str) -> Res<()> {
         return Err(pass_err(e));
     }
     Ok(())
+}
+
+/// The list without this account, which manages the vault, goes to the server. An error means that the vault is as
+/// before, here and there: nobody may be told that this account left.
+pub(crate) fn upload_leave(agent: &Agent, key: &str) -> Res<()> {
+    match agent.leave_shared(key) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(tr!("errors.teams_new_key_not_there")),
+        Err(e) => Err(pass_err(e)),
+    }
 }
 
 #[tauri::command]
@@ -991,11 +1005,14 @@ pub async fn shared_vault_leave(app: AppHandle, vault_id: String) -> Res<Value> 
             {
                 return Err(reason);
             }
+            if config.webdav.is_none() {
+                return Err(tr!("errors.teams_sign_in_first"));
+            }
             let change = crate::teams_pq::ListChange::start(&app, &agent, &vault, &config.key);
-            vault.leave_shared().map_err(pass_err)?;
-            save_and_upload(&agent, &vault_id, &config.key)?;
+            upload_leave(&agent, &config.key)?;
             // This account can't help them any more, but may tell the ones who stay.
-            no_access = change.after(&agent, &vault, &config.key);
+            let left = agent.shared_vault(&vault_id).unwrap_or(vault);
+            no_access = change.after(&agent, &left, &config.key);
         }
         match backend_of(&app, &config) {
             Some(b @ Backend::Server { .. }) => {
@@ -1603,11 +1620,23 @@ pub fn parse_role(role: &str) -> Res<MemberRole> {
 
 #[tauri::command]
 pub fn vault_items_vaults(app: AppHandle) -> Value {
-    let vaults: Vec<VaultRef> = app_state(&app)
-        .agent()
-        .map(|a| a.open_vaults().into_iter().map(|(r, _)| r).collect())
-        .unwrap_or_default();
-    json!(vaults)
+    json!(app_state(&app).agent().map(|a| open_rows(&a)).unwrap_or_default())
+}
+
+/// The open vaults for the pages that let the user choose one, each with the role to show ([`shown_role`]).
+pub(crate) fn open_rows(agent: &Agent) -> Vec<Value> {
+    let configs = agent.linked_configs();
+    let status = agent.linked_status();
+    let config = |id: &str| {
+        let key = &status.iter().find(|s| s.vault.as_ref().is_some_and(|r| r.id == id))?.key;
+        configs.iter().find(|c| c.key == *key)
+    };
+    let row = |r: VaultRef| {
+        let mut v = json!(r);
+        v["shown_role"] = role_str(r.role.map(|role| role_here(config(&r.id), role)));
+        v
+    };
+    agent.open_vaults().into_iter().map(|(r, _)| row(r)).collect()
 }
 
 /// Shows an opened emergency access vault in the vault view beside the others, until the next

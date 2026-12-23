@@ -1798,6 +1798,55 @@ impl Agent {
         self.sync_shared(key).map(|_| ())
     }
 
+    /// This account, a manager, leaves shared vault `key` ([`Vault::leave_shared`]) and the list without it goes to
+    /// the server. Tell the service only after `Ok(true)`: it takes no more uploads from this account then.
+    ///
+    /// All of it happens in a copy, so that nothing has changed on this device if the upload fails: a leave that
+    /// stays behind here would go up with a later sync, and nobody would tell the service. `Ok(false)`: nothing was
+    /// uploaded (no server, read-only mode), or the server's list still has this account.
+    pub fn leave_shared(&self, key: &str) -> Result<bool, PassError> {
+        // Built on what the others did meanwhile, and the last edits made here go up while they can.
+        if self.sync_shared(key)?.is_none() {
+            return Ok(false);
+        }
+        let _one_at_a_time = self.sync_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let (config, home) = self.config_and_home(key)?;
+        let open = self.state().linked.open.iter().find(|o| o.key == key).map(|o| o.vault.clone());
+        let vault = open.ok_or_else(|| PassError::NotFound("that shared vault isn't open".into()))?;
+        let Some(webdav) = config.webdav.clone() else {
+            return Ok(false);
+        };
+        let device = self.cfg().device_id.clone();
+        let copy = Vault::open_shared_with_home(vault.save_snapshot()?.bytes, &home, &config.account, &device)?;
+        self.attach_file_cache(&copy, &config.path);
+        config.limit(&copy);
+        copy.leave_shared()?;
+        let result = self.exchange_shared(&config, &copy, webdav);
+        self.note_members_refusal(&config, &copy);
+        match result {
+            // The server's list is without this account already.
+            Err(e) if core_error_is(&e, "share.removed") => return Ok(true),
+            result => result?,
+        };
+        // Another manager's change may have won, and the leave no longer be possible after it.
+        if copy.shared_role().is_some() || copy.sync_pending() {
+            return Ok(false);
+        }
+        // It is on the server whatever happens here.
+        {
+            let _one = self.shared_lock();
+            if let Err(e) = self.write_shared(&config.path, &copy) {
+                eprintln!("pass-agent: could not save a shared vault after leaving it: {e}");
+            }
+        }
+        self.adopt_opened(vec![(key.to_string(), copy)], Vec::new(), true);
+        self.remember_linked();
+        if let Err(e) = self.save() {
+            eprintln!("pass-agent: could not save the vault after leaving a shared one: {e}");
+        }
+        Ok(true)
+    }
+
     fn sync_shared_with(
         &self,
         config: &LinkedVaultConfig,
@@ -1865,7 +1914,10 @@ impl Agent {
         webdav: pass_core::WebDavConfig,
     ) -> Result<pass_core::SyncResult, PassError> {
         config.limit(vault);
-        if config.writable && vault.can_edit() {
+        // A list without this account that isn't on the server yet can only be one this device made, when its
+        // manager left. Everybody else who can't edit never uploads.
+        let left = vault.shared_role().is_none() && vault.sync_pending();
+        if config.writable && (vault.can_edit() || (config.manage && left)) {
             let mut result = pass_core::webdav_sync(vault.clone(), webdav.clone())?;
             // A lost member change applied again by the merge, or a key replaced after a manager
             // left: upload it now rather than at the next edit.

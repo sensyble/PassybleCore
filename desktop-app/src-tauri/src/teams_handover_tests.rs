@@ -1108,6 +1108,85 @@ fn a_removal_while_the_members_app_is_closed_ends_with_the_owners_yes() {
     assert_eq!(acme.olga.receive(), Receiving::default());
 }
 
+/// What only this device needs is in its own file, never in the one everybody downloads.
+#[test]
+fn the_take_over_uploads_nothing_only_this_device_needs() {
+    let acme = Acme::released();
+    let q = one_question(&acme.olga.receive()).clone();
+    assert!(matches!(acme.olga.accept(&q).unwrap(), Taken::Done(_)));
+    let file: Value = serde_json::from_slice(&acme.files.bytes()).unwrap();
+    for part in ["local_list", "local_members", "local_files", "breach_watch", "sync"] {
+        assert!(file.get(part).is_none_or(Value::is_null), "{part} is on the server");
+    }
+}
+
+/// A manager leaves one vault: the server has the list without them before anybody is told, or nothing has changed.
+#[test]
+fn a_leave_is_on_the_server_or_nothing_has_changed() {
+    let acme = Acme::new();
+    let vault = acme.mia.vault();
+    vault.add_member(acme.olga.keyset().public_keys(), MemberRole::Manage, None, &acme.mia.home()).unwrap();
+    acme.mia.agent.save_shared(&vault.vault_id()).unwrap();
+    acme.mia.agent.sync_shared(KEY).unwrap();
+    let before = acme.files.bytes();
+    acme.files.down.store(true, Ordering::SeqCst);
+    crate::teams_vaults::upload_leave(&acme.mia.agent, KEY).unwrap_err();
+    acme.files.down.store(false, Ordering::SeqCst);
+    assert_eq!(acme.mia.vault().shared_role(), Some(MemberRole::Manage));
+    acme.mia.agent.sync_shared(KEY).unwrap();
+    assert_eq!(acme.files.bytes(), before);
+
+    crate::teams_vaults::upload_leave(&acme.mia.agent, KEY).unwrap();
+    let info = acme.ed_reads().shared_info().unwrap();
+    assert_eq!(managers(&info), [OLGA]);
+    assert!(info.key_change_due && info.members.iter().all(|m| m.account != MIA));
+}
+
+/// Max manages the vault too, leaves it and stays in the Team. Mia is the only manager then, and their handover needs a
+/// signed list without Max: the one Max's app uploaded. (Where it is missing, the vault waits, see
+/// `a_manager_who_left_the_team_is_taken_out_first_and_one_still_in_it_is_not`.)
+#[test]
+fn after_a_manager_left_only_the_vault_its_handover_is_made() {
+    const MAX: &str = "acc_max";
+    let acme = Acme::new();
+    let max = Device::new(MAX, &acme.service);
+    acme.s().people.insert(MAX.into());
+    let vault = acme.mia.vault();
+    let keys = max.keyset().public_keys();
+    pin(&acme.mia.home(), &keys);
+    vault.add_member(keys, MemberRole::Manage, None, &acme.mia.home()).unwrap();
+    acme.mia.agent.save_shared(&vault.vault_id()).unwrap();
+    let view = acme.mia.refresh().unwrap();
+    assert!(view.vaults.is_empty(), "two managers: nothing to hand over");
+    acme.allow(&view);
+
+    max.agent.set_linked_vaults(vec![max.config(&acme.url)]);
+    max.agent.sync_shared(KEY).unwrap();
+    crate::teams_vaults::upload_leave(&max.agent, KEY).unwrap();
+    // The new list, its managers for the service, and the handover may each take a refresh.
+    for _ in 0..3 {
+        acme.mia.refresh().unwrap();
+    }
+    assert_eq!(managers(&vault.shared_info().unwrap()), [MIA]);
+    assert_eq!(acme.mia.refresh().unwrap().vaults[0].status, Ready::Ready);
+    assert!(acme.s().prepared.is_some());
+}
+
+#[test]
+fn the_vaults_to_choose_from_show_the_role_that_counts() {
+    let acme = Acme::new();
+    let shown = |manage: bool| {
+        let mut configs = acme.mia.agent.linked_configs();
+        configs[0].manage = manage;
+        acme.mia.agent.set_linked_vaults(configs);
+        let rows = crate::teams_vaults::open_rows(&acme.mia.agent);
+        assert!(rows[0]["home"] == json!(true) && rows[0]["shown_role"].is_null());
+        assert_eq!(rows[1]["role"], "manage");
+        rows[1]["shown_role"].clone()
+    };
+    assert_eq!((shown(true), shown(false)), (json!("manage"), json!("edit")));
+}
+
 /// Dan's keys, and the same as his Passyble from before 0.2 had published them.
 fn dan() -> (PublicKeys, PublicKeys) {
     let keys = UserKeyset::generate("acc_dan").unwrap().public_keys();
