@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-handover-dismiss"
+description = "Enables the handover_dismiss command without any pre-configured scope."
+commands.allow = ["handover_dismiss"]
+
+[[permission]]
+identifier = "deny-handover-dismiss"
+description = "Denies the handover_dismiss command without any pre-configured scope."
+commands.deny = ["handover_dismiss"]

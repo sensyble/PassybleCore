@@ -49,6 +49,22 @@ impl KnownKeys {
         keys
     }
 
+    /// The keys for a member of a vault whose signed list has the fingerprint `listed`: `given` by the server when they
+    /// are those keys with their quantum-resistant part, else the ones seen before for exactly that fingerprint. A
+    /// server can leave a person out or answer with other keys, and must not hold an upgrade back that way.
+    pub fn listed(&self, account: &str, listed: &str, given: Option<PublicKeys>) -> Option<PublicKeys> {
+        let fits = |k: &PublicKeys| k.account == account && k.has_kem() && k.verify().is_ok() && key_of(k).1 == listed;
+        match given {
+            Some(keys) if fits(&keys) => Some(keys),
+            given => self
+                .keys
+                .get(&(account.to_string(), listed.to_string()))
+                .filter(|k| fits(k))
+                .cloned()
+                .or(given),
+        }
+    }
+
     fn keep(&self, keys: &PublicKeys) {
         let write = || -> std::io::Result<()> {
             if let Some(dir) = self.path.parent() {
@@ -64,14 +80,20 @@ impl KnownKeys {
     }
 }
 
+fn with_known<T>(f: impl FnOnce(&mut KnownKeys) -> T) -> T {
+    static KNOWN: Mutex<Option<KnownKeys>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap_or_else(|p| p.into_inner());
+    f(known.get_or_insert_with(|| KnownKeys::load(&crate::settings::local_dir().join("known-keys.jsonl"))))
+}
+
 /// [`KnownKeys::strongest`] with this PC's file. For every answer of a server with someone's keys.
 pub fn strongest(keys: PublicKeys) -> PublicKeys {
-    static KNOWN: Mutex<Option<KnownKeys>> = Mutex::new(None);
-    KNOWN
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .get_or_insert_with(|| KnownKeys::load(&crate::settings::local_dir().join("known-keys.jsonl")))
-        .strongest(keys)
+    with_known(|known| known.strongest(keys))
+}
+
+/// [`KnownKeys::listed`] with this PC's file.
+pub fn listed(account: &str, listed: &str, given: Option<PublicKeys>) -> Option<PublicKeys> {
+    with_known(|known| known.listed(account, listed, given))
 }
 
 #[cfg(test)]
@@ -142,6 +164,24 @@ mod tests {
         file.load().strongest(bob);
         let new = classic(&UserKeyset::generate("acc_bob").unwrap().public_keys());
         assert_eq!(file.load().strongest(new.clone()), new);
+    }
+
+    #[test]
+    fn a_server_that_leaves_someone_out_or_gives_other_keys_holds_no_upgrade_back() {
+        let file = File::new("listed");
+        let bob = UserKeyset::generate("acc_bob").unwrap().public_keys();
+        let listed = bob.fingerprint();
+        // Never seen: nothing to put in their place.
+        assert_eq!(file.load().listed("acc_bob", &listed, None), None);
+        file.load().strongest(bob.clone());
+        let other = UserKeyset::generate("acc_bob").unwrap().public_keys();
+        let eve = UserKeyset::generate("acc_eve").unwrap().public_keys();
+        for given in [None, Some(classic(&bob)), Some(other.clone()), Some(eve), Some(bob.clone())] {
+            assert_eq!(file.load().listed("acc_bob", &listed, given), Some(bob.clone()));
+        }
+        // Only for the keys in the signed list: neither another person nor new keys get them.
+        assert_eq!(file.load().listed("acc_eve", &listed, None), None);
+        assert_eq!(file.load().listed("acc_bob", &other.fingerprint(), None), None);
     }
 
     #[test]

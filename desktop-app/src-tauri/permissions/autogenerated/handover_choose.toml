@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-handover-choose"
+description = "Enables the handover_choose command without any pre-configured scope."
+commands.allow = ["handover_choose"]
+
+[[permission]]
+identifier = "deny-handover-choose"
+description = "Denies the handover_choose command without any pre-configured scope."
+commands.deny = ["handover_choose"]

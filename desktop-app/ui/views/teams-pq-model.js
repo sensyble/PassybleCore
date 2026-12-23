@@ -18,6 +18,12 @@ export function namesText(accounts) {
   return rest > 0 ? tn("teams.pq_names_more", rest, { names: shown }) : shown;
 }
 
+/** Who can't open a vault since a change to its members list or key; `nameOf` words an account. */
+export function noAccessText(vault, accounts, nameOf = (a) => a) {
+  const names = (accounts || []).filter(Boolean).map((a) => nameOf(a) || a);
+  return tn("teams.no_access", names.length, { names: namesText(names), vault });
+}
+
 /**
  * The status line: `{ state, label, value, cls, icon, upgrade }`. `state`: "resistant" (every member has an
  * X-Wing wrap), "waiting" (quantum-resistant, some members wait for access until they update), "behind" (not yet,

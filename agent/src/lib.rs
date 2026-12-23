@@ -34,6 +34,7 @@ pub mod timing;
 #[cfg(feature = "gdrive")]
 pub use agent::GDriveTarget;
 pub use agent::{
+    core_error_is,
     Agent, AgentConfig, AgentHost, FileRemote, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
     LockKind, PasswordPolicy, PasswordPolicyMode, PendingOtp, TeamsSummary, Timers, VaultKind,
     VaultRef, WindowMatch, DELETE_UNDO_WINDOW, USE_SAVE_DELAY,
@@ -428,6 +429,16 @@ pub trait Ui: Send + Sync {
             Verification::Verified => Verification::Verified,
             Verification::Required => Verification::Required,
             Verification::Allowed | Verification::Refused => Verification::Refused,
+        }
+    }
+    /// Like [`Ui::verify_user`] for WebAuthn `userVerification: "preferred"` (also the default when a site
+    /// says nothing): verify if this host can, even without a per-fill policy, because many sites check the
+    /// UV flag all the same. A host that can't verify may answer [`Verification::Allowed`]. `passkey_of`:
+    /// the login whose passkey signs in, `None` when one is saved. Default: the per-fill check.
+    fn prefer_verification(&self, reason: &Reason, passkey_of: Option<&str>) -> Verification {
+        match passkey_of {
+            Some(item_id) => self.verify_item(reason, item_id, ItemSecret::Passkey),
+            None => self.verify_user(reason),
         }
     }
     /// `server.pair`: show the pairing dialog prefilled with `link` and return right away. The

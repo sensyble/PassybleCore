@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-org-departure"
+description = "Enables the org_departure command without any pre-configured scope."
+commands.allow = ["org_departure"]
+
+[[permission]]
+identifier = "deny-org-departure"
+description = "Denies the org_departure command without any pre-configured scope."
+commands.deny = ["org_departure"]

@@ -6,6 +6,8 @@
 // "direct", role: "manage" | "edit" | "view" | "fill" | null, can_edit, can_reveal }`, items with `vault_id` and `vault`.
 
 import { formatDate, t, tn } from "../i18n.js";
+import { handoverAttention } from "./handover-model.js";
+import { noAccessText } from "./teams-pq-model.js";
 
 export const ROLES = ["manage", "edit", "view", "fill"];
 
@@ -153,6 +155,8 @@ export function linkedErrorText(error) {
       return t("teams.error_keys_mismatch");
     case "untrusted":
       return t("teams.error_untrusted");
+    case "not_confirmed":
+      return t("teams.error_not_confirmed");
     case "rollback":
       return t("teams.error_rollback");
     case "read_only_member":
@@ -257,17 +261,19 @@ export function attentionCount(overview) {
     + (n.shared_with_you || []).length
     + (n.removed || []).length
     + (overview.notices || []).length
+    + handoverAttention(overview)
     + (overview.vaults || []).filter(needsTrust).length
     + (overview.vaults || []).filter((v) => !needsTrust(v) && signerState(v).state === "changed").length
     + ((overview.policy && overview.policy.violations) || []).length
     + (overview.keys && overview.keys.published === false ? 1 : 0);
 }
 
-export function noticeLines(notice) {
+export function noticeLines(notice, nameOf) {
   const lines = [];
   for (const text of notice.reapplied || []) lines.push({ kind: "reapplied", text: t("teams.notice_reapplied", { change: text }) });
   for (const text of notice.dropped || []) lines.push({ kind: "dropped", text: t("teams.notice_dropped", { change: text }) });
   if (notice.rotated_after_leave) lines.push({ kind: "rotated", text: t("teams.notice_rotated") });
+  if ((notice.no_access || []).length) lines.push({ kind: "no_access", text: noAccessText(notice.name, notice.no_access, nameOf) });
   return lines;
 }
 

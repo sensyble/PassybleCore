@@ -19,7 +19,7 @@ pub use files::FileRemote;
 pub(crate) use files::{OpenFile as OpenFileGrant, READ_GRANT as FILE_READ_GRANT};
 pub(crate) use linked::{payload, ListStamp, Listed, Opened};
 pub use linked::{
-    LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig, PasswordPolicy, PasswordPolicyMode,
+    core_error_is, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig, PasswordPolicy, PasswordPolicyMode,
     TeamsSummary, VaultKind, VaultRef,
 };
 

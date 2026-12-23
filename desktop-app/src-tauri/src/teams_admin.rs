@@ -22,6 +22,7 @@ use crate::contact_pins::{self, ToCompare};
 use crate::i18n::tr;
 use crate::teams;
 use crate::teams_new_key::NewKey;
+use crate::teams_pq::{ListChange, NoAccess};
 use crate::teams_vaults::{key_of_path, parse_role, save_and_upload, shared_path};
 
 type Res<T> = Result<T, String>;
@@ -382,23 +383,48 @@ fn apply_access(
     org: &str,
     accounts: &[(String, Option<PublicKeys>)],
     only_vault: Option<&str>,
-) -> Res<(usize, Vec<ToCompare>)> {
+) -> Res<Applied> {
     let home = agent
         .peek_vault()
         .ok_or_else(|| tr!("errors.teams_unlock_first"))?;
     let (plan, to_compare) = plan_access(app, agent, &home, org, accounts, only_vault)?;
     let mut changed = 0;
     let mut failed = None;
+    let mut no_access = Vec::new();
     for p in plan {
+        let (vault, key) = (p.vault.clone(), p.key.clone());
+        let change = ListChange::start(app, agent, &vault, &key);
         match apply_planned(app, agent, org, &home, p) {
             Ok(()) => changed += 1,
             Err(e) => failed = failed.or(Some(e)),
         }
+        no_access.extend(left_without(agent, &vault, &key, change));
     }
+    crate::teams_handover::keep_soon(app);
     match failed {
         Some(e) => Err(e),
-        None => Ok((changed, to_compare)),
+        None => Ok(Applied { changed, to_compare, no_access }),
     }
+}
+
+/// What [`apply_access`] did.
+struct Applied {
+    changed: usize,
+    to_compare: Vec<ToCompare>,
+    no_access: Vec<NoAccess>,
+}
+
+/// Who can't open the vault since `change`; also kept as a notice on the Teams page.
+fn left_without(agent: &Agent, vault: &Vault, key: &str, change: ListChange) -> Option<NoAccess> {
+    let accounts = change.after(agent, vault, key);
+    if accounts.is_empty() {
+        return None;
+    }
+    let vault_id = vault.vault_id();
+    let name = agent.open_vaults().into_iter().find(|(r, _)| r.id == vault_id).map(|(r, _)| r.name);
+    let n = NoAccess { vault: name.unwrap_or_default(), vault_id, accounts };
+    teams::note_no_access(&n);
+    Some(n)
 }
 
 fn apply_planned(app: &AppHandle, agent: &Agent, org: &str, home: &Vault, p: Planned) -> Res<()> {
@@ -476,6 +502,7 @@ pub async fn org_members(app: AppHandle, org: String) -> Res<Value> {
         let mut answer = with_api(&app, |api, _| api.members(&org))?;
         if let Some(home) = app_state(&app).agent().and_then(|a| a.peek_vault()) {
             mark_pins(&home, &mut answer);
+            crate::teams_handover::learn_names(&app, &answer);
         }
         Ok(answer)
     })
@@ -598,7 +625,8 @@ pub async fn org_invite_cancel(app: AppHandle, org: String, invite_id: String) -
 
 /// Confirms a person's keys after the admin compared the fingerprint: they are pinned in this user's
 /// home vault, the service records it, and the person is added (or updated) in every shared vault of
-/// the organisation they should be in and this user manages. `{ vaults_updated, needs_compare }`.
+/// the organisation they should be in and this user manages. `{ vaults_updated, needs_compare, no_access }`;
+/// `no_access` here and in the other answers: the members a change left without access ([`NoAccess`]).
 #[tauri::command]
 pub async fn org_confirm(
     app: AppHandle,
@@ -619,7 +647,7 @@ pub async fn org_confirm(
         agent.save().map_err(pass_err)?;
         let actual = pass_core::public_keys_fingerprint(keys.clone());
         with_api(&app, |api, _| api.confirm(&org, &account_id, &actual))?;
-        let (changed, needs_compare) = apply_access(
+        let done = apply_access(
             &app,
             &agent,
             &org,
@@ -627,7 +655,7 @@ pub async fn org_confirm(
             None,
         )?;
         teams::emit_changed(&app);
-        Ok(json!({ "vaults_updated": changed, "needs_compare": needs_compare }))
+        Ok(json!({ "vaults_updated": done.changed, "needs_compare": done.to_compare, "no_access": done.no_access }))
     })
     .await
 }
@@ -660,6 +688,7 @@ pub async fn org_offboard(
     member: String,
     account_id: String,
     transfer_to: Option<String>,
+    accept_unmanaged: Option<bool>,
 ) -> Res<Value> {
     blocking(move || {
         let cached = is_admin(&app, &org)?;
@@ -667,7 +696,7 @@ pub async fn org_offboard(
         let agent = agent_of(&app)?;
         let vaults = registry(&app, &org)?;
         let answer = with_api(&app, |api, _| {
-            api.offboard(&org, &member, transfer_to.as_deref())
+            api.offboard(&org, &member, transfer_to.as_deref(), accept_unmanaged == Some(true))
         })?;
         // From here the person is out at the service and this can't be run again: one vault that
         // fails must neither stop the others nor go unseen.
@@ -675,6 +704,7 @@ pub async fn org_offboard(
         let mut failed = Vec::new();
         let mut rotated = Vec::new();
         let mut change_passwords = Vec::new();
+        let mut no_access = Vec::new();
         for (vault_ref, vault) in agent.open_vaults() {
             let Some(info) = vault.shared_info() else {
                 continue;
@@ -700,23 +730,28 @@ pub async fn org_offboard(
                 continue;
             }
             let result = linked_key(&agent, &vault_ref.id).and_then(|key| {
-                if listed {
-                    vault.remove_member(&account_id).map_err(pass_err)?;
-                    agent.save_shared(&vault_ref.id).map_err(pass_err)?;
-                }
-                match entry.filter(|e| may_report(e)) {
-                    Some(e) => {
-                        let gone = [account_id.clone()];
-                        let vault = (vault_ref.id.as_str(), key.as_str());
-                        finish_new_key(&app, &agent, &org, e, vault, &gone, listed)
+                let change = ListChange::start(&app, &agent, &vault, &key);
+                let done = (|| {
+                    if listed {
+                        vault.remove_member(&account_id).map_err(pass_err)?;
+                        agent.save_shared(&vault_ref.id).map_err(pass_err)?;
                     }
-                    None => {
-                        if !listed {
-                            vault.rotate_shared_key().map_err(pass_err)?;
+                    match entry.filter(|e| may_report(e)) {
+                        Some(e) => {
+                            let gone = [account_id.clone()];
+                            let vault = (vault_ref.id.as_str(), key.as_str());
+                            finish_new_key(&app, &agent, &org, e, vault, &gone, listed)
                         }
-                        save_and_upload(&agent, &vault_ref.id, &key)
+                        None => {
+                            if !listed {
+                                vault.rotate_shared_key().map_err(pass_err)?;
+                            }
+                            save_and_upload(&agent, &vault_ref.id, &key)
+                        }
                     }
-                }
+                })();
+                no_access.extend(left_without(&agent, &vault, &key, change));
+                done
             });
             match result {
                 Ok(()) => rotated.push(vault_ref.name.clone()),
@@ -728,17 +763,28 @@ pub async fn org_offboard(
         if let Some(to) = transfer_to.filter(|t| !t.trim().is_empty()) {
             let keys = service_keys(&app, &org, &to);
             match apply_access(&app, &agent, &org, &[(to, keys)], None) {
-                Ok((_, left_out)) => needs_compare = left_out,
+                Ok(done) => {
+                    needs_compare = done.to_compare;
+                    no_access.extend(done.no_access);
+                }
                 Err(e) => failed.push(not_applied("", &cached.name, &e)),
             }
         }
-        let waiting = still_to_rotate(&answer, &vaults, &done);
+        // What only this person managed isn't waiting for another manager: it has a new one, or none.
+        let to_owner = labels_of(&answer, "to_owner", &vaults);
+        let unmanaged = labels_of(&answer, "unmanaged", &vaults);
+        let mut waiting = still_to_rotate(&answer, &vaults, &done);
+        waiting.retain(|v| !to_owner.contains(v) && !unmanaged.contains(v));
         teams::emit_changed(&app);
+        crate::teams_vaults::refresh_soon(&app);
         Ok(json!({
+            "to_owner": to_owner,
+            "unmanaged": unmanaged,
             "rotated": rotated,
             "failed": failed,
             "waiting": waiting,
             "needs_compare": needs_compare,
+            "no_access": no_access,
             "change_passwords": change_passwords,
             "transfers": answer.get("transfers").cloned().unwrap_or(json!([])),
             "service": answer,
@@ -764,6 +810,17 @@ fn wants_rotation(answer: &Value, entry: &Value) -> bool {
         .get("rotate")
         .and_then(Value::as_array)
         .is_some_and(|r| r.iter().any(|x| x.is_string() && x.as_str() == id))
+}
+
+/// The names of the vaults an offboarding's answer lists by id under `name`.
+fn labels_of(answer: &Value, name: &str, vaults: &[Value]) -> Vec<String> {
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let ids = answer.get(name).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    ids.map(|id| {
+        let entry = vaults.iter().find(|v| text(v, "id").as_deref() == Some(id));
+        entry.and_then(|v| text(v, "label")).unwrap_or_else(|| id.to_string())
+    })
+    .collect()
 }
 
 /// The names of the vaults that need a new key after an offboarding and didn't get one from this
@@ -852,8 +909,8 @@ pub async fn org_department_delete(app: AppHandle, org: String, id: String) -> R
                 .map(|account| (account, None))
                 .collect();
         with_api(&app, |api, _| api.delete_department(&org, &id))?;
-        apply_access(&app, &agent, &org, &people, None)?;
-        Ok(json!({}))
+        let done = apply_access(&app, &agent, &org, &people, None)?;
+        Ok(json!({ "no_access": done.no_access }))
     })
     .await
 }
@@ -888,9 +945,8 @@ pub async fn org_department_member(
             api.department_member(&org, &id, &account_id, add)
         })?;
         let keys = service_keys(&app, &org, &account_id);
-        let (_, needs_compare) =
-            apply_access(&app, &agent, &org, &[(account_id.clone(), keys)], None)?;
-        Ok(json!({ "needs_compare": needs_compare }))
+        let done = apply_access(&app, &agent, &org, &[(account_id.clone(), keys)], None)?;
+        Ok(json!({ "needs_compare": done.to_compare, "no_access": done.no_access }))
     })
     .await
 }
@@ -1031,7 +1087,7 @@ pub async fn org_vault_create(
         let mut failed = Vec::new();
         let needs_compare =
             match apply_access(&app, &agent, &org, &people, Some(&vault.vault_id())) {
-                Ok((_, left_out)) => left_out,
+                Ok(done) => done.to_compare,
                 Err(e) => {
                     failed.push(not_applied(&vault.vault_id(), &label, &e));
                     Vec::new()
@@ -1073,10 +1129,9 @@ pub async fn org_vault_access(
                 }
             }
         }
-        let (changed, needs_compare) =
-            apply_access(&app, &agent, &org, &people, Some(&vault_id))?;
+        let done = apply_access(&app, &agent, &org, &people, Some(&vault_id))?;
         teams::emit_changed(&app);
-        Ok(json!({ "vaults_updated": changed, "needs_compare": needs_compare }))
+        Ok(json!({ "vaults_updated": done.changed, "needs_compare": done.to_compare, "no_access": done.no_access }))
     })
     .await
 }
