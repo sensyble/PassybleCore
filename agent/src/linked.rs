@@ -1088,7 +1088,8 @@ impl Agent {
     }
 
     /// Keeps `bytes`, a copy of the shared vault `vault_id` whose edits couldn't be taken over, beside `path`
-    /// (the newest few, [`Agent::prune_copies`]), and has the user told ([`Agent::take_kept_files`]).
+    /// and has the user told ([`Agent::take_kept_files`]). However many there are: each may have edits that
+    /// are nowhere else. Only [`Agent::retry_kept_files`] and deleting the vault remove one.
     pub(super) fn keep_file(&self, path: &Path, bytes: &[u8], vault_id: &str) -> Result<(), PassError> {
         let has_it = |p: &PathBuf| self.store.read(p).is_ok_and(|b| b == bytes);
         if self.kept_files_of(path).iter().any(has_it) {
@@ -1104,7 +1105,6 @@ impl Agent {
             ms += 1;
         };
         self.store.write(&kept, bytes).map_err(super::io_err)?;
-        self.prune_copies(&kept, NOT_MERGED);
         let mut state = self.state();
         let config = state.linked.configs.iter().find(|c| c.path == path);
         let name = config.map(|c| c.name.clone()).unwrap_or_default();

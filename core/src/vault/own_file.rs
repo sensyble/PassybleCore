@@ -60,12 +60,15 @@ fn written_here(r: &Record, device_id: &str) -> bool {
     }
 }
 
+/// Whether `file` is of the vault with the genesis digest `genesis`, which covers the vault's id.
+fn is_of(file: &VaultFile, genesis: &str) -> bool {
+    let of_file = file.genesis.as_ref();
+    let digest = of_file.and_then(|g| verify_genesis(&file.vault_id, g).ok());
+    digest.as_deref() == Some(genesis)
+}
+
 /// The vault key of `file` for its member `keyset`. `None`: it isn't theirs to open.
-fn key_of(file: &VaultFile, keyset: &UserKeyset, genesis: &str) -> Option<Key> {
-    let of_file = verify_genesis(&file.vault_id, file.genesis.as_ref()?).ok()?;
-    if of_file != genesis {
-        return None;
-    }
+fn key_of(file: &VaultFile, keyset: &UserKeyset) -> Option<Key> {
     open_own_key(&file.vault_id, file.members.as_ref()?, keyset).ok()
 }
 
@@ -96,7 +99,8 @@ impl Inner {
         let Some(shared) = self.shared.as_ref() else {
             return Ok(UnsentEdits::NotAllowed);
         };
-        if file.vault_id != self.vault_id {
+        // Before anything the file says of itself counts.
+        if !is_of(&file, &shared.genesis_digest) {
             return Ok(UnsentEdits::Unproven);
         }
         // Written right after the server got every item in it.
@@ -107,7 +111,7 @@ impl Inner {
         if !items_left && file.local_files.is_none() {
             return Ok(UnsentEdits::None);
         }
-        let Some(key) = key_of(&file, &shared.keyset, &shared.genesis_digest) else {
+        let Some(key) = key_of(&file, &shared.keyset) else {
             return Ok(UnsentEdits::Unproven);
         };
         check_key(&file, &key)?;

@@ -1574,7 +1574,8 @@ for a personal vault (§1):
     other managers are. Somebody without access to the vault doesn't count, nor somebody who left with a list that
     lost to the current one (`SharedState::note_leave`; the old list of somebody who came back since doesn't make them one).
   * and there is no other, nobody could end the wait. The vault goes up with the key it has, and the user is told, once for each key
-    (`MembersNotice::key_change_failed`; what was said is in `local_list`). `key_change_due` stays.
+    (`MembersNotice::key_change_failed`; which key that was is in `local_list` once the app has taken the notice, so an app that dies
+    before that says it after the next start). `key_change_due` stays.
 * **Going back to the server's list** (`SharedState::gives_way`). A device may already have made such a list: a removal
   while it was offline, or a new key before the app knew better. That list comes later in the order, so the device would keep
   it, and none of its edits would ever reach the others. It gives the list up for the server's only if all of this holds:
@@ -1614,9 +1615,9 @@ for a personal vault (§1):
     may be written over. A file without anything the download lacks is `none`.
   * *The desktop agent* does this wherever it writes over a local copy (`Agent::before_replacing`): the first download of a
     vault that isn't open, and `add_shared` (a handover, a takeover, a vault made here). Such a file stays beside the vault
-    as `<name>-not-merged-<ms>.vault`, the newest five; if it can't be written, neither is the new copy. The app
+    as `<name>-not-merged-<ms>.vault`, however many there are, the same bytes only once; if it can't be written, neither is the new copy. The app
     learns of it from `take_kept_files`. Each time the vault opens the agent tries them again, so edits of somebody who may edit
-    again go in then. `remove_shared` with `delete_file` deletes them too. A change that lands in a closed vault
+    again go in then, and deletes a file only when that gives `none` or `taken` and the vault is stored. `remove_shared` with `delete_file` deletes them too. A change that lands in a closed vault
     (`retired.rs`) while the open one has a new key goes the same way.
 * **What an app does with a shared vault**, in this order. `remember_trust_of` is never too early, also after `open_handover` and `open_takeover`: it takes only what the
   server has.
