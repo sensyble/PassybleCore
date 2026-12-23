@@ -236,6 +236,8 @@ pub(crate) struct LinkedState {
     runtime: HashMap<String, Runtime>,
     notices: Vec<LinkedNotice>,
     kept_files: Vec<KeptFile>,
+    /// The vault this account is leaving right now ([`Agent::leave_shared`]): no edits in it, they would be lost.
+    leaving: Option<String>,
     /// The last [`Agent::old_copy`], until it is used or the vaults lock.
     looked_at: Option<LookedAt>,
     /// The home vault's id, for its [`VaultRef`] while soft-locked (set by unlocks and by the
@@ -258,6 +260,7 @@ impl LinkedState {
             .map(|o| ListedOpen {
                 config: self.config(&o.key).cloned(),
                 open: o.clone(),
+                leaving: self.leaving.as_ref() == Some(&o.key),
             })
             .collect()
     }
@@ -287,6 +290,7 @@ impl LinkedState {
 struct ListedOpen {
     config: Option<LinkedVaultConfig>,
     open: OpenShared,
+    leaving: bool,
 }
 
 impl ListedOpen {
@@ -302,9 +306,20 @@ impl ListedOpen {
             home: false,
             kind: self.open.kind,
             role: vault.shared_role(),
-            can_edit: self.config.as_ref().is_some_and(|c| c.writable) && vault.can_edit(),
+            can_edit: !self.leaving && self.config.as_ref().is_some_and(|c| c.writable) && vault.can_edit(),
             can_reveal: vault.can_reveal_secrets(),
         }
+    }
+}
+
+/// Ends [`LinkedState::leaving`], however the leave went.
+#[cfg(feature = "webdav")]
+struct Leaving<'a>(&'a Agent);
+
+#[cfg(feature = "webdav")]
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        self.0.state().linked.leaving = None;
     }
 }
 
@@ -1816,6 +1831,9 @@ impl Agent {
         let Some(webdav) = config.webdav.clone() else {
             return Ok(false);
         };
+        // Edits after the copy was made would stay behind in a vault that goes.
+        self.state().linked.leaving = Some(key.to_string());
+        let _until_done = Leaving(self);
         let device = self.cfg().device_id.clone();
         let copy = Vault::open_shared_with_home(vault.save_snapshot()?.bytes, &home, &config.account, &device)?;
         self.attach_file_cache(&copy, &config.path);
