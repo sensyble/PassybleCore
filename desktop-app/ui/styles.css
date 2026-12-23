@@ -1749,4 +1749,4 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 .handover-page { gap: 16px; }
 .handover-members .set-label { flex-wrap: wrap; }
 .chip.danger { background: var(--danger-soft); color: var(--danger); }
-p > .block { display: block; }
+p > .block, .set-sub > .block { display: block; }

@@ -7,6 +7,7 @@
 
 import { formatDate, t, tn } from "../i18n.js";
 import { handoverAttention } from "./handover-model.js";
+import { hasOldCopy } from "./old-copy-model.js";
 import { noAccessText } from "./teams-pq-model.js";
 
 export const ROLES = ["manage", "edit", "view", "fill"];
@@ -175,8 +176,15 @@ export function linkedErrorText(error) {
 /** Codes that are a state the user can live with (the vault still opens), not a failure. */
 const QUIET_ERRORS = new Set(["read_only_member", "subscription_inactive"]);
 
+/** Why nothing of an open shared vault leaves this device for now (`waiting_for`), or "". Items can still be edited. */
+export function waitingText(v) {
+  if (!v || !v.waiting_for) return "";
+  return t(v.waiting_for === "newer_list" ? "teams.waiting_newer_list" : "teams.waiting_manager");
+}
+
 /** A shared vault's state: `{ text, cls }` with `cls` "warn" for a problem. `ago(ms)` words a time. */
 export function linkedState(v, ago = (ms) => formatDate(ms)) {
+  if (v && waitingText(v)) return { text: t("teams.waiting_title"), cls: "" };
   if (v && v.error && !QUIET_ERRORS.has(v.error.code)) return { text: linkedErrorText(v.error), cls: "warn" };
   if (v && v.error) return { text: linkedErrorText(v.error), cls: "" };
   if (!v || !v.open) return { text: t("teams.not_opened"), cls: "" };
@@ -262,7 +270,7 @@ export function attentionCount(overview) {
     + (n.removed || []).length
     + (overview.notices || []).length
     + handoverAttention(overview)
-    + (overview.vaults || []).filter(needsTrust).length
+    + (overview.vaults || []).filter((v) => needsTrust(v) || (hasOldCopy(v) && !v.waiting_for)).length
     + (overview.vaults || []).filter((v) => !needsTrust(v) && signerState(v).state === "changed").length
     + ((overview.policy && overview.policy.violations) || []).length
     + (overview.keys && overview.keys.published === false ? 1 : 0);
@@ -280,7 +288,24 @@ export function noticeLines(notice, nameOf) {
   for (const text of notice.dropped || []) lines.push({ kind: "dropped", text: t("teams.notice_dropped", { change: text }) });
   if (notice.rotated_after_leave) lines.push({ kind: "rotated", text: t("teams.notice_rotated") });
   if ((notice.no_access || []).length) lines.push({ kind: "no_access", text: noAccessText(notice.name, notice.no_access, nameOf) });
+  for (const list of notice.refused || []) lines.push(...refusedLines(list, notice.name, nameOf));
   return lines;
+}
+
+/**
+ * A members list that doesn't count (Core's `RefusedList`): who signed it, and by name who was only in it, for a manager
+ * to add again. Two managers at the same time are no reason to worry ("refused_calm").
+ */
+function refusedLines(list, vault, nameOf) {
+  const p = { vault, person: nameOf(list.signed_by) || list.signed_by };
+  const calm = list.at_the_same_time === true;
+  const names = (accounts) => accounts.map((a) => nameOf(a) || a).join(", ");
+  return [
+    { kind: calm ? "refused_calm" : "refused", text: t(calm ? "teams.refused_same_time" : list.kept_ours ? "teams.refused_kept" : "teams.refused_gave_up", p) },
+    list.replaced ? { kind: "refused_calm", text: t("teams.refused_replaced") } : null,
+    (list.members_only_there || []).length ? { kind: "refused_people", text: t("teams.refused_members", { names: names(list.members_only_there) }) } : null,
+    (list.managers_only_there || []).length ? { kind: "refused_people", text: t("teams.refused_managers", { names: names(list.managers_only_there) }) } : null,
+  ].filter(Boolean);
 }
 
 export function normalizeFingerprint(fp) {

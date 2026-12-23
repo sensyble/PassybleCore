@@ -840,14 +840,14 @@ export class OrgAdminView {
   vaultsGroup(d) {
     const vaults = d.vaults;
     // Without the list of who has access there is nothing safe to edit: saving would replace it.
-    const known = vaults.filter((v) => v.access);
+    const known = vaults.filter((v) => v.access && !v.waiting_for);
     const rows = vaults.map((v) => settingsRow(v.kind === "direct" ? "user" : "folder", vaultName(v), {
-      value: v.needs_rotation ? t("admin.new_key_needed") : v.access ? accessSummary(v.access, this.org.kind) : null,
-      valueClass: v.needs_rotation ? "warn" : "",
+      value: v.waiting_for ? t("teams.waiting_members_off") : v.needs_rotation ? t("admin.new_key_needed") : v.access ? accessSummary(v.access, this.org.kind) : null,
+      valueClass: v.needs_rotation && !v.waiting_for ? "warn" : "",
       control: [
-        v.needs_rotation && v.access ? rowButton(t("admin.new_key"), () => this.newKey(vaultId(v), vaultName(v))
+        v.needs_rotation && v.access && !v.waiting_for ? rowButton(t("admin.new_key"), () => this.newKey(vaultId(v), vaultName(v))
           .then((done) => { if (done) toast(t("admin.act_rotated", { target: vaultName(v) })); }, (e) => this.failed(e)), "tonal") : null,
-        v.access ? rowButton(t("admin.access"), () => this.accessMatrix([v])) : null,
+        !v.waiting_for && v.access ? rowButton(t("admin.access"), () => this.accessMatrix([v])) : null,
         rowButton(t("common.remove"), async () => {
           const ok = await confirmDialog({ title: t("admin.vault_delete_title", { vault: vaultName(v) }), text: t("admin.vault_delete_text"), confirm: t("common.remove"), danger: true });
           if (ok) this.run("org_vault_delete", { vaultId: vaultId(v) }, () => toast(t("admin.vault_deleted", { vault: vaultName(v) })));
