@@ -488,6 +488,12 @@ mod tests {
         assert!(!lane.settle(Duration::from_millis(20)));
         drop(release);
         assert!(lane.settle(Duration::from_secs(10)));
+        // The settling job answered, but may not have ended yet.
+        let asked = Instant::now();
+        while lock(&lane.now).is_some() {
+            assert!(asked.elapsed() < Duration::from_secs(10), "the lane never came to rest");
+            thread::yield_now();
+        }
         assert_eq!(lane.stuck(Duration::ZERO), None);
     }
 }
