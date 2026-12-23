@@ -1,4 +1,4 @@
-//! Quick Access (global shortcut, `Ctrl+Shift+Space` by default; shortcuts.rs): a small search window over every
+//! Quick access (global shortcut, `Ctrl+Shift+Space` by default; shortcuts.rs): a small search window over every
 //! unlocked vault. It searches with the `search` command and copies with `copy_field`, so the secrets never pass
 //! through its webview and a copy is cleared after 45 s like any other (clipboard.rs). Like every Passyble window it
 //! is kept out of screenshots and screen sharing (popups.rs).

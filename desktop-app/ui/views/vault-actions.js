@@ -1,7 +1,7 @@
 // A vault's own actions, shared by the vault switcher, the locked vault list and Settings: rename,
 // show in folder, remove from this computer, and delete from the signed-in account.
 
-import { errorText, h, icon, invoke, modal, mount, t, toast } from "../lib.js";
+import { dialogHead, errorText, h, icon, invoke, modal, mount, t, toast } from "../lib.js";
 import { openExportDialog } from "./export.js";
 import { canExportFirst, deleteNameConfirmed, vaultActionKeys } from "./vault-actions-model.js";
 
@@ -29,7 +29,7 @@ export function openRenameDialog(vault, onDone = null) {
       },
     },
   },
-  h("h2", { text: t("vaults.rename_title") }),
+  dialogHead("edit", t("vaults.rename_title")),
   h("div", { class: "field" }, h("label", { for: "v-rename", text: t("vaults.name") }), input),
   error,
   h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),

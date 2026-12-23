@@ -91,7 +91,7 @@ test("Add file: editable and unlocked, saved first, disabled at the limit", () =
 test("names: trimmed; empty, too long, Windows-unsafe and taken names refused", () => {
   assert.deepEqual(checkName("  report.pdf "), { ok: true, name: "report.pdf" });
   assert.equal(checkName("").ok, false);
-  assert.equal(checkName("   ").error, "Enter a file name.");
+  assert.equal(checkName("   ").error, "Enter a file name");
   assert.equal(checkName("x".repeat(NAME_MAX)).ok, true);
   assert.equal(checkName("x".repeat(NAME_MAX + 1)).ok, false);
   for (const bad of ["a/b", "a\\b", "a:b", "a*b", "a?b", 'a"b', "a<b", "a>b", "a|b", "a\u0001b", "name.", "CON", "com1.txt", "..", "."]) {

@@ -2,7 +2,7 @@
 // was last used, badges, and "Sign out" (devices.rs). Signing out this device forgets its token
 // here, as does the server refusing it (a password change on another device signs out the others).
 
-import { confirmDialog, errorText, formatDate, h, icon, invoke, mount, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, errorText, formatDate, h, icon, invoke, loadingRow, mount, settingsRow, t, tn, toast } from "../lib.js";
 import { openSignInAgainDialog } from "./signin.js";
 
 const MINUTE = 60 * 1000;
@@ -51,7 +51,7 @@ export class DevicesList {
   async load() {
     // A sign-out meanwhile starts a newer load: only the newest answer counts.
     const seq = this.seq = (this.seq || 0) + 1;
-    mount(this.el, settingsRow("clock", t("common.loading"), {}));
+    mount(this.el, loadingRow());
     try {
       const r = await invoke("server_devices");
       if (seq !== this.seq) return;

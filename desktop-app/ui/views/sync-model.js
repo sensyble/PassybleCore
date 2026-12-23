@@ -1,5 +1,6 @@
 // The vault screen's Sync button: the pure part (no DOM, no Tauri).
 
+import { withoutStop } from "../errors.js";
 import { t, tn } from "../i18n.js";
 
 /** Clicks closer together than this count once (a double click is one sync). */
@@ -20,7 +21,7 @@ export function syncButton(available, sync = {}, ago = () => "", waiting = []) {
 function syncButtonState(available, sync, ago) {
   if (!available) return { action: "setup", busy: false, warn: false, title: t("local_reminder.set_up_sync") };
   if (sync.running) return { action: "sync", busy: true, warn: false, title: t("settings.syncing") };
-  if (sync.last_error) return { action: "sync", busy: false, warn: true, title: t("sync.failed_title", { error: sync.last_error }) };
+  if (sync.last_error) return { action: "sync", busy: false, warn: true, title: t("sync.failed_title", { error: withoutStop(sync.last_error) }) };
   if (sync.last_sync_ms) return { action: "sync", busy: false, warn: false, title: t("sync.synced_title", { ago: ago(sync.last_sync_ms) }) };
   return { action: "sync", busy: false, warn: false, title: t("settings.sync_now") };
 }
@@ -73,6 +74,8 @@ export function syncToast(result) {
     const f = failed[0];
     return { text: f.vault ? t("sync.failed_one", { vault: f.vault, reason: f.reason }) : f.reason, kind: "error" };
   }
+  const [waits] = result.waiting || [];
+  if (waits) return { text: t("teams.sync_waiting", { vault: waits.vault }), kind: "" };
   const c = result.changes;
   const changes = c ? (c.added || 0) + (c.updated || 0) + (c.deleted || 0) : 0;
   if (changes) return { text: t("settings.synced_toast", { added: c.added || 0, updated: c.updated || 0, deleted: c.deleted || 0 }), kind: "" };

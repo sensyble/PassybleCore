@@ -489,6 +489,8 @@ pub async fn org_overview(app: AppHandle, org: String) -> Res<Value> {
         overview["org"] = json!({
             "id": cached.id, "kind": cached.kind, "name": cached.name, "role": cached.role,
         });
+        let agent = app_state(&app).agent();
+        overview["at_risk"] = json!(agent.map(|a| crate::teams_pq::at_risk(&a, &org)).unwrap_or_default());
         Ok(overview)
     })
     .await
@@ -1077,6 +1079,7 @@ pub async fn org_vault_create(
                 pins: Vec::new(),
             }),
             writable: true,
+            manage: true,
             org: Some(org.clone()),
             key: key.clone(),
         };

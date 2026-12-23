@@ -2,8 +2,9 @@
 // says, which members it names and whether "Upgrade now" is offered. No DOM and no Tauri (unit-tested in
 // test/teams-pq-model.test.mjs).
 //
-// `pq` is `shared_vault_info().pq`: `{ quantum_resistant, behind: [account], can_upgrade, can_grant, known }`
-// (`known`: whether `behind` was checked against the account service; only for managers).
+// `pq` is `shared_vault_info().pq`: `{ quantum_resistant, behind: [account], unsigned: [account], can_upgrade, can_grant,
+// known }` (`known`: whether `behind` was checked against the account service; only for managers). In a quantum-resistant
+// vault `behind` can't open it, and `unsigned` may still be able to but lose access at the next change of the members.
 
 import { t, tn } from "../i18n.js";
 
@@ -25,8 +26,21 @@ export function noAccessText(vault, accounts, nameOf = (a) => a) {
 }
 
 /**
+ * Before a change to vaults: a sentence for each one whose members may lose access by it. `risks`:
+ * `org_overview().at_risk`, `[{ vault_id, vault, members, unsigned }]`; `touches(risk)`: whether the change concerns that
+ * vault; `leaving`: the account being removed, whose access is meant to go.
+ */
+export function riskTexts(risks, nameOf = (a) => a, { touches = () => true, leaving = "" } = {}) {
+  return (risks || []).filter(touches).map((r) => {
+    const names = (r.unsigned || []).filter((a) => a && a !== leaving).map((a) => nameOf(a) || a);
+    return names.length ? tn("teams.may_lose_access", names.length, { names: names.join(", "), vault: r.vault }) : "";
+  }).filter(Boolean);
+}
+
+/**
  * The status line: `{ state, label, value, cls, icon, upgrade }`. `state`: "resistant" (every member has an
- * X-Wing wrap), "waiting" (quantum-resistant, some members wait for access until they update), "behind" (not yet,
+ * X-Wing wrap), "waiting" (quantum-resistant, some members wait for access until they update), "unsigned"
+ * (quantum-resistant, some members lose access at the next change unless they open Passyble once), "behind" (not yet,
  * and these members use an older Passyble), "soon" (not yet, but everyone has updated: the next sync upgrades it),
  * "classic" (not yet; a member who doesn't manage the vault doesn't see who holds it back). `upgrade`: offer
  * "Upgrade now". `null` without a status.
@@ -35,13 +49,17 @@ export function quantumLine(pq) {
   if (!pq) return null;
   const behind = (pq.behind || []).filter(Boolean);
   if (pq.quantum_resistant) {
-    if (!behind.length) {
+    const unsigned = (pq.unsigned || []).filter(Boolean);
+    if (!behind.length && !unsigned.length) {
       return { state: "resistant", label: t("teams.pq_resistant"), value: t("teams.pq_resistant_sub"), cls: "ok-text", icon: "shield", upgrade: false };
     }
     return {
-      state: "waiting",
+      state: behind.length ? "waiting" : "unsigned",
       label: t("teams.pq_resistant"),
-      value: tn("teams.pq_waiting", behind.length, { names: namesText(behind) }),
+      value: [
+        behind.length ? tn("teams.pq_waiting", behind.length, { names: namesText(behind) }) : "",
+        unsigned.length ? tn("teams.pq_unsigned", unsigned.length, { names: namesText(unsigned) }) : "",
+      ].filter(Boolean).join(" "),
       cls: "warn",
       icon: "shield",
       upgrade: false,

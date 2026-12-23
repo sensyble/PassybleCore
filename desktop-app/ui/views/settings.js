@@ -3,7 +3,7 @@
 // Edits on the main page apply with "Save settings"; buttons inside a row (update, sync, sign-in, devices,
 // two-factor, recovery code, export) and keyboard shortcuts apply at once.
 
-import { agoText, errorText, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, mount, passwordField, sensybleCredit, settingsGroup, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { agoText, errorText, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, mount, passwordField, sensybleCredit, settingsGroup, settingsRow, t, tn, toast, withoutStop, withShortcut } from "../lib.js";
 import { AiToolsPage } from "./aitools.js";
 import { DeveloperPage } from "./developer.js";
 import { GeneratorSettings } from "./aliases.js";
@@ -555,11 +555,11 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     this.extIds.value = (s.extra_extension_ids || []).join("\n");
 
     // Windows passkeys: three steps. 1. turning it on registers Passyble's Windows package
-    // (Developer Mode or a signed build), 2. a restart gives Passyble the package identity and
+    // (Developer mode or a signed build), 2. a restart gives Passyble the package identity and
     // registers the plugin, 3. the user switches Passyble on in Windows' passkey settings.
     const pp = s.passkey_provider_status || {};
     // Debug builds, or extension IDs added by hand (commands.rs `developer_options`): the helper
-    // paths, the Developer Mode route for Windows passkeys and the extra extension IDs.
+    // paths, the Developer mode route for Windows passkeys and the extra extension IDs.
     const dev = !!s.developer_options;
     const ppPackaged = pp.packaged || pp.package_registered;
     const ppUsable = pp.supported && (ppPackaged || pp.can_register);
@@ -875,7 +875,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       [title, value, warn] = [t("settings.not_synced"), t("devices.signed_out_title"), true];
       action = ["logIn", t("common.sign_in_ellipsis"), () => openSignInAgainDialog({ onDone: () => { this.load(); this.hooks.onSynced && this.hooks.onSynced(); } }), true];
     } else if (status.last_error) {
-      [title, value, warn] = [t("settings.not_synced"), t("settings.keeps_trying", { error: status.last_error }), true];
+      [title, value, warn] = [t("settings.not_synced"), t("settings.keeps_trying", { error: withoutStop(status.last_error) }), true];
       action = ["retry", t("settings.retry"), () => this.syncNow()];
       problem = status.last_error;
     } else {

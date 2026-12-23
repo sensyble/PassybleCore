@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { activityText, offboardSummary, orgActivity } from "../views/admin-model.js";
 import {
-  askMember, choiceLine, choiceNote, departureRows, handoverAttention, handoverOf, handsOver, leaveRows, onlyManager,
+  askMember, choiceLine, choiceNote, departureRows, handoverAttention, handoverOf, handsOver, keptAfter, leaveRows, onlyManager,
   outcomeLines, questionTexts, rowText, shownOnLeave, stuckText, toChoose, vaultState,
 } from "../views/handover-model.js";
 import { attentionCount, linkedErrorText, noticeLines } from "../views/teams-model.js";
@@ -83,6 +83,22 @@ test("leaving tells the backend exactly what was on the screen", () => {
   assert.deepEqual([row.goes, row.why], [false, "Not ready. Compare Ana's fingerprint first, or Ana gets nothing."]);
 });
 
+test("a vault left behind that is ready meanwhile is asked about again, and leaving works", () => {
+  // The check of `leave` in teams_handover.rs.
+  const changed = (now, shown) => now.vaults.some((v) => !shown.to_owner.includes(v.vault_id) && (v.status === "ready" || !shown.stays.includes(v.vault_id)));
+  const ready = view({ vaults: VAULTS.map((v) => ({ ...v, status: "ready" })) });
+  // "Leave anyway" for Legal, which became ready since.
+  let kept = ["v2"];
+  assert.equal(changed(ready, shownOnLeave(view(), leaveRows(view(), kept))), true);
+  kept = keptAfter(kept, { left: false, view: ready, failed: [] });
+  const rows = leaveRows(ready, kept);
+  assert.equal(rowText(rows[1], "Ana"), "Legal: goes to Ana");
+  assert.equal(changed(ready, shownOnLeave(ready, rows)), false);
+  // Another vault that couldn't be prepared: what the person agreed to stands.
+  assert.deepEqual(keptAfter(["v2"], { left: false, failed: ["Sales logins"] }), ["v2"]);
+  assert.match(source("teams-handover.js"), /view = r\.view;\s+kept = keptAfter\(kept, r\);/);
+});
+
 test("removing somebody names who gets what", () => {
   const rows = departureRows({ vaults: ["Sales logins", "Legal"], to_owner: ["Sales logins"], unmanaged: ["Legal"] });
   assert.deepEqual(rows.map((r) => rowText(r, "Ana")), ["Sales logins: goes to Ana", "Legal: stays without a manager"]);
@@ -131,11 +147,13 @@ test("everybody not compared is marked, whoever they are", () => {
   assert.deepEqual(marks({ pin: undefined }), ["Not compared"]);
   assert.deepEqual(marks({ you: true, new: true, pin: "not_verified" }), []);
   assert.equal(askMember({ name: "Dan", role: "view", waiting: true }).waiting, "Gets access once Dan's Passyble is up to date");
+  // Not locked out, only not confirmed.
+  assert.deepEqual(marks({ unsigned_key: true }), ["New key not confirmed"]);
 });
 
 test("a handover that can't be used is given up only by the person", () => {
   assert.match(stuckText({ person: "Ben", label: "Legal", give_up: false }), /isn't ready yet/);
-  assert.match(stuckText({ person: "Ben", label: "Legal", give_up: true, unreadable: true }), /can't be read any more/);
+  assert.match(stuckText({ person: "Ben", label: "Legal", give_up: true, unreadable: true }), /can't be read anymore/);
   const page = source("teams.js");
   assert.match(page, /s\.give_up\s*\n?\s*\? rowButton\(t\("handover\.give_up"\)/);
   // One place sends it, after a confirmation that opens on Cancel.
@@ -170,7 +188,7 @@ test("the activity names both ends", () => {
 
 test("members a change left without access are named, in the notice and at the change", () => {
   const nameOf = (a) => ({ acc_carl: "Carl" })[a];
-  const text = "Carl can't open Legal until their Passyble is up to date. Access comes back on its own.";
+  const text = "Carl can't open Legal now. Ask them to open an up-to-date Passyble once. A manager's Passyble then gives them access on its own.";
   assert.equal(noAccessText("Legal", ["acc_carl"], nameOf), text);
   assert.match(noAccessText("Legal", ["acc_carl", "acc_x"], nameOf), /^Carl, acc_x can't open/);
   const lines = noticeLines({ name: "Legal", rotated_after_leave: true, no_access: ["acc_carl"] }, nameOf);
@@ -180,9 +198,20 @@ test("members a change left without access are named, in the notice and at the c
   assert.deepEqual(noticeLines({ name: "Legal", rotated_after_leave: false }), []);
 });
 
+test("a key that couldn't be changed: who still has it, as far as known", () => {
+  const nameOf = (a) => ({ acc_mal: "Mal" })[a] || a;
+  const line = (more) => noticeLines({ name: "Legal", key_change_failed: true, ...more }, nameOf)[0];
+  assert.equal(line().kind, "key_failed");
+  assert.match(line().text, /^A manager who left Legal still has its key/);
+  assert.match(line({ left: "Mallory", left_account: "acc_x" }).text, /^Mallory left Legal but still has its key/);
+  assert.match(line({ left: null, left_account: "acc_mal" }).text, /^Mal left Legal/);
+  // Never an account id.
+  assert.equal(line({ left: null, left_account: "acc_x" }).text, line().text);
+});
+
 test("a vault that waits for the person says so, and every text is in every language", () => {
   assert.equal(linkedErrorText({ code: "not_confirmed" }), "Check who has access before you open this vault");
-  const keys = Object.keys(en).filter((k) => /^(handover|errors\.handover_|teams\.no_access)/.test(k));
+  const keys = Object.keys(en).filter((k) => /^(handover|errors\.handover_|teams\.no_access|teams\.notice_key_failed|admin\.new_key_)/.test(k));
   assert.ok(keys.length > 80);
   for (const f of readdirSync(join(UI, "i18n")).filter((n) => /^[a-z]{2}(-[A-Z]{2})?\.json$/.test(n))) {
     const catalog = JSON.parse(readFileSync(join(UI, "i18n", f), "utf8"));

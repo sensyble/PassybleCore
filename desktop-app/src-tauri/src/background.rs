@@ -405,7 +405,7 @@ fn sync_with_linked(
     let configs = agent.linked_configs();
     if !configs.is_empty() && linked_due(quiet) {
         *linked = Some(agent.sync_linked());
-        crate::teams::emit_changed(app);
+        crate::teams_vaults::after_sync(app, &agent);
     } else if backend == Backend::Cloud {
         let base = webdav.as_ref().and_then(server_vault).map(|(b, _)| b);
         let on_cloud: Vec<&str> = configs
@@ -423,7 +423,7 @@ fn sync_with_linked(
             }
         }
         if !on_cloud.is_empty() {
-            crate::teams::emit_changed(app);
+            crate::teams_vaults::after_sync(app, &agent);
         }
     }
     let ended = match &result {
@@ -546,7 +546,7 @@ pub fn sync_all(app: &AppHandle) -> (pass_agent::SyncReport, Option<serde_json::
                 Err(reason) => report.failed.push(SyncFailure {
                     vault: home_name,
                     reason,
-                }),
+                    }),
             }
         }
     }
@@ -554,7 +554,7 @@ pub fn sync_all(app: &AppHandle) -> (pass_agent::SyncReport, Option<serde_json::
         Some(results) => results,
         None if !configs.is_empty() => {
             let results = agent.sync_linked();
-            crate::teams::emit_changed(app);
+            crate::teams_vaults::after_sync(app, &agent);
             tell_files_waiting(app, &agent);
             results
         }
@@ -588,6 +588,12 @@ fn add_linked(
         match result {
             Ok(Some(_)) => report.synced += 1,
             Ok(None) => {}
+            Err(e) if pass_agent::core_error_is(&e, "server.members_manager_only") => {
+                report.waiting.push(pass_agent::SyncFailure {
+                    vault,
+                    reason: crate::i18n::tr!("teams.error_members_manager_only"),
+                })
+            }
             Err(e) => report.failed.push(pass_agent::SyncFailure {
                 vault,
                 reason: crate::errors::friendly(e),
@@ -604,7 +610,10 @@ pub fn report_text(report: &pass_agent::SyncReport) -> String {
     match report.failed.first() {
         Some(f) if f.vault.trim().is_empty() => f.reason.clone(),
         Some(f) => crate::i18n::tr!("sync.failed_one", vault = f.vault, reason = f.reason),
-        None => crate::i18n::tr!("sync.done"),
+        None => match report.waiting.first() {
+            Some(w) => crate::i18n::tr!("teams.sync_waiting", vault = w.vault),
+            None => crate::i18n::tr!("sync.done"),
+        },
     }
 }
 
@@ -656,7 +665,7 @@ mod tests {
                 vault: "Family".into(),
                 reason: "Can't reach the server.".into(),
             }],
-            no_sync: false,
+            ..Default::default()
         };
         assert_eq!(
             report_text(&failed),
@@ -683,6 +692,24 @@ mod tests {
         assert_eq!(report.failed.len(), 1);
         assert_eq!(report.failed[0].vault, "other/x");
         assert!(!report.failed[0].reason.is_empty());
+    }
+
+    #[cfg(feature = "webdav")]
+    #[test]
+    fn a_vault_that_waits_for_a_manager_is_no_failure() {
+        let waits = || {
+            let text = "your changes to this shared vault are kept on this device. They go out once a manager's app has synced";
+            pass_core::PassError::Network(text.into())
+        };
+        let mut report = pass_agent::SyncReport::default();
+        add_linked(&mut report, &[], vec![("acme/eng".into(), Err(waits()))]);
+        assert!(report.failed.is_empty());
+        assert_eq!(report_text(&report), "Changes to acme/eng stay on this PC until a manager's app has synced");
+        // What did go wrong is said first.
+        let offline = Err(pass_core::PassError::Network("offline".into()));
+        add_linked(&mut report, &[], vec![("other/x".into(), offline)]);
+        assert!(report_text(&report).starts_with("Couldn't sync other/x"), "{}", report_text(&report));
+        assert_eq!(report.waiting.len(), 1);
     }
 
     #[test]

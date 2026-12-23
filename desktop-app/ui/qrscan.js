@@ -4,7 +4,7 @@
 // out of the capture, so "Scan again" can run with it open. A Google Authenticator export opens the
 // import preview in the main window.
 
-import { errorText, escapeHides, h, icon, invoke, listen, mount, t, tn } from "./lib.js";
+import { asMessage, errorText, escapeHides, h, icon, invoke, listen, loadingLine, mount, t, tn } from "./lib.js";
 import { NEW_LOGIN, addLabel, detailRows, initialChoice, matchDetail, newLoginTitle, replaces } from "./views/otpauth-model.js";
 import { codeRows, firstStep, pickableLogins, qrscanTitle } from "./views/qrscan-model.js";
 
@@ -39,7 +39,7 @@ const actions = (...buttons) => h("div", { class: "row qr-actions" }, h("span", 
 
 async function scanAgain(btn) {
   if (btn) btn.disabled = true;
-  mount(body, h("p", { class: "muted qr-wait", text: t("qrscan.scanning") }));
+  mount(body, loadingLine(t("qrscan.scanning")));
   try {
     state = await invoke("qrscan_again");
   } catch (e) {
@@ -81,7 +81,7 @@ function show() {
   heading.textContent = t("qrscan.title");
   const step = firstStep(state);
   if (step === "error") {
-    mount(body, message(state.error, "error"));
+    mount(body, message(asMessage(state.error), "error"));
   } else if (step === "no_vault") {
     mount(body, h("div", { class: "col" },
       h("p", { text: t("qrscan.no_vault") }),
@@ -119,7 +119,7 @@ function pick() {
 async function review(code, back) {
   if (!code) return show();
   heading.textContent = qrscanTitle(code);
-  mount(body, h("p", { class: "muted qr-wait", text: t("common.loading") }));
+  mount(body, loadingLine());
   let found;
   try {
     found = await invoke("qrscan_review", { id: state.id, index: code.index });
@@ -180,7 +180,7 @@ async function review(code, back) {
         h("span", { class: "otpauth-choice-text" }, h("span", { class: "otpauth-choice-title", text: i.title }), i.username ? h("span", { class: "faint", text: i.username }) : null)))
       : h("p", { class: "faint", text: t("quickpick.no_matches") }));
   });
-  const other = h("details", { class: "qr-other" }, h("summary", {}, t("qrscan.other_login")), search, results);
+  const other = h("details", { class: "more qr-other" }, h("summary", {}, t("qrscan.other_login"), icon("chevronDown")), h("div", { class: "col" }, search, results));
   other.addEventListener("toggle", () => { if (other.open) search.focus(); });
 
   async function add() {
@@ -203,7 +203,7 @@ async function review(code, back) {
       heading.textContent = t("qrscan.title");
       mount(body, h("div", { class: "col" },
         h("div", { class: "qr-message ok" }, h("span", { class: "modal-icon" }, icon("check")), h("p", { class: "qr-strong", text: added })),
-        actions(button(t("common.close"), close, "primary"))));
+        actions(button(t("common.close"), close))));
       closing = setTimeout(close, 2500);
     } catch (e) {
       addBtn.disabled = false;
@@ -229,7 +229,7 @@ async function review(code, back) {
 }
 
 async function load() {
-  mount(body, h("p", { class: "muted qr-wait", text: t("common.loading") }));
+  mount(body, loadingLine());
   state = await invoke("qrscan_state").catch((e) => ({ error: errorText(e), codes: [] }));
   show();
 }

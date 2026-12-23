@@ -1,4 +1,4 @@
-// Quick Access: the pure part (no DOM, no Tauri).
+// Quick access: the pure part (no DOM, no Tauri).
 
 import { hasMod } from "./shortcuts-model.js";
 

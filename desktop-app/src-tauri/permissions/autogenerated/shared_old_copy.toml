@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shared-old-copy"
+description = "Enables the shared_old_copy command without any pre-configured scope."
+commands.allow = ["shared_old_copy"]
+
+[[permission]]
+identifier = "deny-shared-old-copy"
+description = "Denies the shared_old_copy command without any pre-configured scope."
+commands.deny = ["shared_old_copy"]

@@ -4,7 +4,7 @@
 // Also the `passyble` command-line tool (cli_tool.rs): whether terminals find it (on macOS, Install
 // links it into /usr/local/bin), how to use it, and the terminals allowed until Passyble locks.
 
-import { agoText, errorText, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, asMessage, errorText, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
 import { agentNotices, agentStatus, cliActions, cliStatus, keysLine, setupSnippets } from "./developer-model.js";
 
 const rowButton = (iconName, label, onClick, cls = "") =>
@@ -72,7 +72,7 @@ export class DeveloperPage {
     for (const notice of agentNotices(s)) {
       if (notice === "error") {
         rows.push(h("div", { class: "banner error row" },
-          h("span", { class: "grow", text: s.error }),
+          h("span", { class: "grow", text: asMessage(s.error) }),
           rowButton("retry", t("developer.try_again"), () => this.act("ssh_agent_restart"))));
       } else if (notice === "held") {
         rows.push(h("div", { class: "banner warn col" },

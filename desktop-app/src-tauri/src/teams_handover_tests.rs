@@ -1149,6 +1149,59 @@ fn members_a_change_made_by_itself_leaves_without_access_are_named() {
     assert_eq!(acme.olga.no_access.borrow()[0].accounts, told.accounts);
 }
 
+/// Nobody is told that Dan can't open the vault when the app gives Dan access a moment later.
+#[test]
+fn a_notice_names_who_is_without_access_after_the_vaults_were_maintained() {
+    let (keys, old) = dan();
+    let acme = Acme::with(Some(old));
+    let vault = acme.mia.vault();
+    let notice = pass_core::MembersNotice { rotated_after_leave: true, lost_access: vec!["acc_dan".into()], ..Default::default() };
+    let notices = || vec![pass_agent::LinkedNotice { vault_id: vault.vault_id(), name: "Engineering".into(), notice: notice.clone() }];
+    let settle = |maintain: &dyn Fn()| crate::teams_vaults::settle_notices(&acme.mia.agent, notices(), maintain, |_| None);
+    // Dan's keys aren't published yet.
+    assert_eq!(settle(&|| ())[0]["no_access"], json!(["acc_dan"]));
+    let told = settle(&|| assert!(vault.pq_maintain(vec![keys.clone()]).unwrap()));
+    assert_eq!(told.len(), 1);
+    assert_eq!((&told[0]["no_access"], &told[0]["rotated_after_leave"]), (&json!([]), &json!(true)));
+}
+
+#[test]
+fn a_removal_that_was_given_up_names_only_who_is_still_in_the_vault() {
+    let acme = Acme::new();
+    let gone = |a: &str| pass_core::MemberChange::Remove { account: a.into() };
+    let notice = pass_core::MembersNotice { dropped: vec![gone(ED), gone("acc_long_gone")], ..Default::default() };
+    let notices = vec![pass_agent::LinkedNotice { vault_id: acme.mia.vault().vault_id(), name: "Engineering".into(), notice }];
+    let told = crate::teams_vaults::settle_notices(&acme.mia.agent, notices, || (), |_| None);
+    assert_eq!(told[0]["not_removed"], json!([ED]));
+    assert_eq!(told[0]["dropped"].as_array().unwrap().len(), 2);
+}
+
+/// The vault still has a key somebody who left knows: the handover waits for the next sync, and isn't a failure.
+#[test]
+fn a_vault_with_a_change_to_make_is_handed_over_later() {
+    let acme = Acme::new();
+    let (home, mia) = (acme.mia.home(), acme.mia.keyset().public_keys());
+    // Core looks at the choice first.
+    let olga = acme.olga.keyset().public_keys();
+    pin(&home, &olga);
+    let choice = HandoverChoice { choice: HandoverDecision::Allow, owner: OLGA.into(), owner_fingerprint: olga.fingerprint(), at: 1 };
+    home.set_handover_choice(ORG, choice).unwrap();
+    let max = UserKeyset::generate("acc_max").unwrap();
+    let his = crate::contact_pins::tests::home();
+    pin(&his, &mia);
+    let vault = Vault::create_shared(&max, SharedKind::Org, Some(ORG.into()), "d").unwrap();
+    vault.add_member(mia, MemberRole::Manage, None, &his).unwrap();
+    vault.leave_shared().unwrap();
+    let opened = Vault::open_shared_with_home(vault.serialize().unwrap(), &home, MIA, "laptop").unwrap();
+    assert!(opened.sync_pending());
+    let Err(e) = opened.handover_create(olga, &home) else {
+        panic!("made with the old key");
+    };
+    assert!(core_error_is(&e, "share.handover_sync_first"));
+    assert_eq!(why_not_made(&e), Some(None));
+    assert_eq!(why_not_made(&PassError::InvalidPassword), None);
+}
+
 #[test]
 fn a_history_too_long_to_check_is_said() {
     let acme = Acme::new();

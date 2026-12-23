@@ -567,22 +567,42 @@ pub fn change_words(change: &MemberChange) -> String {
     }
 }
 
-/// `no_access`: members who can't open the vault since the change ([`crate::teams_pq::NoAccess`]).
-pub fn notice_json(vault_id: &str, name: &str, notice: &MembersNotice, no_access: &[String]) -> Value {
+fn account_of(change: &MemberChange) -> &str {
+    match change {
+        MemberChange::Add { keys, .. } | MemberChange::ReplaceKeys { keys } => &keys.account,
+        MemberChange::SetRole { account, .. }
+        | MemberChange::SetGroup { account, .. }
+        | MemberChange::Remove { account } => account,
+    }
+}
+
+/// The accounts [`change_words`] names, for the window to put names in their place.
+pub fn accounts_in<'a>(changes: impl IntoIterator<Item = &'a MemberChange>) -> BTreeSet<&'a str> {
+    changes.into_iter().map(account_of).collect()
+}
+
+/// `no_access`: members who can't open the vault since the change ([`MembersNotice::lost_access`],
+/// [`crate::teams_pq::NoAccess`]). `not_removed`: whose removal was given up.
+pub fn notice_json(vault_id: &str, name: &str, notice: &MembersNotice) -> Value {
     json!({
-        "no_access": no_access,
+        "no_access": notice.lost_access,
         "vault_id": vault_id,
         "name": name,
         "reapplied": notice.reapplied.iter().map(change_words).collect::<Vec<_>>(),
         "dropped": notice.dropped.iter().map(change_words).collect::<Vec<_>>(),
+        "not_removed": notice.dropped.iter().filter(|c| matches!(c, MemberChange::Remove { .. })).map(account_of).collect::<Vec<_>>(),
+        "people": accounts_in(notice.reapplied.iter().chain(&notice.dropped)),
         "rotated_after_leave": notice.rotated_after_leave,
+        "key_change_failed": notice.key_change_failed,
+        "own_key_change_undone": notice.own_key_change_undone,
         "summary": notice_summary(name, notice),
     })
 }
 
 /// Keeps on the Teams page who can't open a vault since its list changed, until the notices are dismissed.
 pub fn note_no_access(n: &crate::teams_pq::NoAccess) {
-    let notice = notice_json(&n.vault_id, &n.vault, &MembersNotice::default(), &n.accounts);
+    let left = MembersNotice { lost_access: n.accounts.clone(), ..Default::default() };
+    let notice = notice_json(&n.vault_id, &n.vault, &left);
     let mut c = cache();
     if !c.notices.contains(&notice) {
         c.notices.push(notice);
@@ -591,6 +611,12 @@ pub fn note_no_access(n: &crate::teams_pq::NoAccess) {
 
 pub fn notice_summary(name: &str, notice: &MembersNotice) -> String {
     let mut parts = Vec::new();
+    if notice.key_change_failed {
+        parts.push(tr!("teams.notice_key_failed_unnamed", vault = name));
+    }
+    if notice.own_key_change_undone {
+        parts.push(tr!("teams.notice_own_key_undone", vault = name));
+    }
     if !notice.reapplied.is_empty() {
         parts.push(crate::i18n::trn!(
             "teams_rs.notice_reapplied",
@@ -607,6 +633,13 @@ pub fn notice_summary(name: &str, notice: &MembersNotice) -> String {
     }
     if notice.rotated_after_leave {
         parts.push(tr!("teams_rs.notice_rotated", vault = name));
+    }
+    if !notice.lost_access.is_empty() {
+        parts.push(crate::i18n::trn!(
+            "teams_rs.notice_lost_access",
+            notice.lost_access.len() as i64,
+            vault = name
+        ));
     }
     parts.join(" ")
 }
@@ -951,14 +984,33 @@ mod tests {
                 account: "carol".into(),
             }],
             rotated_after_leave: true,
+            ..Default::default()
         };
-        let j = notice_json("v1", "Engineering", &notice, &["acc_victor".into()]);
+        let j = notice_json("v1", "Engineering", &notice);
+        assert_eq!(j["no_access"], json!([]));
+        assert!(!j["summary"].as_str().unwrap().contains("lost access"));
+        assert_eq!(j["key_change_failed"], false);
+        let failed = MembersNotice { key_change_failed: true, ..Default::default() };
+        let j = notice_json("v1", "Engineering", &failed);
+        assert_eq!(j["key_change_failed"], true);
+        assert!(j["summary"].as_str().unwrap().starts_with("A manager who left Engineering still has its key"), "{j}");
+        assert_eq!(j["own_key_change_undone"], false);
+        let undone = MembersNotice { own_key_change_undone: true, ..Default::default() };
+        let j = notice_json("v1", "Engineering", &undone);
+        assert_eq!(j["own_key_change_undone"], true);
+        assert!(j["summary"].as_str().unwrap().starts_with("Your key change for Engineering was undone"), "{j}");
+        let notice = MembersNotice { lost_access: vec!["acc_victor".into()], ..notice };
+        let j = notice_json("v1", "Engineering", &notice);
         assert_eq!(j["reapplied"][0], change_words(&notice.reapplied[0]));
         assert!(j["reapplied"][0].as_str().unwrap().contains("bob"));
         assert!(j["dropped"][0].as_str().unwrap().contains("carol"));
+        assert_eq!(j["not_removed"], json!(["carol"]));
+        assert_eq!(j["people"], json!(["bob", "carol"]));
         assert_eq!(j["rotated_after_leave"], true);
         assert_eq!(j["no_access"], json!(["acc_victor"]));
-        assert!(j["summary"].as_str().unwrap().contains("Engineering"));
+        let summary = j["summary"].as_str().unwrap();
+        assert!(summary.contains("Engineering got a new key"));
+        assert!(summary.contains("1 member lost access to Engineering"), "{summary}");
     }
 
     #[test]

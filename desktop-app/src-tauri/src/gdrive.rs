@@ -555,7 +555,7 @@ mod imp {
 
     pub fn after_create(app: &AppHandle, email: &str) -> Option<String> {
         let not_yet =
-            |why: String| Some(tr!("warnings.google_not_backed_up", error = why.trim_end()));
+            |why: String| Some(tr!("warnings.google_not_backed_up", error = crate::errors::inline(why)));
         let email = match normalize(email) {
             Ok(e) => e,
             Err(e) => return not_yet(e),

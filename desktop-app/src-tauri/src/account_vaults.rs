@@ -276,7 +276,7 @@ mod imp {
         if let Err(e) = agent.sync() {
             result["warning"] = json!(tr!(
                 "warnings.not_uploaded_yet",
-                error = crate::errors::friendly(e)
+                error = crate::errors::inline(crate::errors::friendly(e))
             ));
         }
         result["vault"] = json!(key);

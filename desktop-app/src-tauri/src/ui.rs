@@ -1464,6 +1464,14 @@ impl Ui for AppUi {
         crate::account::extension_signed_out(&self.app)
     }
 
+    fn known_member_keys(&self, vault: &pass_core::Vault) -> Vec<pass_core::PublicKeys> {
+        crate::teams_pq::known_keys(vault)
+    }
+
+    fn member_keys(&self, config: &pass_agent::LinkedVaultConfig, vault: &pass_core::Vault) -> Vec<pass_core::PublicKeys> {
+        crate::teams_pq::keys_for_sync(&self.app, config, vault)
+    }
+
     fn sync_now(&self) -> Option<pass_agent::SyncReport> {
         Some(crate::background::sync_all(&self.app).0)
     }

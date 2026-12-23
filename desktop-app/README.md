@@ -18,7 +18,7 @@ the Credential Manager targets and the "Pass" autostart value. It provides:
   and [Help with short tutorials](#help-and-tutorials) in Settings
 * the browser extension's back end: the agent's IPC server, which `pass-native-host.exe`
   relays Native Messaging to
-* **global keyboard shortcuts** ([below](#global-keyboard-shortcuts)): **Quick Access** search, **Scan QR code on
+* **global keyboard shortcuts** ([below](#global-keyboard-shortcuts)): **Quick access** search, **Scan QR code on
   screen** for a 2FA code, the **auto-type** hotkey for native Windows apps, and more
 * a **TOTP popup** by the tray for 2FA prompts that can't be filled
 * the **passkey consent** and **passkey picker** dialogs, for the Windows passkey provider and for older
@@ -54,7 +54,7 @@ Core/desktop-app/
     src/gdrive.rs       Google Drive backup: sign-in, restore, turn on / off, background sync
     src/autotype.rs     hotkey → foreground window → match → SendInput / quick-pick
     src/shortcuts.rs    the global keyboard shortcuts: settings, validation, one registration per action
-    src/quick_access.rs Quick Access (search every unlocked vault, copy)
+    src/quick_access.rs Quick access (search every unlocked vault, copy)
     src/screen_qr.rs    Scan QR code on screen: monitors in memory (GDI), QR decode, the "Add two-factor
                         code" session, the editor's scan
     src/platform/       OS integration: win32.rs maps it onto pass-windows (Windows/platform, the
@@ -89,8 +89,8 @@ Core/desktop-app/
     prompt.html/js      passkey consent and choice, Windows Hello unlock / per-fill confirmation
     totp.html/js        TOTP popup
     quickpick.html/js   auto-type quick-pick
-    quickaccess.html/js Quick Access (views/quickaccess-model.js)
-    qrscan.html/js      "Add two-factor code" after a screen scan (views/qrscan-model.js)
+    quickaccess.html/js Quick access (views/quickaccess-model.js)
+    qrscan.html/js      "Add 2FA code" after a screen scan (views/qrscan-model.js)
     styles.css + fonts/ the look of every window (docs/BRAND.md tokens) and the bundled Space Grotesk
   scripts/              stage-extension.mjs (the bundled browser extension), make-icons.mjs,
                         brand/ (logo sources)
@@ -275,7 +275,7 @@ vault is one conditional `GET` answered `304` with no body, an edit adds one `PU
 off (30 s doubling with jitter, up to 15 minutes for Google Drive, 1 h otherwise); a Drive rate limit also slows
 the 20 s checks to 2 minutes for an hour and is counted in the log (`sync: Google Drive rate limit #n`). Settings →
 Sync shows "Synced just now" / "Synced 5 min ago" or "Changes pending" (or "Not synced" with the error), with
-**Sync now** / **Retry** / **Sign in…**; background checks don't flash "Syncing…".
+**Sync now** / **Try again** / **Sign in**; background checks don't flash "Syncing…".
 
 **File sizes** (`src/sizes.rs`). Settings → This vault → **Vault file** shows the size of the vault file on disk and
 its item count ("84 KB · 132 items"; also while soft-locked, from the kept list; only the size when locked
@@ -408,10 +408,10 @@ it opens with the Passyble password when the account has one, else with a master
 plan's vault limit ("Your plan hosts up to N vaults…") shows under the form.
 
 Each vault's own menu (right-click or ⋯ on its row in the vault switcher and on **Your vaults**; the same
-rows in **Settings → This vault** for the open vault) has **Rename…**, **Show in folder**, **Remove from
+rows in **Settings → This vault** for the open vault) has **Rename**, **Show in folder**, **Remove from
 this computer** and, for a vault of the signed-in account's own on Passyble Cloud (never its home vault,
 never a Team or Family vault), **Delete vault from your account**: the vault's name typed to confirm,
-**Export first…** for the open vault, then `DELETE /api/v1/vaults/<u>/<vault>` (owner only) and the vault
+**Export first** for the open vault, then `DELETE /api/v1/vaults/<u>/<vault>` (owner only) and the vault
 and its local copy go from this computer. Another device whose sync is then refused (`no_vault_access`)
 checks `whoami`; when the vault is gone from the account it takes it off its list (the file stays) and says
 so. Removing from this computer happens at once with an **Undo** toast
@@ -429,7 +429,7 @@ a reset, discarding unsaved edits).
 (`src/errors.rs`, `friendlyError` in `ui/errors.js`): "Can't reach pass.example.com. Check the address and
 your internet connection…", "Too many attempts. Wait 15 minutes…", "The server's certificate changed…",
 "Wrong master password. Check Caps Lock…". **Sync problems** never open a dialog: a quiet **Sync paused ·
-Retry** pill appears next to the vault name (tooltip: the reason); Passyble keeps retrying in the background.
+Try again** pill appears next to the vault name (tooltip: the reason); Passyble keeps retrying in the background.
 Users never see technical text: OS and library errors, HTTP codes, HRESULTs and the like go to the log
 (`errors::logged`, `%LOCALAPPDATA%Passlogspass.log`) and the window shows what happened and what to do;
 anything unmapped that still looks technical becomes "Something went wrong. Try again." (`ui/errors.js`).
@@ -445,7 +445,7 @@ pane and in every button's tooltip ("Lock (Ctrl+L)").
 **Keys and the Mac's menu bar.** The window's own keys are one table (`ui/views/app-keys.js`): Ctrl on
 Windows and Linux, Cmd on a Mac (shown as ⌘ ⇧ ⌥ ⌃), where Control stays Control. Search Ctrl+F, New login
 Ctrl+N, Edit Ctrl+E, Save Ctrl+S (the editor), Settings Ctrl+, , Lock Ctrl+L, Lock completely Ctrl+Shift+L,
-Move to Trash Delete in the list (Cmd+Backspace on a Mac), Esc to go back; a Mac adds Close Window Cmd+W
+Move to trash Delete in the list (Cmd+Backspace on a Mac), Esc to go back; a Mac adds Close Window Cmd+W
 (Esc's job in a dialog or page, else the window hides) and Quit Cmd+Q. `ui/main.js` runs them, and Help →
 Keyboard shortcuts lists this OS's. A Mac also gets a menu bar (`app_menu.rs`; Windows and Linux have none):
 Passyble (About, Settings, Services, Hide, Quit), File (New Item, Lock, Lock completely, Close Window),
@@ -459,7 +459,7 @@ extension, auto-type and the Windows passkey provider always use the active vaul
 WebDAV sync status, the sync scheduler and 30-second folder reload follow the new vault, and Windows'
 passkey list is emptied and refilled from the new vault once it is unlocked. Auto-lock, hotkey and the
 other app-wide settings are shared. In the unlocked app, the vault name at the top of the sidebar and
-Settings → This vault → Switch vault → **Switch…** lock the vault completely and return to the list.
+Settings → This vault → Switch vault → **Switch** lock the vault completely and return to the list.
 
 ### Locking and the list kept on screen
 
@@ -549,9 +549,9 @@ steps, each with its button (the first open step's is the primary one) and a don
 
 | step | button | done when |
 |---|---|---|
-| Connect your browser | **Set up…**: the [extension setup guide](#browser-extension-setup-guide) | an extension has connected on this PC (`extension_connected`, or one is connected now), or **Mark as done** in the guide |
-| Bring your passwords over | **Import…** | the vault has items |
-| Save a recovery code | **Create…**: the [recovery code](#recovery-code) dialog | the vault has a recovery code |
+| Connect your browser | **Set up**: the [extension setup guide](#browser-extension-setup-guide) | an extension has connected on this PC (`extension_connected`, or one is connected now), or **Mark as done** in the guide |
+| Bring your passwords over | **Import** | the vault has items |
+| Save a recovery code | **Create**: the [recovery code](#recovery-code) dialog | the vault has a recovery code |
 | Use on your phone and other PCs | **Show me how**: the sync tutorial, whose **Sync settings** opens Settings at Sync | the vault syncs: Passyble Server, WebDAV, Google Drive, or its file is in a OneDrive / Dropbox (or Google Drive, iCloud, Syncthing) folder |
 | Unlock with Windows Hello (only where Windows Hello is set up) | **Turn on** (`enable_hello`, one Windows Hello prompt) | Windows Hello is on for the vault |
 
@@ -615,7 +615,7 @@ file on the PC: you sign in (`src/signin.rs`, `ui/views/signin.js`, docs/PROTOCO
   `<user>@<host>`. The device token goes to Credential Manager, the pins and device name ("Pass on
   <COMPUTERNAME>") to the vault's `webdav` entry, as for pairing. Unlocking later works like any vault
   (master password = your Passyble Server password, or Windows Hello).
-* **Change password.** Settings → This vault → Change password → **Change…** (Passyble Server vaults): current password
+* **Change password.** Settings → This vault → Change password → **Change** (Passyble Server vaults): current password
   (checked against the vault first), new password twice. Order: server first, then the vault is re-wrapped,
   saved and uploaded. If the upload fails, background sync retries it; a device signing in meanwhile asks
   for the previous password and repairs the vault. If the old password was set by the admin, the vault key
@@ -627,7 +627,7 @@ file on the PC: you sign in (`src/signin.rs`, `ui/views/signin.js`, docs/PROTOCO
   re-wraps and syncs. Also the way back in when the old password is forgotten but this PC still has the
   vault unlocked.
 * **Change password (other vaults).** For a vault that isn't on Passyble Server (local file, folder, WebDAV, Google
-  Drive) Settings → This vault → Change password → **Change…** asks for the current password (checked against
+  Drive) Settings → This vault → Change password → **Change** asks for the current password (checked against
   the open vault with `Vault::check_password`, which replaces nothing), then the new one twice with the strength
   hint (`change_master_password`, main window only). Order: the vault key is re-wrapped
   (`Vault::change_master_password`), saved through the agent, then synced if the vault has a sync account (a failed
@@ -644,7 +644,7 @@ file on the PC: you sign in (`src/signin.rs`, `ui/views/signin.js`, docs/PROTOCO
   `2fa_required:` / `2fa_invalid:` error that gets past these flows.
 * **Signed out.** When the server refuses this device's token (the password was changed on another device,
   or the device was signed out from a device list), sync stops retrying: the vault view shows **Signed out ·
-  Sign in again** and Settings → Sync says "Not synced · Signed out of Passyble Server" with **Sign in…**. Clicking it asks for the
+  Sign in again** and Settings → Sync says "Not synced · Signed out of Passyble Server" with **Sign in**. Clicking it asks for the
   Passyble Server password only (same command as Changed on another device?: a new token, and a re-wrap if the
   password changed). "Sync now" still tries once.
 * **Signed-in devices.** Settings → This vault → **Signed-in devices** (Passyble Server vaults; its own page) lists the account's devices
@@ -679,7 +679,7 @@ users can reset theirs (docs/PROTOCOL.md §3.5).
   2. it is in the vault list with **Windows Hello**: **Unlock with Windows Hello** re-encrypts it;
   3. else the server's copy: if another device re-encrypted it already, it opens; otherwise **Unlock your
      vault** asks for the previous password;
-  4. **Start a new empty vault…** (on that screen, after an explicit confirmation): a new vault with the new
+  4. **Start a new empty vault** (on that screen, after an explicit confirmation): a new vault with the new
      password replaces the old one on the server (which keeps it as a version); local copies of the old
      vault stay in the list as "<name> (before reset)" (`signin.before_reset_suffix`, in the app's language),
      no longer synced.
@@ -734,7 +734,7 @@ choice**, and it doesn't unlock anything by itself.
 * **Where.** Vault list → **Add existing vault → From Passyble Server** (also on first start: **Connect to Passyble
   Server**) adds the server's vault, or creates a new one there. **Settings → This vault → Use Passyble
   Server…** connects the open vault.
-* **Input.** Paste the link, or **Read QR from picture…** (PNG/JPEG screenshot or photo, decoded with the
+* **Input.** Paste the link, or **Read QR from picture** (PNG/JPEG screenshot or photo, decoded with the
   core's `import-qr` decoder) or **Read QR from clipboard** (a Win+Shift+S snip of the terminal; the
   clipboard image goes through the same decoder as RGBA).
 * **Check before saving.** The link is parsed with `pass_core::parse_pairing_link` and the connection is
@@ -746,10 +746,10 @@ choice**, and it doesn't unlock anything by itself.
 * **From Passyble Server.** If the server has the vault, Passyble downloads it, asks for its master password
   (checked before anything is written), keeps a local copy and syncs it (the WebDAV restore flow). If
   not, the form asks for a new master password, creates the vault locally and uploads it right away.
-* **Use Passyble Server (open vault)** (Settings → Sync → Passyble Server → **Connect…**). Passyble syncs the unlocked vault with the server: an empty server gets
+* **Use Passyble Server (open vault)** (Settings → Sync → Passyble Server → **Connect**). Passyble syncs the unlocked vault with the server: an empty server gets
   this vault, a server holding a copy of this vault is merged. Only then is the account saved, and the
   vault stays unlocked (`Agent::set_webdav`). If the server holds a different vault, nothing changes and
-  the dialog offers **Add as a separate vault…** (locks this vault and opens From Passyble Server).
+  the dialog offers **Add as a separate vault** (locks this vault and opens From Passyble Server).
 * **Storage.** The token is stored like a WebDAV password (Credential Manager, per vault); the pins and
   the device name go to `settings.json` with the vault's `webdav` entry. Editing the WebDAV URL by hand
   keeps the pins only while the scheme and host:port stay the same. Pairing again replaces the token.
@@ -786,7 +786,7 @@ can't read it: your master password stays the key."
 * **Settings → Sync → Back up to Google Drive → Back up…**: syncs the open vault with the account
   (uploads it, or merges a copy already there) and only then saves the account; it replaces a plain
   WebDAV account (not offered for Passyble Server vaults). Then: the account, the status row with **Sync now**
-  / **Sign in…**, and **Turn off backup** (optionally deleting the copy on Drive; Passyble's access is revoked when
+  / **Sign in**, and **Turn off backup** (optionally deleting the copy on Drive; Passyble's access is revoked when
   no other vault uses the account).
 * **Sync** follows the same schedule as WebDAV (above); an unchanged vault costs one small metadata
   request (`Agent::sync_gdrive` → `pass_core::gdrive_sync`).
@@ -800,7 +800,7 @@ a use of the item), and it is dropped from the page when hidden or the pane re-r
 
 **Item list menu** (`ui/views/vault.js`): right-click (or Shift+F10 / the menu key, or the ⋯ button on a row) opens
 Copy username / password / 2FA code (cards: card number / security code; identities: name / e-mail;
-`copy_field`, clipboard cleared after 45 s), Edit, favorite, Duplicate and Move to Trash (with the Undo toast). The agent's `show-item` event ("Open in Passyble" in the extension) selects that item
+`copy_field`, clipboard cleared after 45 s), Edit, favorite, Duplicate and Move to trash (with the Undo toast). The agent's `show-item` event ("Open in Passyble" in the extension) selects that item
 (`main.js` keeps it until the vault is unlocked).
 
 ## Browser extension (native messaging)
@@ -828,14 +828,14 @@ Each Chromium browser reads only its own key: without the Brave key, Brave repor
 not found.
 
 Settings → Autofill → Browser extension shows each registration (its (i) has the host and manifest paths; a missing host
-exe is called out) and **Set up…**, which opens the [setup guide](#browser-extension-setup-guide). Registration is
+exe is called out) and **Set up**, which opens the [setup guide](#browser-extension-setup-guide). Registration is
 idempotent and heals itself if the install folder moves. The
 uninstaller deletes those three keys when they point at the installed copy, and the manifests.
 
 ### Browser extension setup guide
 
 `ui/views/extension.js`, `src/setup_guide.rs`. Opened from the Get started checklist, Settings → Help and
-Settings → Autofill → Browser extension → **Set up…**. The extension isn't in the browser stores yet, so it is
+Settings → Autofill → Browser extension → **Set up**. The extension isn't in the browser stores yet, so it is
 loaded from the copy the installer ships ([Bundled browser extension](#building-on-windows)).
 
 * **Browser.** Chrome, Edge, Brave and Firefox as a segmented choice. Preselected: the browser whose extension is
@@ -872,7 +872,7 @@ or clearing one never touches the others, and a change applies at once (no "Save
 
 | Action | Default | |
 |---|---|---|
-| Quick Access | `Ctrl+Shift+Space` | as in 1Password |
+| Quick access | `Ctrl+Shift+Space` | as in 1Password |
 | Scan QR code on screen | `Ctrl+Alt+Shift+Q` | Windows only; used by no common app, and AltGr+Shift+Q types nothing in the usual layouts |
 | Auto-type | `Ctrl+Alt+P` | kept in `hotkey` as before |
 | Show Passyble, Lock now, Sync now, Generate password and copy, New secure note | none | |
@@ -883,10 +883,10 @@ or clearing one never touches the others, and a change applies at once (no "Save
   (`shortcuts_recording`; back when the focus goes, or after 60 s), so pressing one reaches the box. When
   Windows refuses a shortcut (another app registered it first), the old one stays and the row says why; at
   start-up such an action has no shortcut and its row shows the error, the others still work.
-* **Quick Access**: a small, always-on-top window high on the monitor under the cursor. Locked (also
+* **Quick access**: a small, always-on-top window high on the monitor under the cursor. Locked (also
   soft-locked), it asks to unlock first, like auto-type (Windows Hello when it is on). It searches every
   unlocked vault by title, username and website (`search`; the most used items while the box is empty).
-  Up, Down and Enter copy the password; Ctrl+C the username; Ctrl+Shift+C the one-time code; Ctrl+O (or
+  Up, Down and Enter copy the password; Ctrl+C the username; Ctrl+Shift+C the 2FA code; Ctrl+O (or
   Shift+Enter) opens the item in the main window; Enter on a note, card or identity opens it; Esc closes, and
   so does clicking elsewhere. Copies go through `copy_field` (the value never passes through the window, and
   fill-only members can't copy passwords) and clear after 45 s.
@@ -897,7 +897,7 @@ or clearing one never touches the others, and a change applies at once (no "Save
   `otpauth://totp` links count, read as strictly as a link opened from outside
   (`pass_core::otpauth_parse_link`); a Google Authenticator export (`otpauth-migration://`) opens the
   import preview in the main window; other QR codes are ignored. With a code found, the vault unlocks if
-  needed and **Add two-factor code for <issuer> (<account>)** opens: the best matching login preselected
+  needed and **Add 2FA code for <issuer> (<account>)** opens: the best matching login preselected
   (`pass_core::otpauth_matches`: website, title, then username; never one that already has a code), any
   other login by search, or **Create new login** (in the home vault). Logins in vaults the user may not edit
   are never offered, and adding to one is refused. Several codes: pick one first, the rest wait. None: "No QR
@@ -910,7 +910,7 @@ or clearing one never touches the others, and a change applies at once (no "Save
   the main window (after an unlock); **Lock now** is the tray's Lock.
 
 Window commands: `shortcuts_state`, `set_shortcut`, `shortcuts_recording` (Settings),
-`quick_access_open` (Quick Access), `qrscan_state`, `qrscan_review`, `qrscan_commit`, `qrscan_again`,
+`quick_access_open` (Quick access), `qrscan_state`, `qrscan_review`, `qrscan_commit`, `qrscan_again`,
 `qrscan_import` (the QR scan window), `qr_scan_screen` (the editor). In read-only mode
 (`read_only.rs`) adding a scanned code and importing it are refused.
 
@@ -1294,7 +1294,7 @@ the Secret Key, the account key (AK) or a vault key.
   show the push texts (`account_keys.push_account_key_reset_*`); the desktop has no push channel of
   its own, so the next status check stands in for it.
 * **Admin recovery of the account key** (`account_keys/admin.rs`; design 5.7): Teams and Families →
-  Admin-assisted recovery enrols AK (`ak:<ak_id>`) after the plain warning, offers "Turn on again"
+  Account recovery enrols AK (`ak:<ak_id>`) after the plain warning, offers "Turn on again"
   after the key changed (and re-enrols by itself after a reset made here), and keeps a Team's required
   enrolment (`required` in the overview: asked after an unlock and after joining). "Ask your Team or
   Family admin" sends a request naming the current or a locked key; the approval opens AK here, then
@@ -1325,10 +1325,10 @@ unlocks the vault on any device that has a copy of the vault file. Passyble show
 it; the vault file keeps the vault key wrapped by a key derived from it.
 
 * **Settings → This vault → Recovery code**: "None: a forgotten master password can't be recovered"
-  (warning) with **Create…**, or "Made <date>" with **Replace…** and **Remove…**. Create / Replace explain
+  (warning) with **Create**, or "Made <date>" with **Replace** and **Remove**. Create / Replace explain
   what the code is, ask for the master password (`recovery_code_create`), then show the code with **Copy**
-  (`copy_secret`, cleared after 45 s), **Save as a text file…** (`recovery_code_save`, through the save
-  dialog), **Print…** (the window's print dialog with a sheet that shows only the code and how to use it)
+  (`copy_secret`, cleared after 45 s), **Save as a text file** (`recovery_code_save`, through the save
+  dialog), **Print** (the window's print dialog with a sheet that shows only the code and how to use it)
   and **Done** only after "I printed or saved my recovery code" (Esc doesn't close that step). Remove asks
   for the master password (`recovery_code_remove`). Each saves and syncs at once (a failed upload is a
   warning). Whether there is a code, and since when, comes with `get_settings` (`recovery_code`).
@@ -1545,7 +1545,7 @@ trash** (`trash_empty`) ask first ("This can't be undone"). The trash needs the 
 
 ## Export
 
-Settings → Import and export → **Export…** (or ⋯ → Export…) opens a dialog (`ui/views/export.js`,
+Settings → Import and export → **Export** (or ⋯ → Export…) opens a dialog (`ui/views/export.js`,
 `src/export.rs`) that warns that an export holds every password, then offers:
 
 * **Encrypted** (recommended): Passyble JSON encrypted with a password chosen for the export (typed twice,
@@ -1563,7 +1563,7 @@ left out. Locking closes the dialog.
 **Importing a password-protected export**: Import → Choose file (or a dropped file) recognises it
 (`pass_core::import_encryption`: Passyble's encrypted export, Bitwarden "Password protected" JSON, encrypted Aegis
 and 2FAS backups, PGP-encrypted Proton Pass exports, KeePass `.kdbx` databases, encrypted ZIP files) and asks for
-its password; for a KeePass database **Choose key file…** (`import_key_file`, a Rust file dialog; the key file's
+its password; for a KeePass database **Choose key file** (`import_key_file`, a Rust file dialog; the key file's
 bytes stay in Rust) adds a key file. `import_with_password` opens it with `pass_core::import_parse_with_key_file`
 and shows the usual preview. A wrong password can be tried again; neither the password nor the decrypted file is
 kept.
@@ -1642,16 +1642,16 @@ Settings → **Passyble Server** (Passyble Server vaults; `ui/views/twofactor.js
 §3.7, §3.8):
 
 * **Two-factor sign-in** shows On since <date> / Off / Set up but not confirmed / Not offered by this server
-  (`server_2fa_status`). **Turn on…**: the account password (`server_2fa_setup`) → a QR code of the
+  (`server_2fa_status`). **Turn on**: the account password (`server_2fa_setup`) → a QR code of the
   `otpauth://` URI, drawn locally (Rust's `qrcode` crate returns the module grid as one SVG path; nothing goes
   to a web service) plus the secret in groups of four with Copy key → the first code (`server_2fa_confirm`) →
-  the 10 recovery codes, shown once, with **Copy**, **Save to a file…** (`server_2fa_save_codes`, through the
+  the 10 recovery codes, shown once, with **Copy**, **Save to a file** (`server_2fa_save_codes`, through the
   save dialog) and **Done** only after "I saved my recovery codes" (Esc doesn't close that step). Nothing of
-  this is stored on the PC. **Turn off…** asks for the password and a current code or a recovery code
+  this is stored on the PC. **Turn off** asks for the password and a current code or a recovery code
   (`server_2fa_disable`).
 * **Recovery codes**: how many are left, as a warning at 3 or fewer (turn it off and on again for new ones).
 * **Recent security activity** (its own page, `server_security_events`): the account's newest events in
-  plain words ("Signed in · with an authenticator code", "Failed sign-in · wrong two-factor code", "Password
+  plain words ("Signed in · with an authenticator code", "Failed sign-in · wrong authenticator code", "Password
   changed · 2 other devices signed out", …; unknown events by name), with the device, IP address and time,
   **This device** and an **Admin** chip for the admin's actions; failed attempts and turned-off protection in
   the warning colour.
@@ -1673,7 +1673,7 @@ secret: kept out of Windows clipboard history and the cloud clipboard and cleare
 
 Settings → Import → **Import from another app**, the sidebar's import button, or dropping a file on the window opens the import pane (`ui/views/import.js`, commands in `src-tauri/src/import.rs`):
 
-1. **Choose file…** (CSV, JSON, ZIP, `.1pux`, `.2fas`, a Passyble export, also an encrypted one, which asks
+1. **Choose file** (CSV, JSON, ZIP, `.1pux`, `.2fas`, a Passyble export, also an encrypted one, which asks
    for its password first, or a PNG/JPEG screenshot of Google Authenticator's export QR code), or paste
    `otpauth-migration://` / `otpauth://` links.
 2. The preview shows the detected format and counts (new, merged, skipped, can't import), warnings

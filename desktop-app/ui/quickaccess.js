@@ -1,9 +1,9 @@
-// Quick Access: opened by a global shortcut, searches every unlocked vault. Enter copies the
+// Quick access: opened by a global shortcut, searches every unlocked vault. Enter copies the
 // password, Ctrl+C the username, Ctrl+Shift+C the one-time code (`copy_field`: the value never
 // passes through this window), Ctrl+O opens the item in the main window (Cmd on a Mac). Other kinds
 // open in the main window on Enter. Closes when it loses focus, like a launcher.
 
-import { errorText, escapeHides, h, icon, invoke, keyLabel, listen, mount, t, tx } from "./lib.js";
+import { emptyNote, errorText, escapeHides, h, icon, invoke, keyLabel, listen, mount, t, tx } from "./lib.js";
 import { isMac } from "./platform.js";
 import { itemAvatar, watchIcons } from "./siteicons.js";
 import { quickAccessKey, quickAccessRows } from "./views/quickaccess-model.js";
@@ -71,7 +71,7 @@ function renderList() {
   selected = Math.max(0, Math.min(items.length - 1, selected));
   renderFoot();
   if (!items.length) {
-    mount(list, h("li", { class: "empty small", role: "presentation", text: input.value.trim() ? t("quickpick.no_matches") : t("quickaccess.empty") }));
+    mount(list, h("li", { class: "empty", role: "presentation" }, emptyNote("search", input.value.trim() ? t("quickpick.no_matches") : t("quickaccess.empty"))));
     return;
   }
   mount(
@@ -89,7 +89,7 @@ function renderList() {
         h(
           "div",
           { class: "grow" },
-          h("div", { class: "title ellipsis", text: item.title }),
+          h("div", { class: "title ellipsis", text: item.title || t("common.untitled") }),
           h("div", { class: "sub ellipsis", text: item.username || item.url || "" }),
         ),
         item.vault && !item.vault.home ? h("span", { class: "pill faint", text: item.vault.name }) : null,

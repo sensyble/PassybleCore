@@ -1,4 +1,4 @@
-//! Merging two items (the vault list's Merge, "Merge with…" and the authenticator suggestions): the merge sheet asks
+//! Merging two items (the vault list's Merge, "Merge with" and the authenticator suggestions): the merge sheet asks
 //! `merge_preview` for the two items, how their fields compare and the merged result after every pick, then
 //! `merge_pair` merges them (the primary item keeps its id, the other is deleted). The toast's Undo (`undo_merge`)
 //! puts both back within a minute (`undo.rs`). Every command needs the unlocked vault ([`VAULT_LOCKED`] otherwise: the
@@ -84,7 +84,7 @@ pub fn merge_suggestions(state: State<'_, Arc<AppState>>) -> Res<Value> {
     Ok(json!({ "suggestions": pass_core::merge_suggestions(vault) }))
 }
 
-/// The items "Merge with…" offers for item `id`, likeliest first (`{ id, score }`; score 0: no sign
+/// The items "Merge with" offers for item `id`, likeliest first (`{ id, score }`; score 0: no sign
 /// they are the same account).
 #[tauri::command]
 pub fn merge_candidates(state: State<'_, Arc<AppState>>, id: String) -> Res<Value> {

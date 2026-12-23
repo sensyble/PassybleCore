@@ -1,7 +1,7 @@
 // Shared helpers for every window: Tauri bridge, DOM building (no innerHTML with data), icons,
 // errors, toasts, password fields, dialogs and the TOTP ring.
 
-import { friendlyError } from "./errors.js";
+import { asMessage, friendlyError } from "./errors.js";
 import { formatDate, t, tn, tx } from "./i18n.js";
 import { ICONS } from "./icons.js";
 import { isMac } from "./platform.js";
@@ -40,7 +40,7 @@ if (tauri && typeof document !== "undefined") {
   })));
 }
 
-export { friendlyError, isHelloCancelled, isLockedError, LOCKED_ERROR, looksTechnical } from "./errors.js";
+export { asMessage, friendlyError, isHelloCancelled, isLockedError, LOCKED_ERROR, looksTechnical, withoutStop } from "./errors.js";
 
 export const errorText = friendlyError;
 
@@ -162,6 +162,39 @@ export function settingsRow(iconName, title, { value = null, valueClass = "", in
   return row;
 }
 
+/** Marks a field as the one with the error (a red edge) and focuses it; typing in it clears the mark. */
+export function markInvalid(input) {
+  input.setAttribute("aria-invalid", "true");
+  input.addEventListener("input", () => input.removeAttribute("aria-invalid"), { once: true });
+  input.focus();
+}
+
+/** "Loading…" with the one spinner, for a dialog, a list or a small window. */
+export function loadingLine(text = t("common.loading")) {
+  return h("p", { class: "loading-line", role: "status" }, icon("sync", "spin"), h("span", { text }));
+}
+
+/** The same as a row of a settings card. */
+export function loadingRow(text = t("common.loading")) {
+  const row = settingsRow("sync", text);
+  row.querySelector(".set-ico").classList.add("spin");
+  return row;
+}
+
+/** What a list or a small window shows when it has nothing: an icon, a title, one line and at most one button. */
+export function emptyNote(iconName, title, text = null, action = null) {
+  return h("div", { class: "empty-note" },
+    icon(iconName),
+    h("p", { class: "t", text: title }),
+    text ? h("p", { text }) : null,
+    action);
+}
+
+/** A dialog's icon and title. */
+export function dialogHead(iconName, title, cls = "") {
+  return h("div", { class: "row" }, h("span", { class: `modal-icon ${cls}`.trim() }, icon(iconName)), h("h2", { class: "grow", text: title }));
+}
+
 export function agoText(ms, now = Date.now()) {
   const diff = Math.max(0, now - ms);
   const min = Math.round(diff / 60000);
@@ -252,7 +285,7 @@ export function toast(message, kind = "", ms = 0, options = {}) {
       ? { label: t("support.report"), icon: "lifeBuoy", onClick: () => reporter(String(message)) }
       : null);
   const duration = ms || (action ? 8000 : kind === "error" ? 6000 : 2600);
-  const el = h("div", { class: `toast ${kind}${action ? " has-action" : ""}` }, h("span", { class: "grow", text: message }));
+  const el = h("div", { class: `toast ${kind}${action ? " has-action" : ""}` }, h("span", { class: "grow", text: typeof message === "string" ? asMessage(message) : message }));
   let timer = null;
   const close = () => {
     clearTimeout(timer);
@@ -636,10 +669,10 @@ export function holdDialog(el, on) {
 }
 
 /**
- * "Are you sure?" for what can't be undone. Resolves `true` to go ahead. With `danger` (a red button) or
+ * "Are you sure?" for what can't be undone. `confirm` repeats the title's verb, never "OK". Resolves `true` to go ahead. With `danger` (a red button) or
  * `safe` the focus is on Cancel, so Enter and Esc both keep things as they are.
  */
-export function confirmDialog({ title, text = null, confirm = t("common.ok"), cancel = t("common.cancel"), iconName = "alert", danger = false, safe = danger }) {
+export function confirmDialog({ title, text = null, confirm, cancel = t("common.cancel"), iconName = "alert", danger = false, safe = danger }) {
   return new Promise((resolve) => {
     let answer = false;
     const m = modal({ label: title, cls: "narrow", onClose: () => resolve(answer) });

@@ -12,7 +12,7 @@
 // Key typed once when this PC has none. "Forgot" offers this PC's kept key or the account recovery
 // code, and a new PC can ask another device ("Approve from another device").
 
-import { errorText, h, icon, invoke, isHelloCancelled, listen, mount, passwordField, t, toast, wordmark } from "../lib.js";
+import { errorText, h, icon, invoke, isHelloCancelled, listen, markInvalid, mount, passwordField, t, toast, wordmark } from "../lib.js";
 import { openRecoveryUnlockDialog } from "./recovery.js";
 import { openForgotDialog, openNewDeviceDialog } from "./account-keys.js";
 import { EMAIL_NEEDED, errorCode, linkedForm, LOCKED, opensWithAccount, PASSWORD_NEEDED, SECRET_KEY_NEEDED } from "./account-keys-model.js";
@@ -411,6 +411,7 @@ export class UnlockPanel {
         return;
       }
       this.showError(errorText(e));
+      markInvalid(this.password);
       this.password.select();
     }
   }

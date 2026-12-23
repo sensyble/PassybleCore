@@ -164,7 +164,10 @@ pub struct AskMember {
     pub new: bool,
     /// `pinned`, `not_verified` or `changed`.
     pub pin: &'static str,
+    /// Can't open the vault until their Passyble is up to date.
     pub waiting: bool,
+    /// May still be able to open it, with a key they didn't sign ([`MemberInfo::unsigned_key`]).
+    pub unsigned_key: bool,
 }
 
 /// What the person is asked before a vault becomes theirs. No secret in it.
@@ -711,11 +714,8 @@ impl<H: Host> Keeper<'_, H> {
             return Err(None);
         }
         let made = m.vault.handover_create(owner.clone(), home).map_err(|e| {
-            if core_error_is(&e, "share.needs_update") {
-                Some(Ready::OwnerUpdate)
-            } else {
-                later("make", pass_err(e))
-            }
+            let why = why_not_made(&e);
+            why.unwrap_or_else(|| later("make", pass_err(e)))
         })?;
         let handover = made.handover();
         self.host
@@ -1023,7 +1023,8 @@ impl<H: Host> Keeper<'_, H> {
                     you,
                     new: not_seen.contains(&m.account),
                     pin,
-                    waiting: m.waiting,
+                    waiting: m.waiting && !m.unsigned_key,
+                    unsigned_key: m.unsigned_key,
                 }
             })
             .collect();
@@ -1382,6 +1383,15 @@ impl<H: Host> Keeper<'_, H> {
     }
 }
 
+/// What a refused `handover_create` means for the vault, the inner `None` for "try again later"; `None`: a failure.
+fn why_not_made(e: &PassError) -> Option<Option<Ready>> {
+    if core_error_is(e, "share.needs_update") {
+        return Some(Some(Ready::OwnerUpdate));
+    }
+    // The vault gets a new list or key at its next sync, and the handover follows that one.
+    core_error_is(e, "share.handover_sync_first").then_some(None)
+}
+
 fn row(v: &MyHandoverVault, status: Ready) -> VaultRow {
     let handover = v.handover.as_ref().map(|h| h.id.clone()).filter(|_| status == Ready::Ready);
     VaultRow { vault_id: v.vault_id.clone(), label: v.label.clone(), status, handover }
@@ -1446,6 +1456,11 @@ impl Host for AppHost<'_> {
     fn no_access(&self, left: NoAccess) {
         teams::note_no_access(&left);
     }
+}
+
+/// The name of someone whose keys were compared on this PC, also after they left their Team.
+pub fn known_name(app: &AppHandle, account: &str) -> Option<String> {
+    AppHost(app).known_name(account)
 }
 
 /// Keeps the names in an `org_members` answer for the people compared here who don't have one yet. A name the service
