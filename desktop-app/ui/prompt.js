@@ -362,7 +362,7 @@ function renderVerify(data) {
       },
       h("div", { class: "field" }, h("label", { for: "verify-master", text: t("unlock.master_password") }), pw.el),
       data.error ? h("p", { class: "error-text", role: "alert", text: asMessage(data.error) }) : null,
-      h("div", { class: "actions" }, counter(), h("span", { class: "spacer" }), cancel, retry, confirm),
+      h("div", { class: "actions decisions" }, counter(), h("span", { class: "spacer" }), cancel, retry, confirm),
     );
   }
   mount(

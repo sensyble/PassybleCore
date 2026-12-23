@@ -576,6 +576,8 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .segmented button:focus-visible { outline-offset: -2px; }
 
 .generator { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: var(--r-control); background: var(--fill-hover); }
+.generator > .row { flex-wrap: wrap; }
+.generator > .row > .btn { white-space: nowrap; }
 .generator .preview { font-family: var(--mono); font-size: var(--fs-subtitle); word-break: break-all; padding: 2px 0; }
 .generator input[type="range"] { flex: 1; }
 .generator .opts { display: flex; flex-wrap: wrap; gap: 14px; }
@@ -939,6 +941,8 @@ button.pill.locked:hover { border-color: var(--accent); }
 .merge-pick .grow { display: flex; flex-direction: column; }
 .list-item.multi, .list-item.multi:hover { background: var(--fill-selected); }
 .select-bar { display: flex; align-items: center; gap: 6px; margin: 0 12px 6px; padding: 4px 4px 4px 14px; border-radius: var(--r-pill); background: var(--surface); font-size: var(--fs-secondary); font-weight: 500; }
+.select-bar .grow { flex: 1 0 auto; white-space: nowrap; }
+@media (max-width: 860px) { .select-bar { flex-wrap: wrap; justify-content: flex-end; border-radius: var(--r-popover); } }
 .merge-offer > svg { width: 22px; height: 22px; }
 @media (max-width: 860px) {
   .merge-row { grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1fr); padding: var(--sp-2); }
