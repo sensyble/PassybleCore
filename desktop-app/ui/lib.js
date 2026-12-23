@@ -1,7 +1,7 @@
 // Shared helpers for every window: Tauri bridge, DOM building (no innerHTML with data), icons,
 // errors, toasts, password fields, dialogs and the TOTP ring.
 
-import { friendlyError } from "./errors.js";
+import { asMessage, friendlyError } from "./errors.js";
 import { formatDate, t, tn, tx } from "./i18n.js";
 import { ICONS } from "./icons.js";
 import { isMac } from "./platform.js";
@@ -40,7 +40,7 @@ if (tauri && typeof document !== "undefined") {
   })));
 }
 
-export { friendlyError, isHelloCancelled, isLockedError, LOCKED_ERROR, looksTechnical } from "./errors.js";
+export { asMessage, friendlyError, isHelloCancelled, isLockedError, LOCKED_ERROR, looksTechnical, withoutStop } from "./errors.js";
 
 export const errorText = friendlyError;
 
@@ -285,7 +285,7 @@ export function toast(message, kind = "", ms = 0, options = {}) {
       ? { label: t("support.report"), icon: "lifeBuoy", onClick: () => reporter(String(message)) }
       : null);
   const duration = ms || (action ? 8000 : kind === "error" ? 6000 : 2600);
-  const el = h("div", { class: `toast ${kind}${action ? " has-action" : ""}` }, h("span", { class: "grow", text: message }));
+  const el = h("div", { class: `toast ${kind}${action ? " has-action" : ""}` }, h("span", { class: "grow", text: typeof message === "string" ? asMessage(message) : message }));
   let timer = null;
   const close = () => {
     clearTimeout(timer);

@@ -1,0 +1,120 @@
+// Keeps the windows on one scale (styles.css `:root`) and one set of words. A new text size, corner,
+// line weight, colour or banned word fails here; a real exception goes on the list with its reason.
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+
+const ui = new URL("../", import.meta.url);
+const read = (path) => readFileSync(new URL(path, ui), "utf8").replace(/\r\n/g, "\n");
+const SHEETS = ["styles.css", "views/editor.css"];
+
+/** Every declaration as `{ file, selector, prop, value }`, comments left out; at-rules only wrap. */
+function declarations(file) {
+  const css = read(file).replace(/\/\*[\s\S]*?\*\//g, "");
+  const out = [];
+  for (const [, selector, body] of css.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    // Data URLs hold ";" and ":" of their own.
+    for (const part of body.replace(/url\("[^"]*"\)/g, "url()").split(";")) {
+      const at = part.indexOf(":");
+      if (at > 0) out.push({ file, selector: selector.trim().replace(/\s+/g, " "), prop: part.slice(0, at).trim(), value: part.slice(at + 1).trim() });
+    }
+  }
+  return out;
+}
+
+const all = SHEETS.flatMap(declarations);
+const where = (d) => `${d.file}: ${d.selector} { ${d.prop}: ${d.value} }`;
+const isToken = (d) => d.prop.startsWith("--");
+const refused = (list) => assert.deepEqual(list.map(where), []);
+
+test("the sheets are read", () => {
+  assert.ok(all.length > 2000, `${all.length} declarations`);
+});
+
+test("text sizes come from the --fs tokens", () => {
+  const SIZE_OK = [
+    [/\.wordmark$/, "the logo is drawn text"],
+    [/^\.tb-glyph$/, "the Windows caption glyphs have the system's own size"],
+  ];
+  refused(all.filter((d) => /^font(-size)?$/.test(d.prop) && /\d(px|rem|em|pt)\b/.test(d.value) && !SIZE_OK.some(([re]) => re.test(d.selector))));
+});
+
+test("corners come from the --r tokens", () => {
+  // 0 (joined edges) and 50% (round) aren't on the scale but aren't sizes either.
+  refused(all.filter((d) => /^border(-\w+)*-radius$/.test(d.prop) && !d.value.split(/\s+/).every((v) => /^(0|50%|inherit|var\(--r-[a-z]+\))$/.test(v))));
+});
+
+test("weights are 400, 500, 600 or 700, lines 1.75, 2 or 2.5", () => {
+  refused(all.filter((d) => d.prop === "font-weight" && d.selector !== "@font-face" && !/^(400|500|600|700|inherit)$/.test(d.value)));
+  refused(all.filter((d) => d.prop === "stroke-width" && !/^(1\.75|2|2\.5)$/.test(d.value)));
+});
+
+test("colours are named once, in the tokens", () => {
+  const COLOUR_OK = [
+    [/qr|site-icon|print-sheet/, "a QR code, a site's own icon and paper are black on white in both themes"],
+    [/^\.tb-btn\.tb-close:/, "the red of the Windows close button"],
+  ];
+  refused(all.filter((d) => !isToken(d) && d.prop !== "box-shadow" && /#[0-9a-f]{3,8}\b|\b(rgb|hsl)a?\(/i.test(d.value) && !COLOUR_OK.some(([re]) => re.test(d.selector))));
+});
+
+test("every token in use is defined", () => {
+  const defined = new Set(all.filter(isToken).map((d) => d.prop));
+  // Set from JavaScript.
+  const missing = new Set();
+  for (const d of all) for (const [, name, fallback] of d.value.matchAll(/var\((--[\w-]+)(\s*,)?/g)) if (!defined.has(name) && !fallback) missing.add(name);
+  assert.deepEqual([...missing], []);
+});
+
+// ---- words
+
+const languages = readdirSync(new URL("i18n/", ui)).filter((f) => f.endsWith(".json"));
+function texts(file) {
+  const out = [];
+  for (const [key, value] of Object.entries(JSON.parse(read(`i18n/${file}`)))) {
+    if (key === "_meta") continue;
+    for (const text of typeof value === "string" ? [value] : Object.values(value)) if (typeof text === "string") out.push([key, text]);
+  }
+  return out;
+}
+const native = /^(menu|tray)\./; // The system's own menus keep the system's style.
+
+test("English uses one word for one thing", () => {
+  const BANNED = [
+    [/e-mail/i, "email"],
+    [/\bretry\b/i, "Try again"],
+    [/one-time code|two-factor code|two-factor authentication/i, "2FA code, two-factor sign-in"],
+    [/\buser name/i, "username"],
+    [/ to Trash\b/, "trash, small in a sentence"],
+    [/Developer Mode|Quick Access/, "Developer mode, Quick access"],
+    [/organis|recognis|licence\b/i, "American spelling"],
+    [/\bplease\b|\bsorry\b/i, "plain words"],
+    [/!/, "no exclamation marks"],
+    [/Settings, [A-Z]/, "Settings → Sync"],
+  ];
+  const found = texts("en.json").filter(([key]) => !native.test(key)).flatMap(([key, text]) => BANNED.filter(([re]) => re.test(text)).map(([, use]) => `${key}: ${text} (${use})`));
+  assert.deepEqual(found, []);
+});
+
+test("three dots only while something runs, one character", () => {
+  const RUNNING = /working|waiting|creating|testing|loading|checking|connecting|unlocking|looking|syncing|installing|downloading|backing_up|scanning|confirm_hello|recording|updating|request_/;
+  const INSIDE = {
+    "trust.compare": "stands for the rest of a fingerprint",
+    "extsetup.ff_load_text": "Firefox's own button",
+  };
+  for (const file of languages) {
+    const found = texts(file).filter(([key, text]) => /\.\.\.|…/.test(text) && !native.test(key) && !INSIDE[key] && (/\.\.\./.test(text) || !RUNNING.test(key)));
+    assert.deepEqual(found, [], file);
+  }
+});
+
+test("quotes are the language's own", () => {
+  // The characters Windows refuses in a file name.
+  const found = languages.flatMap((file) => texts(file).filter(([key, text]) => text.includes('"') && key !== "attachments.name_invalid").map(([key]) => `${file} ${key}`));
+  assert.deepEqual(found, []);
+});
+
+test("an error of one sentence has no full stop, of two has both", () => {
+  const multi = (s) => /[.?!]["”)]?\s+\S/.test(s.replace(/\.$/, ""));
+  const found = texts("en.json").filter(([key, text]) => key.startsWith("errors.") && !/\}$/.test(text) && (multi(text) ? !/[.?!]$/.test(text) : /[^.]\.$/.test(text)));
+  assert.deepEqual(found, []);
+});

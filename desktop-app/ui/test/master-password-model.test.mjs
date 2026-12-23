@@ -9,11 +9,11 @@ import { MASTER_MIN_LENGTH, masterFeedback, masterIssueText, masterNames } from 
 const refused = (issues, extra = {}) => ({ ok: false, score: 1, label: "weak", entropy_bits: 30, issues, name: "", min_length: 12, ...extra });
 
 test("masterIssueText: one plain sentence per reason", () => {
-  assert.equal(masterIssueText("too_short", { min_length: 12 }), "Use at least 12 characters.");
-  assert.equal(masterIssueText("too_short", { min_length: 14 }), "Use at least 14 characters.");
-  assert.equal(masterIssueText("too_short"), `Use at least ${MASTER_MIN_LENGTH} characters.`, "the core's minimum when left out");
+  assert.equal(masterIssueText("too_short", { min_length: 12 }), "Use at least 12 characters");
+  assert.equal(masterIssueText("too_short", { min_length: 14 }), "Use at least 14 characters");
+  assert.equal(masterIssueText("too_short"), `Use at least ${MASTER_MIN_LENGTH} characters`, "the core's minimum when left out");
   assert.equal(masterIssueText("common"), "This is one of the most common passwords. Choose something else.");
-  assert.equal(masterIssueText("contains_name"), "Leave out your email address, username and the vault's name.");
+  assert.equal(masterIssueText("contains_name"), "Leave out your email address, username and the vault's name");
   assert.match(masterIssueText("pattern"), /repeated characters, sequences like abcd or 1234 and keyboard rows like qwerty/);
   assert.match(masterIssueText("guessable"), /^Too easy to guess\. Add more words or random characters/);
   assert.equal(masterIssueText("something_newer"), "");
@@ -30,9 +30,9 @@ test("masterFeedback: the reasons in the core's order while refused", () => {
 
 test("masterFeedback: strength and 'strong enough' once it passes", () => {
   const good = masterFeedback({ ok: true, score: 3, label: "good", issues: [], min_length: 12 }, "x7#Rq!9vLm@2");
-  assert.deepEqual(good, { ok: true, reasons: [], okText: "Good: strong enough for a master password." });
-  assert.equal(masterFeedback({ ok: true, label: "strong", issues: [] }, "p").okText, "Strong: strong enough for a master password.");
-  assert.equal(masterFeedback({ ok: true, label: "odd", issues: [] }, "p").okText, "Good: strong enough for a master password.");
+  assert.deepEqual(good, { ok: true, reasons: [], okText: "Good: strong enough for a master password" });
+  assert.equal(masterFeedback({ ok: true, label: "strong", issues: [] }, "p").okText, "Strong: strong enough for a master password");
+  assert.equal(masterFeedback({ ok: true, label: "odd", issues: [] }, "p").okText, "Good: strong enough for a master password");
   // Only `ok: true` passes, whatever the score says.
   assert.equal(masterFeedback({ ok: "yes", score: 4, issues: [] }, "p").ok, false);
 });

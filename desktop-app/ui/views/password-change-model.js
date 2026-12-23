@@ -1,6 +1,7 @@
 // What a master password change tells the user afterwards: every change gives the vault a new key,
 // so old copies a service keeps, a recovery code and admin recovery enrolments held the old key. Pure.
 
+import { withoutStop } from "../errors.js";
 import { t, tn } from "../i18n.js";
 
 /** The words for what the Passyble Server did with its old versions (`purge` of the answer), or null. */
@@ -18,7 +19,7 @@ export function purgeText(purge) {
     case "not_uploaded":
       return t("password_change.not_uploaded");
     case "failed":
-      return t("password_change.purge_failed", { error: purge.error || "" });
+      return t("password_change.purge_failed", { error: withoutStop(purge.error) });
     default:
       return null;
   }

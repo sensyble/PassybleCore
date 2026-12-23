@@ -11,7 +11,7 @@
 // (`item_secret`) and Copy copies it in Rust (`copy_field`), so the value never needs to pass through
 // the page. What is revealed resets when another item is opened.
 
-import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withShortcut } from "../lib.js";
+import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withoutStop, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { autoStartFailed, forgetFailedStart, listMayAskHello } from "./unlock-model.js";
 import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS } from "./editor.js";
@@ -1028,7 +1028,7 @@ export class VaultView {
     } else if (status.last_error) {
       pill.hidden = false;
       pill.className = "pill warn";
-      pill.title = t("vault.pill_error_title", { error: status.last_error });
+      pill.title = t("vault.pill_error_title", { error: withoutStop(status.last_error) });
       mount(pill, icon("cloud"), t("vault.pill_error"));
     } else if (waitingCount(this.waiting)) {
       const count = waitingCount(this.waiting);

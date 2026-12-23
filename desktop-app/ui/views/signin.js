@@ -272,7 +272,9 @@ export function twoFactorStep({ answer, retry, onDone, buttons = [], submitLabel
   return { els: [h("div", { class: "row two-factor-head" }, icon("phoneApp"), h("span", { class: "grow t", text: t("twofactor.title") })), intro, el], focus: () => code.input.focus() };
 }
 
+/** Back (a ghost button) stands at the start; Cancel stands next to the main button. */
 function form(onSubmit, submitLabel, children, extraButtons = []) {
+  const isBack = (b) => Boolean(b) && b.classList.contains("ghost");
   const error = h("div", { class: "error-text", role: "alert" });
   const submit = h("button", { class: "btn primary", type: "submit", text: submitLabel });
   const el = h(
@@ -298,7 +300,7 @@ function form(onSubmit, submitLabel, children, extraButtons = []) {
     },
     ...children,
     error,
-    h("div", { class: "row" }, ...extraButtons, h("span", { class: "spacer" }), submit),
+    h("div", { class: "row" }, ...extraButtons.filter(isBack), h("span", { class: "spacer" }), ...extraButtons.filter((b) => !isBack(b)), submit),
   );
   return el;
 }

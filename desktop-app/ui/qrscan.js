@@ -4,7 +4,7 @@
 // out of the capture, so "Scan again" can run with it open. A Google Authenticator export opens the
 // import preview in the main window.
 
-import { errorText, escapeHides, h, icon, invoke, listen, loadingLine, mount, t, tn } from "./lib.js";
+import { asMessage, errorText, escapeHides, h, icon, invoke, listen, loadingLine, mount, t, tn } from "./lib.js";
 import { NEW_LOGIN, addLabel, detailRows, initialChoice, matchDetail, newLoginTitle, replaces } from "./views/otpauth-model.js";
 import { codeRows, firstStep, pickableLogins, qrscanTitle } from "./views/qrscan-model.js";
 
@@ -81,7 +81,7 @@ function show() {
   heading.textContent = t("qrscan.title");
   const step = firstStep(state);
   if (step === "error") {
-    mount(body, message(state.error, "error"));
+    mount(body, message(asMessage(state.error), "error"));
   } else if (step === "no_vault") {
     mount(body, h("div", { class: "col" },
       h("p", { text: t("qrscan.no_vault") }),

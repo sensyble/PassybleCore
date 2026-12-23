@@ -3,7 +3,7 @@
 //!
 //! | Action | Default | On a Mac |
 //! |---|---|---|
-//! | Quick Access: search every unlocked vault, copy (`quick_access.rs`) | `Ctrl+Shift+Space` | `Cmd+Shift+Space` |
+//! | Quick access: search every unlocked vault, copy (`quick_access.rs`) | `Ctrl+Shift+Space` | `Cmd+Shift+Space` |
 //! | Scan a QR code on screen for a 2FA code (`screen_qr.rs`, Windows) | `Ctrl+Alt+Shift+Q` | the same |
 //! | Auto-type (`autotype.rs`, not on Linux) | `Ctrl+Alt+P` (`Settings::hotkey`) | `Ctrl+Cmd+P` |
 //! | Show Passyble, Lock now, Sync now, Generate password and copy, New secure note | none | none |
@@ -594,7 +594,7 @@ mod tests {
         let s = settings("{}");
         let auto_type = DEFAULT_HOTKEY;
         let quick_access = Action::QuickAccess.default_keys().unwrap();
-        // Auto-type's default for Quick Access, in another spelling (free on Linux: no auto-type).
+        // Auto-type's default for Quick access, in another spelling (free on Linux: no auto-type).
         let taken = validate(&s, Action::QuickAccess, &Choice::Keys(auto_type.to_lowercase()));
         if Action::AutoType.supported() {
             let e = taken.unwrap_err();
@@ -603,7 +603,7 @@ mod tests {
             assert!(taken.is_ok());
         }
         let e = validate(&s, Action::Lock, &Choice::Keys(quick_access.into())).unwrap_err();
-        assert!(e.contains("Quick Access"), "{e}");
+        assert!(e.contains("Quick access"), "{e}");
         assert!(validate(
             &s,
             Action::QuickAccess,

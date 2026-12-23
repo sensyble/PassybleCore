@@ -259,7 +259,7 @@ account uses version 3, whose key is wrapped by the account key and opens with t
       "… (conflict)" (not translated: every device makes the same copy, so it can't depend on the device's
       language), with an id derived from the item's id and the losing version, so every device that sees the
       conflict makes the same copy and makes it once. It usually has the same site and username as the item,
-      so Settings → Find duplicates and the Merge sheet offer to fold it in; "Merge with…" works for any.
+      so Settings → Find duplicates and the Merge sheet offer to fold it in; "Merge with" works for any.
       Deleting it syncs like any delete, and an old copy of the vault merged later doesn't bring it back (the
       copy's tombstone is newer).
     * A value a merge makes (two histories or lists joined) gets a stamp of its own (device id U+0001 and 16
@@ -532,7 +532,7 @@ could exhaust memory; the input itself is capped at 50 MB.
    which fields differ, opaque choice ids with source and date). `find_duplicates` / `merge_items`
    (`duplicates.rs`) apply the same merge to logins already saved twice in the vault (same host + username,
    or same host + password without a username).
-   `pair.rs` merges two items the user picked (the list's multi-select, "Merge with…", and the suggestions
+   `pair.rs` merges two items the user picked (the list's multi-select, "Merge with", and the suggestions
    that pair an authenticator entry with its login): every single-value field from A or B, the rest
    united (attached files too; a value of a card, an identity or a typed kind that differs is kept as a custom field),
    the other item deleted with an in-memory `MergeUndo` for the Undo button.

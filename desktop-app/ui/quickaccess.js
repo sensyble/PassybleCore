@@ -1,4 +1,4 @@
-// Quick Access: opened by a global shortcut, searches every unlocked vault. Enter copies the
+// Quick access: opened by a global shortcut, searches every unlocked vault. Enter copies the
 // password, Ctrl+C the username, Ctrl+Shift+C the one-time code (`copy_field`: the value never
 // passes through this window), Ctrl+O opens the item in the main window (Cmd on a Mac). Other kinds
 // open in the main window on Enter. Closes when it loses focus, like a launcher.

@@ -1,5 +1,6 @@
 // The vault screen's Sync button: the pure part (no DOM, no Tauri).
 
+import { withoutStop } from "../errors.js";
 import { t, tn } from "../i18n.js";
 
 /** Clicks closer together than this count once (a double click is one sync). */
@@ -20,7 +21,7 @@ export function syncButton(available, sync = {}, ago = () => "", waiting = []) {
 function syncButtonState(available, sync, ago) {
   if (!available) return { action: "setup", busy: false, warn: false, title: t("local_reminder.set_up_sync") };
   if (sync.running) return { action: "sync", busy: true, warn: false, title: t("settings.syncing") };
-  if (sync.last_error) return { action: "sync", busy: false, warn: true, title: t("sync.failed_title", { error: sync.last_error }) };
+  if (sync.last_error) return { action: "sync", busy: false, warn: true, title: t("sync.failed_title", { error: withoutStop(sync.last_error) }) };
   if (sync.last_sync_ms) return { action: "sync", busy: false, warn: false, title: t("sync.synced_title", { ago: ago(sync.last_sync_ms) }) };
   return { action: "sync", busy: false, warn: false, title: t("settings.sync_now") };
 }

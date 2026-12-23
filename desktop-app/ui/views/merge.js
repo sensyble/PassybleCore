@@ -1,5 +1,5 @@
 // Merging two items into one (merge.rs, pass-core `merge_pair`), from the vault list (two items selected,
-// "Merge with…") and from suggestions that pair an authenticator entry with its login.
+// "Merge with") and from suggestions that pair an authenticator entry with its login.
 // The sheet shows both items side by side: where they differ the user picks a side per field (the title can
 // also be custom, notes can keep both); where only one has a value it is kept; websites, passkeys and
 // Android apps of both are kept. The core picks which item's id stays. Secrets are dots until revealed.
@@ -300,7 +300,7 @@ export class MergeSheet {
   }
 }
 
-/** "Merge with…": pick the item to merge `item` with; likely matches (same website, title or issuer) come first. `onPick(id)`. */
+/** "Merge with": pick the item to merge `item` with; likely matches (same website, title or issuer) come first. `onPick(id)`. */
 export async function openMergePicker(item, summaries, { onPick, onClose, onError }) {
   let candidates;
   try {
