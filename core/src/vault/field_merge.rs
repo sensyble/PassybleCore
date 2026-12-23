@@ -22,10 +22,10 @@ pub(crate) const META_KEY: &str = "merge";
 /// value a merge made ([`joined_stamp`]). It sorts before every real device id, so at the same
 /// `updated_at` the merge loses to a tombstone or an edit (the deletion of a version deletes the
 /// merges made of it, as it deletes that version).
-const MERGE_MARK: char = '\u{1}';
+pub(super) const MERGE_MARK: char = '\u{1}';
 
 /// First character of the device id of a conflict copy's version ([`conflict_copy`]).
-const COPY_MARK: char = '\u{2}';
+pub(super) const COPY_MARK: char = '\u{2}';
 
 /// What a conflict copy's title gets. Not translated: every device makes the same copy, so its
 /// contents can't depend on the language of the device that made it.

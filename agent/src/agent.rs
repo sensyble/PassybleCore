@@ -508,7 +508,11 @@ fn old_key_path(path: &Path, dir: Option<&Path>, ms: i64) -> PathBuf {
     }
 }
 
-/// At most this many copies on a replaced key are kept per vault, the newest.
+/// What the names of copies on a replaced key have after the vault's ([`old_key_path`]).
+const OLD_KEY: &str = "-old-key-";
+
+/// At most this many copies on a replaced key are kept per vault, the newest. The same goes for a shared
+/// vault's own files that couldn't be taken over ([`Agent::keep_file`]).
 const MAX_OLD_KEY_COPIES: usize = 5;
 
 /// Whether `dir` is in iCloud Drive: `~/Library/Mobile Documents` on macOS, the `iCloudDrive`
@@ -1429,7 +1433,7 @@ impl Agent {
             self.state().unsaved = true;
             return Err(io_err(e));
         }
-        self.prune_old_key_copies(&stash);
+        self.prune_copies(&stash, OLD_KEY);
         eprintln!(
             "pass-agent: unsaved edits could not be merged in full ({why}); kept a copy at {}",
             stash.display()
@@ -1860,13 +1864,13 @@ impl Agent {
         old_key_path(path, dir.as_deref(), self.unix_ms())
     }
 
-    /// Removes the oldest copies on a replaced key next to `kept` beyond [`MAX_OLD_KEY_COPIES`].
-    fn prune_old_key_copies(&self, kept: &Path) {
+    /// Removes the oldest copies next to `kept` with its name up to `marker` beyond
+    /// [`MAX_OLD_KEY_COPIES`].
+    pub(super) fn prune_copies(&self, kept: &Path, marker: &str) {
         let Some(name) = kept.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             return;
         };
-        let Some(prefix) = name.rfind("-old-key-").map(|i| name[..i + "-old-key-".len()].to_string())
-        else {
+        let Some(prefix) = name.rfind(marker).map(|i| name[..i + marker.len()].to_string()) else {
             return;
         };
         let mut copies: Vec<(i64, PathBuf)> = self
@@ -1933,7 +1937,7 @@ impl Agent {
                     if self.store.stamp(&kept).is_some() || self.store.write(&kept, &bytes).is_err() {
                         continue;
                     }
-                    self.prune_old_key_copies(&kept);
+                    self.prune_copies(&kept, OLD_KEY);
                 }
                 let _ = self.store.remove(&sibling);
             }

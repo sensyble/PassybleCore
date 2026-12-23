@@ -738,6 +738,16 @@ impl JsSharedVault {
         envelope(self.inner.merge(file))
     }
 
+    /// Before this vault, just opened from a download, is stored over `ownFile`, the file this browser
+    /// had of it and that no longer opens: takes over the user's edits in it that never reached the
+    /// server. `{"result": {"result", "keep", "dirty"}}`, `result` one of `none`, `taken`, `unproven`,
+    /// `unreadable`, `not_allowed`. With `keep`, first store `ownFile` under another name and tell the
+    /// user. With `dirty`, store `save()` and upload `uploadCopy()`.
+    #[wasm_bindgen(js_name = takeUnsentEdits)]
+    pub fn take_unsent_edits(&self, own_file: Vec<u8>) -> String {
+        envelope(self.inner.take_unsent_edits(own_file))
+    }
+
     /// The encrypted file to store in this browser. Upload `uploadCopy().file` instead.
     pub fn save(&self) -> Result<Vec<u8>, JsError> {
         self.inner.save().map_err(js_error)

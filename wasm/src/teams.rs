@@ -427,6 +427,17 @@ impl SharedVault {
         Ok(json!({ "dirty": self.vault.is_dirty() }))
     }
 
+    /// Before this vault, just opened from a download, is stored over `own_file`
+    /// ([`Vault::take_unsent_edits`]): `{"result", "keep", "dirty"}`.
+    pub fn take_unsent_edits(&self, own_file: Vec<u8>) -> HostResult {
+        let result = self.vault.take_unsent_edits(own_file);
+        Ok(json!({
+            "result": result,
+            "keep": result.keep_file(),
+            "dirty": self.vault.is_dirty(),
+        }))
+    }
+
     /// Whether the server takes uploads of this vault ([`Vault::set_upload_allowed`]).
     pub fn set_upload_allowed(&self, allowed: bool) {
         self.vault.set_upload_allowed(allowed);

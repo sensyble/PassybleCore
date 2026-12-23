@@ -11,7 +11,7 @@ use super::local_list::{ChangesByList, LocalList, PendingChanges};
 use super::net_change::{already_done, classify_lost};
 use super::{
     check_key, key_check_aad, open_previous_keys, parse_file, prev_key_aad, seal, Inner, Item,
-    KdfParams, Key, PassError, Result, Sealed, Vault, VaultFile,
+    KdfParams, Key, PassError, RecordFile, Result, Sealed, Vault, VaultFile,
 };
 use crate::crypto;
 use crate::encoding::{b64_encode, hex};
@@ -260,10 +260,11 @@ impl SharedState {
         vault_id: &str,
         device_id: &str,
         vk: &Key,
+        items: &[RecordFile],
     ) -> Result<Sealed> {
         let kept = self.kept_changes();
         let list = self.path.last().ok_or_else(invalid)?;
-        LocalList::new(list, self.published.path.last(), kept).seal(
+        LocalList::new(list, self.published.path.last(), kept, items)?.seal(
             &self.keyset,
             vault_id,
             &self.genesis_digest,
@@ -2371,3 +2372,7 @@ mod old_copy_tests;
 #[cfg(test)]
 #[path = "server_role_tests.rs"]
 mod server_role_tests;
+
+#[cfg(test)]
+#[path = "own_file_tests.rs"]
+mod own_file_tests;

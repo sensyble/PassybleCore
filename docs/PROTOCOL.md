@@ -859,6 +859,9 @@ fn Vault::set_members_allowed(allowed: bool) // whoami's `manage`, after every o
     // for is share.members_not_allowed (InvalidInput): show it, nobody was added or removed. Items sync as usual. If this
     // device made a list already, the next sync goes back to the server's, once that no longer has this account as a manager
     // (MembersNotice.dropped), and until then fails with server.members_manager_only (Network). Item edits stay in the vault
+fn Vault::take_unsent_edits(own_file: Vec<u8>) -> UnsentEdits // on the vault just opened from a download, before it is stored over
+    // own_file, which no longer opens: None, Taken: write over it (Taken: store and upload). Unproven, Unreadable, NotAllowed:
+    // nothing was taken, keep own_file under another name first and tell the user
 constructor Vault::open_old_copy(file: Vec<u8>, home: &Vault, account: &str, device_id: &str) -> Result<Vault>   // to read only:
     // everything else is InvalidInput share.old_copy. Try open_shared_with_home with every new download
 fn Vault::is_old_copy() -> bool

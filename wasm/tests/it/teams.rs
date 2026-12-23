@@ -338,3 +338,54 @@ fn policies_answer_in_json() {
     );
     assert!(teams::policy_check("[1]", local).is_err());
 }
+
+/// This browser's stored file no longer opens, since the home vault knows a later members list: what was
+/// changed in it goes into the downloaded copy.
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn unsent_edits_of_the_stored_file_go_into_the_download() {
+    let host = host();
+    let bob = host.ensure_keyset("acc_bob").unwrap();
+    let bob: pass_core::PublicKeys = serde_json::from_value(bob["public_keys"].clone()).unwrap();
+    let kdf = pass_core::KdfParams {
+        m_kib: 64,
+        t: 1,
+        p: 1,
+        ..Default::default()
+    };
+    let alice_home = Vault::create_with_kdf("demo master", "alice-home", kdf).unwrap();
+    let print = bob.fingerprint();
+    alice_home
+        .pin_contact(bob.clone(), pass_core::PERSONAL_SCOPE, &print)
+        .unwrap();
+    let alice = UserKeyset::generate("acc_alice").unwrap();
+    let team = Vault::create_shared(&alice, SharedKind::Org, None, "a").unwrap();
+    team.add_member(bob, MemberRole::Edit, None, &alice_home)
+        .unwrap();
+    let first = team.serialize().unwrap();
+
+    let shared = host.open_shared(first.clone(), "acc_bob").unwrap();
+    let item = pass_core::Item {
+        title: "Router".into(),
+        ..Default::default()
+    };
+    shared.vault().upsert(item).unwrap();
+    let own = shared.save().unwrap();
+    drop(shared);
+    team.rotate_shared_key().unwrap();
+    let download = team.serialize().unwrap();
+
+    let shared = host.open_shared(download, "acc_bob").unwrap();
+    let refused = host.open_shared(own.clone(), "acc_bob").err().unwrap();
+    let key = "share.members_rollback".to_string();
+    assert!(pass_core::core_message_is(refused.message, key));
+    let answer = shared.take_unsent_edits(first).unwrap();
+    assert_eq!(answer["result"], "none");
+    assert_eq!(answer["keep"], false);
+    let answer = shared.take_unsent_edits(b"damaged".to_vec()).unwrap();
+    assert_eq!((&answer["result"], &answer["keep"]), (&json!("unreadable"), &json!(true)));
+    let answer = shared.take_unsent_edits(own).unwrap();
+    assert_eq!(answer, json!({ "result": "taken", "keep": false, "dirty": true }));
+    team.merge_remote(shared.upload_copy().unwrap().0).unwrap();
+    assert_eq!(team.items().len(), 1);
+}

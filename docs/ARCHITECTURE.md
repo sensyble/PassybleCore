@@ -1585,11 +1585,33 @@ for a personal vault (§1):
   given up without a notice. If the list has no entry for this account, the merge fails with `share.removed`, as with any
   newer list. In every other case the device keeps its list, members and key, edits stay here, and a sync fails with
   `server.members_manager_only`. `webdav_sync` tries this within the sync that was refused, once.
+* **This device's own file no longer opens.** Another device of the user saw a later members list, and the home vault
+  brought that record here before this device synced: the own file is then a rollback (`share.members_rollback`), and a
+  downloaded copy takes its place. Edits in it that never left this device would be gone, and a merge doesn't take them,
+  since the file may be on a replaced key. So before anything is written over it the app calls
+  `take_unsent_edits(own_file)` (`vault/own_file.rs`) on the vault it opened from the download. That takes them over by the
+  rules of any merge: per item, a later change or deletion by somebody else wins. It takes items only, never the
+  members list, keys, settings or usage counts, and of the items only versions that this device wrote or that contain an edit
+  of it. Attachments still waiting for upload come along.
+  * *Proof that the file is this device's own.* A removed member has the old key and could swap the file. `local_list`
+    (§15.4) is signed with the user's keyset for this vault, device and list. Since it names only the list, somebody could put it
+    next to other items on the same key, so it also has a SHA-256 over the file's records as stored (id, version,
+    ciphertext, in order). Only if all of that fits is anything taken. Files by apps up to 0.1.4 don't have it.
+  * *Otherwise nothing is taken and the file isn't lost.* `unproven`, `unreadable` (damaged) and `not_allowed` (the user
+    may only view the vault now) tell the app to keep the file under another name first. `none` and `taken` mean that it
+    may be written over. A file without anything the download lacks is `none`.
+  * *The desktop agent* does this wherever it writes over a local copy (`Agent::before_replacing`): the first download of a
+    vault that isn't open, and `add_shared` (a handover, a takeover, a vault made here). Such a file stays beside the vault
+    as `<name>-not-merged-<ms>.vault`, the newest five; if it can't be written, neither is the new copy. The app
+    learns of it from `take_kept_files`. Each time the vault opens the agent tries them again, so edits of somebody who may edit
+    again go in then. `remove_shared` with `delete_file` deletes them too. A change that lands in a closed vault
+    (`retired.rs`) while the open one has a new key goes the same way.
 * **What an app does with a shared vault**, in this order. `remember_trust_of` is never too early, also after `open_handover` and `open_takeover`: it takes only what the
   server has.
 
   Desktop agent and Android, where the core syncs (after a merge from step 2 on):
-  1. `open_shared_with_home` with the device's own file, else with a download. On `share.members_rollback` see §15.4.
+  1. `open_shared_with_home` with the device's own file, else with a download. On `share.members_rollback` see §15.4. If a
+     download opens and the own file didn't: `take_unsent_edits(own file)` on it, after step 2 and before step 4.
   2. `set_members_allowed` (`whoami`'s `manage`; again after every `whoami`) and `set_upload_allowed`, before anything
      is written.
   3. For a vault this account manages: `pq_maintain(directory)`, also when the vault is quantum-resistant already and
@@ -1600,7 +1622,8 @@ for a personal vault (§1):
   7. `remember_trust_of(shared)` on the home vault, then save and sync the home vault.
 
   Browser extension, which uploads by itself:
-  1. `openShared` with the stored file, else with a download; `setMembersAllowed`, `setUploadAllowed`; `pqMaintain`.
+  1. `openShared` with the stored file, else with a download; `setMembersAllowed`, `setUploadAllowed`; `pqMaintain`. If the
+     stored file didn't open: `takeUnsentEdits(stored file)` on the opened download before step 2.
   2. Store `save()` and `takeSave()`.
   3. `uploadCopy()`: upload its `file` with `If-Match`; on a conflict download, `merge` and repeat from step 2.
      On `403 members_manager_only` call `setMembersAllowed(false)`, download, `merge` and repeat from step 2, once per
@@ -1702,6 +1725,7 @@ recovery code ("it opens with your Passyble account").
 | Another vault presented under a known id | the genesis digest in the trust record and in every signature | `another_genesis_under_the_same_id_is_refused` |
 | Two managers change members at once | the order of §15.4; the losing manager's device applies its lost changes again, or drops and reports them | `two_managers_changing_members_at_once_converge`, `a_removal_wins_over_a_concurrent_change_and_no_item_is_lost`, `two_concurrent_removals_keep_both_keys_and_every_item`, `a_lost_member_change_is_applied_again_and_reported`, `a_lost_change_that_no_longer_makes_sense_is_dropped`, `a_lost_change_is_dropped_when_its_manager_no_longer_manages`, `a_change_built_on_is_not_applied_twice`, `a_lost_member_change_is_applied_again_after_a_restart`, `a_change_lost_before_the_restart_is_applied_again_on_open`, `a_confirmed_change_is_not_applied_again_on_open` |
 | A manager who left keeps reading what is added later (they made the key their leave rotated to) | the next remaining manager replaces the key, together with changes of their own that they apply again, and also later if an older app kept it; a lost leave is applied again | `a_manager_can_leave_and_the_next_manager_replaces_the_key`, `a_lost_leave_is_applied_again`, `a_change_applied_again_after_a_leave_comes_with_a_new_key`, `a_vault_that_kept_the_key_of_somebody_who_left_gets_a_new_one_once`, `a_made_up_leave_in_the_file_changes_nothing` |
+| A removed member swaps a device's own file, to have their items taken over as its unsent edits | the user's signature over list, device and items; else nothing is taken and the file is kept beside (§15.5) | `own_file_tests.rs`: `a_swapped_file_brings_nothing_in`; `linked.rs`: `a_file_that_isnt_this_devices_own_is_kept_beside_and_brings_nothing_in` |
 | A device makes a list nobody else ever gets, and the user's other devices refuse every file there is | the trust record names only lists the server has, and opening makes none (§15.4, §15.5) | `unsent_tests.rs`: `a_list_only_this_device_has_locks_no_other_device_out`, `only_a_list_the_server_has_is_remembered`, `opening_and_closing_leaves_the_vault_open_for_every_device` |
 | A former manager's device keeps a list the server doesn't take, and its edits never reach the others; or a server gets a manager's device to undo a removal | it goes back to the server's list only if a manager signed there that this account no longer manages the vault, and the server never had the device's own (§15.5) | `server_role_tests.rs`: `a_former_managers_device_goes_back_to_the_servers_list`, `a_list_with_the_account_as_manager_changes_nothing`, `a_list_the_server_had_is_never_given_up`, `a_list_somebody_else_signed_is_not_given_up` |
 | The host marks a list as "only on this device", so that nothing is remembered and it can serve an older one later | the mark is signed by the user's keyset for this device and list | `unsent_tests.rs`: `nobody_else_can_say_that_a_list_is_only_here` |
@@ -1735,6 +1759,9 @@ recovery code ("it opens with your Passyble account").
 * **"Removed last" is per manager.** If two managers added the same person without knowing of each other, and one of them
   removed the person again, the other's `Add` still counts: nothing in the lists shows the removal of somebody who was
   never in a list the other manager had.
+* **Unsent edits in a file that no longer opens** (§15.5) are taken over only if this version or a later one wrote that file.
+  One by an app up to 0.1.4 is kept beside the vault, and what was changed in it has to be made again. Usage counts and
+  vault settings changed there are not taken over.
 * Bindings: UniFFI (Android, iOS) and the WebAssembly module export the API (§15.15).
 
 ### 15.12 Emergency access (`share/emergency.rs`, `vault/teams.rs`)

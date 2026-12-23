@@ -5,11 +5,16 @@
 //! only lists those can get. A file alone doesn't show whether the server has its list. So the file on
 //! this device says it, signed by the user's keyset for this device. It is never part of an uploaded
 //! copy, and older versions drop it. A file without it counts as a downloaded one.
+//!
+//! It also has a digest of the file's items: with it, the signature shows that this user wrote them all on
+//! this device, whoever else has the vault key by now ([`super::own_file`]).
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::shared::{invalid, open_own_key};
-use super::{open, seal, Key, Result, Sealed, VaultFile};
+use super::{open, seal, Key, RecordFile, Result, Sealed, VaultFile};
+use crate::encoding::b64_encode;
 use crate::now_ms;
 use crate::share::keys::verify_signature;
 use crate::share::members::{cert_digest, verify_genesis, CertRef};
@@ -63,6 +68,15 @@ pub(super) struct LocalList {
     /// Digest of the newest list on the way there that the server had; `None` if none is known.
     published: Option<String>,
     pub(super) pending: PendingChanges,
+    /// [`items_digest`] of the file; `None` from the first test builds that wrote this.
+    #[serde(default)]
+    items: Option<String>,
+}
+
+/// Of every item of a file: id, version and ciphertext, in the file's order.
+fn items_digest(items: &[RecordFile]) -> Result<String> {
+    let json = serde_json::to_vec(items).map_err(|_| invalid())?;
+    Ok(b64_encode(&Sha256::digest(&json)))
 }
 
 /// As it is sealed in the file: the JSON of a [`LocalList`] and the user's signature.
@@ -88,12 +102,19 @@ impl LocalList {
         list: &CertRef,
         published: Option<&CertRef>,
         pending: PendingChanges,
-    ) -> LocalList {
-        LocalList {
+        items: &[RecordFile],
+    ) -> Result<LocalList> {
+        Ok(LocalList {
             list: list.digest.clone(),
             published: published.map(|p| p.digest.clone()),
             pending,
-        }
+            items: Some(items_digest(items)?),
+        })
+    }
+
+    /// Whether these are the items this device wrote the file with.
+    pub(super) fn has_items(&self, items: &[RecordFile]) -> bool {
+        self.items.is_some() && self.items == items_digest(items).ok()
     }
 
     /// Signed for this device and sealed with the vault key `vk`.
