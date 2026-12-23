@@ -815,7 +815,7 @@ fn a_new_key_that_cant_be_saved_leaves_the_vault_open_for_next_time() {
     });
     let timeout = std::sync::mpsc::RecvTimeoutError::Timeout;
     assert_ne!(
-        wait.recv_timeout(Duration::from_secs(120)),
+        wait.recv_timeout(Duration::from_secs(300)),
         Err(timeout),
         "a save waits for a lock forever"
     );

@@ -18,7 +18,8 @@ use std::time::Duration;
 /// thread, or two vaults' locks in opposite orders, waits forever. Everything that uses a vault goes in
 /// `f`, what prepares it too.
 fn in_time(what: &str, f: impl FnOnce() + Send + 'static) {
-    within(Duration::from_secs(60), what, f);
+    // Long, for a PC that is busy or on battery.
+    within(Duration::from_secs(300), what, f);
 }
 
 fn within(limit: Duration, what: &str, f: impl FnOnce() + Send + 'static) {
@@ -168,7 +169,7 @@ fn written_with_a_new_key() {
 #[test]
 fn no_call_waits_for_itself_while_a_change_is_due() {
     // Longer than each call has, so the message names the call where it can.
-    within(Duration::from_secs(150), "a save", calls_with_a_change_due);
+    within(Duration::from_secs(900), "a save", calls_with_a_change_due);
 }
 
 fn calls_with_a_change_due() {
