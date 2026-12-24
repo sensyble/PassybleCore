@@ -258,6 +258,8 @@ pub const ALLOWED: &[&str] = &[
     "qrscan_review",
     "qrscan_again",
     "qr_scan_screen",
+    "totp_qr_from_file",
+    "totp_qr_from_clipboard",
 ];
 
 /// Refused in read-only mode: edits, deletes, imports, merges, 2FA changes, sync and sync set-up, a new vault,
@@ -267,6 +269,7 @@ pub const BLOCKED: &[&str] = &[
     "breach_watch_set",
     "breach_watch_read",
     "attachment_add",
+    "attachment_add_dropped",
     "attachment_rename",
     "attachment_remove",
     "account_keys_setup",
@@ -316,6 +319,7 @@ pub const BLOCKED: &[&str] = &[
     "import_text",
     "import_commit",
     "import_dropped",
+    "import_left_out_save",
     "import_with_password",
     "import_key_file",
     "merge_duplicates",

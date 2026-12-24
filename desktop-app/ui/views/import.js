@@ -236,6 +236,15 @@ class ClashReview {
   }
 }
 
+/** Entries an import can't take over, each with its reason. */
+function leftOutList(list) {
+  const max = 500;
+  return h("div", { class: "col" },
+    list.slice(0, max).map((s) =>
+      h("div", {}, h("strong", { text: s.entry }), h("span", { class: "muted", text: t("prompt.vault_suffix", { vault: s.reason }) }))),
+    list.length > max ? h("div", { class: "faint", text: tn("import.and_more", list.length - max) }) : null);
+}
+
 export class ImportView {
   /** `options.dropped`: a file was dropped on the window (preview right away); `options.duplicates`: open on Find duplicates. */
   constructor(pane, hooks, options = {}) {
@@ -292,6 +301,7 @@ export class ImportView {
       "aria-label": t("import.export_links"),
     });
     this.message = h("div", { class: "col" }, error ? h("div", { class: "banner error", text: error }) : null);
+    this.leftOut = [];
     mount(
       this.pane,
       h("div", { class: "pane-inner settings import" },
@@ -422,6 +432,8 @@ export class ImportView {
 
   renderPreview({ source, preview: p, hidden_rows: hidden, hidden_groups: hiddenGroups = 0, files: stagedFiles = 0 }) {
     const groups = p.groups || [];
+    const into = this.hooks.vaultName ? this.hooks.vaultName() : "";
+    this.leftOut = p.skipped;
     // Files the import brings (a Passyble export with files, a CXF file with files): "Also N files".
     const files = Math.max(0, Number(p.files ?? stagedFiles) || 0);
     const alsoFiles = (text) => (files ? `${text} · ${tn("import.also_files", files)}` : text);
@@ -480,7 +492,9 @@ export class ImportView {
       this.pane,
       h("div", { class: "pane-inner settings import" },
         this.header(t("import.preview_title")),
-        h("div", { class: "faint", text: [p.format_name, source].filter(Boolean).join(" · ") }),
+        h("div", {},
+          h("div", { class: "faint", text: [p.format_name, source].filter(Boolean).join(" · ") }),
+          into ? h("div", { class: "import-into", text: t("import.into", { vault: into }) }) : null),
         this.message = h("div", { class: "col" }),
         h("div", { class: "import-stats" }, tiles.added.el, tiles.merged.el, tiles.skipped.el, tiles.cant.el),
         files ? h("p", { class: "note-line" }, icon("fileText"), h("span", { class: "grow", text: tn("import.files_note", files) })) : null,
@@ -494,8 +508,7 @@ export class ImportView {
         p.skipped.length
           ? h("details", { class: "card" },
               h("summary", { text: tn("import.cant_import", p.skipped.length) }),
-              h("div", { class: "col" }, p.skipped.slice(0, 500).map((s) =>
-                h("div", {}, h("strong", { text: s.entry }), h("span", { class: "muted", text: t("prompt.vault_suffix", { vault: s.reason }) })))))
+              leftOutList(p.skipped))
           : null,
         rows.length
           ? h("section", { class: "set-group" },
@@ -534,14 +547,47 @@ export class ImportView {
         const r = await invoke("import_commit", args);
         this.review = null;
         const done = { added: formatNumber(r.added), merged: formatNumber(r.merged), skipped: formatNumber(r.skipped) };
-        toast(r.skipped ? t("import.done_skipped", done) : t("import.done", done), "", 5000);
+        const text = r.skipped ? t("import.done_skipped", done) : t("import.done", done);
         this.hooks.onImported && this.hooks.onImported();
+        if (this.leftOut.length && !this.destroyed) {
+          this.renderResult(text, this.leftOut);
+          return;
+        }
+        toast(text, "", 5000);
         // Left while it was importing: the page open now stays.
         if (!this.destroyed) this.hooks.onClose();
       } finally {
         button.disabled = false;
       }
     });
+  }
+
+  /** After an import that left entries out: which ones and why, until the user goes on. */
+  renderResult(text, leftOut) {
+    const copy = () => invoke("copy_secret", { text: leftOut.map((s) => `${s.entry}: ${s.reason}`).join("\n") })
+      .then(() => toast(t("import.left_out_copied")))
+      .catch((e) => toast(errorText(e), "error"));
+    const save = () => this.run(async () => {
+      if (await invoke("import_left_out_save")) toast(t("import.left_out_saved"));
+    });
+    const title = h("h3", { class: "set-head", tabindex: "-1", text: tn("import.left_out", leftOut.length) });
+    mount(
+      this.pane,
+      h("div", { class: "pane-inner settings import import-result" },
+        this.header(t("import.result_title")),
+        this.message = h("div", { class: "col" }),
+        h("p", { role: "status", text }),
+        h("section", { class: "set-group" },
+          title,
+          h("p", { class: "hint", text: t("import.left_out_hint") }),
+          h("div", { class: "card" }, leftOutList(leftOut))),
+        h("div", { class: "row sticky-actions" },
+          h("button", { class: "btn", type: "button", on: { click: copy } }, icon("copy"), t("import.left_out_copy")),
+          h("button", { class: "btn", type: "button", on: { click: save } }, icon("download"), t("import.left_out_save")),
+          h("span", { class: "spacer" }),
+          h("button", { class: "btn primary", type: "button", text: t("common.done"), on: { click: () => this.close() } }))),
+    );
+    title.focus({ preventScroll: true });
   }
 
   findDuplicates() {

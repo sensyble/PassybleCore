@@ -318,8 +318,9 @@ async function answerQuit(unsaved, kept = false) {
 let overlay = null;
 function showDropOverlay(show) {
   if (show && !overlay) {
-    overlay = h("div", { class: "drop-overlay", "aria-hidden": "true" }, icon("download"), h("div", { text: t("main.drop_title") }),
-      h("div", { class: "faint", text: t("main.drop_sub") }));
+    const { title, sub } = view && view.dropText ? view.dropText() : { title: t("main.drop_title"), sub: t("main.drop_sub") };
+    overlay = h("div", { class: "drop-overlay", "aria-hidden": "true" }, icon("download"), h("div", { text: title }),
+      h("div", { class: "faint", text: sub }));
     document.body.append(overlay);
   } else if (!show && overlay) {
     overlay.remove();
@@ -330,9 +331,9 @@ function showDropOverlay(show) {
 listen("tauri://drag-enter", () => showDropOverlay(true)).catch(() => {});
 listen("tauri://drag-leave", () => showDropOverlay(false)).catch(() => {});
 listen("tauri://drag-drop", () => showDropOverlay(false)).catch(() => {});
-listen("import-dropped", () => {
+listen("import-dropped", (dropped) => {
   showDropOverlay(false);
-  if (view && view.importDropped) view.importDropped();
+  if (view && view.importDropped) view.importDropped((dropped && dropped.files) || null);
   else toast(t("main.drop_locked"));
 });
 

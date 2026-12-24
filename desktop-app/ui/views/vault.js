@@ -162,6 +162,28 @@ function dismissHint(pairs) {
   }
 }
 
+let dropAsked = null;
+/** Dropped files with an item open: "attach", "import", or null, also when newer files are dropped meanwhile. */
+function askDropped(files, title) {
+  if (dropAsked) dropAsked.close();
+  return new Promise((resolve) => {
+    let answer = null;
+    const label = tn("main.drop_ask", files.length);
+    const m = dropAsked = modal({ label, cls: "narrow", onClose: () => { dropAsked = null; resolve(answer); } });
+    const pick = (value) => () => { answer = value; m.close(); };
+    const attach = h("button", { class: "btn primary", type: "button", text: t("main.drop_attach"), on: { click: pick("attach") } });
+    mount(m.box,
+      h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("fileText")), h("h2", { class: "grow", text: label })),
+      h("p", { text: t("main.drop_into", { title }) }),
+      h("p", { class: "muted drop-names", text: files.join(", ") }),
+      h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }),
+        h("button", { class: "btn", type: "button", text: t("import.import"), on: { click: pick("import") } }),
+        attach));
+    attach.focus();
+  });
+}
+
 function rowBadges(item, vaultName = null) {
   const caps = itemCaps(item);
   return h(
@@ -3338,8 +3360,37 @@ export class VaultView {
     this.paintRail();
   }
 
-  async importDropped() {
-    if (this.locked) return this.withUnlock(() => this.importDropped());
+  /** The files section dropped files can go to: that of the open item, on its page or in the editor. */
+  dropSection() {
+    const s = this.mode === "edit" ? this.editor && this.editor.files : this.mode === "detail" ? this.files : null;
+    return s && !this.locked && s.canAdd ? s : null;
+  }
+
+  /** What the drop overlay says: `{ title, sub }`. */
+  dropText() {
+    const s = this.dropSection();
+    return s
+      ? { title: t("main.drop_attach_title"), sub: t("main.drop_attach_sub", { title: s.item.title || t("common.untitled") }) }
+      : { title: t("main.drop_title"), sub: t("main.drop_sub") };
+  }
+
+  /** `files`: the names of the files dropped on the window; null for an export read from the screen, which is imported. */
+  async importDropped(files = null) {
+    if (files && !files.length) {
+      toast(t("main.drop_folder"));
+      return;
+    }
+    if (this.locked) return this.withUnlock(() => this.importDropped(files));
+    const section = files && this.dropSection();
+    if (section) {
+      const choice = await askDropped(files, section.item.title || t("common.untitled"));
+      if (!choice) return;
+      if (choice === "attach") {
+        if (this.dropSection() === section) section.add("attachment_add_dropped");
+        return;
+      }
+    }
+    if (files && files.length > 1) toast(t("main.drop_ignored", { files: files.slice(1).join(", ") }), "", 10000);
     this.showImport({ dropped: true });
   }
 
@@ -3371,6 +3422,7 @@ export class VaultView {
     this.importView = new ImportView(this.pane, {
       onClose: () => { this.importView = null; this.showEmpty(); },
       onImported: () => this.reload(),
+      vaultName: () => (this.status && this.status.active_vault_name) || "",
       onReviewMerges: (pairs, done) => this.reviewMerges(pairs, done),
     }, options);
   }

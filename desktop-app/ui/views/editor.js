@@ -17,7 +17,7 @@ import { CLASSIC_KINDS, formValues, isTypedKind, KIND_ICONS, kindLabel, selectOp
 import { checkContext, passwordFeedback } from "./password-issues-model.js";
 import { itemVaultId, saveVaultChoices, vaultRoleLabel } from "./teams-model.js";
 import { AttachmentsSection } from "./attachments.js";
-import { hidden, isMac, platformName } from "../platform.js";
+import { hidden, isMac, onWindows } from "../platform.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 
 const CHECK_DELAY_MS = 350;
@@ -543,9 +543,16 @@ export class Editor {
     this.totp = input("e-totp", it.totp || "", { class: "input mono", placeholder: t("editor.totp_placeholder"), autocomplete: "off" });
     this.totpStatus = h("div", { class: "hint" });
     // Reading the screen is Windows only.
-    this.totpScanBtn = h("button", { class: "btn small", type: "button", title: t("editor.scan_qr_tip"), on: { click: () => this.scanTotp() } }, icon("qr"), t("editor.scan_qr"));
+    // Windows reads the screen itself; elsewhere a screenshot does, from a file or the clipboard.
+    const scanBtn = (cmd, iconName, text, tip) => h("button", { class: "btn small", type: "button", title: tip, on: { click: () => this.scanTotp(cmd) } }, icon(iconName), text);
+    this.totpScanBtns = onWindows()
+      ? [scanBtn("qr_scan_screen", "qr", t("editor.scan_qr"), t("editor.scan_qr_tip"))]
+      : [
+          scanBtn("totp_qr_from_file", "image", t("server.qr_from_picture"), null),
+          scanBtn("totp_qr_from_clipboard", "qr", t("server.qr_from_clipboard"), t("server.qr_from_clipboard_other")),
+        ];
     this.totpChoices = h("span", { class: "totp-scan" });
-    this.totpScan = ["windows", ""].includes(platformName()) ? h("div", { class: "totp-scan" }, this.totpScanBtn, this.totpChoices) : null;
+    this.totpScan = h("div", { class: "totp-scan" }, this.totpScanBtns, this.totpChoices);
     this.notes = h("textarea", { class: "input", id: "e-notes", rows: "4", maxlength: String(notesMaxLength((it.notes || "").length)) });
     this.notes.value = it.notes || "";
     this.notesCount = h("div", { class: "hint notes-count", "aria-live": "polite" });
@@ -1464,21 +1471,26 @@ export class Editor {
     }
   }
 
-  async scanTotp() {
-    this.totpScanBtn.disabled = true;
+  async scanTotp(cmd) {
+    const busy = (on) => { for (const b of this.totpScanBtns) b.disabled = on; };
+    busy(true);
     mount(this.totpChoices);
     this.totpStatus.className = "hint";
-    this.totpStatus.textContent = t("qrscan.scanning");
+    this.totpStatus.textContent = t(cmd === "qr_scan_screen" ? "qrscan.scanning" : "qrscan.scanning_picture");
     let found;
     try {
-      found = await invoke("qr_scan_screen");
+      found = await invoke(cmd);
     } catch (e) {
-      this.totpScanBtn.disabled = false;
+      busy(false);
       this.totpStatus.className = "error-text";
       this.totpStatus.textContent = errorText(e);
       return;
     }
-    this.totpScanBtn.disabled = false;
+    busy(false);
+    if (!found) {
+      this.checkTotp();
+      return;
+    }
     const codes = found.codes || [];
     if (codes.length === 1) {
       this.useScanned(codes[0]);

@@ -218,13 +218,20 @@ export class AttachmentsSection {
     if (cmd === "attachment_save_as" && r && r.saved) toast(t("attachments.saved", { name: r.name || a.name }));
   }
 
-  async add() {
+  /** Files can be attached here right now. */
+  get canAdd() {
+    const add = addState({ caps: this.caps, locked: this.locked, saved: this.saved, count: this.list.length, maxItemFiles: limitsOf(this.usage).maxItemFiles });
+    return !!this.el && this.el.isConnected && add.show && !add.disabled && !this.adding;
+  }
+
+  /** `cmd`: "attachment_add" asks for files, "attachment_add_dropped" takes those dropped on the window. */
+  async add(cmd = "attachment_add") {
     if (this.adding || !this.saved) return;
     this.adding = true;
     this.render();
     let r;
     try {
-      r = await invoke("attachment_add", { id: this.item.id });
+      r = await invoke(cmd, { id: this.item.id });
     } catch (e) {
       this.adding = false;
       this.render();

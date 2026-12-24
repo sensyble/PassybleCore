@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-left-out-save"
+description = "Enables the import_left_out_save command without any pre-configured scope."
+commands.allow = ["import_left_out_save"]
+
+[[permission]]
+identifier = "deny-import-left-out-save"
+description = "Denies the import_left_out_save command without any pre-configured scope."
+commands.deny = ["import_left_out_save"]

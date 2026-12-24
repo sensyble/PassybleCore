@@ -93,41 +93,58 @@ pub async fn server_link_check(link: String) -> Res<Value> {
 #[tauri::command]
 pub async fn server_qr_from_file(app: AppHandle) -> Res<Option<String>> {
     blocking(move || {
-        let _open = crate::front::own_dialog();
-        let mut dialog = app
-            .dialog()
-            .file()
-            .set_title(tr!("dialog.qr_picture_title"))
-            .add_filter(tr!("dialog.images_filter"), &["png", "jpg", "jpeg"]);
-        if let Some(main) = app.get_webview_window("main") {
-            dialog = dialog.set_parent(&main);
-        }
-        let Some(path) = dialog.blocking_pick_file().and_then(|p| p.into_path().ok()) else {
-            return Ok(None);
-        };
-        let size = std::fs::metadata(&path)
-            .map_err(crate::errors::file_not_read)?
-            .len();
-        if size > 50 * 1024 * 1024 {
-            return Err(tr!("errors.image_too_large"));
-        }
-        let data = std::fs::read(&path).map_err(crate::errors::file_not_read)?;
-        pick_link(pass_core::qr_decode_image(&data).map_err(qr_error)?).map(Some)
+        qr_texts_from_file(&app, tr!("dialog.qr_picture_title"))?
+            .map(pick_link)
+            .transpose()
     })
     .await
+}
+
+/// The texts of the QR codes in a picture the user picks, `None` if cancelled. The picture isn't kept.
+pub fn qr_texts_from_file(app: &AppHandle, title: String) -> Res<Option<Vec<String>>> {
+    let _open = crate::front::own_dialog();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(tr!("dialog.images_filter"), &["png", "jpg", "jpeg"]);
+    if let Some(main) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&main);
+    }
+    let Some(path) = dialog.blocking_pick_file().and_then(|p| p.into_path().ok()) else {
+        return Ok(None);
+    };
+    let size = std::fs::metadata(&path)
+        .map_err(crate::errors::file_not_read)?
+        .len();
+    if size > 50 * 1024 * 1024 {
+        return Err(tr!("errors.image_too_large"));
+    }
+    let data = zeroize::Zeroizing::new(std::fs::read(&path).map_err(crate::errors::file_not_read)?);
+    pass_core::qr_decode_image(&data)
+        .map(Some)
+        .map_err(qr_error)
+}
+
+/// The texts of the QR codes in the picture on the clipboard.
+pub fn qr_texts_from_clipboard() -> Res<Vec<String>> {
+    let image = arboard::Clipboard::new()
+        .and_then(|mut c| c.get_image())
+        .map_err(|_| {
+            if cfg!(windows) {
+                tr!("errors.no_clipboard_picture")
+            } else {
+                tr!("errors.no_clipboard_picture_other")
+            }
+        })?;
+    let (w, h) = (image.width as u32, image.height as u32);
+    pass_core::qr_decode_rgba(w, h, &image.bytes).map_err(qr_error)
 }
 
 /// Reads the pairing QR code from an image on the clipboard (e.g. a Win+Shift+S snip).
 #[tauri::command]
 pub async fn server_qr_from_clipboard() -> Res<String> {
-    blocking(move || {
-        let image = arboard::Clipboard::new()
-            .and_then(|mut c| c.get_image())
-            .map_err(|_| tr!("errors.no_clipboard_picture"))?;
-        let (w, h) = (image.width as u32, image.height as u32);
-        pick_link(pass_core::qr_decode_rgba(w, h, &image.bytes).map_err(qr_error)?)
-    })
-    .await
+    blocking(move || pick_link(qr_texts_from_clipboard()?)).await
 }
 
 /// Vault list → Add existing vault → From Passyble Server. With `create`, the server must not have

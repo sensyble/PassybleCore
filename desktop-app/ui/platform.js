@@ -23,6 +23,11 @@ export async function platformReady() {
   return platform;
 }
 
+/** Windows, or nothing known yet: the texts and tools of Windows apply. */
+export function onWindows() {
+  return platform === "windows" || !platform;
+}
+
 /** The platform as `status` said ("windows", "macos", "linux"), or "" before the first `status`. */
 export function platformName() {
   return platform;

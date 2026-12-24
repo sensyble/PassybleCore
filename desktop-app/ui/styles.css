@@ -1774,3 +1774,10 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 .handover-members .set-label { flex-wrap: wrap; }
 .chip.danger { background: var(--danger-soft); color: var(--danger); }
 p > .block, .set-sub > .block { display: block; }
+
+.import-into { font-weight: 600; overflow-wrap: anywhere; }
+.import .set-head[tabindex="-1"] { outline: none; }
+.import .sticky-actions { padding-top: 6px; padding-bottom: 6px; }
+.import-result .sticky-actions .btn.primary { margin-left: auto; }
+.drop-names { overflow-wrap: anywhere; max-height: 6em; overflow: auto; }
+.share-failures { margin: 0; padding-left: 20px; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; }

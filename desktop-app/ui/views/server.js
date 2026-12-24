@@ -2,6 +2,7 @@
 // check that shows what the link points at, and the dialog that connects the open vault.
 
 import { asMessage, dialogHead, errorText, h, icon, invoke, modal, mount, t, toast } from "../lib.js";
+import { onWindows } from "../platform.js";
 
 export function linkField(initial, onChange) {
   const id = `link-${Math.random().toString(36).slice(2)}`;
@@ -46,7 +47,7 @@ export function linkField(initial, onChange) {
       "div",
       { class: "row wrap" },
       h("button", { class: "btn", type: "button", on: { click: () => fromQr("server_qr_from_file") } }, icon("image"), t("server.qr_from_picture")),
-      h("button", { class: "btn", type: "button", title: t("server.qr_from_clipboard_title"), on: { click: () => fromQr("server_qr_from_clipboard") } }, icon("qr"), t("server.qr_from_clipboard")),
+      h("button", { class: "btn", type: "button", title: t(onWindows() ? "server.qr_from_clipboard_title" : "server.qr_from_clipboard_other"), on: { click: () => fromQr("server_qr_from_clipboard") } }, icon("qr"), t("server.qr_from_clipboard")),
     ),
     error,
   );
