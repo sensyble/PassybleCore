@@ -310,6 +310,13 @@ impl BrowserAgent {
         envelope(self.host.drafts_keep_vaults(ids))
     }
 
+    /// `ids`: a JSON array of the shared vaults the account lost: listed by the service for this
+    /// account before, and missing in the list it just answered.
+    #[wasm_bindgen(js_name = draftsDropVaults)]
+    pub fn drafts_drop_vaults(&self, ids: &str) -> String {
+        envelope(self.host.drafts_drop_vaults(ids))
+    }
+
     /// `{"result": {"summary", "base_updated_at", "base", "mine"}}`, or `verification_required`
     /// without a `grant` when each use is confirmed.
     #[wasm_bindgen(js_name = draftOpen)]

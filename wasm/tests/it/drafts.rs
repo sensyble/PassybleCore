@@ -278,6 +278,11 @@ fn a_shared_vaults_draft_goes_through_the_open_vault() {
     let draft = host.draft_open(id, Some(&shared), None).unwrap();
     assert_eq!(draft["mine"]["password"], "typed-pass-1");
 
+    host.drafts_drop_vaults(r#"["another-vault"]"#).unwrap();
+    assert_eq!(count(host.drafts(Some(&shared)), "drafts"), 1);
+    host.drafts_drop_vaults(&json!([team.vault_id()]).to_string()).unwrap();
+    assert_eq!(count(host.drafts(Some(&shared)), "drafts"), 0);
+    host.draft_put(&edit, Some(&shared)).unwrap();
     host.drafts_keep_vaults(&json!([team.vault_id()]).to_string()).unwrap();
     assert_eq!(count(host.drafts(Some(&shared)), "drafts"), 1);
     host.drafts_keep_vaults("[]").unwrap();
