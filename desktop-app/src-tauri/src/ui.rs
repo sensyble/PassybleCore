@@ -1331,6 +1331,9 @@ impl Ui for AppUi {
         if let Some(server) = self.state().server.get() {
             server.notify("vault_changed", json!({}));
         }
+        // The windows too: the change may come from the command line tool, a passkey Windows asked for or
+        // another window. One that has read its list since does nothing.
+        let _ = self.app.emit("lists-changed", ());
     }
 
     fn vault_name(&self) -> Option<String> {

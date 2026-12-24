@@ -163,7 +163,11 @@ impl AppState {
         let out = f(&mut next)?;
         if next != current {
             next.save()?;
+            let vaults_changed = vault_table(&next) != vault_table(&current);
             *lock(&self.settings) = next;
+            if vaults_changed {
+                self.tell_vaults_changed();
+            }
         }
         Ok(out)
     }
@@ -172,8 +176,19 @@ impl AppState {
     pub fn replace_settings(&self, next: &Settings) -> Result<(), String> {
         let _writing = lock(&self.settings_write);
         next.save()?;
-        *lock(&self.settings) = next.clone();
+        let current = std::mem::replace(&mut *lock(&self.settings), next.clone());
+        if vault_table(next) != vault_table(&current) {
+            self.tell_vaults_changed();
+        }
         Ok(())
+    }
+
+    /// The extension's vault menu shows a vault that was added, renamed, removed or made the active one at
+    /// once, locked too. Never waits on a host.
+    fn tell_vaults_changed(&self) {
+        if let Some(server) = self.server.get() {
+            server.notify("vault_changed", json!({}));
+        }
     }
 
     /// The agent, once a vault location has been chosen; created at most once per process.
@@ -553,9 +568,43 @@ impl Prompts {
     }
 }
 
+/// What the extension shows of this PC's vaults: the active one, and each one's ids, name and place. When one was
+/// last opened isn't among it.
+fn vault_table(settings: &Settings) -> (Option<&str>, Vec<[Option<&str>; 5]>) {
+    let vaults = settings.vaults.iter().map(|v| {
+        [
+            Some(v.id.as_str()),
+            Some(v.name.as_str()),
+            v.vault_id.as_deref(),
+            v.account_vault.as_deref(),
+            v.path.to_str(),
+        ]
+    });
+    (settings.active_vault.as_deref(), vaults.collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_extension_is_told_of_a_new_name_but_not_of_an_unlock() {
+        let mut settings = Settings::default();
+        settings.vaults.push(crate::settings::VaultEntry {
+            id: "a".into(),
+            name: "Personal".into(),
+            ..Default::default()
+        });
+        let before = settings.clone();
+        settings.vaults[0].last_opened_ms = Some(5);
+        settings.vaults[0].get_started = true;
+        assert_eq!(vault_table(&before), vault_table(&settings));
+        settings.vaults[0].name = "Home".into();
+        assert_ne!(vault_table(&before), vault_table(&settings));
+        let before = settings.clone();
+        settings.active_vault = Some("a".into());
+        assert_ne!(vault_table(&before), vault_table(&settings));
+    }
 
     #[test]
     fn waiting_files_reach_the_windows_in_the_agreed_shape() {
