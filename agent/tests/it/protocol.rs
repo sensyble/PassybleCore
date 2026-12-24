@@ -7214,6 +7214,7 @@ fn background_requests_are_not_activity() {
         ("identities.list", json!({ "url": page })),
         ("notes.list", json!({})),
         ("items.list", json!({})),
+        ("items.version", json!({ "id": item.id })),
         ("generate", json!({})),
         ("generate.options", json!({})),
         ("unlock.options", json!({})),
@@ -7238,7 +7239,7 @@ fn background_requests_are_not_activity() {
     }
     assert_eq!(uses(&ui), 0);
     // Exactly the methods listed as background ones.
-    assert_eq!(pass_agent::BACKGROUND_METHODS.len(), 28);
+    assert_eq!(pass_agent::BACKGROUND_METHODS.len(), 29);
 
     // A fill is use: the timer starts again and so does the per-fill grace period.
     let fill = call(&agent, "logins.fill", json!({ "url": page, "id": item.id }));
