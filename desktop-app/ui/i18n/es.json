@@ -3273,6 +3273,33 @@
   "share.submit": "Compartir",
   "share.target": "Bóveda",
   "share.title": "Compartir {title}",
+  "share.title_several": {
+    "one": "Compartir {count} elemento",
+    "many": "Compartir {count} elementos",
+    "other": "Compartir {count} elementos"
+  },
+  "share.moved_several": {
+    "one": "{count} elemento movido a {vault}",
+    "many": "{count} elementos movidos a {vault}",
+    "other": "{count} elementos movidos a {vault}"
+  },
+  "share.copied_several": {
+    "one": "{count} elemento copiado a {vault}",
+    "many": "{count} elementos copiados a {vault}",
+    "other": "{count} elementos copiados a {vault}"
+  },
+  "share.not_moved": {
+    "one": "{count} elemento no se movió",
+    "many": "{count} elementos no se movieron",
+    "other": "{count} elementos no se movieron"
+  },
+  "share.not_copied": {
+    "one": "{count} elemento no se copió",
+    "many": "{count} elementos no se copiaron",
+    "other": "{count} elementos no se copiaron"
+  },
+  "share.note_move_several": "Se mueven a {vault} y dejan de estar aquí.",
+  "share.note_copy_several": "Las copias van a {vault}. Los originales se quedan aquí.",
   "share.with_person": "Compartir con una persona",
   "teams.accept": "Aceptar",
   "teams.access_manage_sub": "Tú gestionas esta bóveda",
@@ -4050,6 +4077,7 @@
   "attachments.count": {"one": "{count} archivo", "other": "{count} archivos"},
   "attachments.unlock_to_view": "Desbloquea para ver los archivos",
   "attachments.save_first": "Guarda primero el elemento para adjuntar archivos",
+  "attachments.save_and_add": "Guardar y añadir archivo",
   "attachments.none": "Aún no hay archivos. Puedes adjuntar archivos de hasta {size} cada uno, {count} por elemento.",
   "attachments.over_warning": "Los archivos de esta bóveda ocupan más de 1 GB, así que el almacenamiento podría quedarse corto.",
   "attachments.unnamed": "Archivo sin nombre",

@@ -3280,6 +3280,33 @@
   "share.submit": "Partager",
   "share.target": "Coffre",
   "share.title": "Partager {title}",
+  "share.title_several": {
+    "one": "Partager {count} élément",
+    "many": "Partager {count} éléments",
+    "other": "Partager {count} éléments"
+  },
+  "share.moved_several": {
+    "one": "{count} élément déplacé vers {vault}",
+    "many": "{count} éléments déplacés vers {vault}",
+    "other": "{count} éléments déplacés vers {vault}"
+  },
+  "share.copied_several": {
+    "one": "{count} élément copié vers {vault}",
+    "many": "{count} éléments copiés vers {vault}",
+    "other": "{count} éléments copiés vers {vault}"
+  },
+  "share.not_moved": {
+    "one": "{count} élément n’a pas été déplacé",
+    "many": "{count} éléments n’ont pas été déplacés",
+    "other": "{count} éléments n’ont pas été déplacés"
+  },
+  "share.not_copied": {
+    "one": "{count} élément n’a pas été copié",
+    "many": "{count} éléments n’ont pas été copiés",
+    "other": "{count} éléments n’ont pas été copiés"
+  },
+  "share.note_move_several": "Ils sont déplacés vers {vault} et ne sont plus ici.",
+  "share.note_copy_several": "Des copies vont dans {vault}. Les originaux restent ici.",
   "share.with_person": "Partager avec une personne",
   "teams.accept": "Accepter",
   "teams.access_manage_sub": "Vous gérez ce coffre",
@@ -4057,6 +4084,7 @@
   "attachments.count": {"one": "{count} fichier", "other": "{count} fichiers"},
   "attachments.unlock_to_view": "Déverrouillez pour voir les fichiers",
   "attachments.save_first": "Enregistrez d’abord l’élément pour joindre des fichiers",
+  "attachments.save_and_add": "Enregistrer et ajouter un fichier",
   "attachments.none": "Aucun fichier pour l’instant. Vous pouvez joindre des fichiers de {size} maximum chacun, {count} par élément.",
   "attachments.over_warning": "Les fichiers de ce coffre occupent plus de 1 Go : l’espace de stockage pourrait manquer.",
   "attachments.unnamed": "Fichier sans nom",

@@ -301,6 +301,7 @@ const COMMANDS: &[&str] = &[
     "shared_trust_confirm",
     "shared_signer_pin",
     "item_share",
+    "items_share",
     "direct_share_start",
     "vault_items_vaults",
     "emergency_items",

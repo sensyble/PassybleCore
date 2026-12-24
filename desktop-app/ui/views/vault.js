@@ -60,7 +60,7 @@ import { breachWatch, healthButtonLabel } from "./health-model.js";
 import { escapeCloses, pressCloses } from "./menu-layers-model.js";
 import { MAX_PINS, pinnedFirst, rememberPins, togglePin } from "./pins-model.js";
 import { teamsButtonLabel, TeamsView } from "./teams.js";
-import { openDirectShareDialog, openItemShareDialog } from "./teams-dialogs.js";
+import { openDirectShareDialog, openItemShareDialog, openItemsShareDialog } from "./teams-dialogs.js";
 import { sayOnlyManager } from "./teams-handover.js";
 import {
   attentionCount,
@@ -75,6 +75,7 @@ import {
   passwordNotices,
   saveVaultChoices,
   shareTargets,
+  shareTargetsOfAll,
   showVaultNames,
   validVaultFilter,
 } from "./teams-model.js";
@@ -586,6 +587,33 @@ export class VaultView {
     const id = r.item_id || item.id;
     if (this.items.some((i) => i.id === id)) this.select(id);
     return r;
+  }
+
+  /** The selected items, and where `mode` can put at least one of them. */
+  selectedTargets(mode) {
+    const items = [...this.multi].map((id) => this.known.get(id)).filter(Boolean);
+    const policy = this.teams && this.teams.password_policy;
+    return { items, targets: shareTargetsOfAll(items, this.openVaults, mode, policy && policy.blocked_vaults) };
+  }
+
+  async shareSelected(mode) {
+    if (this.locked) return this.withUnlock(() => this.shareSelected(mode));
+    const { items } = this.selectedTargets(mode);
+    if (!items.length) return undefined;
+    const open = mode === "move" && (this.mode === "detail" || this.mode === "edit") && items.some((i) => i.id === this.selectedId);
+    const go = async () => {
+      const r = await openItemsShareDialog(items, this.openVaults, mode, this.teams && this.teams.password_policy);
+      if (!r) return;
+      this.multi = new Set();
+      await this.reload();
+      this.loadTeams();
+      // The open item went to another vault, where it has a new id.
+      if (this.selectedId && this.mode === "detail" && !this.known.has(this.selectedId)) {
+        this.selectedId = null;
+        this.showEmpty();
+      }
+    };
+    return open ? this.leave(go) : go();
   }
 
   async shareWithPerson(item) {
@@ -1881,6 +1909,8 @@ export class VaultView {
     const on = favoriteTarget(this.selectedFavorites());
     const actions = [[on ? "starFilled" : "star", on ? tn("vault.selected_add_favorites", n) : tn("vault.selected_remove_favorites", n), () => this.favoriteSelected()]];
     if (n === 2) actions.push(["merge", t("vault.merge_two_selected"), () => this.mergeSelected()]);
+    if (this.selectedTargets("move").targets.length) actions.push(["share", t("share.move_to_vault"), () => this.shareSelected("move")]);
+    if (this.selectedTargets("copy").targets.length) actions.push(["copy", t("share.copy_to_vault"), () => this.shareSelected("copy")]);
     actions.push("sep");
     actions.push(["trash", tn("vault.selected_to_trash", n), () => this.deleteSelected(), "danger"]);
     return actions;
@@ -2098,6 +2128,9 @@ export class VaultView {
     mount(this.selectBar,
       h("span", { class: "grow", text: tn("vault.n_selected", n) }),
       iconButton(on ? "star" : "starFilled", favoriteLabel(on), () => this.favoriteSelected(), "ghost small"),
+      n > 1 && this.selectedTargets("copy").targets.length
+        ? iconButton("share", tn("share.title_several", n), () => this.shareSelected(this.selectedTargets("move").targets.length ? "move" : "copy"), "ghost small")
+        : null,
       iconButton("trash", n === 1 ? t("vault.selected_one_to_trash") : tn("vault.selected_to_trash", n), () => this.deleteSelected(), "ghost small"),
       h("div", { class: "select-bar-end" }, merge,
         iconButton("close", withShortcut(t("vault.clear_selection"), t("keys.esc")), () => this.clearSelection(), "ghost small")));
@@ -3003,7 +3036,7 @@ export class VaultView {
     this.mode = "edit";
     this.settingsView = null;
     const editor = this.editor = new Editor(this.pane, item, {
-      onSaved: (saved) => {
+      onSaved: (saved, { addFile = false } = {}) => {
         // Saved after the user left the editor (or the vault locked): whatever is open now stays.
         if (this.editor !== editor || this.mode !== "edit") {
           this.reload();
@@ -3013,7 +3046,11 @@ export class VaultView {
         this.editor = null;
         this.showDetail(saved);
         const added = !(item && item.id);
-        this.reload().then(() => added && this.revealAdded(saved.id));
+        this.reload().then(() => {
+          if (added) this.revealAdded(saved.id);
+          const files = this.mode === "detail" ? this.files : null;
+          if (addFile && files && files.item.id === saved.id && files.canAdd) files.add();
+        });
       },
       // The newer version instead of what was typed (the item changed while it was edited).
       onNewer: (id) => {

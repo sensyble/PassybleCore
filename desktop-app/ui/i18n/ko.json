@@ -3102,6 +3102,23 @@
   "share.submit": "공유",
   "share.target": "보관함",
   "share.title": "{title} 공유",
+  "share.title_several": {
+    "other": "항목 {count}개 공유"
+  },
+  "share.moved_several": {
+    "other": "항목 {count}개를 {vault}(으)로 옮겼어요"
+  },
+  "share.copied_several": {
+    "other": "항목 {count}개를 {vault}(으)로 복사했어요"
+  },
+  "share.not_moved": {
+    "other": "항목 {count}개를 옮기지 못했어요"
+  },
+  "share.not_copied": {
+    "other": "항목 {count}개를 복사하지 못했어요"
+  },
+  "share.note_move_several": "{vault}(으)로 옮겨지고 여기에는 남지 않아요.",
+  "share.note_copy_several": "사본이 {vault}(으)로 들어가요. 원본은 여기에 남아요.",
   "share.with_person": "사람과 공유",
   "teams.accept": "수락",
   "teams.access_manage_sub": "내가 관리하는 보관함이에요",
@@ -3855,6 +3872,7 @@
   "attachments.count": {"other": "파일 {count}개"},
   "attachments.unlock_to_view": "잠금 해제하고 파일 보기",
   "attachments.save_first": "파일을 첨부하려면 먼저 항목을 저장하세요",
+  "attachments.save_and_add": "저장하고 파일 추가",
   "attachments.none": "아직 파일이 없어요. 파일당 {size}까지, 항목당 {count}개까지 첨부할 수 있어요.",
   "attachments.over_warning": "이 보관함의 파일이 1GB를 넘어서 저장 공간이 부족해질 수 있어요.",
   "attachments.unnamed": "이름 없는 파일",

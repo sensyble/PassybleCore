@@ -3102,6 +3102,23 @@
   "share.submit": "共享",
   "share.target": "密码库",
   "share.title": "共享 {title}",
+  "share.title_several": {
+    "other": "共享 {count} 个项目"
+  },
+  "share.moved_several": {
+    "other": "已将 {count} 个项目移至 {vault}"
+  },
+  "share.copied_several": {
+    "other": "已将 {count} 个项目复制到 {vault}"
+  },
+  "share.not_moved": {
+    "other": "有 {count} 个项目未移动"
+  },
+  "share.not_copied": {
+    "other": "有 {count} 个项目未复制"
+  },
+  "share.note_move_several": "它们会移至 {vault}，不再保留在此处。",
+  "share.note_copy_several": "副本会放入 {vault}。原项目保留在此处。",
   "share.with_person": "与个人共享",
   "teams.accept": "接受",
   "teams.access_manage_sub": "你管理此密码库",
@@ -3855,6 +3872,7 @@
   "attachments.count": {"other": "{count} 个文件"},
   "attachments.unlock_to_view": "解锁以查看文件",
   "attachments.save_first": "请先保存项目，再附加文件",
+  "attachments.save_and_add": "保存并添加文件",
   "attachments.none": "还没有文件。每个文件最大 {size}，每个项目最多 {count} 个。",
   "attachments.over_warning": "此密码库中的文件已超过 1 GB，存储空间可能不足。",
   "attachments.unnamed": "未命名文件",

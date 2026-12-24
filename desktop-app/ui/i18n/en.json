@@ -3184,6 +3184,28 @@
   "share.submit": "Share",
   "share.target": "Vault",
   "share.title": "Share {title}",
+  "share.title_several": {
+    "one": "Share {count} item",
+    "other": "Share {count} items"
+  },
+  "share.moved_several": {
+    "one": "{count} item moved to {vault}",
+    "other": "{count} items moved to {vault}"
+  },
+  "share.copied_several": {
+    "one": "{count} item copied to {vault}",
+    "other": "{count} items copied to {vault}"
+  },
+  "share.not_moved": {
+    "one": "{count} item wasn't moved",
+    "other": "{count} items weren't moved"
+  },
+  "share.not_copied": {
+    "one": "{count} item wasn't copied",
+    "other": "{count} items weren't copied"
+  },
+  "share.note_move_several": "They move to {vault} and are no longer here.",
+  "share.note_copy_several": "Copies go to {vault}. The originals stay here.",
   "share.with_person": "Share with a person",
   "teams.accept": "Accept",
   "teams.access_manage_sub": "You manage this vault",
@@ -3941,6 +3963,7 @@
   "attachments.count": {"one": "{count} file", "other": "{count} files"},
   "attachments.unlock_to_view": "Unlock to view the files",
   "attachments.save_first": "Save the item first to attach files",
+  "attachments.save_and_add": "Save and add file",
   "attachments.none": "No files yet. You can attach files up to {size} each, {count} per item.",
   "attachments.over_warning": "The files in this vault take more than 1 GB, so storage may run short.",
   "attachments.unnamed": "Unnamed file",

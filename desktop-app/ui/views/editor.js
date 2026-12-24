@@ -677,6 +677,7 @@ export class Editor {
       caps: { edit: true, reveal: true, readOnly: false, fillOnly: false },
       editor: true,
       onChanged: () => { this.filesChanged = true; },
+      onSaveFirst: () => this.save({ addFile: true }),
       onError: (e) => toast(errorText(e), "error"),
     });
 
@@ -1632,7 +1633,8 @@ export class Editor {
     }
   }
 
-  async save() {
+  /** `addFile`: a new item is saved first, then its page asks for the file. */
+  async save({ addFile = false } = {}) {
     // A second Save (click or Mod+S) while the first is on its way would save a new item twice.
     if (this.saving) return;
     this.error.textContent = "";
@@ -1676,7 +1678,7 @@ export class Editor {
       this.detachKeys();
       this.dropDraft();
       toast(t("common.saved"));
-      this.hooks.onSaved(saved);
+      this.hooks.onSaved(saved, { addFile });
     } catch (e) {
       this.error.textContent = errorText(e);
     } finally {

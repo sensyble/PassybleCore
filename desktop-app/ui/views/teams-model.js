@@ -157,6 +157,13 @@ export function shareTargets(item, vaults, mode = "move", blocked = []) {
   return saveVaultChoices(vaults).filter((v) => v.id !== from && !off.has(v.id));
 }
 
+/** [`shareTargets`] of several items: every vault at least one of them can go to, the one for most of them first. */
+export function shareTargetsOfAll(items, vaults, mode = "move", blocked = []) {
+  const count = new Map();
+  for (const item of items) for (const v of shareTargets(item, vaults, mode, blocked)) count.set(v.id, (count.get(v.id) || 0) + 1);
+  return saveVaultChoices(vaults).filter((v) => count.has(v.id)).sort((a, b) => count.get(b.id) - count.get(a.id));
+}
+
 /** A message for a shared vault's status code (`teams_errors`), or the server's text. */
 export function linkedErrorText(error) {
   if (!error) return "";

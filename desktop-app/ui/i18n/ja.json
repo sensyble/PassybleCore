@@ -3102,6 +3102,23 @@
   "share.submit": "共有",
   "share.target": "保管庫",
   "share.title": "{title} を共有",
+  "share.title_several": {
+    "other": "{count} 件のアイテムを共有"
+  },
+  "share.moved_several": {
+    "other": "{count} 件のアイテムを {vault} に移動しました"
+  },
+  "share.copied_several": {
+    "other": "{count} 件のアイテムを {vault} にコピーしました"
+  },
+  "share.not_moved": {
+    "other": "{count} 件のアイテムは移動されませんでした"
+  },
+  "share.not_copied": {
+    "other": "{count} 件のアイテムはコピーされませんでした"
+  },
+  "share.note_move_several": "{vault} に移動し、ここからはなくなります。",
+  "share.note_copy_several": "コピーは {vault} に入ります。元のアイテムはここに残ります。",
   "share.with_person": "個人と共有",
   "teams.accept": "承諾",
   "teams.access_manage_sub": "この保管庫はあなたが管理しています",
@@ -3855,6 +3872,7 @@
   "attachments.count": {"other": "ファイル {count} 件"},
   "attachments.unlock_to_view": "ロックを解除してファイルを表示",
   "attachments.save_first": "ファイルを添付するには、先にアイテムを保存してください",
+  "attachments.save_and_add": "保存してファイルを追加",
   "attachments.none": "まだファイルはありません。1 ファイル {size} まで、1 アイテムに {count} 件まで添付できます。",
   "attachments.over_warning": "この保管庫のファイルは 1 GB を超えています。保存容量が足りなくなる可能性があります。",
   "attachments.unnamed": "名前のないファイル",

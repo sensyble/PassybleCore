@@ -657,6 +657,7 @@ fn main() {
             teams_vaults::shared_trust_confirm,
             teams_vaults::shared_signer_pin,
             teams_vaults::item_share,
+            teams_vaults::items_share,
             teams_vaults::direct_share_start,
             teams_vaults::vault_items_vaults,
             teams_vaults::emergency_items,

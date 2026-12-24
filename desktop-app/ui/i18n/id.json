@@ -3102,6 +3102,23 @@
   "share.submit": "Bagikan",
   "share.target": "Brankas",
   "share.title": "Bagikan {title}",
+  "share.title_several": {
+    "other": "Bagikan {count} item"
+  },
+  "share.moved_several": {
+    "other": "{count} item dipindahkan ke {vault}"
+  },
+  "share.copied_several": {
+    "other": "{count} item disalin ke {vault}"
+  },
+  "share.not_moved": {
+    "other": "{count} item tidak dipindahkan"
+  },
+  "share.not_copied": {
+    "other": "{count} item tidak disalin"
+  },
+  "share.note_move_several": "Item dipindahkan ke {vault} dan tidak ada lagi di sini.",
+  "share.note_copy_several": "Salinan masuk ke {vault}. Aslinya tetap di sini.",
   "share.with_person": "Bagikan dengan seseorang",
   "teams.accept": "Terima",
   "teams.access_manage_sub": "Anda mengelola brankas ini",
@@ -3855,6 +3872,7 @@
   "attachments.count": {"other": "{count} file"},
   "attachments.unlock_to_view": "Buka kunci untuk melihat file",
   "attachments.save_first": "Simpan item terlebih dahulu untuk melampirkan file",
+  "attachments.save_and_add": "Simpan dan tambah file",
   "attachments.none": "Belum ada file. Anda dapat melampirkan file hingga {size} per file, {count} file per item.",
   "attachments.over_warning": "File di brankas ini memakan lebih dari 1 GB, jadi penyimpanan mungkin tidak cukup.",
   "attachments.unnamed": "File tanpa nama",

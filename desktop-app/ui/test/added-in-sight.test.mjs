@@ -45,7 +45,7 @@ test("an added login that the filter or the search hides gets into the list", as
 });
 
 test("only an added item clears them: an edited one may leave its filter", () => {
-  assert.match(source, /const added = !\(item && item\.id\);\n\s+this\.reload\(\)\.then\(\(\) => added && this\.revealAdded\(saved\.id\)\);/);
+  assert.match(source, /const added = !\(item && item\.id\);\n\s+this\.reload\(\)\.then\(\(\) => \{\n\s+if \(added\) this\.revealAdded\(saved\.id\);/);
 });
 
 test("a search counts what the filter hides", () => {

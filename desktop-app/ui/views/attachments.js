@@ -134,7 +134,9 @@ export class AttachmentsSection {
       }, icon("lock"), t("vault.locked"));
       content = h("div", { class: "card notes locked-secret" }, h("span", { class: "grow faint", text: tn("attachments.count", count) }), unlock);
     } else if (!this.saved) {
-      content = h("p", { class: "note-line" }, icon("info"), h("span", { text: t("attachments.save_first") }));
+      content = this.options.onSaveFirst
+        ? h("div", { class: "row" }, h("button", { class: "btn small", type: "button", title: t("attachments.save_first"), on: { click: () => this.options.onSaveFirst() } }, icon("plus"), t("attachments.save_and_add")))
+        : h("p", { class: "note-line" }, icon("info"), h("span", { text: t("attachments.save_first") }));
     } else if (!this.list.length) {
       // The item page keeps it to the heading and Add file; the editor says what fits.
       content = !this.editor ? null : h("p", { class: "faint attachments-empty", text: t("attachments.none", { size: sizeLimit(limits.maxFileBytes), count: formatNumber(limits.maxItemFiles) }) });

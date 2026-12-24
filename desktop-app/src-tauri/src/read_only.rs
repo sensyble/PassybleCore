@@ -371,6 +371,7 @@ pub const BLOCKED: &[&str] = &[
     "shared_trust_confirm",
     "shared_signer_pin",
     "item_share",
+    "items_share",
     "direct_share_start",
     "org_invite",
     "org_invite_csv",

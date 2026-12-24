@@ -1127,45 +1127,107 @@ pub async fn item_share(
 ) -> Res<Value> {
     blocking(move || {
         let agent = agent_of(&app)?;
-        let remove = match mode.as_str() {
-            "move" => true,
-            "copy" => false,
-            _ => return Err(tr!("errors.teams_bad_mode")),
-        };
-        if let Some(org) = crate::password_mode::vault_org(&agent, &target_vault_id) {
-            if let Some(reason) = crate::password_mode::rule(&app).share_refusal(&org) {
-                return Err(reason);
-            }
-        }
-        let source = agent.vault_of_item(&item_id).map(|(r, _)| r);
+        let remove = share_mode(&app, &agent, &target_vault_id, &mode)?;
+        let source = agent.vault_of_item(&item_id).map(|(r, _)| r.id);
         let item = agent
             .transfer_item(&item_id, &target_vault_id, remove)
             .map_err(item_err)?;
-        let target = agent
-            .open_vaults()
-            .into_iter()
-            .find(|(r, _)| r.id == target_vault_id)
-            .map(|(r, _)| r);
-        // Upload the shared vaults that changed (in the background: the move is saved already).
-        let keys: Vec<String> = agent
-            .linked_status()
-            .into_iter()
-            .filter(|s| {
-                s.vault.as_ref().is_some_and(|r| {
-                    r.id == target_vault_id || source.as_ref().is_some_and(|src| src.id == r.id)
-                })
-            })
-            .map(|s| s.key)
-            .collect();
-        let a = agent.clone();
-        std::thread::spawn(move || {
-            for key in keys {
-                let _ = a.sync_shared(&key);
-            }
-        });
+        let target = vault_ref_of(&agent, &target_vault_id);
+        upload_changed(&agent, target_vault_id, source.into_iter().collect());
         Ok(json!({ "item_id": item.id, "vault": target }))
     })
     .await
+}
+
+/// [`item_share`] for several items, under the same rules for each. One that can't go doesn't stop the others:
+/// `{ done, failed: [{ title, reason }], vault }`. Items already in the target vault are left alone.
+#[tauri::command]
+pub async fn items_share(
+    app: AppHandle,
+    item_ids: Vec<String>,
+    target_vault_id: String,
+    mode: String,
+) -> Res<Value> {
+    blocking(move || {
+        let agent = agent_of(&app)?;
+        let remove = share_mode(&app, &agent, &target_vault_id, &mode)?;
+        let mut sources = Vec::new();
+        let (done, failed) = share_each(&item_ids, |id| {
+            let held = agent.vault_of_item(id);
+            let title = held
+                .as_ref()
+                .and_then(|(_, v)| v.get(id.to_string()))
+                .map(|i| i.title)
+                .unwrap_or_default();
+            let source = held.map(|(r, _)| r.id);
+            if source.as_ref() == Some(&target_vault_id) {
+                return Ok(false);
+            }
+            agent
+                .transfer_item(id, &target_vault_id, remove)
+                .map_err(|e| (title, item_err(e)))?;
+            sources.extend(source);
+            Ok(true)
+        });
+        let target = vault_ref_of(&agent, &target_vault_id);
+        if done > 0 {
+            upload_changed(&agent, target_vault_id, sources);
+        }
+        Ok(json!({ "done": done, "failed": failed, "vault": target }))
+    })
+    .await
+}
+
+/// Runs `share` for each id: how many went (`Ok(true)`), and the title and reason of each that didn't.
+fn share_each(
+    ids: &[String],
+    mut share: impl FnMut(&str) -> Result<bool, (String, String)>,
+) -> (usize, Vec<Value>) {
+    let mut done = 0;
+    let mut failed = Vec::new();
+    for id in ids {
+        match share(id) {
+            Ok(true) => done += 1,
+            Ok(false) => {}
+            Err((title, reason)) => failed.push(json!({ "title": title, "reason": reason })),
+        }
+    }
+    (done, failed)
+}
+
+/// Whether `mode` takes the item out of its vault; an error for a target this account can't share into.
+fn share_mode(app: &AppHandle, agent: &Agent, target_vault_id: &str, mode: &str) -> Res<bool> {
+    let remove = match mode {
+        "move" => true,
+        "copy" => false,
+        _ => return Err(tr!("errors.teams_bad_mode")),
+    };
+    if let Some(org) = crate::password_mode::vault_org(agent, target_vault_id) {
+        if let Some(reason) = crate::password_mode::rule(app).share_refusal(&org) {
+            return Err(reason);
+        }
+    }
+    Ok(remove)
+}
+
+/// Uploads the shared vaults a move or copy changed, in the background: it is saved already.
+fn upload_changed(agent: &Arc<Agent>, target: String, sources: Vec<String>) {
+    let keys: Vec<String> = agent
+        .linked_status()
+        .into_iter()
+        .filter(|s| {
+            s.vault
+                .as_ref()
+                .is_some_and(|r| r.id == target || sources.contains(&r.id))
+        })
+        .map(|s| s.key)
+        .collect();
+    let a = agent.clone();
+    std::thread::spawn(move || {
+        for key in keys {
+            let _ = a.sync_shared(&key);
+        }
+    });
 }
 
 fn item_err(e: PassError) -> String {
@@ -1704,6 +1766,23 @@ pub fn emergency_items(_app: AppHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_item_that_cannot_go_is_named_and_the_others_still_go() {
+        let ids: Vec<String> = ["a", "there", "b", "c"].map(String::from).to_vec();
+        let mut asked = Vec::new();
+        let (done, failed) = share_each(&ids, |id| {
+            asked.push(id.to_string());
+            match id {
+                "there" => Ok(false),
+                "b" => Err(("Bank".into(), "Read only".into())),
+                _ => Ok(true),
+            }
+        });
+        assert_eq!(asked, ids);
+        assert_eq!(done, 2);
+        assert_eq!(failed, [json!({ "title": "Bank", "reason": "Read only" })]);
+    }
 
     fn backend() -> Backend {
         Backend::Server {

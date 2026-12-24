@@ -3191,6 +3191,28 @@
   "share.submit": "शेयर करें",
   "share.target": "वॉल्ट",
   "share.title": "{title} शेयर करें",
+  "share.title_several": {
+    "one": "{count} आइटम शेयर करें",
+    "other": "{count} आइटम शेयर करें"
+  },
+  "share.moved_several": {
+    "one": "{count} आइटम {vault} में ले जाया गया",
+    "other": "{count} आइटम {vault} में ले जाए गए"
+  },
+  "share.copied_several": {
+    "one": "{count} आइटम {vault} में कॉपी किया गया",
+    "other": "{count} आइटम {vault} में कॉपी किए गए"
+  },
+  "share.not_moved": {
+    "one": "{count} आइटम नहीं ले जाया गया",
+    "other": "{count} आइटम नहीं ले जाए गए"
+  },
+  "share.not_copied": {
+    "one": "{count} आइटम कॉपी नहीं हुआ",
+    "other": "{count} आइटम कॉपी नहीं हुए"
+  },
+  "share.note_move_several": "वे {vault} में चले जाते हैं और यहां नहीं रहते।",
+  "share.note_copy_several": "कॉपियां {vault} में जाती हैं। मूल आइटम यहीं रहते हैं।",
   "share.with_person": "किसी व्यक्ति के साथ शेयर करें",
   "teams.accept": "स्वीकार करें",
   "teams.access_manage_sub": "आप इस वॉल्ट को मैनेज करते हैं",
@@ -3956,6 +3978,7 @@
   "attachments.count": {"one": "{count} फ़ाइल", "other": "{count} फ़ाइलें"},
   "attachments.unlock_to_view": "फ़ाइलें देखने के लिए अनलॉक करें",
   "attachments.save_first": "फ़ाइलें जोड़ने के लिए पहले आइटम सेव करें",
+  "attachments.save_and_add": "सेव करें और फ़ाइल जोड़ें",
   "attachments.none": "अभी कोई फ़ाइल नहीं है। आप हर आइटम में {count} फ़ाइलें तक जोड़ सकते हैं, हर फ़ाइल {size} तक।",
   "attachments.over_warning": "इस वॉल्ट की फ़ाइलें 1 GB से ज़्यादा जगह लेती हैं, इसलिए स्टोरेज कम पड़ सकता है।",
   "attachments.unnamed": "बिना नाम की फ़ाइल",

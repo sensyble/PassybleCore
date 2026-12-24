@@ -3191,6 +3191,28 @@
   "share.submit": "Teilen",
   "share.target": "Tresor",
   "share.title": "{title} teilen",
+  "share.title_several": {
+    "one": "{count} Eintrag teilen",
+    "other": "{count} Einträge teilen"
+  },
+  "share.moved_several": {
+    "one": "{count} Eintrag nach {vault} verschoben",
+    "other": "{count} Einträge nach {vault} verschoben"
+  },
+  "share.copied_several": {
+    "one": "{count} Eintrag nach {vault} kopiert",
+    "other": "{count} Einträge nach {vault} kopiert"
+  },
+  "share.not_moved": {
+    "one": "{count} Eintrag wurde nicht verschoben",
+    "other": "{count} Einträge wurden nicht verschoben"
+  },
+  "share.not_copied": {
+    "one": "{count} Eintrag wurde nicht kopiert",
+    "other": "{count} Einträge wurden nicht kopiert"
+  },
+  "share.note_move_several": "Sie werden nach {vault} verschoben und sind nicht mehr hier.",
+  "share.note_copy_several": "Kopien gehen nach {vault}. Die Originale bleiben hier.",
   "share.with_person": "Mit einer Person teilen",
   "teams.accept": "Annehmen",
   "teams.access_manage_sub": "Du verwaltest diesen Tresor",
@@ -3956,6 +3978,7 @@
   "attachments.count": {"one": "{count} Datei", "other": "{count} Dateien"},
   "attachments.unlock_to_view": "Entsperren, um die Dateien zu sehen",
   "attachments.save_first": "Speichere den Eintrag zuerst, um Dateien anzuhängen",
+  "attachments.save_and_add": "Speichern und Datei hinzufügen",
   "attachments.none": "Noch keine Dateien. Du kannst Dateien bis {size} anhängen, bis zu {count} pro Eintrag.",
   "attachments.over_warning": "Die Dateien in diesem Tresor belegen mehr als 1 GB, der Speicher könnte knapp werden.",
   "attachments.unnamed": "Unbenannte Datei",
