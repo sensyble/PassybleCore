@@ -185,7 +185,7 @@ impl BrowserHost {
     }
 
     /// The unlocked vault without counting as a use (the breach checks run on their own).
-    fn quiet_vault(&self) -> Result<Arc<Vault>, RpcError> {
+    pub(crate) fn quiet_vault(&self) -> Result<Arc<Vault>, RpcError> {
         if !self.has_vault() {
             return Err(no_vault());
         }
@@ -196,7 +196,7 @@ impl BrowserHost {
 
     /// Showing or changing an item's secrets: with "Confirm it's you before each fill" on, only a
     /// request with a grant ([`BrowserHost::verify_password`]) may, as for `items.get`.
-    fn check_grant(&self, grant: Option<&str>) -> Result<(), RpcError> {
+    pub(crate) fn check_grant(&self, grant: Option<&str>) -> Result<(), RpcError> {
         let verified = grant.is_some_and(|token| self.redeem_grant(token));
         if verified || !self.ui().verify_each_fill() {
             return Ok(());
