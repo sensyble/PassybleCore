@@ -15,15 +15,22 @@ export function recentlyGenerated({ onSave, onOpen }) {
     h("p", { class: "set-intro", text: t("generated.intro") }),
     rows);
   let seq = 0;
+  let shownList = "[]";
 
   const failed = (e) => toast(errorText(e), "error");
 
-  /** Read again after every copy. Locked, or nothing there: the section isn't shown. */
+  /**
+   * Read again after every copy and when the extension changed something; the same list stays as it is, with a
+   * password shown in it. Locked, or nothing there: the section isn't shown.
+   */
   async function load() {
     const n = ++seq;
     const list = await invoke("generated_list").catch(() => []);
     if (n !== seq) return;
     const entries = Array.isArray(list) ? list : [];
+    const now = JSON.stringify(entries);
+    if (now === shownList) return;
+    shownList = now;
     el.hidden = !entries.length;
     mount(rows, entries.map(row));
   }

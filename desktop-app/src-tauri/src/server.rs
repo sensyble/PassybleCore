@@ -147,7 +147,7 @@ pub async fn server_qr_from_clipboard() -> Res<String> {
     blocking(move || pick_link(qr_texts_from_clipboard()?)).await
 }
 
-/// Vault list → Add existing vault → From Passyble Server. With `create`, the server must not have
+/// Add vault → More options → Pairing link. With `create`, the server must not have
 /// the vault yet: a new vault is created at `path` and uploaded. Otherwise the server's vault is
 /// downloaded to `path` and unlocked with `password` (its master password).
 #[tauri::command]

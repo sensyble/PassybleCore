@@ -409,11 +409,28 @@ listen("main-opened", () => view && view.windowOpened && view.windowOpened()).ca
 // Hello can report itself ready only after the window opened (right after Windows sign-in): the same grant still counts.
 listen("hello-available", () => view && view.windowOpened && view.windowOpened()).catch(() => {});
 // A sync or the browser extension changed the vault.
-listen("vault-changed", () => {
+function vaultChanged() {
   if (view && view.reload) view.reload({ quiet: true });
   if (view && view.loadPins) view.loadPins();
   if (view && view.loadFinds) view.loadFinds();
-});
+  if (view && view.loadGenerated) view.loadGenerated();
+}
+listen("vault-changed", vaultChanged);
+// Any save changed an open vault: also the command line tool's, a passkey Windows asked for, a merged file. This
+// window's own edit reads the list again itself, and so does the event above: then there is nothing left to do.
+const LISTS_CHANGED_MS = 60;
+let listsChanged = null; // { view, searchSeq } at the last notice, while the timer runs
+listen("lists-changed", () => {
+  if (!view || !view.reload) return;
+  const waiting = !!listsChanged;
+  listsChanged = { view, searchSeq: view.searchSeq };
+  if (waiting) return;
+  setTimeout(() => {
+    const at = listsChanged;
+    listsChanged = null;
+    if (view === at.view && view.searchSeq === at.searchSeq) vaultChanged();
+  }, LISTS_CHANGED_MS);
+}).catch(() => {});
 // The extension's vault switcher: unlocked, the other vault's unlock opens over this one; locked,
 // the app already made it the active vault.
 listen("switch-vault", (p) => {

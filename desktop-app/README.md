@@ -379,13 +379,13 @@ keyboard walk, too easy to guess) or says it is strong enough (`ui/views/master-
 `masterPasswordMeter` in `signin.js`); the commands that set it check the rule again. Existing master
 passwords are never checked, so a vault with an older, weaker one opens as before.
 
-Onboarding offers two big choices: **Use on this PC** (a new vault: just the master password, twice; the
-name and the location, e.g. a OneDrive folder, are under **More options**; tagged "New to Passyble? Start
-here." for whoever isn't sure which to pick) and **Sign in to Passyble Server**
-(see below), plus **Open a vault file**. Restoring from WebDAV and a Passyble Server pairing link are
-under **More options**. Restoring downloads the file, checks the master password, keeps a local copy and
-keeps syncing. Each of them adds the vault to the list (an optional name; the file name is used otherwise)
-and opens it. Every password field has a show/hide toggle and a Caps Lock warning; Enter submits.
+Onboarding offers three big choices: **Create a vault** (a new vault: just the master password, twice; the name and
+the location, e.g. a OneDrive folder, are under **More options**; tagged "Recommended"), **Open a vault** (**Open a
+vault file**, **Sign in to Passyble Server** (see below) and **Restore from Drive**) and **Sign in to Passyble** (a
+Passyble account). Under **Open a vault**, **Restore from WebDAV** and a Passyble Server **Pairing link** are under
+**More options**. Restoring downloads the file, checks the master password, keeps a local copy and keeps syncing.
+Each of them adds the vault to the list (an optional name; the file name is used otherwise) and opens it. Every
+password field has a show/hide toggle and a Caps Lock warning; Enter submits.
 
 Whenever Passyble is locked completely (at start-up without a list kept from the last run, "Lock
 completely", after "Switch vault", or any lock with "Keep list visible when locked" off) the main window
@@ -542,8 +542,8 @@ A second launch only brings up the existing window.
 ### Get started checklist
 
 `ui/views/getstarted.js`, `src/setup_guide.rs` (`get_started`, `get_started_show`). A card above the vault view's
-empty pane (where the shortcuts are) for a vault **added on this PC**: a new one ("Use on this PC", Create new
-vault), or one opened, restored or signed in to. Right after Create vault it is there behind the "Create a recovery
+empty pane (where the shortcuts are) for a vault **added on this PC**: a new one (**Create a vault**), or one
+opened, restored or signed in to. Right after Create vault it is there behind the "Create a recovery
 code?" offer and ticks that step once the offer closes. "Get started", "2 of 5 done" with a progress bar, and the
 steps, each with its button (the first open step's is the primary one) and a done state Passyble can see:
 
@@ -590,8 +590,8 @@ Settings → **Help and tutorials** (a page of its own, `ui/views/settings.js` `
 When the Passyble Server admin created your account (`pass-server user add`), you don't create or pick a vault
 file on the PC: you sign in (`src/signin.rs`, `ui/views/signin.js`, docs/PROTOCOL.md §3.4).
 
-* **Where.** First start, or the vault list's **Sign in to Passyble Server** button (also under Add existing
-  vault). A sign-in link or a plain server address from the browser extension (`server.pair`) opens the
+* **Where.** First start: **Open a vault** → **Sign in to Passyble Server**. Later: **Add vault** → **Passyble
+  Server**. A sign-in link or a plain server address from the browser extension (`server.pair`) opens the
   same form (in a dialog over an unlocked vault, which stays unlocked until the sign-in finishes).
 * **Input.** One **Server** field takes the address (`pass.example.com`, `host:8443`, `https://host/prefix/`,
   spaces and a trailing `/` are fine; `https://` is assumed) or any `pass+server://` link (pasted, also
@@ -731,9 +731,9 @@ choice**, and it doesn't unlock anything by itself.
 "<name>"`, printed with a QR code). Passyble turns a link into the vault's sync account (docs/PROTOCOL.md §3,
 `src/server.rs`, `ui/views/server.js`):
 
-* **Where.** Vault list → **Add existing vault → From Passyble Server** (also on first start: **Connect to Passyble
-  Server**) adds the server's vault, or creates a new one there. **Settings → This vault → Use Passyble
-  Server…** connects the open vault.
+* **Where.** **Add vault → More options → Pairing link** (on first start: **Open a vault → More options →
+  Pairing link**) opens **Connect to Passyble Server**, which adds the server's vault, or creates a new one
+  there. **Settings → Sync → Passyble Server → Connect** connects the open vault.
 * **Input.** Paste the link, or **Read QR from picture** (PNG/JPEG screenshot or photo, decoded with the
   core's `import-qr` decoder) or **Read QR from clipboard** (a Win+Shift+S snip of the terminal; the
   clipboard image goes through the same decoder as RGBA).
@@ -743,13 +743,13 @@ choice**, and it doesn't unlock anything by itself.
   the start of the pin, or "Trusted certificate" for a publicly trusted one, or a warning for
   `scheme=http`) and whether the server already has the vault. Errors are spelled out: wrong or revoked
   token, unreachable server, or a certificate that doesn't match the pin.
-* **From Passyble Server.** If the server has the vault, Passyble downloads it, asks for its master password
+* **Adding the server's vault.** If the server has the vault, Passyble downloads it, asks for its master password
   (checked before anything is written), keeps a local copy and syncs it (the WebDAV restore flow). If
   not, the form asks for a new master password, creates the vault locally and uploads it right away.
 * **Use Passyble Server (open vault)** (Settings → Sync → Passyble Server → **Connect**). Passyble syncs the unlocked vault with the server: an empty server gets
   this vault, a server holding a copy of this vault is merged. Only then is the account saved, and the
   vault stays unlocked (`Agent::set_webdav`). If the server holds a different vault, nothing changes and
-  the dialog offers **Add as a separate vault** (locks this vault and opens From Passyble Server).
+  the dialog offers **Add as a separate vault** (locks this vault and opens the add form).
 * **Storage.** The token is stored like a WebDAV password (Credential Manager, per vault); the pins and
   the device name go to `settings.json` with the vault's `webdav` entry. Editing the WebDAV URL by hand
   keeps the pins only while the scheme and host:port stay the same. Pairing again replaces the token.
@@ -757,7 +757,7 @@ choice**, and it doesn't unlock anything by itself.
   sync says the server's certificate changed (a quiet pill, with what to do); pair again with a new link.
 * **From the browser extension.** The agent method `server.pair { link }` (docs/PROTOCOL.md §2) stores
   the link, brings up the main window and shows the same dialog prefilled: for the open vault when
-  unlocked, the From Passyble Server form when locked. Nothing is applied without the user confirming there.
+  unlocked, the add form when locked. Nothing is applied without the user confirming there.
 
 ## Google Drive backup
 
@@ -778,10 +778,10 @@ can't read it: your master password stays the key."
   in Testing, too many tokens), the credential is deleted and the account's vaults are marked "Sign in to
   Google again": background sync skips them and the vault view shows a quiet **Sign in to Google again**
   pill instead of retrying.
-* **Use on this PC → Back up to Google Drive**: sign in, then the vault is created and uploaded (a failed
+* **Create a vault → Back up to Google Drive**: sign in, then the vault is created and uploaded (a failed
   upload is a warning; background sync retries).
-* **Restore from Google Drive** (welcome screen, and **Add existing vault**): sign in → the vaults on
-  that account → master password (checked before anything is written) → a local copy at
+* **Restore from Drive** (under **Open a vault** on the welcome screen; **Google Drive** under **Add vault**): sign
+  in → the vaults on that account → master password (checked before anything is written) → a local copy at
   `%LOCALAPPDATA%\Pass\vaults\<vault id>.vault`, listed as "Google Drive · <e-mail>".
 * **Settings → Sync → Back up to Google Drive → Back up…**: syncs the open vault with the account
   (uploads it, or merges a copy already there) and only then saves the account; it replaces a plain
@@ -1332,7 +1332,7 @@ it; the vault file keeps the vault key wrapped by a key derived from it.
   and **Done** only after "I printed or saved my recovery code" (Esc doesn't close that step). Remove asks
   for the master password (`recovery_code_remove`). Each saves and syncs at once (a failed upload is a
   warning). Whether there is a code, and since when, comes with `get_settings` (`recovery_code`).
-* **After "Create vault"** (onboarding and the vault list's Create new vault): **Create a recovery
+* **After "Create vault"** (onboarding and **Add vault → Create a vault**): **Create a recovery
   code?** over the new vault, **Skip** closes it. No password asked again: `setup_create` allows one
   `recovery_code_create` without it for 10 minutes.
 * **Unlock screen → Forgot password? Use your recovery code** (under the password form, also in the
@@ -1722,8 +1722,8 @@ letter and are never fetched.
 * **Privacy.** A fetch is an anonymous HTTPS GET to the site itself that carries only its host name, no
   cookies or other vault data. It still lets that site (its CDN, and anyone watching the network or DNS)
   see that this PC asked for its icon, i.e. that you probably have a login there; the setting's (i) says
-  so, and so does a small note under the choices of the first-run welcome screen (`onboarding.icons_note`,
-  with the path to the setting).
+  so, and so does a small note under the choices of the first-run welcome screen (`onboarding.icons_line`;
+  its **Why?** gives the path to the setting).
 
 ## Clipboard
 

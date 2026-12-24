@@ -237,6 +237,18 @@ impl Agent {
         Ok((vault_ref, item))
     }
 
+    /// `items.version`: when an item of any kind was last changed, and nothing else of it. An open
+    /// view or editor asks after `vault_changed` whether what it shows is still the current one.
+    pub(super) fn rpc_items_version(&self, p: GetParams) -> RpcResult {
+        let item = self
+            .opened_or_locked()?
+            .holding(&p.id)
+            .and_then(|(_, vault)| vault.get(p.id.clone()))
+            .filter(|i| !i.is_trashed())
+            .ok_or_else(no_item)?;
+        Ok(json!({ "updated_at": item.updated_at }))
+    }
+
     /// `items.get`: an item's fields, verified every time. Secret fields come without a value
     /// (`items.reveal` has it).
     pub(super) fn rpc_items_get(&self, p: GetParams) -> RpcResult {

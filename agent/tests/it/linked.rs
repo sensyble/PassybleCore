@@ -18,6 +18,7 @@ struct TeamUi {
     copied: Mutex<Vec<String>>,
     teams: Mutex<Vec<String>>,
     vault_changes: Mutex<u32>,
+    lists_changes: Mutex<u32>,
     password_policy: Mutex<Option<PasswordPolicy>>,
     own: Mutex<Option<Vec<OwnVault>>>,
     switched: Mutex<Vec<String>>,
@@ -56,6 +57,9 @@ impl Ui for TeamUi {
     }
     fn vault_changed(&self) {
         *self.vault_changes.lock().unwrap() += 1;
+    }
+    fn lists_changed(&self) {
+        *self.lists_changes.lock().unwrap() += 1;
     }
     fn teams_summary(&self) -> Option<TeamsSummary> {
         Some(TeamsSummary {
@@ -1005,6 +1009,37 @@ fn shared_vault_lists_survive_a_restart() {
     next.forget_kept_list();
     assert_eq!(shared_files(), 0);
     assert!(next.all_summaries().is_none());
+}
+
+/// The extension hears at once that a shared vault was added, renamed, may not be changed any more or
+/// is gone (locked too: its kept list goes with it), and nothing when the list is the same.
+#[test]
+fn a_change_of_the_shared_vaults_is_told_at_once() {
+    let t = setup();
+    let told = |what: &dyn Fn()| {
+        let before = *t.ui.lists_changes.lock().unwrap();
+        what();
+        *t.ui.lists_changes.lock().unwrap() - before
+    };
+    t.agent.save().unwrap();
+    let mut cfg = configs(t.dir.path());
+    assert_eq!(told(&|| t.agent.set_linked_vaults(cfg.clone())), 0, "the same list");
+    cfg[0].name = "Engineering".into();
+    assert_eq!(told(&|| t.agent.set_linked_vaults(cfg.clone())), 1, "a new name");
+    cfg[0].writable = false;
+    assert_eq!(told(&|| t.agent.set_linked_vaults(cfg.clone())), 1, "only to look at now");
+    let two = cfg[..2].to_vec();
+    assert_eq!(told(&|| t.agent.set_linked_vaults(two.clone())), 1, "one less");
+    assert_eq!(told(&|| t.agent.set_linked_vaults(cfg.clone())), 1, "and back");
+    assert_eq!(told(&|| t.agent.remove_shared(&t.support.0, false)), 1, "lost access");
+
+    let other = Vault::create_shared(&t.alice, SharedKind::Org, None, "alice").unwrap();
+    let id = other.vault_id();
+    assert_eq!(told(&|| t.agent.add_session_vault("Alice", other.clone()).unwrap()), 1);
+    assert_eq!(told(&|| t.agent.remove_session_vault(&id)), 1);
+
+    t.agent.save_and_lock_as(LockKind::Soft).unwrap();
+    assert_eq!(told(&|| t.agent.remove_shared(&t.deploy.0, false)), 1, "locked");
 }
 
 /// Someone else's vault opened through emergency access is listed until the next lock,

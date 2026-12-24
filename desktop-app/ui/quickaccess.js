@@ -106,25 +106,30 @@ function renderList() {
   if (el) el.scrollIntoView({ block: "nearest" });
 }
 
-function runSearch() {
-  const run = search().finally(() => { if (searching === run) searching = null; });
+function runSearch(options) {
+  const run = search(options).finally(() => { if (searching === run) searching = null; });
   searching = run;
   return run;
 }
 
-async function search() {
+/** `again`: the vault changed under the open list; the selected item stays selected and what it says stays. */
+async function search({ again = false } = {}) {
   const seq = ++searchSeq;
   const query = input.value.trim();
   let result;
   try {
-    result = query ? await invoke("search", { query }) : await invoke("list_items");
+    // Reading it again by itself is no activity: it doesn't hold back the automatic lock.
+    const quiet = again;
+    result = query ? await invoke("search", { query, quiet }) : await invoke("list_items", { quiet });
   } catch (e) {
+    if (again) return;
     result = [];
     say(errorText(e), "error");
   }
   if (seq !== searchSeq) return;
+  const at = again && items[selected] ? items[selected].id : null;
   items = quickAccessRows(result, query);
-  selected = 0;
+  selected = at ? Math.max(0, items.findIndex((i) => i.id === at)) : 0;
   renderList();
 }
 
@@ -176,6 +181,11 @@ async function load(p) {
   input.focus();
 }
 
+// A login saved or deleted anywhere while this is open. In the background it is hidden and searches when it opens.
+function vaultChanged() {
+  if (document.hasFocus() && !searching) runSearch({ again: true });
+}
+
 input.addEventListener("input", () => { say(""); runSearch(); });
 input.addEventListener("keydown", (e) => {
   const what = quickAccessKey(e, isMac());
@@ -193,4 +203,5 @@ window.addEventListener("blur", () => {
 
 escapeHides();
 listen("quickaccess", load);
+listen("lists-changed", vaultChanged).catch(() => {});
 load();

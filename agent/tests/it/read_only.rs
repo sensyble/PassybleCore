@@ -296,6 +296,7 @@ fn the_allowed_list_is_what_the_docs_say() {
             "notes.get",
             "items.list",
             "items.get",
+            "items.version",
             "items.reveal",
             "attachments.list",
             "attachments.read",

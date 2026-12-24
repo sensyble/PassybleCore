@@ -156,8 +156,8 @@ mode.
 Options → **Where your vault is** (a new first card):
 
 * **Browser → app**: the browser vault is locked and kept, untouched and inactive. A Drive vault is
-  already in Drive, so the app opens the same vault with "Restore from Google Drive". (As built: a Drive
-  vault is never deleted from Options; **Sign out** of Google forgets its copy here. Only a legacy vault
+  already in Drive, so the app opens the same vault with "Restore from Drive" (later **Add vault** → **Google
+  Drive**). (As built: a Drive vault is never deleted from Options; **Sign out** of Google forgets its copy here. Only a legacy vault
   kept only in this browser has "Delete", guarded by a copy downloaded in the last hour and the master
   password.)
 * **App → browser**: the same choice screen as the first run (Google Drive, Sign in). The app's vault is
@@ -219,9 +219,10 @@ So the extension never leaves app mode because the app is closed or slow (instal
 failure, a burst of failures or a failure followed by an answer never counts as an uninstall.
 
 **Where the looks come from.** In app mode every request to the native host tells (`agent()`); nothing extra is sent.
-In browser mode (or before a mode is set) the background sends one `status` on a fresh port when the popup opens (at
-most every 10 minutes), when the browser starts, after an update, and when Options or the setup guide opens (at most
-every 15 s), and closes the port again. On Safari the extension ships inside the Passyble app: always app mode.
+In browser mode (or before a mode is set) the background sends one `status` on a fresh port and closes it again: when
+the popup, Options or the setup guide opens or a browser window gets the focus back, as after the download (at most
+every 3 s), when a page asks the vault something (at most every 30 s), when the browser starts and after an update. There is no timer: a browser nobody uses doesn't look. Pages that are open follow the switch at once
+(`vault_mode`). On Safari the extension ships inside the Passyble app: always app mode.
 Firefox: the same as Chromium where native messaging exists; `browserVaultSupported` is unchanged.
 
 **What the user sees.**
@@ -231,17 +232,23 @@ Firefox: the same as Chromium where native messaging exists; `browserVaultSuppor
   here." Options shows that line instead of the mode switch. `vault.create`, `vault.open-file` and `vault.set-mode` to
   `browser` answer `invalid_state` while the app is installed.
 * *The app closed*: app mode stays; the popup's "Passyble isn't running" with **Start Passyble** (the host starts it).
-* *Browser mode, then the app is installed*: app mode on its own at the next look. The vault in this browser is locked
-  and kept as it is. With items in it, the popup offers once: "Move 23 items from this browser into the Passyble app"
-  (counted with the vault's `vaults.list` while it is open; locked: "Move the items in this browser into the Passyble
-  app"). **Move** opens Options' move card; the close button is **Not now**. Either answer ends the popup's offer; the
-  card stays in Options.
+* *Browser mode, then the app is installed*: app mode on its own at the next look. The vault in this browser is kept
+  as it is. With items in it, the popup offers once: "Move 23 items from this browser into the Passyble app" (counted
+  with the vault's `vaults.list` while it is open; locked: "Move the items in this browser into the Passyble app").
+  Nothing moves without **Move**: another person's vault may be open in the app. The close button is **Not now**.
+  Either answer ends the popup's offer; the card stays in Options.
+* *The vault was open at that moment*: it stays unlocked only for this offer, so **Move** is one click. Nothing fills
+  from it, its key stays where it was (memory and `storage.session`), and it locks as it would have: its automatic
+  lock, at most 15 minutes, the computer's lock, the last window closed, the popup's Lock, a lock in the app, **Not
+  now**, and right after the move. With "Confirm each fill" it is locked at the switch.
+* *The vault was locked*: **Move** asks for its password once, in the popup itself.
 * *The app uninstalled* (three spaced misses): Options says "The Passyble app is no longer on this computer. You can
   keep a vault in this browser instead." with the switch, which opens the setup guide's choice (or uses a vault kept
   here). No vault is created on its own.
 
-**The move** (Options, `vault.move`). The user types the browser vault's master password (the Passyble password for a
-vault linked to an account) and, when the app has more than one vault it can edit, picks one (`vault.move-targets`,
+**The move** (the popup or Options, `vault.move`). While the browser's vault is still open (above) no password is
+asked, and the open vault itself gives file and key in step 2. Otherwise the user types its master password (the
+Passyble password for a vault linked to an account). In Options, when the app has more than one vault it can edit, picks one (`vault.move-targets`,
 from the app's `vaults.list`; default the home vault). The background:
 
 1. checks the app: `status` answers and lists `items.import` (else "This needs a newer Passyble app");
@@ -265,6 +272,14 @@ from the app's `vaults.list`; default the home vault). The background:
 confirmation in Options ("Deletes the vault in this browser for good. Its items are in the Passyble app now.").
 Declining the move ("Not now", or never answering) loses nothing: the vault in this browser stays, locked, and can
 still be moved later.
+
+**Side by side with the app.** With the app there is one vault, the app's, so nothing is synced between the two: each
+side is told of a saved change (`vault_changed`, PROTOCOL.md §2) and asks again. The background passes the first notice
+of a burst on at once and one more at its end (150 ms). An open popup reads its lists again in place (search text,
+selection, focus and scroll position stay), the in-page menu too. An open item or editor asks `items.version`: changed
+meanwhile, it says so with **Show new version** and never replaces what was typed by itself; saving sends only the
+fields that were changed in it. After a lost connection (the app was restarted) the first answer counts as a change,
+since notices were missed. The extension doesn't connect again on its own: that would start an app the user has quit.
 
 ## 3. Architecture and code sharing
 

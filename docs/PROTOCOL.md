@@ -1079,7 +1079,15 @@ manager's app has synced; `webdav_sync` first tries to go back to the server's l
 { "id": 7, "error": { "code": "locked", "message": "Vault is locked" } }
 // unsolicited event (no id)
 { "event": "lock_state", "data": { "locked": true, "soft": true } }   // soft: the list is kept (see "Soft lock")
+{ "event": "vault_changed", "data": {} }                              // ask again: lists, an open item, the vaults
 ```
+
+`vault_changed` goes to every connected browser as soon as a change is saved, from any side: an edit in a window or
+from a browser, the command line tool, a merged sync, a shared vault that was added, renamed, got another role or is
+gone, and (locked too) a vault on this PC that was added, renamed, removed or made the active one. It carries no item
+data. While one waits for a host that is busy, the changes after it are part of it. Uses are not told. The app's own
+windows get `vault-changed` (an edit from the extension) and `lists-changed` (any of these; a window that has read its
+list since does nothing).
 
 Error codes: `locked`, `not_found`, `url_mismatch`, `cancelled`, `invalid_state` (WebAuthn `InvalidStateError`:
 an excluded credential is already in the vault), `not_supported` (e.g. the RP accepts no ES256; the extension
@@ -1382,6 +1390,7 @@ typed kinds' fields as pass-core `item_named_fields` names them: `ssh_key.privat
 |---|---|---|
 | `items.list` | `{ query?, kinds?, limit? }` | `{ "items": [ { "id", "kind", "title", "detail", "favorite", "updated", "attachments", "vault_id" } ], "truncated": bool, "locked": bool, "vaults": [ VaultRef ] }`. Every open vault's live items of `kinds` (kind names as in pass-core `ItemKind`: `note`, `card`, `identity`, `ssh_key`, `api_credential`, `bank_account`, `passport`, `driver_licence`, `wifi`, `software_licence`, `crypto_wallet`; missing or empty: all of them; `login` or an unknown kind: `invalid_params`) in suggestion order. `detail`: the public line (`""` without one). `attachments`: how many files are attached. `query`: words the title or public line must hold, in any order, case ignored (at most 128 characters). `limit` default 100, clamped to 1-200. Soft-locked: from the kept lists, `locked: true`; fully locked: `locked`. `rate_limited` after 120 a minute |
 | `items.get` | `{ id }` | `{ "id", "kind", "title", "detail", "urls", "notes", "fields": [ { "name", "value"?, "secret" } ], "attachments": [ { "id", "name", "mime", "size", "created" } ], "favorite", "updated", "vault": VaultRef }`, after the checks above. A secret field has no `value`. `attachments`: the files' names, types, sizes (bytes) and times (Unix milliseconds), never their keys. `not_found`: no such item, a login, or in the trash. `rate_limited` after 30 a minute |
+| `items.version` | `{ id }` | `{ "updated_at" }`: when the item (of any kind, logins too) was last changed, Unix milliseconds, and nothing else of it. The popup asks after `vault_changed` whether an open view or editor still shows the current item. A background method (no activity, no verification). `not_found`: no such item, or in the trash; `locked`. Older apps answer "unknown method", and an open item then says nothing |
 | `items.reveal` | `{ id, field, copy? }` | `{ "name", "value" }`: one field of `items.get` (a secret one too), after the checks above. `copy: true`: the app copies it itself (`Ui::copy_to_clipboard`) and answers `{ "copied": true }` (`not_supported` for a UI without a clipboard). `not_found`: no such item, or no such field with a value. `rate_limited` after 30 a minute |
 
 **Attached files** (`status.features` contains `attachments`; `pass_agent` `protocol/attachments.rs`). Any item,
@@ -1689,7 +1698,7 @@ updated (`pass_agent` `read_only.rs`, `Agent::set_update_required`). Nobody is l
 
 * Still answered: `status` (with `"update_required": true`), `unlock`, `unlock.options`, `unlock.password`,
   `unlock.hello`, `unlock.cancel`, `lock`, `logins.search`, `logins.copy`, `cards.list`, `identities.list`,
-  `notes.list`, `notes.get`, `items.list`, `items.get`, `items.reveal`, `attachments.list`, `attachments.read`, `cards.fill` only as the popup's copy (`purpose: "copy"` with a `field`), `app.show_item`, `icons.get`,
+  `notes.list`, `notes.get`, `items.list`, `items.get`, `items.version`, `items.reveal`, `attachments.list`, `attachments.read`, `cards.fill` only as the popup's copy (`purpose: "copy"` with a `field`), `app.show_item`, `icons.get`,
   `password.check`, `generate`, `generate.options`, `generate.username`, `generate.copy`, `generate.used`,
   `vaults.list`, `app.show_teams`, `account.status`, `app.show_account` and the sign-in handoff (`account.peer`,
   `account.handoff_to_extension`, `account.handoff_begin`, `account.handoff_finish`, `account.sign_out`,
@@ -2216,6 +2225,7 @@ trait Ui: Send + Sync {
     // Default: a pending code (`follows_fill`) is Allowed, anything else is `verify_user`.
     fn verify_item(&self, reason: &Reason, item_id: &str, secret: ItemSecret) -> Verification;
     fn vault_changed(&self) {}                                    // the extension edited the vault: reload windows
+    fn lists_changed(&self) {}                                    // a saved change from any side: the `vault_changed` event, and the windows
     fn credential_used(&self) {}                                  // a use went through (Agent::note_use): slide the per-fill grace period
     fn show_item(&self, item_id: &str) -> bool { false }          // `app.show_item`; false → `not_supported`
     fn new_item(&self) -> bool { false }                          // `app.new_item`: the empty form; never over unsaved changes
@@ -2315,8 +2325,8 @@ use in a vault the account can't upload to stays on this device.
 | `server_link_check` | `{ link }` | parses the link and tests the connection (HEAD with the pins): `{ host, url, username, device_name, https, pinned, pins, exists: bool or null, error: string or null }` (never the token) |
 | `server_qr_from_file` | – | file dialog for a PNG/JPEG of the pairing QR code → the link, or `null` if cancelled |
 | `server_qr_from_clipboard` | – | the link from a QR code in the clipboard image (Win+Shift+S) |
-| `setup_server_connect` | `{ link, create, path, password, name? }` | vault list → Add existing vault → From Passyble Server. `create: false` downloads the server's vault to `path` and unlocks it with its master password; `create: true` (the server has none) creates a vault at `path` and uploads it. Same result as `setup_create` |
-| `server_use_for_vault` | `{ link }` | Settings → Use Passyble Server for the unlocked vault: syncs with the server (uploads if it has no vault, merges a copy of this vault) and keeps the account. `{ connected: true, created_remote, uploaded, added, updated, deleted }`, or `{ different_vault: true }` with nothing saved |
+| `setup_server_connect` | `{ link, create, path, password, name? }` | Add vault (first start: Open a vault) → More options → Pairing link. `create: false` downloads the server's vault to `path` and unlocks it with its master password; `create: true` (the server has none) creates a vault at `path` and uploads it. Same result as `setup_create` |
+| `server_use_for_vault` | `{ link }` | Settings → Sync → Passyble Server → Connect for the unlocked vault: syncs with the server (uploads if it has no vault, merges a copy of this vault) and keeps the account. `{ connected: true, created_remote, uploaded, added, updated, deleted }`, or `{ different_vault: true }` with nothing saved |
 | `server_pair_take` | – | the link from the last `server.pair`, once (`null` if none) |
 | `server_signin_link` | `{ link }` | parses a pasted/scanned link for the sign-in form: `{ server_url, host, username, pins, pinned, https, pairing, code_kind }` (`pairing: true` = has a token, use the pairing flow; `code_kind: "invite" \| "reset"` = an e-mailed link, show "Choose your password"; never the token or the code) |
 | `server_code_set_password` | `{ link, newPassword }` | §3.5: sets the password with the link's one-time code, signs in again, then the vault: invite → create/download; reset → re-wrap the unlocked vault here (`{ step: "done", rewrapped: true }`), or `{ step: "unlock_local", vault_id, vault_name, hello: true }`, or the server's copy (`{ step: "previous_password", reset: true }` if it needs the old password), or `{ step: "done", warning }` |
