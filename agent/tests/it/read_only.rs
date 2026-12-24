@@ -80,6 +80,7 @@ fn setup(ui: Arc<FakeUi>) -> (tempfile::TempDir, Arc<Agent>) {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         ui,
     );
@@ -304,6 +305,7 @@ fn the_allowed_list_is_what_the_docs_say() {
             "generate.options",
             "generate.username",
             "generate.copy",
+            "generate.used",
             "vaults.list",
             "vaults.pins",
             "vaults.own",

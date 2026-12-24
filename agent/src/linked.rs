@@ -1475,7 +1475,7 @@ impl Agent {
     /// Drops shared vault `key` from the list (the user left it, or was removed); with
     /// `delete_file` its local copy too, and those kept beside it.
     pub fn remove_shared(&self, key: &str, delete_file: bool) {
-        let (path, gone) = {
+        let (path, gone, ids) = {
             let mut state = self.state();
             let path = state.linked.config(key).map(|c| c.path.clone());
             state.linked.configs.retain(|c| c.key != key);
@@ -1498,8 +1498,12 @@ impl Agent {
             }
             state.linked.kept.retain(|(r, _)| !ids.contains(&r.id));
             state.linked.runtime.remove(key);
-            (path, gone)
+            (path, gone, ids)
         };
+        // With the vault's local copy only: a vault that is just not listed now keeps its drafts.
+        if delete_file {
+            self.drop_drafts_of(ids);
+        }
         if let Some(kept) = self.shared_kept_path(key) {
             let _one = self.kept_lock();
             crate::kept_list::remove(&kept);

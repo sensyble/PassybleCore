@@ -824,6 +824,7 @@ pub(crate) mod tests {
                 gdrive: None,
                 kept_list: Some(dir.path().join("kept").join("v1.bin")),
                 old_key_dir: None,
+                drafts: None,
             };
             Setup { _dir: dir, config }
         }
