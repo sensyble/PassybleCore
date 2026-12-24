@@ -53,6 +53,8 @@ export class HealthView {
     this.unlisten = listen("health-breach", (s) => this.onBreach(s));
     // An automatic check found something while this pane is open: its list again.
     this.unlistenAlert = listen("breach-alert", () => this.refreshWatch());
+    this.onFocus = () => this.markRead();
+    window.addEventListener("focus", this.onFocus);
     const inner = h("div", { class: "pane-inner health" },
       h("div", { class: "pane-header" },
         iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.hooks.onClose()),
@@ -71,6 +73,7 @@ export class HealthView {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    window.removeEventListener("focus", this.onFocus);
     Promise.resolve(this.unlisten).then((off) => off && off()).catch(() => {});
     Promise.resolve(this.unlistenAlert).then((off) => off && off()).catch(() => {});
   }
@@ -86,7 +89,17 @@ export class HealthView {
     const status = await invoke("health_breach_status").catch(() => null);
     if (this.destroyed) return;
     await this.onBreach(status, { quiet: true });
-    if (!this.destroyed) this.render();
+    if (this.destroyed) return;
+    this.render();
+    this.markRead();
+  }
+
+  /** The finds are on screen with somebody in front of them: the rail's dot goes. */
+  async markRead() {
+    if (this.destroyed || !this.report || !this.watch.unread || !document.hasFocus()) return;
+    this.watch.unread = 0;
+    await invoke("breach_watch_read").catch(() => {});
+    if (this.hooks.onRead) this.hooks.onRead();
   }
 
   breachedItems() {
@@ -349,6 +362,7 @@ export class HealthView {
       if (this.destroyed) return;
       this.watch = w;
       if (this.report) this.render();
+      this.markRead();
     } catch {
       // Locked meanwhile: the pane goes with the lock.
     }

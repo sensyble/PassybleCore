@@ -160,11 +160,14 @@ pub fn type_generated(app: &AppHandle, target: &Target) {
         }
     };
     let message = generated_message(&saved, copied, typed);
+    let note = generated_note(&saved, copied, typed);
     // Why it was not typed (no Accessibility permission, Secure Input), then what happened.
-    toast(
-        app,
-        &blocked.map_or_else(|| message.clone(), |why| format!("{why} {message}")),
-    );
+    let with_reason = |text: String| match &blocked {
+        Some(why) => format!("{why} {text}"),
+        None => text,
+    };
+    let _ = app.emit("toast", with_reason(message));
+    crate::notify::tell(app, crate::notify::autotype(with_reason(note)));
 }
 
 /// macOS: why typing into `target` can't start now (no Accessibility permission, or Secure Input), as toast text.
@@ -296,17 +299,29 @@ pub(crate) fn generated_login(window_title: &str, exe: &str, password: &str) -> 
     }
 }
 
+fn typed_text(copied: bool, typed: bool) -> String {
+    match (typed, copied) {
+        (true, true) => tr!("autotype.typed_copied"),
+        (true, false) => tr!("autotype.typed"),
+        (false, true) => tr!("autotype.copied_not_typed"),
+        (false, false) => tr!("autotype.not_typed_copied"),
+    }
+}
+
+/// [`generated_message`] for a notification: without the new login's title.
+fn generated_note(saved: &Result<String, String>, copied: bool, typed: bool) -> String {
+    match saved {
+        Ok(_) => tr!("notify.generated_saved", what = typed_text(copied, typed)),
+        Err(_) => generated_message(saved, copied, typed),
+    }
+}
+
 pub(crate) fn generated_message(
     saved: &Result<String, String>,
     copied: bool,
     typed: bool,
 ) -> String {
-    let what = match (typed, copied) {
-        (true, true) => tr!("autotype.typed_copied"),
-        (true, false) => tr!("autotype.typed"),
-        (false, true) => tr!("autotype.copied_not_typed"),
-        (false, false) => tr!("autotype.not_typed_copied"),
-    };
+    let what = typed_text(copied, typed);
     match saved {
         Ok(title) => tr!("autotype.saved_as", title = title, what = what),
         // Not typed, copied or saved: one plain sentence ("couldn't …, but not saved" contradicts).
@@ -345,8 +360,11 @@ fn refused(app: &AppHandle) -> bool {
     blocked
 }
 
+/// In the window, and as a notification over the app the person is in, which keeps the focus. `message` must not name
+/// an item: see [`crate::notify`].
 fn toast(app: &AppHandle, message: &str) {
     let _ = app.emit("toast", message);
+    crate::notify::tell(app, crate::notify::autotype(message.to_string()));
 }
 
 #[cfg(test)]
@@ -363,6 +381,18 @@ mod tests {
         assert!(item.username.is_empty());
         assert!(item.id.is_empty());
         assert!(item.notes.contains("generator"));
+    }
+
+    /// The notification can show on a lock screen; the window's own message names the login.
+    #[test]
+    fn the_notification_leaves_the_title_out() {
+        let saved = Ok("Contoso payroll".to_string());
+        assert!(generated_message(&saved, true, true).contains("Contoso payroll"));
+        for (copied, typed) in [(true, true), (true, false), (false, true), (false, false)] {
+            let note = generated_note(&saved, copied, typed);
+            assert!(!note.contains("Contoso"), "{note}");
+            assert!(note.contains(&typed_text(copied, typed)), "{note}");
+        }
     }
 
     #[test]

@@ -146,6 +146,7 @@ const COMMANDS: &[&str] = &[
     "ssh_key_read",
     "breach_watch_status",
     "breach_watch_set",
+    "breach_watch_read",
     "attachment_add",
     "attachment_open",
     "attachment_save_as",

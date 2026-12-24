@@ -56,6 +56,7 @@ import { UnlockPanel } from "./unlock.js";
 import { openLinkDialog, openUnlinkDialog } from "./account-keys.js";
 import { whereText } from "./vault-where-model.js";
 import { vaultMenuActions } from "./vault-actions.js";
+import { breachWatch, healthButtonLabel } from "./health-model.js";
 import { escapeCloses, pressCloses } from "./menu-layers-model.js";
 import { MAX_PINS, pinnedFirst, rememberPins, togglePin } from "./pins-model.js";
 import { teamsButtonLabel, TeamsView } from "./teams.js";
@@ -298,6 +299,10 @@ export class VaultView {
     this.teamsBadge = h("span", { class: "badge-dot", hidden: true, "aria-hidden": "true" });
     this.teamsBtn.append(this.teamsBadge);
     this.teamsBtn.hidden = true;
+    this.healthBtn = railButton("health", t("health.title"), () => this.showHealth(), "nav-health");
+    this.healthBtn.classList.add("has-badge");
+    this.healthBadge = h("span", { class: "badge-dot", hidden: true, "aria-hidden": "true" });
+    this.healthBtn.append(this.healthBadge);
 
     this.rail = new Rail([
       [
@@ -306,7 +311,7 @@ export class VaultView {
       ],
       [
         ["generator", railButton("dice", t("rail.generator"), () => this.showGenerator(), "nav-generator")],
-        ["health", railButton("health", t("health.title"), () => this.showHealth(), "nav-health")],
+        ["health", this.healthBtn],
         ["trash", railButton("trash", t("trash.title"), () => this.showTrash(), "nav-trash")],
         ["teams", this.teamsBtn],
       ],
@@ -361,6 +366,7 @@ export class VaultView {
     this.showEmpty();
     this.reload();
     this.loadTeams();
+    this.loadFinds();
     this.loadAccount();
     this.search.focus();
     if (!this.locked) this.bringEditBack();
@@ -378,6 +384,18 @@ export class VaultView {
     this.accountBtn.title = label;
     this.accountBtn.setAttribute("aria-label", label);
     mount(this.accountBtn, avatar(email), h("span", { class: "grow ellipsis", text: email }));
+  }
+
+  /** The dot on Password health: finds of the automatic checks nobody has looked at. Locked, it stays as it was. */
+  async loadFinds() {
+    if (this.destroyed || this.locked) return;
+    const seq = (this.findsSeq = (this.findsSeq || 0) + 1);
+    const watch = await invoke("breach_watch_status").then(breachWatch, () => null);
+    if (!watch || this.destroyed || seq !== this.findsSeq) return;
+    this.healthBadge.hidden = !watch.unread;
+    const label = healthButtonLabel(watch.unread);
+    this.healthBtn.title = label;
+    this.healthBtn.setAttribute("aria-label", label);
   }
 
   /** The Teams and Family overview and open vaults, reloaded after an unlock and on `teams-changed`. */
@@ -930,6 +948,7 @@ export class VaultView {
     if (this.unlockDialog) this.unlockDialog.done(true);
     this.reload();
     this.loadTeams();
+    this.loadFinds();
     if (this.mode === "empty" && !this.getStarted && this.status.get_started) this.showEmpty();
     if (this.mode === "detail" && this.current) {
       const id = this.current.id;
@@ -3197,6 +3216,7 @@ export class VaultView {
       onEdit: (id) => this.editById(id),
       onOpen: (id) => this.showItem(id),
       onFindDuplicates: () => this.showImport({ duplicates: true }),
+      onRead: () => this.loadFinds(),
       onError: (e, retry) => this.failed(e, retry),
     });
   }

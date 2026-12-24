@@ -404,7 +404,10 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
     };
     let texts = teams::note_seen(app, &seen_keys, &name_of, &confirm_ids, since);
     for text in &texts {
-        crate::tray::notify(app, text);
+        let _ = app.emit("toast", text);
+    }
+    if !texts.is_empty() {
+        crate::notify::tell(app, crate::notify::teams());
     }
     {
         let mut c = cache();

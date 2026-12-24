@@ -584,7 +584,8 @@ fn announce(app: &AppHandle, state: &JobState) {
             } else {
                 trn!("health.breach_done_found", breached)
             };
-            crate::tray::notify(app, &text);
+            let _ = app.emit("toast", &text);
+            crate::notify::tell(app, crate::notify::breach_check(text));
         }
         _ => crate::tray::breach_progress(app, None),
     }

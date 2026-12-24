@@ -143,6 +143,7 @@
         "allow-wifi-qr",
         "allow-breach-watch-status",
         "allow-breach-watch-set",
+        "allow-breach-watch-read",
         "allow-attachment-add",
         "allow-attachment-open",
         "allow-attachment-save-as",

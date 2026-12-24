@@ -460,6 +460,9 @@
   "health.privacy_note": "Passyble hanya mengirim 5 karakter pertama dari hash SHA-1 setiap kata sandi ke Have I Been Pwned (api.pwnedpasswords.com), yang membalas dengan semua hash bocor yang diawali karakter tersebut; pencocokan dilakukan di PC ini. Kata sandi Anda tidak pernah keluar dari PC ini.",
   "health.checking": "Memeriksa kata sandi Anda…",
   "health.title": "Kesehatan kata sandi",
+  "health.title_new": {
+    "other": "Kesehatan kata sandi, {count} temuan baru"
+  },
   "health.master_tip": "Kata sandi utama Anda lebih mudah ditebak daripada yang kini diizinkan Passyble untuk kata sandi baru. Kata sandi ini tetap berfungsi; Anda bisa mengubahnya kapan saja.",
   "health.breached_section": "Ditemukan dalam kebocoran data",
   "health.breached_none": "Tidak ada kata sandi Anda yang ditemukan dalam kebocoran yang diketahui",
@@ -1315,7 +1318,7 @@
   "settings.autofill_sub": "Pengisian di browser Anda dan di aplikasi lain.",
   "settings.sync_sub": "Simpan brankas ini di perangkat Anda yang lain.",
   "settings.import_export_sub": "Masukkan kata sandi, temukan duplikat, atau simpan salinan.",
-  "settings.display_sub": "Bahasa dan ikon situs web.",
+  "settings.display_sub": "Bahasa, ikon situs web, dan notifikasi.",
   "settings.startup_sub": "Apa yang terjadi saat Windows dimulai.",
   "settings.server_caption": "Sinkronkan dengan Passyble Server Anda sendiri",
   "settings.webdav_caption": "Sinkronkan dengan penyimpanan WebDAV apa pun",
@@ -1361,6 +1364,9 @@
   "settings.keep_list": "Tetap tampilkan daftar saat terkunci",
   "settings.keep_list_value": "Daftar tetap di layar; kata sandi dan kode 2FA perlu dibuka kuncinya",
   "settings.keep_list_info": "Saat dikunci, daftar Anda tetap di layar tanpa kata sandi atau kode 2FA: kunci otomatis, Kunci (Ctrl+L, tombol kunci, baki sistem), Win+L, tidur, dan juga setelah Passyble ditutup atau dimulai ulang. Passyble meminta pembukaan kunci hanya saat Anda menyalin, menampilkan, atau mengubah sesuatu. Kunci brankas dilupakan dalam kedua kasus. Daftar (judul, nama pengguna, dan situs web, tidak pernah kata sandi) juga disimpan di PC ini, terenkripsi untuk akun Windows Anda, sehingga ekstensi browser menampilkan info masuk Anda segera setelah Passyble dimulai; memilih salah satu akan membuka kunci lebih dulu. Nonaktif: penguncian menyembunyikan semuanya, dan daftar yang tersimpan dihapus. Hanya “Kunci sepenuhnya” (Ctrl+Shift+L, menu tombol kunci, atau menu baki sistem) yang juga menyembunyikan daftar sampai Anda membuka kunci, dan menghapus salinan yang tersimpan.",
+  "settings.notifications": "Tampilkan notifikasi",
+  "settings.notifications_value": "Saat Anda bekerja di aplikasi lain",
+  "settings.notifications_info": "Untuk kata sandi yang ditemukan dalam kebocoran data, ketik otomatis, sinkronisasi, Tim dan Keluarga, serta balasan dukungan. Notifikasi dapat muncul di layar kunci, jadi tidak pernah menyebut item, situs web, atau orang.",
   "settings.confirm_each_fill_info": "Bahkan saat terbuka, minta Windows Hello sebelum ekstensi mengisi info masuk, kode 2FA, atau kunci sandi, dan sebelum ketik otomatis.",
   "settings.after_confirming": "Setelah konfirmasi",
   "settings.after_confirming_info": "Setelah Windows Hello, pengisian tidak bertanya lagi selama ini. Setiap pengisian, salinan, atau masuk dengan kunci sandi dalam waktu itu memulainya ulang, paling lama sampai waktu yang dipilih di sini; setelah habis, pengisian berikutnya bertanya. Dengan “Setiap kali”, setiap pengisian info masuk bertanya (membuka kunci untuk info masuk itu dihitung sekali); hanya kode 2FA dari info masuk yang baru Anda konfirmasi yang diisi tanpa bertanya, selama 2 menit.",
@@ -1889,6 +1895,13 @@
   "tray.sync_now": "Sinkronkan sekarang",
   "tray.quit": "Keluar dari Passyble",
   "tray.unsaved_kept": "Perubahan Anda yang belum disimpan masih terbuka",
+  "notify.breach": {
+    "other": "{count} kata sandi tersimpan perlu diganti"
+  },
+  "notify.teams": "Ada yang baru di Tim dan Keluarga",
+  "notify.support": "Dukungan Passyble membalas",
+  "notify.sync_failed": "Sinkronisasi tidak selesai. Buka Passyble untuk melihat alasannya.",
+  "notify.generated_saved": "Disimpan ke Passyble. {what}.",
   "main.quit_unsaved": "Keluar tanpa menyimpan?",
   "main.quit_kept": "Perubahan Anda disimpan di PC ini selama 7 hari.",
   "tray.generated_copied": "Kata sandi yang dibuat disalin, dihapus dalam 45 dtk",

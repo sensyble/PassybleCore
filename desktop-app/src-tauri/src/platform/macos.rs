@@ -20,6 +20,11 @@ fn frontmost_of(target: &Target) -> autotype::Frontmost {
     }
 }
 
+/// A system notification; `Err` (for the log): nothing is shown. Waits for the user the first time.
+pub fn notify(text: &str, tag: &str, on_click: Box<dyn Fn() + Send>) -> Result<(), String> {
+    pass_macos::notify::show(text, tag, on_click).map_err(|e| e.to_string())
+}
+
 pub fn foreground_window() -> Option<Target> {
     autotype::frontmost().map(|app| Target {
         hwnd: app.pid as isize,

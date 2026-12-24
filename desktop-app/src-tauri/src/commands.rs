@@ -2561,6 +2561,7 @@ pub fn get_settings(state: AppState_<'_>) -> Value {
         "update_auto_check": s.update_auto_check,
         "show_site_icons": s.show_site_icons,
         "keep_list_when_locked": s.keep_list_when_locked,
+        "notifications": s.notifications,
         "language": s.language,
         "locale": crate::i18n::locale(),
         "site_icons_supported": cfg!(feature = "icons"),
@@ -2620,6 +2621,7 @@ pub struct SettingsUpdate {
     passkey_provider: Option<bool>,
     show_site_icons: Option<bool>,
     keep_list_when_locked: Option<bool>,
+    notifications: Option<bool>,
     language: Option<String>,
 }
 
@@ -2662,6 +2664,9 @@ pub async fn set_settings(app: AppHandle, update: SettingsUpdate) -> Res<Value> 
         }
         if let Some(on) = update.keep_list_when_locked {
             new.keep_list_when_locked = on;
+        }
+        if let Some(on) = update.notifications {
+            new.notifications = on;
         }
         if let Some(language) = update.language {
             let language = language.trim();

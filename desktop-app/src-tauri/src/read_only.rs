@@ -265,6 +265,7 @@ pub const ALLOWED: &[&str] = &[
 #[cfg_attr(not(test), allow(dead_code))]
 pub const BLOCKED: &[&str] = &[
     "breach_watch_set",
+    "breach_watch_read",
     "attachment_add",
     "attachment_rename",
     "attachment_remove",

@@ -611,6 +611,11 @@ fn push_text(what: &str) -> String {
     format!("{}: {body}", tr!("account_keys.push_account_key_reset_title"))
 }
 
+fn say(app: &AppHandle, text: String) {
+    let _ = app.emit("toast", &text);
+    crate::notify::tell(app, crate::notify::account_key(text));
+}
+
 static LAST_WATCH: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Asks the service about the account's key in the background (after an unlock), at most once a
@@ -691,12 +696,12 @@ fn watch(app: &AppHandle) -> Res<()> {
     for notice in found {
         match notice {
             Notice::ResetStarted(release_at) => {
-                crate::tray::notify(app, &push_text("started"));
+                say(app, push_text("started"));
                 let _ = app.emit(NOTICE_EVENT, json!({ "kind": "reset_started", "release_at": release_at }));
             }
-            Notice::ResetCancelled => crate::tray::notify(app, &push_text("cancelled")),
+            Notice::ResetCancelled => say(app, push_text("cancelled")),
             Notice::KeyChanged(old) => {
-                crate::tray::notify(app, &push_text("done"));
+                say(app, push_text("done"));
                 let _ = app.emit(
                     NOTICE_EVENT,
                     json!({ "kind": "key_changed", "at": changed_at, "ak_id": old }),

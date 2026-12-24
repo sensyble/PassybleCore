@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::i18n::tr;
 use crate::state::lock;
 use crate::{popups, tray};
 
@@ -86,7 +85,7 @@ pub fn quit_answer(app: AppHandle, ask: bool) {
 /// The main window was closed with unsaved changes: they stay in it, and the user is told so.
 #[tauri::command]
 pub fn unsaved_kept(app: AppHandle) {
-    tray::notice(&app, &tr!("tray.unsaved_kept"));
+    crate::notify::tell(&app, crate::notify::unsaved_kept());
 }
 
 #[cfg(test)]

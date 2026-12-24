@@ -185,6 +185,42 @@ fn a_changed_password_is_due_again_and_alerts_again() {
     assert_eq!(planned_ids(&v, T0 + 3), [a.id]);
 }
 
+/// Being told is not the same as having looked: the desktop's dot stays until Password health was open, also over a
+/// restart, and a new breached password brings it back.
+#[test]
+fn found_passwords_stay_unread_until_looked_at() {
+    let v = vault();
+    assert!(!v.breach_watch_mark_read(), "nothing found, nothing to save");
+    assert!(v.with_breach_watch(|s, _, _| s.is_none()), "and no state made");
+    v.set_breach_watch_enabled(true);
+    let a = login(&v, "A", "first password");
+    login(&v, "B", "fine");
+    run(&v, T0, &["first password"]);
+    assert_eq!(v.breach_watch_unread(), 1);
+    v.breach_watch_mark_notified(vec![a.id.clone()]);
+    assert_eq!(v.breach_watch_unread(), 1, "told, not read");
+
+    let state = v.with_breach_watch(|s, _, _| serde_json::to_string(s.as_ref().unwrap()).unwrap());
+    let back: BreachWatchState = serde_json::from_str(&state).unwrap();
+    v.with_breach_watch(|s, _, _| *s = Some(back));
+    assert_eq!(v.breach_watch_unread(), 1);
+
+    v.set_breach_watch_enabled(false);
+    assert_eq!(v.breach_watch_unread(), 0, "switched off");
+    v.set_breach_watch_enabled(true);
+    assert!(v.breach_watch_mark_read());
+    assert_eq!(v.breach_watch_unread(), 0);
+    assert!(!v.breach_watch_mark_read());
+    assert_eq!(v.breach_watch_found().len(), 1, "still listed");
+
+    set_password(&v, &a, "123456");
+    run(&v, T0 + 1, &["123456"]);
+    assert_eq!(v.breach_watch_unread(), 1);
+    // Read before any notification could be shown: there is nothing left to tell.
+    assert!(v.breach_watch_mark_read());
+    assert!(v.breach_watch_alerts().is_empty());
+}
+
 #[test]
 fn errors_back_off_and_never_alert() {
     let v = vault();

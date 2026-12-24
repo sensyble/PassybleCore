@@ -377,6 +377,7 @@ function openHealth() {
 }
 // An automatic breach check found a saved password in a breach (the tray notification says it too).
 listen("breach-alert", (p) => {
+  if (view && view.loadFinds) view.loadFinds();
   const title = p && p.title ? String(p.title) : "";
   const text = p && p.text ? String(p.text) : "";
   const message = title && text ? `${title.replace(/[.!?。！？]$/, "")}. ${text}` : title || text;
@@ -409,6 +410,7 @@ listen("hello-available", () => view && view.windowOpened && view.windowOpened()
 listen("vault-changed", () => {
   if (view && view.reload) view.reload({ quiet: true });
   if (view && view.loadPins) view.loadPins();
+  if (view && view.loadFinds) view.loadFinds();
 });
 // The extension's vault switcher: unlocked, the other vault's unlock opens over this one; locked,
 // the app already made it the active vault.

@@ -8,6 +8,8 @@
 // %LOCALAPPDATA%\Pass\logs\pass.log (and stderr when there is one). The native host stays a console
 // program: it talks to the browser over stdio.
 #![windows_subsystem = "windows"]
+// The answer of `get_settings` is one long `json!`.
+#![recursion_limit = "256"]
 
 mod account;
 mod account_keys;
@@ -43,6 +45,7 @@ mod known_keys;
 mod leaving;
 mod merge;
 mod native_messaging;
+mod notify;
 mod otpauth;
 mod otpauth_handler;
 mod passkey_provider;
@@ -512,6 +515,7 @@ fn main() {
             health::password_health,
             breach_watch::breach_watch_status,
             breach_watch::breach_watch_set,
+            breach_watch::breach_watch_read,
             attachments::attachment_add,
             attachments::attachment_open,
             attachments::attachment_save_as,

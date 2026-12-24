@@ -2,7 +2,7 @@
 // "look fine" count after a breach check. No DOM, no Tauri (test/health-model.test.mjs). Password problems
 // count against "look fine"; the account checks (two-step sign-in, no password, duplicates, passkeys) are listed but don't.
 
-import { t } from "../i18n.js";
+import { t, tn } from "../i18n.js";
 
 /** Every check, in the order the view shows them. `problem`: counts against "look fine". */
 export const CHECKS = [
@@ -144,7 +144,12 @@ export function breachWatch(value) {
     .filter((f) => f && f.id && Number(f.count) > 0)
     .map((f) => ({ id: String(f.id), title: f.title || "", count: Number(f.count), checked_at: Number(f.checked_at) || 0 }))
     .sort((a, b) => b.count - a.count || b.checked_at - a.checked_at);
-  return { enabled: w.enabled === true, found };
+  return { enabled: w.enabled === true, found, unread: Math.max(0, Number(w.unread) || 0) };
+}
+
+/** The rail button's name: with the number of finds nobody has looked at yet. */
+export function healthButtonLabel(unread) {
+  return unread > 0 ? tn("health.title_new", unread) : t("health.title");
 }
 
 /** The automatic checks' finds that the "Check passwords" results don't list already (`breaches`: item id → count, or null). */

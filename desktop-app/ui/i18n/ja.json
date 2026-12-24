@@ -460,6 +460,9 @@
   "health.privacy_note": "Passyble は、各パスワードの SHA-1 ハッシュの先頭 5 文字だけを Have I Been Pwned（api.pwnedpasswords.com）に送信します。サーバーはその文字で始まる漏えい済みハッシュをすべて返し、照合はこの PC 上で行われます。パスワード自体がこの PC の外に出ることはありません。",
   "health.checking": "パスワードをチェック中…",
   "health.title": "パスワードの健全性",
+  "health.title_new": {
+    "other": "パスワードの健全性、新しい検出 {count} 件"
+  },
   "health.master_tip": "マスターパスワードは、Passyble が新しいパスワードに現在求める基準よりも推測されやすいものです。このまま使えますが、いつでも変更できます。",
   "health.breached_section": "データ漏えいで見つかったもの",
   "health.breached_none": "既知の漏えいで見つかったパスワードはありません",
@@ -1315,7 +1318,7 @@
   "settings.autofill_sub": "ブラウザーとほかのアプリでの入力。",
   "settings.sync_sub": "この保管庫をほかのデバイスでも使えるようにします。",
   "settings.import_export_sub": "パスワードの取り込み、重複の検索、コピーの保存。",
-  "settings.display_sub": "言語とウェブサイトのアイコン。",
+  "settings.display_sub": "言語、ウェブサイトのアイコン、通知。",
   "settings.startup_sub": "Windows の起動時の動作。",
   "settings.server_caption": "自分の Passyble Server と同期",
   "settings.webdav_caption": "任意の WebDAV ストレージと同期",
@@ -1361,6 +1364,9 @@
   "settings.keep_list": "ロック中もリストを表示",
   "settings.keep_list_value": "リストは表示されたまま。パスワードと 2FA コードはロック解除が必要です",
   "settings.keep_list_info": "ロックしても、パスワードや 2FA コードを除いたリストが画面に残ります。対象は、自動ロック、ロック（Ctrl+L、ロックボタン、トレイ）、Win+L、スリープのほか、Passyble の終了や再起動後です。コピー、表示、変更をするときにだけ、ロック解除を求められます。どちらの場合も保管庫の鍵は破棄されます。リスト（タイトル、ユーザー名、ウェブサイト。パスワードは含まれません）は、Windows アカウント用に暗号化してこの PC にも保存されるため、Passyble の起動直後からブラウザー拡張機能にログイン情報が表示されます。選択すると、先にロック解除を求められます。オフにすると、ロック時にすべてが非表示になり、保存されたリストは削除されます。「完全にロック」（Ctrl+Shift+L、ロックボタンのメニュー、トレイメニュー）だけは、ロックを解除するまでリストも非表示にし、保存されたコピーも削除します。",
+  "settings.notifications": "通知を表示",
+  "settings.notifications_value": "ほかのアプリの使用中",
+  "settings.notifications_info": "データ漏えいで見つかったパスワード、自動入力、同期、チームとファミリー、サポートの返信をお知らせします。ロック画面に表示されることがあるため、アイテム、ウェブサイト、人の名前は表示しません。",
   "settings.confirm_each_fill_info": "ロックが解除されている間も、拡張機能がログイン情報、2FA コード、パスキーを入力する前と、自動キー入力の前に Windows Hello を要求します。",
   "settings.after_confirming": "確認後",
   "settings.after_confirming_info": "Windows Hello で確認した後、この時間は入力時に再び確認しません。その間の入力、コピー、パスキーでのサインインのたびに、ここで選んだ時間まで計測をやり直します。時間が切れると、次の入力で確認します。「毎回」では、ログイン情報を入力するたびに確認します（そのログイン情報のためのロック解除は 1 回分として数えます）。確認したばかりのログイン情報の 2FA コードだけは、2 分間は確認せずに入力します。",
@@ -1889,6 +1895,13 @@
   "tray.sync_now": "今すぐ同期",
   "tray.quit": "Passyble を終了",
   "tray.unsaved_kept": "保存していない変更はまだ開いています",
+  "notify.breach": {
+    "other": "保存したパスワード {count} 件の変更が必要です"
+  },
+  "notify.teams": "チームとファミリーに新着があります",
+  "notify.support": "Passyble サポートから返信がありました",
+  "notify.sync_failed": "同期が完了しませんでした。理由は Passyble を開いて確認してください。",
+  "notify.generated_saved": "Passyble に保存しました。{what}。",
   "main.quit_unsaved": "保存せずに終了しますか？",
   "main.quit_kept": "変更はこの PC に 7 日間保存されます。",
   "tray.generated_copied": "生成したパスワードをコピーしました。45 秒後に消去されます。",
