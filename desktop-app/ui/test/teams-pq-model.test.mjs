@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 import { setCatalog } from "../i18n.js";
-import { namesText, quantumLine, riskTexts, upgradeConfirm } from "../views/teams-pq-model.js";
+import { namesText, newKeyConfirm, quantumLine, riskTexts, upgradeConfirm } from "../views/teams-pq-model.js";
 
 const en = JSON.parse(readFileSync(new URL("../i18n/en.json", import.meta.url), "utf8"));
 setCatalog("en", en, en);
@@ -106,4 +106,13 @@ test("the Upgrade now confirmation names everyone who loses access", () => {
   assert.match(c.text, /acc_bob, acc_carol, acc_dan, acc_erin/);
   assert.equal(upgradeConfirm("Ops", { behind: ["acc_bob"] }).text.startsWith("acc_bob uses an older Passyble and loses access"), true);
   assert.equal(upgradeConfirm("Ops", { behind: [] }).text, "Every member can open it after the upgrade.");
+});
+
+test("the new key confirmation names everybody it takes out, however many", () => {
+  const five = ["Bob", "Carol", "Dan", "Erin", "Frank"];
+  const c = newKeyConfirm("Engineering", five);
+  assert.equal(c.title, "Make a new key for Engineering?");
+  assert.match(c.text[0], /^Bob, Carol, Dan, Erin, Frank lost access and will be taken out of the members list\./);
+  assert.equal(c.text.length, 2);
+  assert.deepEqual(newKeyConfirm("Ops", []).text, [en["admin.access_rotation_note"]]);
 });

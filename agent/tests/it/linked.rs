@@ -1885,6 +1885,35 @@ fn a_list_that_wins_over_a_leave_does_not_bring_the_leaver_back() {
     assert_eq!(vault.shared_role(), None);
 }
 
+/// An edit made after the list without Bob couldn't go up any more, and would be lost with the vault.
+#[cfg(feature = "webdav")]
+#[test]
+fn nothing_can_be_edited_while_a_leave_is_on_its_way() {
+    let t = setup();
+    let refuse = Arc::new(Mutex::new(false));
+    let (cfg, stored) = bob_manages(&t, refuse.clone());
+    let editable = || t.agent.open_vaults().into_iter().any(|(r, _)| r.id == t.eng.1 && r.can_edit);
+    for refused in [true, false] {
+        t.agent.set_linked_vaults(vec![cfg.clone()]);
+        assert!(editable());
+        // The server answers the upload only once this is free.
+        let mut answer = refuse.lock().unwrap();
+        *answer = refused;
+        std::thread::scope(|s| {
+            let leave = s.spawn(|| t.agent.leave_shared(&cfg.key));
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while editable() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!editable() && !leave.is_finished());
+            drop(answer);
+            assert_eq!(leave.join().unwrap().is_err(), refused);
+        });
+        assert_eq!(editable(), refused, "as before only after a leave that failed");
+    }
+    assert_eq!(members_on(&t, &stored), ["acc_alice"]);
+}
+
 /// The only manager can't leave, and who doesn't manage the vault makes no list: nothing is uploaded.
 #[cfg(feature = "webdav")]
 #[test]

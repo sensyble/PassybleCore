@@ -70,6 +70,26 @@ impl NewKey<'_> {
         (self.remember)(None)
     }
 
+    /// Only the last step, for a key made here before: tells the service once its server has the key and nobody in the
+    /// list is without access. Never makes a key and never changes the list. Whether it told the service.
+    pub fn tell(&self) -> Res<bool> {
+        let Some(made) = (self.made)() else {
+            return Ok(false);
+        };
+        let vault = self
+            .agent
+            .shared_vault(self.vault_id)
+            .ok_or_else(|| tr!("errors.teams_vault_not_open"))?;
+        let now = info(&vault)?;
+        let all_allowed = now.members.iter().all(|m| (self.allowed)(&m.account));
+        if now.key_epoch < made || !all_allowed || !self.held(&vault)? {
+            return Ok(false);
+        }
+        (self.report)()?;
+        (self.remember)(None)?;
+        Ok(true)
+    }
+
     /// Whether this device's key is already the new one: the server doesn't have it yet, or it was made here for this.
     fn made_here(&self, vault: &Vault) -> Res<bool> {
         let mut server = self.on_server()?;
