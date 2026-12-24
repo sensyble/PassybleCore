@@ -3,6 +3,7 @@
 //! extension stores the file, drives the timers and exchanges JSON strings with it.
 
 pub mod account;
+pub mod drafts;
 pub mod drive;
 pub mod edit;
 mod host;
@@ -20,5 +21,5 @@ pub use bindings::{
 
 pub use host::{
     envelope, master_password_check_json, site_suggestions_json, BrowserConfig, BrowserHost,
-    BrowserOptions, HostResult, GRANT_TTL, VAULT_PATH,
+    BrowserOptions, HostResult, DRAFTS_NOT_LOADED, GRANT_TTL, VAULT_PATH,
 };

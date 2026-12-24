@@ -2,6 +2,7 @@
 //! `tests/kdf.rs` has a binary of its own (the Argon2id runner it swaps is global).
 
 mod account;
+mod drafts;
 #[cfg(not(target_arch = "wasm32"))]
 mod drive;
 mod edit;

@@ -602,5 +602,9 @@
   "import.cxf.field.generated_password": "Mot de passe généré",
   "export.cxf.skip.counter": "la clé d’accès a compté ses connexions, ce qui ne peut pas être transféré vers une autre app",
   "export.cxf.skip.ssh_key": "la clé SSH est protégée par une phrase secrète ou d’un type qui ne peut pas être exporté",
-  "export.cxf.skip.files": "les fichiers joints ne peuvent pas encore être exportés dans ce format"
+  "export.cxf.skip.files": "les fichiers joints ne peuvent pas encore être exportés dans ce format",
+  "drafts.gone": "cette entrée n’existe plus",
+  "drafts.invalid": "cette modification non enregistrée est illisible",
+  "drafts.too_large": "cette modification non enregistrée est trop volumineuse pour être conservée",
+  "drafts.not_home": "les modifications non enregistrées ne sont conservées qu’avec votre propre coffre"
 }

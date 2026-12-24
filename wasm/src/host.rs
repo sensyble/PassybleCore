@@ -18,6 +18,12 @@ use crate::ui::{BrowserUi, RequestGrants};
 /// The vault file's key in the in-memory store. Never a path on disk.
 pub const VAULT_PATH: &str = "passyble/pass.vault";
 
+/// The folder of the vault's drafts file (`drafts.rs`) in the store.
+const DRAFTS_DIR: &str = "passyble/drafts";
+
+/// What [`BrowserHost::take_drafts`] fails with before [`BrowserHost::load_drafts`].
+pub const DRAFTS_NOT_LOADED: &str = "not_loaded";
+
 /// How long a grant from [`BrowserHost::verify_password`] or an unlock may be attached to a
 /// request: the extension retries the request right after verifying.
 pub const GRANT_TTL: Duration = Duration::from_secs(120);
@@ -76,7 +82,20 @@ pub struct BrowserHost {
     store: Arc<MemoryStore>,
     clock: Arc<dyn Clock>,
     grants: Mutex<Vec<Grant>>,
+    /// What the agent wrote since the extension last took it.
+    written: Mutex<Written>,
     device_id: String,
+}
+
+#[derive(Default)]
+struct Written {
+    vault: Option<Vec<u8>>,
+    /// Empty: the stored drafts are to be deleted.
+    drafts: Option<Vec<u8>>,
+    /// A copy that can't be read. Empty: it is to be deleted.
+    damaged: Option<Vec<u8>>,
+    /// The extension said which drafts it has stored ([`BrowserHost::load_drafts`]).
+    drafts_loaded: bool,
 }
 
 pub type HostResult = Result<Value, RpcError>;
@@ -161,13 +180,16 @@ impl BrowserHost {
         }
         let store = Arc::new(MemoryStore::new());
         let ui = Arc::new(BrowserUi::new(config.verify_each_fill));
+        // No sync of its own (the extension drives Google Drive) and no list on disk.
+        let mut agent_config = AgentConfig::new(
+            PathBuf::from(VAULT_PATH),
+            device_id.to_string(),
+            Duration::from_secs(config.auto_lock_secs.max(1)),
+        );
+        agent_config.drafts = Some(PathBuf::from(DRAFTS_DIR));
+        store.hold(Path::new(DRAFTS_DIR));
         let agent = Agent::with_host(
-            // No sync of its own (the extension drives Google Drive) and no list on disk.
-            AgentConfig::new(
-                PathBuf::from(VAULT_PATH),
-                device_id.to_string(),
-                Duration::from_secs(config.auto_lock_secs.max(1)),
-            ),
+            agent_config,
             ui.clone(),
             AgentHost {
                 store: store.clone(),
@@ -182,6 +204,7 @@ impl BrowserHost {
             store,
             clock,
             grants: Mutex::new(Vec::new()),
+            written: Mutex::default(),
             device_id: device_id.to_string(),
         })
     }
@@ -229,6 +252,18 @@ impl BrowserHost {
         if self.agent.is_soft_locked() {
             self.agent.lock_as(LockKind::Full);
         }
+        // Another vault's drafts are not this one's. The same vault (a newer copy) keeps them.
+        if self.vault_id().as_ref() != Some(&vault_id) {
+            let mut written = self.written();
+            if let Some(before) = self.vault_id() {
+                for path in pass_agent::drafts_files(Path::new(DRAFTS_DIR), &before) {
+                    self.store.delete(&path);
+                }
+            }
+            (written.drafts, written.damaged) = (None, None);
+            written.drafts_loaded = false;
+            self.store.hold(Path::new(DRAFTS_DIR));
+        }
         self.store.put(Self::path(), file);
         Ok(json!({ "vault_id": vault_id }))
     }
@@ -250,6 +285,9 @@ impl BrowserHost {
             ));
         }
         self.agent.create_vault(password)?;
+        // A new vault has no drafts stored anywhere.
+        self.written().drafts_loaded = true;
+        self.store.release();
         let vault_id = self.agent.peek_vault().map(|v| v.vault_id());
         Ok(json!({ "vault_id": vault_id, "grant": self.issue_grant() }))
     }
@@ -490,11 +528,76 @@ impl BrowserHost {
 
     /// The encrypted vault file if the agent wrote it since the last call.
     pub fn take_save(&self) -> Option<Vec<u8>> {
-        self.store
-            .take_written()
-            .into_iter()
-            .find(|(path, _)| path.as_path() == Self::path())
-            .and_then(|(_, bytes)| bytes)
+        self.written().vault.take()
+    }
+
+    /// Hands in the drafts file the extension stored for this vault, `None` if there is none, and the
+    /// copy it kept of [`BrowserHost::take_damaged_drafts`]: once after [`BrowserHost::load`], best
+    /// before the unlock. Again only while locked and after everything written was taken: the stored copy
+    /// is older than that.
+    pub fn load_drafts(&self, file: Option<Vec<u8>>, damaged: Option<Vec<u8>>) -> HostResult {
+        let vault_id = self.vault_id().ok_or_else(no_vault)?;
+        {
+            let written = self.written();
+            if written.drafts_loaded && !self.agent.is_locked() {
+                return Err(rpc(ErrorCode::InvalidState, "Lock the vault first"));
+            }
+            if written.drafts.is_some() || written.damaged.is_some() {
+                return Err(rpc(ErrorCode::InvalidState, "Take the written drafts first"));
+            }
+        }
+        let [_, _, path, aside] = pass_agent::drafts_files(Path::new(DRAFTS_DIR), &vault_id);
+        for (path, bytes) in [(path, file), (aside, damaged)] {
+            match bytes.filter(|b| !b.is_empty()) {
+                Some(bytes) => self.store.put(&path, bytes),
+                None => self.store.delete(&path),
+            }
+        }
+        self.written().drafts_loaded = true;
+        self.store.release();
+        // Unlocked already: read now, and what was kept meanwhile is added to it.
+        self.agent.flush_drafts();
+        Ok(json!({}))
+    }
+
+    /// The sealed drafts file if it changed since the last call; empty: delete the stored one.
+    /// `Err` until [`BrowserHost::load_drafts`] was called: what is stored must not be replaced by a
+    /// vault that never saw it.
+    pub fn take_drafts(&self) -> Result<Option<Vec<u8>>, RpcError> {
+        let mut written = self.written();
+        if !written.drafts_loaded {
+            return Err(rpc(ErrorCode::InvalidState, DRAFTS_NOT_LOADED));
+        }
+        Ok(written.drafts.take())
+    }
+
+    /// A drafts file that couldn't be read (damaged, a newer format, a key that isn't here), for the
+    /// extension to keep and hand in again; empty: what it kept can go.
+    pub fn take_damaged_drafts(&self) -> Option<Vec<u8>> {
+        self.written().damaged.take()
+    }
+
+    /// The id of the vault that was loaded or created.
+    fn vault_id(&self) -> Option<String> {
+        pass_agent_vault_id(&self.store.get(Self::path())?)
+    }
+
+    /// What the agent wrote, sorted out of the store.
+    fn written(&self) -> MutexGuard<'_, Written> {
+        let mut written = self.written.lock().unwrap_or_else(|p| p.into_inner());
+        for (path, bytes) in self.store.take_written() {
+            if path.as_path() == Self::path() {
+                written.vault = bytes;
+            } else if path.starts_with(DRAFTS_DIR) {
+                let bytes = Some(bytes.unwrap_or_default());
+                if path.extension().is_some_and(|e| e == "damaged") {
+                    written.damaged = bytes;
+                } else {
+                    written.drafts = bytes;
+                }
+            }
+        }
+        written
     }
 
     /// The encrypted vault file now, saved first while unlocked.

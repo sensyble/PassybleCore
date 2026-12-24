@@ -1487,10 +1487,33 @@ impl Agent {
         Ok((vault, taken))
     }
 
+    /// The linked vaults with their vault ids, without those whose id isn't known: never opened, and the
+    /// file isn't here.
+    pub fn linked_ids(&self) -> Vec<(LinkedVaultConfig, String)> {
+        let known: Vec<(LinkedVaultConfig, Option<String>)> = {
+            let state = self.state();
+            let linked = &state.linked;
+            let id_of = |key: &str| {
+                let open = linked.open.iter().find(|o| o.key == key);
+                open.map(|o| o.id.clone())
+                    .or_else(|| linked.runtime.get(key)?.vault_id.clone())
+            };
+            let configs = linked.configs.iter();
+            configs.map(|c| (c.clone(), id_of(&c.key))).collect()
+        };
+        known
+            .into_iter()
+            .filter_map(|(c, id)| {
+                let id = id.or_else(|| self.vault_file_id_at(&c.path))?;
+                Some((c, id))
+            })
+            .collect()
+    }
+
     /// Drops shared vault `key` from the list (the user left it, or was removed); with
     /// `delete_file` its local copy too, and those kept beside it.
     pub fn remove_shared(&self, key: &str, delete_file: bool) {
-        let (path, gone) = {
+        let (path, gone, mut ids) = {
             let mut state = self.state();
             let path = state.linked.config(key).map(|c| c.path.clone());
             state.linked.configs.retain(|c| c.key != key);
@@ -1513,8 +1536,18 @@ impl Agent {
             }
             state.linked.kept.retain(|(r, _)| !ids.contains(&r.id));
             state.linked.runtime.remove(key);
-            (path, gone)
+            (path, gone, ids)
         };
+        // With the vault's local copy only: a vault that is just not listed now keeps its drafts.
+        if delete_file {
+            // Not opened since the start: the id is in its local copy.
+            if let Some(id) = path.as_deref().and_then(|p| self.vault_file_id_at(p)) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            self.drafts_drop_vaults(ids);
+        }
         if let Some(kept) = self.shared_kept_path(key) {
             let _one = self.kept_lock();
             crate::kept_list::remove(&kept);

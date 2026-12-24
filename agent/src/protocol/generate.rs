@@ -2,18 +2,20 @@
 //! tokens or the user's addresses; it only gets the generated name or address.
 //!
 //! `generate.copy` only copies a password `generate` returned a moment ago, so it can't be used
-//! to write anything else to the clipboard.
+//! to write anything else to the clipboard. It and `generate.used` (the extension filled the password
+//! into a page) record it among the recently generated passwords; no method reads those.
 
 use std::time::Duration;
 
 use pass_core::{
     generate_email, generate_password, generate_pin, generate_username, AliasService, EmailKind,
-    EmailOptions, PassError, PasswordOptions, PinOptions, UsernameKind, UsernameOptions,
+    EmailOptions, GeneratedSource, PassError, PasswordOptions, PinOptions, UsernameKind, UsernameOptions,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{ErrorCode, RpcError, RpcResult};
+use crate::agent::site_of;
 use crate::Agent;
 
 /// Each new alias is an account change at the service.
@@ -38,6 +40,9 @@ pub(super) struct GenerateParams {
 #[derive(Deserialize)]
 pub(super) struct CopyParams {
     password: String,
+    /// The page it is for; only its host is kept.
+    #[serde(default)]
+    url: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -93,7 +98,8 @@ fn rpc_error(e: PassError) -> RpcError {
 impl Agent {
     /// `generate`: a password, or with `mode: "pin"` a PIN. Remembered for `generate.copy`.
     pub(super) fn rpc_generate(&self, p: GenerateParams) -> RpcResult {
-        let password = match p.mode.as_deref().unwrap_or("password") {
+        let mode = p.mode.as_deref().unwrap_or("password");
+        let password = match mode {
             "password" => generate_password(PasswordOptions {
                 length: p.length.unwrap_or(20).clamp(8, 128),
                 symbols: p.symbols.unwrap_or(true),
@@ -115,7 +121,7 @@ impl Agent {
                 ))
             }
         };
-        self.remember_generated(&password);
+        self.remember_generated(&password, mode == "pin");
         Ok(json!({ "password": password }))
     }
 
@@ -127,19 +133,47 @@ impl Agent {
                 "Too many copies. Wait a minute and try again",
             ));
         }
-        if !self.recently_generated(&password) {
-            return Err(RpcError::new(
-                ErrorCode::NotFound,
-                "not a password generated here just now",
-            ));
-        }
+        let pin = self.generated_here(&password)?;
         if !self.ui.copy_to_clipboard(&password) {
             return Err(RpcError::new(
                 ErrorCode::NotSupported,
                 "this Passyble app can't copy to the clipboard",
             ));
         }
+        if !pin {
+            self.generated_used(
+                &password,
+                GeneratedSource::Extension,
+                Some(&site_of(p.url.as_deref())),
+            );
+        }
         Ok(json!({ "copied": true }))
+    }
+
+    /// `generate.used`: the extension filled a generated password into a page. Only records it.
+    pub(super) fn rpc_generate_used(&self, p: CopyParams) -> RpcResult {
+        let password = zeroize::Zeroizing::new(p.password);
+        if !self.within_rate("generate_used", COPIES_PER_MINUTE, MINUTE) {
+            return Err(RpcError::new(
+                ErrorCode::RateLimited,
+                "Too many requests. Wait a minute and try again",
+            ));
+        }
+        let pin = self.generated_here(&password)?;
+        let site = site_of(p.url.as_deref());
+        let recorded =
+            !pin && self.generated_used(&password, GeneratedSource::Page, Some(&site));
+        Ok(json!({ "recorded": recorded }))
+    }
+
+    /// Whether the password `generate` returned a moment ago is a PIN; `not_found` for any other.
+    fn generated_here(&self, password: &str) -> Result<bool, RpcError> {
+        self.recently_generated(password).ok_or_else(|| {
+            RpcError::new(
+                ErrorCode::NotFound,
+                "not a password generated here just now",
+            )
+        })
     }
 
     pub(super) fn rpc_generate_username(&self, p: UsernameParams) -> RpcResult {

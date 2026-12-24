@@ -829,7 +829,7 @@ impl Inner {
         Ok(())
     }
 
-    fn can_reveal(&self) -> bool {
+    pub(super) fn can_reveal(&self) -> bool {
         self.shared
             .as_ref()
             .is_none_or(|s| s.role().is_some_and(MemberRole::can_reveal))
@@ -1638,6 +1638,7 @@ impl Vault {
             sync: None,
             pending_members: Default::default(),
             breach_watch: None,
+            drafts: Default::default(),
             files: Default::default(),
             revision: 0,
             previous_keys: Vec::new(),

@@ -63,6 +63,9 @@ pub struct TeamsSettings {
     /// The e-mail addresses of the people whose keys were compared here (by account id), as they were then.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub known_people: std::collections::BTreeMap<String, String>,
+    /// The shared vaults each backend listed last, for what is only kept while it does (teams_drafts.rs).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub listed: std::collections::BTreeMap<String, crate::teams_drafts::Listed>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

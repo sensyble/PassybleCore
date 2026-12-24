@@ -588,5 +588,9 @@
   "import.cxf.field.generated_password": "生成的密码",
   "export.cxf.skip.counter": "此通行密钥记录了登录次数，无法转移到其他应用",
   "export.cxf.skip.ssh_key": "SSH 密钥受密码短语保护，或者属于无法导出的类型",
-  "export.cxf.skip.files": "附件暂时还不能以此格式导出"
+  "export.cxf.skip.files": "附件暂时还不能以此格式导出",
+  "drafts.gone": "此条目已不存在",
+  "drafts.invalid": "无法读取这项未保存的更改",
+  "drafts.too_large": "这项未保存的更改太大，无法保留",
+  "drafts.not_home": "未保存的更改只会保留在你自己的密码库旁"
 }

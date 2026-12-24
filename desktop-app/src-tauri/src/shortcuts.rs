@@ -393,7 +393,9 @@ fn run(app: &AppHandle, action: Action) {
             crate::tray::lock_soon(app);
         }
         Action::SyncNow => crate::tray::sync_now(app),
-        Action::GeneratePassword => crate::tray::generate_and_copy(app),
+        Action::GeneratePassword => {
+            crate::tray::generate_and_copy(app, pass_core::GeneratedSource::Shortcut)
+        }
         Action::NewNote => {
             // A main window suspended while locked might not run an event sent before it resumes.
             crate::webview_memory::wake(app, "main");
