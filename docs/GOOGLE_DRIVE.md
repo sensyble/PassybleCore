@@ -278,14 +278,13 @@ with the committed debug keystore gets Google sign-in without any other local se
 The same core calls (`gdrive_sync`, `gdrive_list_vaults`, `gdrive_download`, `gdrive_delete`,
 `gdrive_account`) with the same UX as Android:
 
-- **Welcome / Add a vault**: *Use on this PC* has a **Back up to Google Drive** switch (with the
+- **Welcome / Add vault**: *Create a vault* has a **Back up to Google Drive** switch (with the
   zero-knowledge note). Create then signs in with Google first ("Finish signing in with Google in your
   browser", with Cancel), creates the vault with the backup on and uploads it; a failed upload is a
-  warning and background sync retries. *Restore from Google Drive* is a peer of *Sign in to Passyble
-  Server* (also under *Add existing vault*): sign in → the vaults on that account (name, last backup,
-  size; "already on this PC") → master password → restore. The local copy is
-  `%LOCALAPPDATA%\Pass\vaults\<vault id>.vault` (no location to choose, like a Passyble Server vault),
-  listed as "Google Drive · <e-mail>".
+  warning and background sync retries. *Restore from Drive* sits beside *Sign in to Passyble Server* under *Open a
+  vault* (in *Add vault* it is the *Google Drive* choice): sign in → the vaults on that account (name, last backup,
+  size; "already on this PC") → master password → restore. The local copy is `%LOCALAPPDATA%\Pass\vaults\<vault
+  id>.vault` (no location to choose, like a Passyble Server vault), listed as "Google Drive · <e-mail>".
 - **Settings → Sync → Google Drive → Back up…** (not for Passyble Server vaults; it replaces
   plain WebDAV, which moves under *WebDAV*). It signs in, syncs with that account
   (uploads, or merges a copy already there) and only then saves the account. Once on: the account,

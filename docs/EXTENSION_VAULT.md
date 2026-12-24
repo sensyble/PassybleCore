@@ -156,8 +156,8 @@ mode.
 Options → **Where your vault is** (a new first card):
 
 * **Browser → app**: the browser vault is locked and kept, untouched and inactive. A Drive vault is
-  already in Drive, so the app opens the same vault with "Restore from Google Drive". (As built: a Drive
-  vault is never deleted from Options; **Sign out** of Google forgets its copy here. Only a legacy vault
+  already in Drive, so the app opens the same vault with "Restore from Drive" (later **Add vault** → **Google
+  Drive**). (As built: a Drive vault is never deleted from Options; **Sign out** of Google forgets its copy here. Only a legacy vault
   kept only in this browser has "Delete", guarded by a copy downloaded in the last hour and the master
   password.)
 * **App → browser**: the same choice screen as the first run (Google Drive, Sign in). The app's vault is
