@@ -435,6 +435,12 @@ fn a_clock_far_ahead_deletes_nothing_until_another_day_agrees() {
     assert_eq!(found, (0, 0));
     assert!(after.is_empty());
 
+    // The app is opened every 40 days: the second time counts, however late.
+    let (found, after) = unlock_at(&v, file.clone(), NOW + 40 * DAY);
+    assert_eq!(found, (1, 1));
+    let (found, _) = unlock_at(&v, after, NOW + 80 * DAY);
+    assert_eq!(found, (0, 0));
+
     // Two odd times that say different things don't agree.
     let (_, after) = unlock_at(&v, file, NOW - 2000 * DAY);
     let (found, _) = unlock_at(&v, after, NOW + 100 * DAY);
