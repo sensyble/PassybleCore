@@ -60,6 +60,8 @@ pub enum ErrorCode {
     ReadOnly,
     /// A fill-only member's login (or card): filled, never shown or copied.
     FillOnly,
+    /// `logins.save` with `only_new`: the site has a login with this username.
+    AlreadyExists,
 }
 
 impl ErrorCode {
@@ -81,6 +83,7 @@ impl ErrorCode {
             ErrorCode::UpdateRequired => "update_required",
             ErrorCode::ReadOnly => "read_only",
             ErrorCode::FillOnly => "fill_only",
+            ErrorCode::AlreadyExists => "already_exists",
         }
     }
 }
@@ -362,6 +365,10 @@ struct SaveParams {
     /// `default_vault`.
     #[serde(default)]
     vault: Option<String>,
+    /// Only ever adds a login: one of this site with the same username is `already_exists` instead
+    /// of getting the password.
+    #[serde(default)]
+    only_new: bool,
 }
 
 #[derive(Deserialize)]
@@ -744,7 +751,11 @@ impl Agent {
             "notes.create" => self.rpc_note_create(parse(params)?),
             "notes.append" => self.rpc_note_append(parse(params)?),
             "items.import" => self.rpc_items_import(parse(params)?),
-            "app.show_item" => self.rpc_show_item(parse(params)?),
+            "app.show_item" => match parse::<edit::EditRef>(params)? {
+                p if p.names_no_page() => self.rpc_show_any_item(p),
+                p => self.rpc_show_item(p),
+            },
+            "app.new_item" => self.rpc_new_item(parse(params)?),
             "icons.get" => self.rpc_icons_get(parse(params)?),
             "otp.outcome" => self.rpc_otp_outcome(parse(params)?),
             "logins.search" => self.rpc_search(parse(params)?),
@@ -1092,6 +1103,12 @@ impl Agent {
                 "id is required to update a username",
             ));
         }
+        if p.only_new && p.id.is_some() {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "only_new takes no id",
+            ));
+        }
         // Only a login of this page's host (or of its verified canonical host) is updated. A
         // login of another subdomain is left alone and a new one is saved for this host.
         let canonical = save::canonical_origin(&p.url, p.canonical_url.as_deref());
@@ -1152,10 +1169,17 @@ impl Agent {
                     let vault = opened.ref_of(&item.id).map(vault_json);
                     return Ok(json!({ "id": item.id, "unchanged": true, "vault": vault }));
                 }
-                scope
+                let same = scope
                     .iter()
                     .find(|i| save::same_login_name(&i.username, &p.username))
-                    .cloned()
+                    .cloned();
+                if p.only_new && same.is_some() {
+                    return Err(RpcError::new(
+                        ErrorCode::AlreadyExists,
+                        "a login with this username exists on this site",
+                    ));
+                }
+                same
             }
         };
         // Kept so `logins.restore` can undo this update.

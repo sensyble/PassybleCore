@@ -321,6 +321,7 @@ mod tests {
             (include_str!("support.rs"), "show-support"),
             (include_str!("ui.rs"), "server-pair-requested"),
             (include_str!("ui.rs"), "show-item"),
+            (include_str!("ui.rs"), "new-item"),
             (include_str!("ui.rs"), "switch-vault"),
             (include_str!("account.rs"), "show-account"),
             (include_str!("otpauth.rs"), "otpauth-requested"),

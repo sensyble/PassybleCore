@@ -21,6 +21,7 @@ import { confirmDialog, errorText, h, icon, invoke, listen, onShown, pressEscape
 import { watchInput } from "./activity.js";
 import { isMac, setPlatform } from "./platform.js";
 import { appKeyCommand } from "./views/app-keys.js";
+import { opensNewItem } from "./views/editor-model.js";
 import { startTitlebar } from "./titlebar.js";
 import { openKeyNotice } from "./views/account-reset.js";
 import { startAppVersions } from "./views/app-versions.js";
@@ -163,9 +164,9 @@ function flushPendingItem() {
     if (Date.now() - at < 5 * 60 * 1000) view.showSettings({ section });
   }
   if (pendingNew && viewName === "vault" && view && view.newItem) {
-    const { kind, at } = pendingNew;
+    const { kind, at, keepEdit } = pendingNew;
     pendingNew = null;
-    if (Date.now() - at < 5 * 60 * 1000) view.newItem(kind);
+    if (Date.now() - at < 5 * 60 * 1000 && opensNewItem(keepEdit, view)) view.newItem(kind);
   }
   if (pendingHealth && viewName === "vault" && view && view.showHealth) {
     const { at } = pendingHealth;
@@ -368,7 +369,7 @@ listen("show-settings", (p) => {
 });
 listen("new-item", (p) => {
   const kind = p && ["login", "note", "card", "identity"].includes(p.kind) ? p.kind : "login";
-  pendingNew = { kind, at: Date.now() };
+  pendingNew = { kind, at: Date.now(), keepEdit: !!(p && p.keep_edit) };
   flushPendingItem();
 });
 /** Password health, now or once the vault view is up. */
