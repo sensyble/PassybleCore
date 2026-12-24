@@ -7239,6 +7239,8 @@ fn background_requests_are_not_activity() {
             json!({ "origin": "https://github.com", "rpId": "github.com" }),
         ),
         ("vaults.pins", json!({})),
+        // An open popup's own refresh, not a person typing.
+        ("logins.search", json!({ "query": "git", "background": true })),
     ];
     for (method, params) in background {
         let answer = call(&agent, method, params);
@@ -7252,11 +7254,25 @@ fn background_requests_are_not_activity() {
     // Exactly the methods listed as background ones.
     assert_eq!(pass_agent::BACKGROUND_METHODS.len(), 29);
 
+    // Anything but `true` is a search by the person, and no other method takes the parameter.
+    for (method, params) in [
+        ("logins.search", json!({ "query": "git" })),
+        ("logins.search", json!({ "query": "git", "background": "true" })),
+        ("logins.search", json!({ "query": "git", "background": false })),
+        ("logins.copy", json!({ "id": item.id, "field": "username", "background": true })),
+    ] {
+        std::thread::sleep(PAUSE);
+        let answer = call(&agent, method, params.clone());
+        assert!(answer.get("result").is_some(), "{method} {params}: {answer}");
+        assert!(agent.idle_for() < PAUSE, "{method} {params} is activity");
+    }
+    let before = uses(&ui);
+
     // A fill is use: the timer starts again and so does the per-fill grace period.
     let fill = call(&agent, "logins.fill", json!({ "url": page, "id": item.id }));
     assert_eq!(fill["result"]["password"], "pw");
     assert!(agent.idle_for() < PAUSE);
-    assert_eq!(uses(&ui), 1);
+    assert_eq!(uses(&ui), before + 1);
 }
 
 #[test]

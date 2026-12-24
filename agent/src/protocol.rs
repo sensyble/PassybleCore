@@ -263,8 +263,11 @@ pub const BACKGROUND_METHODS: &[&str] = &[
     "account.peer_signed_out",
 ];
 
-fn is_background(method: &str) -> bool {
+/// `logins.search` is a person typing, unless the caller says `background: true`: an open popup that reads its results
+/// again after a change made elsewhere. The parameter means "no activity" and nothing else, and only there.
+fn is_background(method: &str, params: &Value) -> bool {
     BACKGROUND_METHODS.contains(&method)
+        || (method == "logins.search" && params.get("background") == Some(&Value::Bool(true)))
 }
 
 /// Requests whose steps are timed: the path from picking a login or passkey to the filled page.
@@ -686,7 +689,7 @@ impl Agent {
         }
         // A sync client may have replaced the file since the last request.
         let _ = self.reload_if_changed();
-        if is_background(method) {
+        if is_background(method, &params) {
             return self.dispatch(method, params);
         }
         // Only a successful request counts as activity. While it runs the auto-lock waits, so a

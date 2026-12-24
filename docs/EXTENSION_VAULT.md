@@ -527,7 +527,7 @@ browser restart the vault is fully locked (there is no DPAPI equivalent to keep 
 
 * **Inactivity** (default 15 min, sliding with credential uses as in ARCHITECTURE.md §7): the agent's own
   `tick()` decides, called from a `chrome.alarms` alarm every minute while unlocked (30 s is the platform
-  minimum) and after each request. Background methods (`BACKGROUND_METHODS`) don't count as activity, as
+  minimum) and after each request. Background methods (`BACKGROUND_METHODS`, and `logins.search` with `background: true`) don't count as activity, as
   on the desktop.
 * **The computer locks**: `chrome.idle.onStateChanged` → `"locked"` → soft lock (Windows, macOS,
   ChromeOS; on Linux it depends on the desktop environment, so the inactivity timer is the safety net).
