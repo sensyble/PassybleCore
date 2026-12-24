@@ -5,6 +5,7 @@ mod account;
 mod drafts;
 #[cfg(not(target_arch = "wasm32"))]
 mod drive;
+mod edit;
 mod host;
 mod teams;
 mod typed;

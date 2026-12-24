@@ -401,6 +401,67 @@ impl BrowserAgent {
         envelope(self.host.typed_delete(id))
     }
 
+    /// Login `id` whole for the editor, of whatever site or none (`edit::login_item`), for the
+    /// extension's own pages only: `{"result": …}` as `logins.get_for_edit` answers, or
+    /// `verification_required` without a `grant` when each use is confirmed.
+    #[wasm_bindgen(js_name = getLogin)]
+    pub fn login_item(&self, id: &str, grant: Option<String>) -> JsString {
+        secret_out(Zeroizing::new(envelope(
+            self.host.login_item(id, grant.as_deref()),
+        )))
+    }
+
+    /// The current 2FA code of login `id` in the open editor: `{"result": {"code",
+    /// "remaining_secs", …}}`.
+    #[wasm_bindgen(js_name = getLoginCode)]
+    pub fn login_code(&self, id: &str, grant: Option<String>) -> JsString {
+        secret_out(Zeroizing::new(envelope(
+            self.host.login_code(id, grant.as_deref()),
+        )))
+    }
+
+    /// Changes login `id` (`fields`: JSON, as in `logins.update`) and saves. Then store
+    /// `takeSave()`.
+    #[wasm_bindgen(js_name = saveLogin)]
+    pub fn login_save(&self, id: &str, fields: String, grant: Option<String>) -> String {
+        let fields = Zeroizing::new(fields);
+        envelope(self.host.login_save(id, &fields, grant.as_deref()))
+    }
+
+    /// Moves login `id` to the trash: `{"result": {"deleted": true}}`. Then store `takeSave()`.
+    #[wasm_bindgen(js_name = deleteLogin)]
+    pub fn login_delete(&self, id: &str, grant: Option<String>) -> String {
+        envelope(self.host.login_delete(id, grant.as_deref()))
+    }
+
+    /// Checks a 2FA link or secret typed in the editor: `{"result": {"issuer", "account", "code",
+    /// …}}`. Saves nothing.
+    #[wasm_bindgen(js_name = totpPreview)]
+    pub fn totp_preview(&self, text: String) -> JsString {
+        let text = Zeroizing::new(text);
+        secret_out(Zeroizing::new(envelope(self.host.totp_preview(&text))))
+    }
+
+    /// The trash, without secrets: `{"result": {"items": [{"id", "kind", "title", "detail",
+    /// "trashed_at", "purge_at"}], "retention_ms"}}`.
+    pub fn trash(&self) -> String {
+        envelope(self.host.trash())
+    }
+
+    /// Takes item `id` out of the trash: `{"result": {"restored": true, "id", "kind",
+    /// "title"}}`. Then store `takeSave()`.
+    #[wasm_bindgen(js_name = restoreTrashed)]
+    pub fn trash_restore(&self, id: &str) -> String {
+        envelope(self.host.trash_restore(id))
+    }
+
+    /// Deletes item `id` in the trash for good: `{"result": {"purged": true}}`. Then store
+    /// `takeSave()`.
+    #[wasm_bindgen(js_name = purgeTrashed)]
+    pub fn trash_purge(&self, id: &str) -> String {
+        envelope(self.host.trash_purge(id))
+    }
+
     /// `{"result": {"enabled"}}`: the automatic breach checks of this browser's vault.
     #[wasm_bindgen(js_name = breachWatchEnabled)]
     pub fn breach_watch_enabled(&self) -> String {
@@ -843,6 +904,23 @@ impl JsSharedVault {
 
     pub fn delete(&self, id: &str) -> String {
         envelope(self.inner.delete(id))
+    }
+
+    /// This vault's trash, as `BrowserAgent.trash`.
+    pub fn trash(&self) -> String {
+        envelope(self.inner.trash())
+    }
+
+    /// Takes item `id` out of this vault's trash, then store and upload as after `upsert`.
+    #[wasm_bindgen(js_name = restoreTrashed)]
+    pub fn trash_restore(&self, id: &str) -> String {
+        envelope(self.inner.trash_restore(id))
+    }
+
+    /// Deletes item `id` in this vault's trash for good, then store and upload as after `upsert`.
+    #[wasm_bindgen(js_name = purgeTrashed)]
+    pub fn trash_purge(&self, id: &str) -> String {
+        envelope(self.inner.trash_purge(id))
     }
 
     /// Merges a downloaded copy: `{"result": {"added", "updated", "deleted", "unchanged",

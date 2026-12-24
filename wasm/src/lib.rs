@@ -5,6 +5,7 @@
 pub mod account;
 pub mod drafts;
 pub mod drive;
+pub mod edit;
 mod host;
 pub mod teams;
 pub mod typed;

@@ -541,6 +541,59 @@ fn save_creates_then_updates() {
 }
 
 #[test]
+fn save_with_only_new_never_changes_a_login() {
+    let ui = Arc::new(FakeUi::default());
+    let (_dir, agent) = setup(ui.clone());
+    agent.create_vault("master").unwrap();
+    let github = add_github(&agent); // octo / pw
+    let changes = *ui.vault_changes.lock().unwrap();
+    let save = |username: &str, password: &str| {
+        call(
+            &agent,
+            "logins.save",
+            json!({ "url": "https://github.com/session", "username": username, "password": password, "only_new": true }),
+        )
+    };
+    assert_eq!(save(" Octo ", "other")["error"]["code"], "already_exists");
+    let kept = agent.vault().unwrap().get(github.id.clone()).unwrap();
+    assert_eq!(
+        (kept.password.as_str(), kept.updated_at),
+        ("pw", github.updated_at)
+    );
+    assert_eq!(
+        *ui.vault_changes.lock().unwrap(),
+        changes,
+        "nothing written"
+    );
+    // Saved as is: nothing to add, as without it.
+    assert_eq!(
+        plain(save("octo", "pw")["result"].clone()),
+        json!({ "id": github.id, "unchanged": true })
+    );
+    // Another username, or none, is a new login.
+    for (username, password) in [("kim", "other-1"), ("", "other-2")] {
+        let id = save(username, password)["result"]["id"].clone();
+        assert!(id.is_string() && id != github.id.as_str(), "{username:?}");
+        let made = agent
+            .vault()
+            .unwrap()
+            .get(id.as_str().unwrap().into())
+            .unwrap();
+        assert_eq!(
+            (made.username.as_str(), made.password.as_str()),
+            (username, password)
+        );
+    }
+    // It names no login to change.
+    let r = call(
+        &agent,
+        "logins.save",
+        json!({ "url": "https://github.com/", "username": "octo", "password": "x", "id": github.id, "only_new": true }),
+    );
+    assert_eq!(r["error"]["code"], "invalid_params");
+}
+
+#[test]
 fn a_new_login_is_named_by_the_pages_whole_host() {
     let (_dir, agent) = setup(Arc::default());
     agent.create_vault("master").unwrap();

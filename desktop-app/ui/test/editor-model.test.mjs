@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { readFileSync } from "node:fs";
 
-import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, hiddenApps, isAppPin, mergeEdit, NOTES_MAX, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "../views/editor-model.js";
+import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, hiddenApps, isAppPin, mergeEdit, NOTES_MAX, notesCounter, notesMaxLength, opensNewItem, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "../views/editor-model.js";
 
 const key = (k, extra = {}) => ({ key: k, code: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false, isComposing: false, ...extra });
 const ctrl = (k, extra = {}) => key(k, { ctrlKey: true, ...extra });
@@ -247,4 +247,18 @@ test("the editor asks before it saves over a newer version, and keeps what was t
   assert.match(send, /if \(!dto\.id \|\| !isItemChanged\(e\) \|\| round > 5\) throw e;/);
   assert.match(send, /if \(choice === "keep"\) throw new Error\(t\("editor\.conflict_unsaved"\)\);/);
   assert.match(source, /keep\.focus\(\);/);
+});
+
+test("New item from the extension leaves a form with unsaved changes alone", () => {
+  const dirty = { unsaved: () => true };
+  const clean = { unsaved: () => false };
+  assert.equal(opensNewItem(true, dirty), false);
+  assert.equal(opensNewItem(true, clean), true);
+  // The app's own shortcut asks about them instead (VaultView.leave).
+  assert.equal(opensNewItem(false, dirty), true);
+  const main = readFileSync(new URL("../main.js", import.meta.url), "utf8");
+  assert.match(main, /opensNewItem\(keepEdit, view\)\) view\.newItem\(kind\)/);
+  assert.match(main, /keepEdit: !!\(p && p\.keep_edit\)/);
+  const ui = readFileSync(new URL("../../src-tauri/src/ui.rs", import.meta.url), "utf8");
+  assert.match(ui, /"new-item",\s*json!\(\{ "kind": "login", "keep_edit": true \}\)/);
 });

@@ -1215,8 +1215,9 @@ impl Ui for AppUi {
     }
 
     /// `support.link`: `passyble://support` opens Help and support here (the extension uses it while connected).
+    /// `app.show_item.any`, `app.new_item`: the main window shows every kind of item, and its form for a new one.
     fn host_features(&self) -> &'static [&'static str] {
-        &["support.link"]
+        &["support.link", "app.show_item.any", "app.new_item"]
     }
 
     fn verify_user(&self, reason: &Reason) -> Verification {
@@ -1360,6 +1361,16 @@ impl Ui for AppUi {
         let _ = self
             .app
             .emit_to("main", "show-item", json!({ "id": item_id }));
+        popups::open_main(&self.app);
+        true
+    }
+
+    fn new_item(&self) -> bool {
+        // "New item in Passyble" from the extension popup. `keep_edit`: a form with unsaved changes
+        // stays as it is (main.js), the window only comes up.
+        let form = json!({ "kind": "login", "keep_edit": true });
+        crate::webview_memory::wake(&self.app, "main");
+        let _ = self.app.emit_to("main", "new-item", form);
         popups::open_main(&self.app);
         true
     }
