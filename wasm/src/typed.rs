@@ -1,9 +1,9 @@
-//! The browser vault's own editor for the typed kinds (SSH keys, API credentials, bank accounts,
-//! passports, driver's licenses, Wi-Fi networks, software licenses, crypto wallets) and its
-//! automatic breach checks. The extension reads every kind through `items.list`, `items.get` and
-//! `items.reveal` ([`BrowserHost::handle`]); these add what the protocol leaves to each app's own
-//! UI: reading an item whole to edit it, saving it, moving it to the trash, and the breach-watch
-//! state, which the extension drives with its own timer and `fetch`.
+//! The browser vault's own editor for every kind but logins (notes, cards, identities, SSH keys, API
+//! credentials, bank accounts, passports, driver's licenses, Wi-Fi networks, software licenses,
+//! crypto wallets) and its automatic breach checks. The extension reads every kind through
+//! `items.list`, `items.get` and `items.reveal` ([`BrowserHost::handle`]); these add what the
+//! protocol leaves to each app's own UI: reading an item whole to edit it, saving it, moving it to
+//! the trash, and the breach-watch state, which the extension drives with its own timer and `fetch`.
 
 use pass_agent::{ErrorCode, RpcError};
 use pass_core::{Item, ItemKind, PassError, Vault};
@@ -16,7 +16,11 @@ use zeroize::Zeroizing;
 use crate::host::{no_vault, BrowserHost, HostResult};
 
 /// The kinds this editor makes and changes, in the order the extension's type picker lists them.
-pub const TYPED_KINDS: [ItemKind; 8] = [
+/// Logins have their own ([`crate::edit`]).
+pub const TYPED_KINDS: [ItemKind; 11] = [
+    ItemKind::Note,
+    ItemKind::Card,
+    ItemKind::Identity,
     ItemKind::SshKey,
     ItemKind::ApiCredential,
     ItemKind::BankAccount,
@@ -38,8 +42,7 @@ fn invalid(message: impl Into<String>) -> RpcError {
     rpc(ErrorCode::InvalidParams, message)
 }
 
-/// The typed kind named `name` (`ssh_key`, `wifi`...); `None` for logins, notes, cards,
-/// identities and unknown names.
+/// The kind named `name` (`note`, `ssh_key`...); `None` for logins and unknown names.
 pub fn typed_kind(name: &str) -> Option<ItemKind> {
     TYPED_KINDS.iter().copied().find(|k| k.as_str() == name)
 }
@@ -88,6 +91,8 @@ fn from_json<T: DeserializeOwned>(map: Map<String, Value>) -> Result<T, RpcError
 /// The item's own object of its kind as JSON (`{}` when it has none).
 fn nested_json(item: &Item) -> Map<String, Value> {
     match item.kind {
+        ItemKind::Card => to_json(&item.card),
+        ItemKind::Identity => to_json(&item.identity),
         ItemKind::SshKey => to_json(&item.ssh_key),
         ItemKind::ApiCredential => to_json(&item.api),
         ItemKind::BankAccount => to_json(&item.bank),
@@ -103,6 +108,10 @@ fn nested_json(item: &Item) -> Map<String, Value> {
 /// Sets the item's own object from `map` (its fields; other keys are ignored).
 fn set_nested(item: &mut Item, map: Map<String, Value>) -> Result<(), RpcError> {
     match item.kind {
+        // A title and its text: nothing of its own.
+        ItemKind::Note => {}
+        ItemKind::Card => item.card = Some(from_json(map)?),
+        ItemKind::Identity => item.identity = Some(from_json(map)?),
         ItemKind::SshKey => item.ssh_key = Some(from_json(map)?),
         ItemKind::ApiCredential => item.api = Some(from_json(map)?),
         ItemKind::BankAccount => item.bank = Some(from_json(map)?),
@@ -119,6 +128,7 @@ fn set_nested(item: &mut Item, map: Map<String, Value>) -> Result<(), RpcError> 
 /// The field that names an item saved without a title, as the desktop app does.
 fn title_from(item: &Item) -> String {
     let text = match item.kind {
+        ItemKind::Identity => item.identity.as_ref().map(|i| i.full_name()),
         ItemKind::SshKey => item.ssh_key.as_ref().map(|k| k.comment.clone()),
         ItemKind::BankAccount => item.bank.as_ref().map(|b| b.bank_name.clone()),
         ItemKind::Passport => item.passport.as_ref().map(|d| d.full_name.clone()),
@@ -131,6 +141,15 @@ fn title_from(item: &Item) -> String {
         _ => None,
     };
     text.unwrap_or_default().trim().to_string()
+}
+
+/// A card with a number or a brand: the vault names it ("Visa •••• 1234").
+fn titled_by_vault(item: &Item) -> bool {
+    item.kind == ItemKind::Card
+        && item
+            .card
+            .as_ref()
+            .is_some_and(|c| c.number.chars().any(|ch| ch.is_ascii_digit()) || !c.brand.is_empty())
 }
 
 /// Reads a pasted SSH private key into the item: stored decrypted, in OpenSSH format, with its
@@ -175,7 +194,7 @@ fn alerts_json(alerts: Vec<pass_core::breach_watch::BreachAlert>) -> Value {
 
 impl BrowserHost {
     /// The unlocked vault, as a use of it.
-    fn used_vault(&self) -> Result<Arc<Vault>, RpcError> {
+    pub(crate) fn used_vault(&self) -> Result<Arc<Vault>, RpcError> {
         if !self.has_vault() {
             return Err(no_vault());
         }
@@ -294,7 +313,7 @@ impl BrowserHost {
         if item.title.is_empty() {
             item.title = title_from(&item);
         }
-        if item.title.is_empty() {
+        if item.title.is_empty() && !titled_by_vault(&item) {
             return Err(invalid("title"));
         }
         let saved = vault.upsert(item).map_err(RpcError::from)?;
@@ -315,7 +334,7 @@ impl BrowserHost {
     }
 
     /// Saved, and the extension told the vault changed.
-    fn edited(&self) -> Result<(), RpcError> {
+    pub(crate) fn edited(&self) -> Result<(), RpcError> {
         self.agent().save()?;
         pass_agent::Ui::vault_changed(self.ui().as_ref());
         Ok(())

@@ -1334,6 +1334,14 @@ if (key) agent.unlockWithKey(new Uint8Array(key), idleMs);
 | `lock(completely)` | `false`: soft lock (the list stays for the menus while `keep_list`), `true`: everything | `{"locked": true}` | Saves first; grants are dropped. Store `takeSave()` |
 | `setOptions(json)` | `{"auto_lock_secs"?, "keep_list"?, "verify_each_fill"?}` | `{}` | `invalid_params` on unknown keys. The vault stays open |
 | `handle(line)` | a PROTOCOL.md §2 request line, optionally with `"grant": "<token>"` and `"confirmed": true` next to `params` | the response line (`{"id", "result"}` / `{"id", "error"}`) | See below |
+| `getLogin(id, grant)` | a login of whatever site, a grant or `undefined` | what `logins.get_for_edit` answers | For the extension's own pages only (below). `verification_required` with `verify_each_fill` on and no grant, `not_found` for another kind |
+| `getLoginCode(id, grant)` | | `{"code", "remaining_secs", "period"}` | As above; `not_found` without 2FA |
+| `saveLogin(id, fieldsJson, grant)` | the `fields` of `logins.update`; a field left out stays | what `logins.update` answers | As above; `invalid_params` as there |
+| `deleteLogin(id, grant)` | | `{"deleted": true}` | As above. Into the trash |
+| `totpPreview(text)` | a 2FA secret or `otpauth://` link | the code now | `invalid_params`. Nothing is kept |
+| `trash()` | | `{"items": [{"id", "kind", "title", "detail", "trashed_at", "purge_at"}], "retention_ms"}` | Newest first, no secrets. Also on `SharedVault` |
+| `restoreTrashed(id)` | | `{"restored": true, "id", "kind", "title"}` | `not_found` if it isn't in the trash. Also on `SharedVault` (`read_only` for a view or fill member) |
+| `purgeTrashed(id)` | | `{"purged": true}` | Deleted for good, on every device after the next sync. As above |
 | `tick()` | | | Runs a due save and the auto-lock |
 | `nextTickMs()` | | ms until `tick` has work, or `undefined` | Ask after every call; an alarm or timer then calls `tick` |
 | `idleMs()` | | ms since the last use | Keep it with the key for `unlockWithKey` |
@@ -1343,6 +1351,12 @@ if (key) agent.unlockWithKey(new Uint8Array(key), idleMs);
 | `driveSync(token, vaultName)` | a Google access token, the vault's name (kept with the Drive file) | a `DriveCall` | Throws while locked. Once done the merged vault is saved if it is still the agent's vault (`result.current`): store `takeSave()`, apply `takeEffects()` (`vault_changed` when it merged items). Section 15 |
 | `DriveCall.list(token)`, `DriveCall.download(token, fileId)`, `DriveCall.account(token)` (static) | | a `DriveCall` | `list`: `[{file_id, vault_id, name, modified, size}]`; `download`: the bytes with `takeBytes()`; `account`: `{email, display_name}` |
 | `call.begin()`, `call.respond(status, headersJson, body)`, `call.fail(kind)` | an HTTP answer (any status), or no answer (`"bad_address"`, else unreachable) | a step: `{"send": {method, url, headers}}` (its body: `takeBody()`) or `{"done": {"result"}}` / `{"done": {"error": {code, message}}}` | Codes: `auth_required`, `network`, `conflict`, `not_found`, `corrupt`, `locked`, `internal`. `free()` when done |
+
+**The editor's calls.** `getLogin`, `getLoginCode`, `saveLogin`, `deleteLogin` and the trash have no URL: browser mode has no
+app window in which a login of another site, or of none, could be changed. They are functions of the module and not
+methods of `handle`, so no request line reaches them, and `logins.get_for_edit`, `logins.update` and `logins.delete` keep
+their site check. The background may call them for the popup and the options page only, never for a content script's
+message.
 
 `handle` in browser mode, compared with the native wire:
 
