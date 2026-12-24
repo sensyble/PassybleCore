@@ -2,6 +2,10 @@
 
 use super::{HelloKeyError, Key, Target};
 
+pub fn notify(_text: &str, _tag: &str, _on_click: Box<dyn Fn() + Send>) -> Result<(), String> {
+    Err("not on this system".into())
+}
+
 pub fn foreground_window() -> Option<Target> {
     None
 }

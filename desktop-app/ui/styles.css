@@ -490,8 +490,10 @@ details.history .frow .label { width: 120px; font-size: var(--fs-secondary); }
 .sidebar-bottom.stack .btn { justify-content: flex-start; width: 100%; padding-left: 14px; }
 .vault-switch { justify-content: flex-start; width: 100%; padding: 4px 12px 4px 10px; margin: -4px 0 0; font-size: var(--fs-body); font-weight: 700; letter-spacing: -0.01em; text-align: left; }
 .vault-switch svg:last-child { color: var(--text-3); }
-.vault-head { display: flex; align-items: center; gap: 4px; }
-.vault-head .vault-switch { flex: 1; min-width: 0; margin: 0; }
+.vault-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+/* The vault's name stays readable: a sync pill that doesn't fit beside it goes under it. */
+.vault-head .vault-switch { flex: 1 1 110px; min-width: 0; margin: 0; }
+.list-more { display: flex; justify-content: center; padding: 6px 12px 10px; }
 
 .menu { position: fixed; z-index: 50; min-width: 200px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; display: flex; flex-direction: column; gap: 1px; background: var(--surface-raised); border-radius: var(--r-popover); box-shadow: var(--shadow); }
 .menu-item { display: flex; align-items: center; gap: 10px; min-height: var(--h-control); padding: 7px 12px; border: 0; border-radius: var(--r-control); background: transparent; text-align: left; font-weight: 500; cursor: default; }
@@ -727,7 +729,8 @@ button.pill.warn:hover { border-color: var(--warning-text); }
 .offer { display: flex; align-items: center; gap: 12px; margin: 0 12px 8px; padding: 14px; border-radius: var(--r-popover); background: var(--surface); border: 1px solid transparent; }
 .offer > svg { width: 26px; height: 26px; color: var(--accent); }
 .offer .t { font-weight: 600; }
-.offer .row { margin-top: 8px; }
+.offer .row { margin-top: 8px; flex-wrap: wrap; row-gap: 4px; }
+.offer .row > .btn { white-space: nowrap; }
 .offer.local-reminder { align-items: flex-start; }
 .offer.local-reminder > svg { color: var(--warning-text); flex: none; }
 .offer.local-reminder .hint + .hint { margin-top: 4px; }
@@ -824,6 +827,23 @@ label.set-row, .set-row.set-toggle { cursor: default; }
 .page-lead { max-width: 600px; }
 .set-row.set-foot { min-height: 64px; }
 .pane-header > .btn.icon { margin-left: -8px; }
+/* Unsaved edits that were kept: on their item, on the start page, and in the editor they are back in. */
+.draft-slot { display: flex; flex-direction: column; gap: var(--sp-2); align-self: stretch; }
+.draft-slot:empty { display: none; }
+.draft-note { flex-wrap: wrap; row-gap: 4px; text-align: left; }
+.locked-note.draft-note > .grow { flex: 1 1 150px; white-space: normal; }
+.draft-note > .actions { display: flex; gap: 4px; margin-left: auto; }
+.draft-all { align-self: stretch; }
+.conflict-choice { display: flex; flex-direction: column; gap: var(--sp-2); }
+.conflict-option { display: flex; flex-direction: column; gap: 4px; }
+.conflict-option > label { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.conflict-option > .conflict-text, .conflict-option > .faint { padding-left: 24px; }
+.conflict-option > .input-group { margin-left: 24px; }
+.gen-secret { overflow-wrap: anywhere; }
+.gen-row { flex-wrap: wrap; row-gap: 4px; }
+.gen-row > .value { flex: 1 1 190px; }
+/* Share and "..." of an item's page: in the header's own row and gaps. */
+.page-actions { display: contents; }
 
 .status-chips { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--fs-caption); color: var(--text-2); }
 .status-chip { display: inline-flex; align-items: center; gap: 5px; }
@@ -1008,6 +1028,10 @@ button.tag-chip { padding-right: 12px; }
 .trash-row, .health-row { align-items: center; min-height: 64px; gap: 12px; }
 .trash-row .value, .health-row .value { padding: 0; }
 .trash-title, .health-title { font-weight: 600; }
+.trash-tools { display: flex; flex-direction: column; gap: 10px; }
+.trash-tools[hidden] { display: none; }
+.trash-tools > .row { flex-wrap: wrap; row-gap: 4px; }
+.trash-tools .grow { flex: 1 0 auto; color: var(--text-2); font-size: var(--fs-secondary); }
 .trash-row .actions, .health-row .actions { opacity: 1; gap: 4px; align-items: center; }
 .btn.icon.danger, .btn.icon.danger:hover { color: var(--danger); }
 .trash-empty { height: auto; padding: var(--sp-6) 0; }
@@ -1351,10 +1375,16 @@ body.has-version-bar #root { height: calc(100% - 44px); }
   .ring .bar { transition: none; }
   .progress.busy .progress-bar { animation: none !important; transform: none; width: 100% !important; opacity: 0.4; }
 }
-/* Short windows (down to 520px) with the tags open and an offer card: the list keeps two rows and
-   the sidebar scrolls as a whole, so the footer (New, Settings, Lock) never drops out of sight. */
+/* Notes above the list come one at a time; on a short window the open tags make room for one, so the list keeps
+   about four rows. Below that the sidebar scrolls as a whole and the footer never drops out of sight. */
+.side-note:not([hidden]) ~ .side-note { display: none; }
+@media (max-height: 640px) {
+  .app > .sidebar:has(> .side-note:not([hidden])) .tag-panel { display: none; }
+  .side-note > .offer { padding: 10px 12px; gap: 10px; }
+  .side-note > .offer > svg { width: 20px; height: 20px; }
+}
 .app > .sidebar { overflow-x: hidden; overflow-y: auto; }
-.app > .sidebar > .list { min-height: 112px; }
+.app > .sidebar > .list { min-height: 184px; }
 .app > .sidebar > .sidebar-bottom { position: sticky; bottom: 0; }
 
 .badge-vault { display: inline-flex; align-items: center; gap: 3px; min-width: 40px; max-width: 120px; padding: 0 6px; border-radius: var(--r-mark); background: var(--fill-hover); color: var(--text-3); font-size: var(--fs-badge); font-weight: 500; line-height: 16px; }
@@ -1618,7 +1648,7 @@ body:has(.app.has-rail) #toasts { left: calc(var(--rail-w) + var(--side-w) + (10
 .app > .sidebar > .sidebar-foot { position: sticky; bottom: 0; z-index: 1; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 8px; border-top: 1px solid var(--border); background: var(--side-bg); }
 .sidebar-foot .vault-switch { min-height: var(--h-control); padding: 4px 10px; border-radius: var(--r-control); font-size: var(--fs-body); font-weight: 600; }
 .sidebar-foot .vault-switch > svg:first-child { color: var(--text-2); }
-.sidebar-foot .vault-head .pill { flex: none; }
+.sidebar-foot .vault-head .pill { flex: none; max-width: 100%; height: auto; min-height: 26px; padding-block: 3px; white-space: normal; text-align: start; }
 .sidebar-account { display: flex; align-items: center; gap: 2px; }
 .sidebar-account .account-who { flex: 1; min-width: 0; justify-content: flex-start; gap: 10px; min-height: var(--h-control); padding: 4px 10px 4px 5px; border-radius: var(--r-control); color: var(--text-2); font-size: var(--fs-secondary); font-weight: 500; text-align: left; }
 .sidebar-account .account-who:hover { color: var(--text); }
@@ -1750,3 +1780,10 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 .handover-members .set-label { flex-wrap: wrap; }
 .chip.danger { background: var(--danger-soft); color: var(--danger); }
 p > .block, .set-sub > .block { display: block; }
+
+.import-into { font-weight: 600; overflow-wrap: anywhere; }
+.import .set-head[tabindex="-1"] { outline: none; }
+.import .sticky-actions { padding-top: 6px; padding-bottom: 6px; }
+.import-result .sticky-actions .btn.primary { margin-left: auto; }
+.drop-names { overflow-wrap: anywhere; max-height: 6em; overflow: auto; }
+.share-failures { margin: 0; padding-left: 20px; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; }

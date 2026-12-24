@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { DEBOUNCE_MS, acceptClick, filesWaiting, syncButton, syncToast, waitingCount, waitingFor } from "../views/sync-model.js";
+import { DEBOUNCE_MS, acceptClick, filesWaiting, sharedSync, syncButton, syncToast, waitingCount, waitingFor } from "../views/sync-model.js";
 
 test("the button offers Set up sync when no vault has sync", () => {
   const b = syncButton(false, { running: true });
@@ -67,4 +67,43 @@ test("files that wait: an older app without the list, no files, and which vault"
   assert.equal(waitingFor(two, null), null, "not guessed with several vaults");
   assert.equal(waitingFor(two.slice(0, 1), null).count, 1);
   assert.equal(waitingFor(two, "v3"), null);
+});
+
+test("a shared vault that stopped syncing is said on the main screen, though the home vault is fine", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { attentionCount, linkedErrorText } = await import("../views/teams-model.js");
+  const vault = (code, more = {}) => ({ key: `k-${code}`, name: "Sales logins", open: true, vault: { id: `v-${code}` }, error: code ? { code } : null, ...more });
+  const overview = (...vaults) => ({ visible: true, vaults });
+
+  const offline = sharedSync(overview(vault("network")), linkedErrorText);
+  assert.equal(offline.failed.length, 1);
+  assert.match(offline.failed[0].text, /^Couldn't sync Sales logins: ./);
+  assert.deepEqual(sharedSync(overview(vault(null)), linkedErrorText), { failed: [], waiting: [] });
+  assert.deepEqual(sharedSync(null, linkedErrorText), { failed: [], waiting: [] });
+  // Reading only, an ended plan and a vault that never opened are states with their own words, not failures.
+  for (const v of [vault("read_only_member", { pending: true }), vault("subscription_inactive"), vault("not_confirmed", { open: false })]) {
+    assert.deepEqual(sharedSync(overview(v), linkedErrorText), { failed: [], waiting: [] }, v.error.code);
+  }
+  // Waiting for a manager's app matters only with changes of one's own.
+  assert.equal(sharedSync(overview(vault("members_manager_only", { pending: true })), linkedErrorText).waiting.length, 1);
+  assert.equal(sharedSync(overview(vault("members_manager_only", { pending: false })), linkedErrorText).waiting.length, 0);
+
+  // The dot on Teams: what doesn't pass by itself, each vault once.
+  assert.equal(attentionCount(overview(vault("network"))), 0);
+  assert.equal(attentionCount(overview(vault("account_suspended"))), 1);
+  assert.equal(attentionCount(overview(vault("untrusted"))), 1);
+  assert.equal(attentionCount({ ...overview(), held: [{ name: "Legal", reason: "sso_required" }] }), 1);
+
+  const view = readFileSync(new URL("../views/vault.js", import.meta.url), "utf8");
+  assert.match(view, /shared\.failed\.length\)[\s\S]{0,200}pill warn/);
+  const rust = readFileSync(new URL("../../src-tauri/src/teams_vaults.rs", import.meta.url), "utf8");
+  assert.match(rust, /v\["pending"\] = json!\(pending\.is_some_and\(\|v\| v\.sync_pending\(\)\)\)/);
+});
+
+test("a shared vault's own page and row say that changes wait here", async () => {
+  const { linkedState } = await import("../views/teams-model.js");
+  const v = { open: true, last_sync_ms: 5, pending: true };
+  assert.deepEqual(linkedState(v, () => "now"), { text: "Changes pending", cls: "" });
+  assert.match(linkedState({ ...v, error: { code: "network" } }).text, / · Changes pending$/);
+  assert.match(linkedState({ ...v, pending: false }, () => "now").text, /now/);
 });

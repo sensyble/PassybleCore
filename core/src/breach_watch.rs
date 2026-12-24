@@ -99,6 +99,9 @@ struct Entry {
     /// The user was told about this item and password.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     notified: bool,
+    /// The user opened Password health with this item in it (desktop: the dot until then).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    read: bool,
     /// Last failed check (Unix ms), for the backoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failed_at: Option<i64>,
@@ -319,7 +322,7 @@ impl Vault {
     }
 
     /// Reads the state without making one.
-    fn breach_watch_read<R>(
+    fn breach_watch_read_state<R>(
         &self,
         f: impl FnOnce(&BreachWatchState, &[Login]) -> R,
     ) -> Option<R> {
@@ -331,12 +334,45 @@ impl Vault {
     }
 }
 
+impl Vault {
+    /// How many passwords found by the automatic checks the user hasn't looked at yet, told about or not. 0 while the
+    /// checks are off.
+    pub fn breach_watch_unread(&self) -> usize {
+        self.breach_watch_read_state(|s, logins| {
+            let unread = |l: &&Login| s.entries.get(&l.mac).is_some_and(|e| e.count > 0 && !e.read);
+            if s.enabled {
+                logins.iter().filter(unread).count()
+            } else {
+                0
+            }
+        })
+        .unwrap_or(0)
+    }
+
+    /// The user looked at everything found so far, so there is nothing left to tell either. `true`: something was
+    /// still unread (or not told), so the vault is worth saving.
+    pub fn breach_watch_mark_read(&self) -> bool {
+        let open = |e: &Entry| e.count > 0 && !(e.read && e.notified);
+        // Nothing found: no state is made for a vault that has none.
+        if self.breach_watch_read_state(|s, _| s.entries.values().any(open)) != Some(true) {
+            return false;
+        }
+        self.breach_watch(|s, _| {
+            for entry in s.entries.values_mut().filter(|e| open(e)) {
+                entry.read = true;
+                entry.notified = true;
+            }
+        });
+        true
+    }
+}
+
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 impl Vault {
     /// "Check saved passwords for breaches automatically" on this device: off until the user
     /// turns it on. Kept in this device's vault file only.
     pub fn breach_watch_enabled(&self) -> bool {
-        self.breach_watch_read(|s, _| s.enabled).unwrap_or(false)
+        self.breach_watch_read_state(|s, _| s.enabled).unwrap_or(false)
     }
 
     /// Turns automatic breach checks on or off on this device. Turning them off keeps what was
@@ -351,7 +387,7 @@ impl Vault {
     /// The range requests due at `now_ms`, at most `max_requests`: passwords never checked
     /// first, then the ones checked longest ago. Empty while automatic checks are off.
     pub fn breach_watch_plan(&self, now_ms: i64, max_requests: u32) -> Vec<BreachCheck> {
-        self.breach_watch_read(|s, logins| {
+        self.breach_watch_read_state(|s, logins| {
             if s.enabled {
                 plan(s, logins, now_ms, max_requests as usize)
             } else {
@@ -401,7 +437,7 @@ impl Vault {
     /// yet, by title. Show one notification for one, a grouped one for several; then
     /// [`Vault::breach_watch_mark_notified`]. Empty while automatic checks are off.
     pub fn breach_watch_alerts(&self) -> Vec<BreachAlert> {
-        self.breach_watch_read(|s, logins| {
+        self.breach_watch_read_state(|s, logins| {
             if s.enabled {
                 found(s, logins, true)
             } else {
@@ -428,14 +464,14 @@ impl Vault {
     /// Every login whose current password the automatic checks found in a breach, notified or
     /// not, by title (for Password health).
     pub fn breach_watch_found(&self) -> Vec<BreachAlert> {
-        self.breach_watch_read(|s, logins| found(s, logins, false))
+        self.breach_watch_read_state(|s, logins| found(s, logins, false))
             .unwrap_or_default()
     }
 
     /// When the next check is due (Unix ms; `now_ms` if one is due now), for the app's timer.
     /// `None` while automatic checks are off or without logins with a password.
     pub fn breach_watch_next_due(&self, now_ms: i64) -> Option<i64> {
-        self.breach_watch_read(|s, logins| {
+        self.breach_watch_read_state(|s, logins| {
             if !s.enabled {
                 return None;
             }

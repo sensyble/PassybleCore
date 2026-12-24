@@ -50,11 +50,13 @@ pub const PROMPTS: &[&str] = &[
     "quickpick_choose",
     "quickpick_generate",
     "quickpick_state",
+    "quit_answer",
     "server_signin_cancel",
     "take_auto_hello",
     "totp_popup_copy",
     "totp_popup_state",
     "totp_popup_type",
+    "unsaved_kept",
 ];
 
 /// Everything that reads or changes the vault, the settings or a list of its own, in order.
@@ -111,6 +113,7 @@ pub const ORDERED: &[&str] = &[
     "merge_pair",
     "merge_preview",
     "merge_suggestions",
+    "note_input",
     "otpauth_cancel",
     "otpauth_commit",
     "otpauth_handler_claim",
@@ -495,6 +498,12 @@ mod tests {
         assert!(!lane.settle(Duration::from_millis(20)));
         drop(release);
         assert!(lane.settle(Duration::from_secs(10)));
+        // The settling job answered, but may not have ended yet.
+        let asked = Instant::now();
+        while lock(&lane.now).is_some() {
+            assert!(asked.elapsed() < Duration::from_secs(10), "the lane never came to rest");
+            thread::yield_now();
+        }
         assert_eq!(lane.stuck(Duration::ZERO), None);
     }
 }

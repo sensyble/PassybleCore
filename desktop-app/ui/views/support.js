@@ -74,7 +74,7 @@ export function openSupport(options = {}) {
 }
 
 export function startSupport() {
-  listen("show-support", (p) => openSupport({ claim: !!(p && p.claim) })).catch(() => {});
+  listen("show-support", (p) => openSupport({ claim: !!(p && p.claim), reference: (p && p.reference) || undefined })).catch(() => {});
   listen("support-reply", (p) => {
     if (!p || !p.text) return;
     if (current && current.isOpen()) current.refresh();

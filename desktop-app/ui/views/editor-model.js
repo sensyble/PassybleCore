@@ -234,3 +234,21 @@ export function mergeEdit({ loaded, fresh, base, mine }) {
     .map((key) => ({ key, value: now[key], both: clashes.has(key) }));
   return { item, theirs, changed: edited.size > 0 };
 }
+
+/** Whether a part belongs to an SSH key itself: those are taken over together or not at all. */
+export const ofSshKey = (key) => key.startsWith("ssh_key.") && !SSH_OWN.includes(key);
+
+/** `item` with the parts `keys` as the newer version `fresh` has them: where both changed one and the user took theirs. */
+export function takeTheirs(item, fresh, keys) {
+  const out = JSON.parse(JSON.stringify(item));
+  const now = parts(fresh);
+  const taken = new Set(keys);
+  if (keys.some(ofSshKey)) for (const key of [...Object.keys(now), ...Object.keys(parts(item))]) if (ofSshKey(key)) taken.add(key);
+  for (const key of taken) {
+    const [name, sub] = key.split(".");
+    if (key === "urls") Object.assign(out, savedUrls(now.urls));
+    else if (sub) out[name] = { ...(out[name] || {}), [sub]: now[key] };
+    else out[key] = now[key];
+  }
+  return out;
+}

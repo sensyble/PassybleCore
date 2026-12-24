@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-note-input"
+description = "Enables the note_input command without any pre-configured scope."
+commands.allow = ["note_input"]
+
+[[permission]]
+identifier = "deny-note-input"
+description = "Denies the note_input command without any pre-configured scope."
+commands.deny = ["note_input"]

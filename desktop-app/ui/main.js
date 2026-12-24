@@ -17,7 +17,8 @@
 // An otpauth:// link (Rust keeps it): the vault unlocks first, then the confirmation. Without a
 // vault: a message.
 
-import { errorText, h, icon, invoke, listen, onShown, pressEscape, setProblemReporter, t, toast } from "./lib.js";
+import { confirmDialog, errorText, h, icon, invoke, listen, onShown, pressEscape, setProblemReporter, t, toast } from "./lib.js";
+import { watchInput } from "./activity.js";
 import { isMac, setPlatform } from "./platform.js";
 import { appKeyCommand } from "./views/app-keys.js";
 import { opensNewItem } from "./views/editor-model.js";
@@ -37,6 +38,7 @@ import { VaultView } from "./views/vault.js";
 
 const root = document.getElementById("root");
 startTitlebar();
+watchInput(window, () => invoke("note_input").catch(() => {}));
 let view = null;
 let viewName = "";
 // Counts the `status` calls: answers can arrive out of order, and an old one must not undo a newer one.
@@ -295,12 +297,31 @@ async function otpauthFlush() {
   else invoke("otpauth_cancel", { id: link.id }).catch(() => {});
 }
 
+let askingQuit = false;
+/** Quit: at once with nothing unsaved, else after the user agreed. `kept`: the edit is a draft that outlives the quit. */
+async function answerQuit(unsaved, kept = false) {
+  invoke("quit_answer", { ask: unsaved }).catch(() => {});
+  if (!unsaved || askingQuit) return;
+  askingQuit = true;
+  const quit = await confirmDialog({
+    title: t("main.quit_unsaved"),
+    text: t(kept ? "main.quit_kept" : "editor.discard_text"),
+    confirm: t("tray.quit"),
+    cancel: t("editor.keep_editing"),
+    iconName: "alert",
+    danger: !kept,
+  });
+  askingQuit = false;
+  if (quit) invoke("quit_answer", { ask: false }).catch(() => {});
+}
+
 // An export file dropped on the window opens the import preview (Rust keeps the path).
 let overlay = null;
 function showDropOverlay(show) {
   if (show && !overlay) {
-    overlay = h("div", { class: "drop-overlay", "aria-hidden": "true" }, icon("download"), h("div", { text: t("main.drop_title") }),
-      h("div", { class: "faint", text: t("main.drop_sub") }));
+    const { title, sub } = view && view.dropText ? view.dropText() : { title: t("main.drop_title"), sub: t("main.drop_sub") };
+    overlay = h("div", { class: "drop-overlay", "aria-hidden": "true" }, icon("download"), h("div", { text: title }),
+      h("div", { class: "faint", text: sub }));
     document.body.append(overlay);
   } else if (!show && overlay) {
     overlay.remove();
@@ -311,9 +332,9 @@ function showDropOverlay(show) {
 listen("tauri://drag-enter", () => showDropOverlay(true)).catch(() => {});
 listen("tauri://drag-leave", () => showDropOverlay(false)).catch(() => {});
 listen("tauri://drag-drop", () => showDropOverlay(false)).catch(() => {});
-listen("import-dropped", () => {
+listen("import-dropped", (dropped) => {
   showDropOverlay(false);
-  if (view && view.importDropped) view.importDropped();
+  if (view && view.importDropped) view.importDropped((dropped && dropped.files) || null);
   else toast(t("main.drop_locked"));
 });
 
@@ -358,6 +379,7 @@ function openHealth() {
 }
 // An automatic breach check found a saved password in a breach (the tray notification says it too).
 listen("breach-alert", (p) => {
+  if (view && view.loadFinds) view.loadFinds();
   const title = p && p.title ? String(p.title) : "";
   const text = p && p.text ? String(p.text) : "";
   const message = title && text ? `${title.replace(/[.!?。！？]$/, "")}. ${text}` : title || text;
@@ -367,6 +389,15 @@ listen("breach-alert", (p) => {
 // The breach notification was clicked.
 listen("show-health", openHealth);
 listen("lock-state", refresh);
+// Quit asks the window first (leaving.rs), and the X says that unsaved changes are still here.
+listen("quit-asked", async () => {
+  const unsaved = !!view && !!view.unsaved && view.unsaved();
+  if (unsaved && view.keepEdit) await view.keepEdit();
+  answerQuit(unsaved, unsaved && !!view.editKept && view.editKept());
+});
+listen("main-hidden", () => {
+  if (view && view.unsaved && view.unsaved()) invoke("unsaved_kept").catch(() => {});
+}).catch(() => {});
 listen("vaults-changed", refresh);
 // Hidden in the tray, the window may have slept through an unlock.
 onShown(refresh);
@@ -381,6 +412,7 @@ listen("hello-available", () => view && view.windowOpened && view.windowOpened()
 listen("vault-changed", () => {
   if (view && view.reload) view.reload({ quiet: true });
   if (view && view.loadPins) view.loadPins();
+  if (view && view.loadFinds) view.loadFinds();
 });
 // The extension's vault switcher: unlocked, the other vault's unlock opens over this one; locked,
 // the app already made it the active vault.

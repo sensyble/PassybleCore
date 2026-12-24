@@ -5,7 +5,7 @@
 // `openSettings(section)`, `openImport()`, `openGuide()`, `openRecovery()`; a missing action leaves its button out.
 
 import { h, icon, invoke, keyLabel, modal, mount, t, toast, errorText } from "../lib.js";
-import { hidden, isMac } from "../platform.js";
+import { hidden, isMac, onWindows } from "../platform.js";
 import { appKeys, commandLabel } from "./app-keys.js";
 
 const path = (...labels) => labels.join(" → ");
@@ -82,6 +82,9 @@ function content(id, ctx) {
       return {
         steps: [
           t("help.totp_1"),
+          onWindows()
+            ? t("help.totp_scan", { button: t("editor.scan_qr") })
+            : t("help.totp_picture", { picture: t("server.qr_from_picture"), clipboard: t("server.qr_from_clipboard") }),
           t("help.totp_2", { field: t("editor.totp") }),
           t("help.totp_3"),
           t("help.totp_4"),

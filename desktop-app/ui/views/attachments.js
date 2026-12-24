@@ -134,7 +134,9 @@ export class AttachmentsSection {
       }, icon("lock"), t("vault.locked"));
       content = h("div", { class: "card notes locked-secret" }, h("span", { class: "grow faint", text: tn("attachments.count", count) }), unlock);
     } else if (!this.saved) {
-      content = h("p", { class: "note-line" }, icon("info"), h("span", { text: t("attachments.save_first") }));
+      content = this.options.onSaveFirst
+        ? h("div", { class: "row" }, h("button", { class: "btn small", type: "button", title: t("attachments.save_first"), on: { click: () => this.options.onSaveFirst() } }, icon("plus"), t("attachments.save_and_add")))
+        : h("p", { class: "note-line" }, icon("info"), h("span", { text: t("attachments.save_first") }));
     } else if (!this.list.length) {
       // The item page keeps it to the heading and Add file; the editor says what fits.
       content = !this.editor ? null : h("p", { class: "faint attachments-empty", text: t("attachments.none", { size: sizeLimit(limits.maxFileBytes), count: formatNumber(limits.maxItemFiles) }) });
@@ -218,13 +220,20 @@ export class AttachmentsSection {
     if (cmd === "attachment_save_as" && r && r.saved) toast(t("attachments.saved", { name: r.name || a.name }));
   }
 
-  async add() {
+  /** Files can be attached here right now. */
+  get canAdd() {
+    const add = addState({ caps: this.caps, locked: this.locked, saved: this.saved, count: this.list.length, maxItemFiles: limitsOf(this.usage).maxItemFiles });
+    return !!this.el && this.el.isConnected && add.show && !add.disabled && !this.adding;
+  }
+
+  /** `cmd`: "attachment_add" asks for files, "attachment_add_dropped" takes those dropped on the window. */
+  async add(cmd = "attachment_add") {
     if (this.adding || !this.saved) return;
     this.adding = true;
     this.render();
     let r;
     try {
-      r = await invoke("attachment_add", { id: this.item.id });
+      r = await invoke(cmd, { id: this.item.id });
     } catch (e) {
       this.adding = false;
       this.render();

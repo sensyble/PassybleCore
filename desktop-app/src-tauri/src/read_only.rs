@@ -114,6 +114,10 @@ pub const ALLOWED: &[&str] = &[
     "passkey_provider_open",
     "i18n_state",
     "perf_painted",
+    // Keys and clicks in the window keep the vault open; nothing changes.
+    "note_input",
+    "quit_answer",
+    "unsaved_kept",
     "window_snap_layouts",
     "get_started",
     "get_started_show",
@@ -264,6 +268,8 @@ pub const ALLOWED: &[&str] = &[
     "qrscan_review",
     "qrscan_again",
     "qr_scan_screen",
+    "totp_qr_from_file",
+    "totp_qr_from_clipboard",
 ];
 
 /// Refused in read-only mode: edits, deletes, imports, merges, 2FA changes, sync and sync set-up, a new vault,
@@ -271,7 +277,9 @@ pub const ALLOWED: &[&str] = &[
 #[cfg_attr(not(test), allow(dead_code))]
 pub const BLOCKED: &[&str] = &[
     "breach_watch_set",
+    "breach_watch_read",
     "attachment_add",
+    "attachment_add_dropped",
     "attachment_rename",
     "attachment_remove",
     "account_keys_setup",
@@ -322,6 +330,7 @@ pub const BLOCKED: &[&str] = &[
     "import_text",
     "import_commit",
     "import_dropped",
+    "import_left_out_save",
     "import_with_password",
     "import_key_file",
     "merge_duplicates",
@@ -373,6 +382,7 @@ pub const BLOCKED: &[&str] = &[
     "shared_trust_confirm",
     "shared_signer_pin",
     "item_share",
+    "items_share",
     "direct_share_start",
     "org_invite",
     "org_invite_csv",

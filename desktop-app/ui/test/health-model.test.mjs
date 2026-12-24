@@ -96,8 +96,8 @@ test("master password tip: the change dialog of the vault or of the Passyble Ser
 });
 
 test("automatic breach checks: off unless Rust says on, found items with a count, most seen first", () => {
-  assert.deepEqual(breachWatch(null), { enabled: false, found: [] });
-  assert.deepEqual(breachWatch({ enabled: "yes" }), { enabled: false, found: [] });
+  assert.deepEqual(breachWatch(null), { enabled: false, found: [], unread: 0 });
+  assert.deepEqual(breachWatch({ enabled: "yes" }), { enabled: false, found: [], unread: 0 });
   const w = breachWatch({
     enabled: true,
     found: [

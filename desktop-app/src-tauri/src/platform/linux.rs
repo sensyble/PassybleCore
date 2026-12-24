@@ -12,6 +12,11 @@ use pass_linux::{connector, secret, session, tray, Error};
 
 use super::{HelloKeyError, Key, Target};
 
+/// A desktop notification; `Err` (for the log): nothing is shown.
+pub fn notify(text: &str, tag: &str, on_click: Box<dyn Fn() + Send>) -> Result<(), String> {
+    pass_linux::notify::show("Passyble", text, tag, on_click)
+}
+
 pub fn foreground_window() -> Option<Target> {
     None
 }

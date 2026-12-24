@@ -13,6 +13,14 @@ use windows_future::{AsyncStatus, IAsyncOperation};
 use super::{HelloKeyError, Key, Target};
 use crate::hello::focus::{self, FocusAction, FocusWatch, TopWindow, WindowSource, DIALOG_CLASS};
 
+/// The app's id on the Start menu shortcut the installer makes (installer-hooks.nsh), which names the notifications.
+const APP_ID: &str = "com.sensyble.pass";
+
+/// A system notification; `Err` (for the log): nothing is shown.
+pub fn notify(text: &str, tag: &str, on_click: Box<dyn Fn() + Send>) -> Result<(), String> {
+    pass_windows::notify::show(APP_ID, text, tag, on_click).map_err(|e| e.to_string())
+}
+
 pub fn foreground_window() -> Option<Target> {
     window::foreground().map(|w| Target {
         hwnd: w.hwnd,

@@ -14,11 +14,14 @@
 import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withoutStop, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { autoStartFailed, forgetFailedStart, listMayAskHello } from "./unlock-model.js";
-import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS } from "./editor.js";
+import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS, newerRows, openChangedDialog, theirKeys } from "./editor.js";
+import { draftOf, FLUSH_LIMIT_MS, layDraft, newDrafts } from "./drafts-model.js";
+import { mergeEdit, takeTheirs } from "./editor-model.js";
 import { generatorPanel } from "./generator.js";
+import { recentlyGenerated } from "./generated.js";
 import { openExportDialog } from "./export.js";
 import { HealthView } from "./health.js";
-import { matchesFilter, rowSubtitle, tagTree, unverifiedCopy } from "./items-model.js";
+import { copyFieldFor, matchesFilter, rowSubtitle, tagTree, unverifiedCopy } from "./items-model.js";
 import { dateExpired, detailRows, isTypedKind, kindLabel, qrPath, typeFilterLabel, typeFilters } from "./item-types-model.js";
 import { TrashView } from "./trash.js";
 import { AttachmentsSection, setFilesWaiting } from "./attachments.js";
@@ -44,19 +47,20 @@ import { Rail, railButton } from "./rail.js";
 import { setTitlebarTools } from "../titlebar.js";
 import { hidden as hiddenHere, isMac } from "../platform.js";
 import { commandKeys } from "./app-keys.js";
-import { acceptClick, filesWaiting, syncButton, syncToast, waitingCount } from "./sync-model.js";
+import { acceptClick, filesWaiting, sharedSync, syncButton, syncToast, waitingCount } from "./sync-model.js";
 import { LocalReminder } from "./local-reminder.js";
 import { googleSignIn } from "./google.js";
 import { SettingsView } from "./settings.js";
 import { openSignInAgainDialog } from "./signin.js";
 import { UnlockPanel } from "./unlock.js";
 import { openLinkDialog, openUnlinkDialog } from "./account-keys.js";
-import { whereText } from "./vault-where-model.js";
+import { closedVaults, whereText } from "./vault-where-model.js";
 import { vaultMenuActions } from "./vault-actions.js";
+import { breachWatch, healthButtonLabel } from "./health-model.js";
 import { escapeCloses, pressCloses } from "./menu-layers-model.js";
 import { MAX_PINS, pinnedFirst, rememberPins, togglePin } from "./pins-model.js";
 import { teamsButtonLabel, TeamsView } from "./teams.js";
-import { openDirectShareDialog, openItemShareDialog } from "./teams-dialogs.js";
+import { openDirectShareDialog, openItemShareDialog, openItemsShareDialog } from "./teams-dialogs.js";
 import { sayOnlyManager } from "./teams-handover.js";
 import {
   attentionCount,
@@ -67,8 +71,11 @@ import {
   itemRoleNote,
   vaultRoleNote,
   itemVaultId,
+  linkedErrorText,
   passwordNotices,
+  saveVaultChoices,
   shareTargets,
+  shareTargetsOfAll,
   showVaultNames,
   validVaultFilter,
 } from "./teams-model.js";
@@ -118,6 +125,21 @@ const softLocked = (status) => !!(status && status.locked && status.soft_locked)
 
 const PASSWORD_MASK = "••••••••••••";
 
+/** The first row in sight and how far it is scrolled; null for a list without rows. */
+export function listPlace(list) {
+  const edge = list.getBoundingClientRect().top;
+  const row = [...list.children].find((li) => li.dataset && li.dataset.id && li.getBoundingClientRect().bottom > edge);
+  return row ? { id: row.dataset.id, by: edge - row.getBoundingClientRect().top, top: list.scrollTop } : null;
+}
+
+/** Puts that row back where it was; a row that is gone leaves the list at the same height. */
+export function restorePlace(list, place) {
+  if (!place) return;
+  list.scrollTop = place.top;
+  const row = place.top > 0 ? [...list.children].find((li) => li.dataset && li.dataset.id === place.id) : null;
+  if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top + place.by;
+}
+
 /** Nothing revealed. `values`: secrets fetched for Show, by field name. */
 const hidden = (id = null) => ({ id, password: false, totp: false, values: {} });
 
@@ -141,6 +163,28 @@ function dismissHint(pairs) {
   }
 }
 
+let dropAsked = null;
+/** Dropped files with an item open: "attach", "import", or null, also when newer files are dropped meanwhile. */
+function askDropped(files, title) {
+  if (dropAsked) dropAsked.close();
+  return new Promise((resolve) => {
+    let answer = null;
+    const label = tn("main.drop_ask", files.length);
+    const m = dropAsked = modal({ label, cls: "narrow", onClose: () => { dropAsked = null; resolve(answer); } });
+    const pick = (value) => () => { answer = value; m.close(); };
+    const attach = h("button", { class: "btn primary", type: "button", text: t("main.drop_attach"), on: { click: pick("attach") } });
+    mount(m.box,
+      h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("fileText")), h("h2", { class: "grow", text: label })),
+      h("p", { text: t("main.drop_into", { title }) }),
+      h("p", { class: "muted drop-names", text: files.join(", ") }),
+      h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }),
+        h("button", { class: "btn", type: "button", text: t("import.import"), on: { click: pick("import") } }),
+        attach));
+    attach.focus();
+  });
+}
+
 function rowBadges(item, vaultName = null) {
   const caps = itemCaps(item);
   return h(
@@ -161,6 +205,16 @@ function lockedCap(label, onClick) {
 }
 
 const TAGS_SHOWN = 3;
+/** The draft of the editor a lock closed. Kept over a full lock, which builds this view anew; only its id. */
+let setAside = null;
+
+/** Text is selected on the page or in a field: Ctrl+C is about that. */
+function textSelected() {
+  const field = document.activeElement;
+  if (field && typeof field.selectionStart === "number" && field.selectionStart !== field.selectionEnd) return true;
+  return !!String(window.getSelection() || "");
+}
+
 export class VaultView {
   constructor(root, status, onLockChange) {
     this.root = root;
@@ -171,6 +225,8 @@ export class VaultView {
     this.filter = "all";
     this.tagFilter = null;
     this.allItems = [];
+    /** Edits that were never saved (`drafts_list`). */
+    this.drafts = [];
     // Items whose star is being changed.
     this.starring = new Set();
     this.selectedId = null;
@@ -237,13 +293,15 @@ export class VaultView {
     });
     this.signInNeeded = false;
     this.signedOut = false;
-    this.offer = h("div", { hidden: true });
-    this.linkOffer = h("div", { hidden: true });
-    this.ruleCard = h("div", { hidden: true });
+    // Notes above the list: styles.css shows the first of them only, so the list stays in sight.
+    this.offer = h("div", { class: "side-note", hidden: true });
+    this.linkOffer = h("div", { class: "side-note", hidden: true });
+    this.ruleCard = h("div", { class: "side-note", hidden: true });
     this.localReminder = new LocalReminder({ onSetUp: (vault) => this.setUpSync(vault) });
     this.multi = new Set();
     this.selectBar = h("div", { class: "select-bar", role: "toolbar", "aria-label": t("vault.selected_items"), hidden: true });
-    this.mergeHint = h("div", { hidden: true });
+    this.localReminder.el.classList.add("side-note");
+    this.mergeHint = h("div", { class: "side-note", hidden: true });
     this.suggestions = [];
     this.gearBtn = railButton("gear", withShortcut(t("rail.settings"), "Mod+,"), () => this.showSettings(), "nav-settings");
     this.gearBtn.classList.add("has-badge");
@@ -273,6 +331,10 @@ export class VaultView {
     this.teamsBadge = h("span", { class: "badge-dot", hidden: true, "aria-hidden": "true" });
     this.teamsBtn.append(this.teamsBadge);
     this.teamsBtn.hidden = true;
+    this.healthBtn = railButton("health", t("health.title"), () => this.showHealth(), "nav-health");
+    this.healthBtn.classList.add("has-badge");
+    this.healthBadge = h("span", { class: "badge-dot", hidden: true, "aria-hidden": "true" });
+    this.healthBtn.append(this.healthBadge);
 
     this.rail = new Rail([
       [
@@ -281,7 +343,7 @@ export class VaultView {
       ],
       [
         ["generator", railButton("dice", t("rail.generator"), () => this.showGenerator(), "nav-generator")],
-        ["health", railButton("health", t("health.title"), () => this.showHealth(), "nav-health")],
+        ["health", this.healthBtn],
         ["trash", railButton("trash", t("trash.title"), () => this.showTrash(), "nav-trash")],
         ["teams", this.teamsBtn],
       ],
@@ -308,9 +370,9 @@ export class VaultView {
           { class: "sidebar" },
           h("div", { class: "sidebar-top" }, this.filters, this.tagPanel),
           this.settingsNav,
-          this.offer,
           this.ruleCard,
           this.linkOffer,
+          this.offer,
           this.localReminder.el,
           this.mergeHint,
           this.selectBar,
@@ -336,8 +398,10 @@ export class VaultView {
     this.showEmpty();
     this.reload();
     this.loadTeams();
+    this.loadFinds();
     this.loadAccount();
     this.search.focus();
+    if (!this.locked) this.bringEditBack();
   }
 
   async loadAccount() {
@@ -352,6 +416,18 @@ export class VaultView {
     this.accountBtn.title = label;
     this.accountBtn.setAttribute("aria-label", label);
     mount(this.accountBtn, avatar(email), h("span", { class: "grow ellipsis", text: email }));
+  }
+
+  /** The dot on Password health: finds of the automatic checks nobody has looked at. Locked, it stays as it was. */
+  async loadFinds() {
+    if (this.destroyed || this.locked) return;
+    const seq = (this.findsSeq = (this.findsSeq || 0) + 1);
+    const watch = await invoke("breach_watch_status").then(breachWatch, () => null);
+    if (!watch || this.destroyed || seq !== this.findsSeq) return;
+    this.healthBadge.hidden = !watch.unread;
+    const label = healthButtonLabel(watch.unread);
+    this.healthBtn.title = label;
+    this.healthBtn.setAttribute("aria-label", label);
   }
 
   /** The Teams and Family overview and open vaults, reloaded after an unlock and on `teams-changed`. */
@@ -372,7 +448,10 @@ export class VaultView {
     // Soft-locked: keep what was known (the list keeps its vault names).
     if (this.locked && this.teams) return;
     this.teams = overview;
+    const wereOpen = this.openVaults.length;
     this.openVaults = Array.isArray(vaults) ? vaults : [];
+    // A shared vault's drafts are listed while it is open.
+    if (this.openVaults.length !== wereOpen) this.loadDrafts();
     if (pins) this.setPins(pins.pins);
     const filter = validVaultFilter(this.vaultFilter, this.openVaults);
     const filterChanged = filter !== this.vaultFilter;
@@ -387,7 +466,9 @@ export class VaultView {
     this.teamsBtn.setAttribute("aria-label", label);
     this.renderFilters();
     this.renderRuleCard();
+    this.paintSync();
     if (filterChanged || showVaultNames(this.openVaults)) this.renderList();
+    this.paintPageActions();
   }
 
   async loadPins() {
@@ -509,6 +590,33 @@ export class VaultView {
     const id = r.item_id || item.id;
     if (this.items.some((i) => i.id === id)) this.select(id);
     return r;
+  }
+
+  /** The selected items, and where `mode` can put at least one of them. */
+  selectedTargets(mode) {
+    const items = [...this.multi].map((id) => this.known.get(id)).filter(Boolean);
+    const policy = this.teams && this.teams.password_policy;
+    return { items, targets: shareTargetsOfAll(items, this.openVaults, mode, policy && policy.blocked_vaults) };
+  }
+
+  async shareSelected(mode) {
+    if (this.locked) return this.withUnlock(() => this.shareSelected(mode));
+    const { items } = this.selectedTargets(mode);
+    if (!items.length) return undefined;
+    const open = mode === "move" && (this.mode === "detail" || this.mode === "edit") && items.some((i) => i.id === this.selectedId);
+    const go = async () => {
+      const r = await openItemsShareDialog(items, this.openVaults, mode, this.teams && this.teams.password_policy);
+      if (!r) return;
+      this.multi = new Set();
+      await this.reload();
+      this.loadTeams();
+      // The open item went to another vault, where it has a new id.
+      if (this.selectedId && this.mode === "detail" && !this.known.has(this.selectedId)) {
+        this.selectedId = null;
+        this.showEmpty();
+      }
+    };
+    return open ? this.leave(go) : go();
   }
 
   async shareWithPerson(item) {
@@ -741,14 +849,14 @@ export class VaultView {
       return;
     }
     if (this.locked) this.openLockMenu();
-    else invoke("lock");
+    else this.lockNow();
   }
 
   openLockMenu() {
     const actions = [];
     if (!this.locked) {
       const keeps = !(this.status && this.status.keep_list === false);
-      actions.push(["lock", t("tray.lock"), () => invoke("lock"), "", keeps ? t("vault.lock_keeps_list") : ""]);
+      actions.push(["lock", t("tray.lock"), () => this.lockNow(), "", keeps ? t("vault.lock_keeps_list") : ""]);
     }
     actions.push(["lock", t("tray.lock_completely"), () => this.lockCompletely(), "", t("vault.lock_completely_hint")]);
     const r = this.lockBtn.getBoundingClientRect();
@@ -756,13 +864,117 @@ export class VaultView {
   }
 
   /** "Lock completely" (Ctrl+Shift+L): also forgets the copy kept for the next start; no Windows Hello right away (the user locked on purpose). */
-  lockCompletely() {
-    // A lock never waits for an answer: unsaved changes go, and the toast says so.
-    if (this.unsaved()) toast(t("vault.edit_discarded"), "", 6000);
+  async lockCompletely() {
+    // A lock never waits for an answer: an edit comes back after the unlock, what no draft keeps goes, and the toast says which.
+    await this.keepEdit();
+    if (this.unsaved()) toast(t(this.editKept() ? "vault.edit_kept" : "vault.edit_discarded"), "", 6000);
     Promise.resolve(invoke("lock", { full: true, forget: true })).catch(() => {});
   }
 
+  async lockNow() {
+    await this.keepEdit();
+    Promise.resolve(invoke("lock")).catch(() => {});
+  }
+
+  /** Writes the open edit's draft before the window locks; a slow drive never holds the lock up. */
+  async keepEdit() {
+    const keeper = this.mode === "edit" && this.editor && this.editor.keeper;
+    if (keeper) await Promise.race([keeper.flush(), new Promise((r) => { setTimeout(r, FLUSH_LIMIT_MS); })]);
+  }
+
+  /** Whether the open edit is kept as a draft: a lock or Quit doesn't lose it. */
+  editKept() {
+    return this.mode === "edit" && !!this.editor && !!this.editor.keeper && this.editor.keeper.kept;
+  }
+
+  /** The open edit goes with the lock: its draft comes back after the unlock (`bringEditBack`). */
+  setEditAside() {
+    const { editor } = this;
+    if (this.mode !== "edit" || !editor || !editor.keeper) return;
+    editor.keeper.stop();
+    if (editor.dirty && editor.keeper.id) setAside = editor.keeper.id;
+  }
+
+  /** The drafts, for the pages that offer them. */
+  async loadDrafts() {
+    const seq = (this.draftSeq = (this.draftSeq || 0) + 1);
+    const drafts = this.locked ? [] : await invoke("drafts_list").catch(() => []);
+    if (seq !== this.draftSeq || this.destroyed) return;
+    this.drafts = Array.isArray(drafts) ? drafts : [];
+    this.paintDrafts();
+  }
+
+  /** After an unlock: the editor that was open before the lock opens again, unless the user is on to something else. */
+  async bringEditBack() {
+    const id = setAside;
+    setAside = null;
+    const asked = this.unlockingFor;
+    await this.loadDrafts();
+    const find = () => id && this.drafts.find((d) => d.id === id);
+    // One of a shared vault is listed once that vault is open.
+    if (id && !find()) {
+      await this.loadTeams();
+      await this.loadDrafts();
+    }
+    const draft = find();
+    if (!draft || asked || this.destroyed || this.locked) return;
+    if ((this.mode !== "empty" && this.mode !== "detail") || document.querySelector(".modal-backdrop, .menu")) return;
+    this.openDraft(draft);
+  }
+
+  /** What the page on show offers: the item's own unsaved changes, or on the start page the new items nobody saved. */
+  paintDrafts() {
+    const slot = this.draftSlot;
+    if (!slot || !slot.isConnected) return;
+    const list = this.locked ? [] : this.mode === "detail" ? [draftOf(this.drafts, this.current && this.current.id)].filter(Boolean)
+      : this.mode === "empty" ? newDrafts(this.drafts) : [];
+    const all = list.length < 2 ? null
+      : h("div", { class: "row draft-all" },
+        h("span", { class: "faint grow", text: t("draft.kept") }),
+        h("button", { class: "btn small ghost", type: "button", text: t("draft.discard_all"), on: { click: () => this.discardDraft(...list) } }));
+    mount(slot, all, list.map((d) => h("div", { class: "locked-note draft-note", role: "note" },
+      icon("history"),
+      h("div", { class: "grow" },
+        d.item_id ? null : h("div", { class: "ellipsis", text: d.title || (KINDS.find(([k]) => k === d.kind) || KINDS[0])[1] }),
+        h("div", { class: d.item_id ? "" : "faint", text: `${t(d.item_id ? "draft.unsaved" : "draft.new_unsaved")} · ${agoText(d.changed_at)}` }),
+        all ? null : h("div", { class: "faint", text: t("draft.kept") })),
+      h("div", { class: "actions" },
+        h("button", { class: "btn small ghost", type: "button", text: t("editor.discard_confirm"), on: { click: () => this.discardDraft(d) } }),
+        h("button", { class: "btn small", type: "button", text: t("editor.keep_editing"), on: { click: () => this.openDraft(d) } })))));
+  }
+
+  async discardDraft(...drafts) {
+    if (!(await confirmDiscard())) return;
+    for (const { id } of drafts) await invoke("draft_discard", { id }).catch((e) => toast(errorText(e), "error"));
+    this.loadDrafts();
+  }
+
+  /** Goes on with a draft: in the item's editor, or in a new item's. */
+  openDraft(draft) {
+    if (this.locked) return this.withUnlock(() => this.openDraft(draft));
+    return this.leave(() => (draft.item_id ? this.edit({ id: draft.item_id }) : this.edit(null, draft.kind, { draft })));
+  }
+
+  /**
+   * The form with draft `d` in it, for an editor that opened on the item as it is now. What changed on both sides is the
+   * user's choice; null: they left the draft for later, or dropped it.
+   */
+  async draftForm(d, editor) {
+    const { base, mine, summary } = d;
+    const form = editor.collect({ peek: true });
+    const edited = layDraft(form, mine, base);
+    if (!summary.base_changed || !summary.item_id) return edited;
+    const before = layDraft(form, base, mine);
+    const merged = mergeEdit({ loaded: before, fresh: form, base: before, mine: edited });
+    const rows = newerRows(merged.theirs, form, merged.item);
+    if (!rows.length) return merged.item;
+    const choice = await openChangedDialog(rows, { draft: true });
+    if (choice === "newer") invoke("draft_discard", { id: summary.id }).catch(() => {});
+    return choice === "save" ? takeTheirs(merged.item, form, theirKeys(rows)) : null;
+  }
+
   destroy() {
+    this.setEditAside();
     this.destroyed = true;
     this.rail.destroy();
     setTitlebarTools();
@@ -784,6 +996,9 @@ export class VaultView {
     this.stopLive();
     this.reveal = hidden();
     const lostEdit = !!this.unsaved();
+    const kept = this.editKept();
+    this.setEditAside();
+    this.drafts = [];
     const id = (this.mode === "detail" || this.mode === "edit") && this.selectedId ? this.selectedId : null;
     if (this.importView && this.mode === "import") this.importView.destroy();
     this.editor = null;
@@ -797,14 +1012,16 @@ export class VaultView {
     } else {
       this.showEmpty();
     }
-    if (lostEdit) toast(t("vault.edit_discarded"), "", 6000);
+    if (lostEdit) toast(t(kept ? "vault.edit_kept" : "vault.edit_discarded"), "", 6000);
     this.reload();
   }
 
   onUnlocked() {
+    this.bringEditBack();
     if (this.unlockDialog) this.unlockDialog.done(true);
     this.reload();
     this.loadTeams();
+    this.loadFinds();
     if (this.mode === "empty" && !this.getStarted && this.status.get_started) this.showEmpty();
     if (this.mode === "detail" && this.current) {
       const id = this.current.id;
@@ -844,7 +1061,13 @@ export class VaultView {
 
   /** Runs `action` with the vault unlocked, after the unlock dialog if needed; cancelled means nothing happens. */
   async withUnlock(action) {
-    if (this.locked && !(await this.unlock({ hello: true }))) return undefined;
+    if (this.locked) {
+      // The unlock is for `action`: an edit set aside is offered, not opened over it.
+      this.unlockingFor = true;
+      const open = await this.unlock({ hello: true });
+      this.unlockingFor = false;
+      if (!open) return undefined;
+    }
     if (this.destroyed) return undefined;
     return action();
   }
@@ -985,11 +1208,19 @@ export class VaultView {
       toast(shown.text, shown.kind);
       this.reload();
     } catch (e) {
-      this.syncStatus({ last_error: errorText(e) });
+      const text = errorText(e);
+      this.syncStatus({ last_error: text });
+      this.syncFailed(text);
     } finally {
       this.syncRunning = false;
       this.renderSyncBtn();
     }
+  }
+
+  /** Why a sync the user asked for failed, where they look; Settings, Sync has what helps. */
+  syncFailed(text) {
+    const open = { label: t("settings.title"), icon: "gear", onClick: () => this.showSettings({ section: "sync" }) };
+    toast(text, "error", 0, this.mode === "settings" ? {} : { action: open });
   }
 
   syncStatus(status) {
@@ -1002,6 +1233,11 @@ export class VaultView {
     this.paintSync();
   }
 
+  /** The shared vaults that don't sync (sync-model.js). */
+  sharedSync() {
+    return sharedSync(this.teams, linkedErrorText);
+  }
+
   /** The Sync button, the pill in the sidebar and the notes about waiting files, from what is known now. */
   paintSync() {
     const status = this.syncState || {};
@@ -1010,6 +1246,7 @@ export class VaultView {
     if (this.settingsView) this.settingsView.filesWaiting(this.waiting);
     if (this.syncBtn) this.renderSyncBtn();
     const pill = this.syncPill;
+    const shared = this.sharedSync();
     if (status.signed_out && !status.running) {
       pill.hidden = false;
       pill.className = "pill warn";
@@ -1030,6 +1267,16 @@ export class VaultView {
       pill.className = "pill warn";
       pill.title = t("vault.pill_error_title", { error: withoutStop(status.last_error) });
       mount(pill, icon("cloud"), t("vault.pill_error"));
+    } else if (shared.failed.length) {
+      pill.hidden = false;
+      pill.className = "pill warn";
+      pill.title = shared.failed.map((v) => v.text).join("\n");
+      mount(pill, icon("cloudOff"), tn("sync.shared_failed_short", shared.failed.length));
+    } else if (shared.waiting.length) {
+      pill.hidden = false;
+      pill.className = "pill";
+      pill.title = shared.waiting.map((v) => v.text).join("\n");
+      mount(pill, icon("clock"), t("sync.shared_waiting_short"));
     } else if (waitingCount(this.waiting)) {
       const count = waitingCount(this.waiting);
       pill.hidden = false;
@@ -1212,6 +1459,44 @@ export class VaultView {
     return [...items.filter((i) => i.favorite), ...items.filter((i) => !i.favorite)];
   }
 
+  /** How many matches of the search the filter keeps out of the list. */
+  outsideFilter() {
+    return this.itemsQuery && this.filterParts().length ? this.items.length - this.visibleItems().length : 0;
+  }
+
+  /** Under a search's matches: those the filter hides, one click away. */
+  outsideRow() {
+    const n = this.outsideFilter();
+    if (!n) return null;
+    return h("li", { class: "list-more", role: "presentation" },
+      h("button", { class: "btn small ghost", type: "button", title: t("vault.filter_clear"), on: { click: () => { this.clearFilters(); this.search.focus(); } } },
+        tn("vault.filter_outside", n)));
+  }
+
+  /** What an empty list says while the vault has items: the filter that hides matches, or the vaults a search leaves out. */
+  noMatches() {
+    const outside = this.outsideFilter();
+    const closed = this.itemsQuery && !this.locked ? closedVaults(this.status && this.status.vaults, this.openVaults) : [];
+    let action = null;
+    if (this.filterParts().length) {
+      action = h("button", { class: "btn small", type: "button", on: { click: () => this.clearFilters() } }, t("vault.filter_clear"));
+    } else if (closed.length) {
+      action = h("button", { class: "btn small", type: "button", "aria-haspopup": "menu", on: { click: () => this.openVaultMenu(action) } }, t("vault.switch_title"));
+    }
+    const text = outside ? tn("vault.filter_outside", outside) : closed.length ? tn("vault.not_searched", closed.length) : null;
+    return emptyNote("search", t("quickpick.no_matches"), text, action);
+  }
+
+  /** Shows a login that was just added in the list: a search or filter that hides it goes. An edited one can leave its filter. */
+  async revealAdded(id) {
+    if (this.visibleItems().some((i) => i.id === id)) return;
+    const searched = !this.items.some((i) => i.id === id) && !!this.search.value;
+    this.clearFilters();
+    if (!searched) return;
+    this.search.value = "";
+    await this.reload();
+  }
+
   /** Whether the vault has items at all: a search that finds none doesn't make it empty. */
   hasItems() {
     return this.items.length > 0 || (!!this.itemsQuery && this.allItems.length > 0);
@@ -1226,15 +1511,11 @@ export class VaultView {
     this.listHead.textContent = this.countText;
     if (this.tagCount) this.tagCount.textContent = this.countText;
     if (!items.length) {
-      const filtered = this.hasItems();
       mount(this.list, h("li", { class: "empty" },
-        filtered
-          ? emptyNote("search", t("quickpick.no_matches"), null, this.filterParts().length
-            ? h("button", { class: "btn small", type: "button", on: { click: () => this.clearFilters() } }, t("vault.filter_clear"))
-            : null)
-          : emptyNote("key", t("vault.empty_title"), t("vault.empty_text"))));
+        this.hasItems() ? this.noMatches() : emptyNote("key", t("vault.empty_title"), t("vault.empty_text"))));
       return;
     }
+    const place = listPlace(this.list);
     mount(
       this.list,
       items.map((item) => {
@@ -1272,10 +1553,27 @@ export class VaultView {
           more,
         );
       }),
+      this.outsideRow(),
     );
     watchIcons(this.list);
+    this.keepPlace(place);
+  }
+
+  /**
+   * Where the list stands after it was drawn again: at the open item if another one was opened or the list shows
+   * something else (a search, a filter), else where it was, whatever a sync or a Ctrl+click changed.
+   */
+  keepPlace(place) {
+    const shows = JSON.stringify([this.itemsQuery || "", this.filter, this.vaultFilter, this.tagFilter]);
     const sel = this.list.querySelector(".selected");
+    if (shows === this.placeShows) {
+      restorePlace(this.list, place);
+      if (!sel || this.selectedId === this.placeAt) return;
+    }
+    this.placeShows = shows;
+    this.placeAt = sel ? this.selectedId : null;
     if (sel) sel.scrollIntoView({ block: "nearest" });
+    else this.list.scrollTop = 0;
   }
 
   rowStar(item) {
@@ -1346,7 +1644,7 @@ export class VaultView {
     switch (name) {
       case "search": this.search.focus(); this.search.select(); return true;
       case "new": this.newItem("login"); return true;
-      case "lock": if (!this.locked) invoke("lock"); return true;
+      case "lock": if (!this.locked) this.lockNow(); return true;
       case "lock_full": this.lockCompletely(); return true;
       case "settings": this.showSettings(); return true;
       case "help": this.showSettings({ page: "help" }); return true;
@@ -1356,8 +1654,23 @@ export class VaultView {
         this.edit(this.current);
         return true;
       case "trash": return this.trashKey(e);
+      case "copy_username": return this.copyKey("username");
+      case "copy_password": return this.copyKey("password");
+      case "copy_code": return this.copyKey("totp");
       default: return false;
     }
+  }
+
+  /** Copies a field of the open item, or of the one chosen in the list. False: the key stays the page's own (Ctrl+C with text selected). */
+  copyKey(field) {
+    if (!["detail", "empty"].includes(this.mode) || document.querySelector(".modal-backdrop")) return false;
+    if (field === "username" && textSelected()) return false;
+    const item = this.known.get(this.selectedId) || this.items.find((i) => i.id === this.selectedId);
+    if (!item || this.multi.size) return false;
+    const copy = copyFieldFor(item, field, itemCaps(item));
+    if (copy.why) toast(copy.why);
+    else this.copyFor(item.id, field, copy.label);
+    return true;
   }
 
   trashKey(e) {
@@ -1395,11 +1708,12 @@ export class VaultView {
     return true;
   }
 
-  /** Whether the editor, Settings or a Team's policies have changes that aren't saved. */
+  /** Whether the editor, Settings, a Team's policies or an import's review have changes that aren't saved. */
   unsaved() {
     return (this.mode === "edit" && !!this.editor && this.editor.dirty)
       || (this.mode === "settings" && !!this.settingsView && this.settingsView.unsaved())
-      || (this.mode === "teams" && !!this.teamsView && this.teamsView.unsaved());
+      || (this.mode === "teams" && !!this.teamsView && this.teamsView.unsaved())
+      || (this.mode === "import" && !!this.importView && this.importView.unsaved());
   }
 
   /** Runs `go` at once, or, with unsaved changes, only after the user chose to discard them. */
@@ -1410,6 +1724,7 @@ export class VaultView {
     return confirmDiscard().then((discard) => {
       this.askingLeave = false;
       if (!discard || this.destroyed) return undefined;
+      if (this.mode === "edit" && this.editor && this.editor.dropDraft) this.editor.dropDraft();
       // `go` may pass through other guarded steps: the user has answered for all of them.
       this.leaving = true;
       try {
@@ -1454,6 +1769,7 @@ export class VaultView {
       this.pane,
       h("div", { class: "center-screen" },
         h("div", { class: "empty-wrap" },
+        this.draftSlot = h("div", { class: "draft-slot" }),
         this.getStarted ? this.getStarted.el : null,
         h("div", { class: "empty-state" },
           h("span", { class: "empty-icon" }, icon(any ? "key" : "plus")),
@@ -1468,6 +1784,7 @@ export class VaultView {
             autoTypeKeys ? [h("dt", {}, h("kbd", { text: keyLabel(autoTypeKeys) })), h("dd", { text: t("vault.auto_type_any") })] : null),
           h("p", { class: "faint", text: t("vault.drop_hint") })))),
     );
+    this.paintDrafts();
   }
 
   tutorialContext() {
@@ -1521,33 +1838,43 @@ export class VaultView {
     this.openItemMenu(item, r.left + 40, r.bottom - 4);
   }
 
-  itemMenuActions(item) {
+  /** Move or copy to another vault, share with a person: what `item`'s vault, role and the Team's rules allow. */
+  shareActions(item) {
+    const caps = itemCaps(item);
+    const policy = this.teams && this.teams.password_policy;
+    const blocked = (policy && policy.blocked_vaults) || [];
+    const actions = [];
+    if (shareTargets(item, this.openVaults, "move", blocked).length) actions.push(["share", t("share.move_to_vault"), () => this.shareItem(item, "move")]);
+    if (shareTargets(item, this.openVaults, "copy", blocked).length) actions.push(["copy", t("share.copy_to_vault"), () => this.shareItem(item, "copy")]);
+    if (this.teams && this.teams.visible && caps.reveal && directShareAllowed(policy)) actions.push(["userPlus", t("share.with_person"), () => this.shareWithPerson(item)]);
+    return actions;
+  }
+
+  /** `page`: the menu of the item's own page, which has its copy buttons, star and Edit in sight. */
+  itemMenuActions(item, { page = false } = {}) {
     const login = item.kind === "login";
     // A view or fill member's item: nothing that changes it; fill only: no password, card number or code either.
     const caps = itemCaps(item);
     const actions = [];
-    if (login && item.username) actions.push(["user", t("vault.copy_username"), () => this.copyFor(item.id, "username", t("field.username"))]);
-    if (login && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
-    if (login && item.has_totp) actions.push(["timer", t("vault.copy_totp"), () => this.copyFor(item.id, "totp", t("vault.code"))]);
-    if (caps.reveal && item.kind === "card" && item.card && item.card.last4) actions.push(["creditCard", t("vault.copy_card_number"), () => this.copyFor(item.id, "card_number", t("card.number"))]);
-    if (caps.reveal && item.kind === "card") actions.push(["key", t("vault.copy_security_code"), () => this.copyFor(item.id, "card_code", t("vault.security_code"))]);
-    if (item.kind === "identity" && item.identity && identityName(item.identity)) actions.push(["user", t("vault.copy_name"), () => this.copyFor(item.id, "identity.full_name", t("identity.group_name"))]);
-    if (item.kind === "identity" && item.identity && item.identity.email) actions.push(["mail", t("vault.copy_email"), () => this.copyFor(item.id, "identity.email", t("identity.email"))]);
-    if (isTypedKind(item.kind) && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
-    if (actions.length) actions.push("sep");
-    if (this.multi.size > 1 && this.multi.has(item.id)) return actions.concat(this.selectionMenuActions());
-    if (caps.edit) {
+    if (!page) {
+      if (login && item.username) actions.push(["user", t("vault.copy_username"), () => this.copyFor(item.id, "username", t("field.username"))]);
+      if (login && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
+      if (login && item.has_totp) actions.push(["timer", t("vault.copy_totp"), () => this.copyFor(item.id, "totp", t("vault.code"))]);
+      if (caps.reveal && item.kind === "card" && item.card && item.card.last4) actions.push(["creditCard", t("vault.copy_card_number"), () => this.copyFor(item.id, "card_number", t("card.number"))]);
+      if (caps.reveal && item.kind === "card") actions.push(["key", t("vault.copy_security_code"), () => this.copyFor(item.id, "card_code", t("vault.security_code"))]);
+      if (item.kind === "identity" && item.identity && identityName(item.identity)) actions.push(["user", t("vault.copy_name"), () => this.copyFor(item.id, "identity.full_name", t("identity.group_name"))]);
+      if (item.kind === "identity" && item.identity && item.identity.email) actions.push(["mail", t("vault.copy_email"), () => this.copyFor(item.id, "identity.email", t("identity.email"))]);
+      if (isTypedKind(item.kind) && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
+      if (actions.length) actions.push("sep");
+      if (this.multi.size > 1 && this.multi.has(item.id)) return actions.concat(this.selectionMenuActions());
+    }
+    if (caps.edit && !page) {
       actions.push(["edit", t("common.edit"), () => this.editFromList(item.id)]);
       actions.push([item.favorite ? "star" : "starFilled", item.favorite ? t("favorites.remove") : t("favorites.add"), () => this.toggleFavorite(item.id)]);
     }
     if (caps.reveal) actions.push(["copy", t("vault.duplicate"), () => this.duplicateItem(item.id)]);
     if (caps.edit) actions.push(["merge", t("vault.merge_with"), () => this.mergeWith(item)]);
-    const teamsActions = [];
-    const policy = this.teams && this.teams.password_policy;
-    const blocked = (policy && policy.blocked_vaults) || [];
-    if (shareTargets(item, this.openVaults, "move", blocked).length) teamsActions.push(["share", t("share.move_to_vault"), () => this.shareItem(item, "move")]);
-    if (shareTargets(item, this.openVaults, "copy", blocked).length) teamsActions.push(["copy", t("share.copy_to_vault"), () => this.shareItem(item, "copy")]);
-    if (this.teams && this.teams.visible && caps.reveal && directShareAllowed(policy)) teamsActions.push(["userPlus", t("share.with_person"), () => this.shareWithPerson(item)]);
+    const teamsActions = this.shareActions(item);
     const sep = () => { if (actions.length && actions[actions.length - 1] !== "sep") actions.push("sep"); };
     if (teamsActions.length) {
       sep();
@@ -1555,10 +1882,40 @@ export class VaultView {
     }
     if (caps.edit) {
       sep();
-      actions.push(["trash", t("vault.move_to_trash"), () => this.deleteFromList(item), "danger", keyLabel(commandKeys("trash", isMac()))]);
+      actions.push(["trash", t("vault.move_to_trash"), () => this.deleteFromList(item), "danger", page ? "" : keyLabel(commandKeys("trash", isMac()))]);
     }
     if (actions[actions.length - 1] === "sep") actions.pop();
     return actions;
+  }
+
+  /** Share and "..." on the item's page. The open vaults and the Team's rules can come after the page: drawn again then. */
+  paintPageActions() {
+    const slot = this.pageActions;
+    if (!slot || this.mode !== "detail" || !this.current) return;
+    const item = this.current;
+    const menu = (iconName, label, actions, text) => {
+      const btn = h("button", {
+        class: text ? "btn" : "btn icon ghost",
+        type: "button",
+        title: text ? null : label,
+        "aria-label": text ? null : label,
+        "aria-haspopup": "menu",
+        "aria-expanded": "false",
+        on: { click: () => {
+          if (this.skipAnchorClick === btn && Date.now() - this.skipAnchorAt < 1000) {
+            this.skipAnchorClick = null;
+            return;
+          }
+          const r = btn.getBoundingClientRect();
+          this.openMenu(actions(), r.left, r.bottom + 4, label, { anchor: btn });
+          btn.setAttribute("aria-expanded", "true");
+        } },
+      }, icon(iconName), text);
+      return btn;
+    };
+    mount(slot,
+      this.shareActions(item).length ? menu("share", t("share.title", { title: item.title || t("common.untitled") }), () => this.shareActions(item), t("share.submit")) : null,
+      this.itemMenuActions(item, { page: true }).length ? menu("more", t("vaults.options_for", { vault: item.title || t("common.untitled") }), () => this.itemMenuActions(item, { page: true })) : null);
   }
 
   selectionMenuActions() {
@@ -1566,6 +1923,8 @@ export class VaultView {
     const on = favoriteTarget(this.selectedFavorites());
     const actions = [[on ? "starFilled" : "star", on ? tn("vault.selected_add_favorites", n) : tn("vault.selected_remove_favorites", n), () => this.favoriteSelected()]];
     if (n === 2) actions.push(["merge", t("vault.merge_two_selected"), () => this.mergeSelected()]);
+    if (this.selectedTargets("move").targets.length) actions.push(["share", t("share.move_to_vault"), () => this.shareSelected("move")]);
+    if (this.selectedTargets("copy").targets.length) actions.push(["copy", t("share.copy_to_vault"), () => this.shareSelected("copy")]);
     actions.push("sep");
     actions.push(["trash", tn("vault.selected_to_trash", n), () => this.deleteSelected(), "danger"]);
     return actions;
@@ -1783,6 +2142,9 @@ export class VaultView {
     mount(this.selectBar,
       h("span", { class: "grow", text: tn("vault.n_selected", n) }),
       iconButton(on ? "star" : "starFilled", favoriteLabel(on), () => this.favoriteSelected(), "ghost small"),
+      n > 1 && this.selectedTargets("copy").targets.length
+        ? iconButton("share", tn("share.title_several", n), () => this.shareSelected(this.selectedTargets("move").targets.length ? "move" : "copy"), "ghost small")
+        : null,
       iconButton("trash", n === 1 ? t("vault.selected_one_to_trash") : tn("vault.selected_to_trash", n), () => this.deleteSelected(), "ghost small"),
       h("div", { class: "select-bar-end" }, merge,
         iconButton("close", withShortcut(t("vault.clear_selection"), t("keys.esc")), () => this.clearSelection(), "ghost small")));
@@ -2526,7 +2888,9 @@ export class VaultView {
             updated || kindText ? h("div", { class: "faint ellipsis", text: [kindText !== item.title ? kindText : "", updated].filter(Boolean).join(" · ") }) : null,
             vaultName ? h("div", { class: "faint ellipsis item-vault" }, icon("folder"), t("teams.in_vault", { vault: vaultName })) : null),
           fav,
-          caps.edit ? h("button", { class: "btn", type: "button", title: withShortcut(t("common.edit"), "Mod+E"), on: { click: () => this.edit(item) } }, icon("edit"), t("common.edit")) : null),
+          caps.edit ? h("button", { class: "btn", type: "button", title: withShortcut(t("common.edit"), "Mod+E"), on: { click: () => this.edit(item) } }, icon("edit"), t("common.edit")) : null,
+          this.pageActions = h("span", { class: "page-actions" })),
+        this.draftSlot = h("div", { class: "draft-slot" }),
         lockedNote,
         roleNote ? h("div", { class: "locked-note role-note", role: "note" }, icon(caps.fillOnly ? "fill" : "eye"), h("span", { class: "grow", text: roleNote })) : null,
         this.tagChips(item),
@@ -2549,6 +2913,8 @@ export class VaultView {
         del ? h("div", { class: "row" }, h("span", { class: "spacer" }), del) : null,
       ),
     );
+    this.paintPageActions();
+    this.paintDrafts();
     watchIcons(this.pane);
   }
 
@@ -2652,9 +3018,18 @@ export class VaultView {
     }
   }
 
-  async edit(item, kind = "login") {
-    if (this.locked) return this.withUnlock(() => this.edit(item, kind));
+  /** `draft`: the draft of a new item to go on with; `fill`: a new item's first values. An item's own draft is always gone on with. */
+  async edit(item, kind = "login", { draft = null, fill = null } = {}) {
+    if (this.locked) return this.withUnlock(() => this.edit(item, kind, { draft, fill }));
     let shown = null;
+    if (item && item.id) {
+      // Read again: the first write of this edit would replace a draft that isn't known here yet.
+      const { mode, selectedId } = this;
+      await this.loadDrafts();
+      if (this.destroyed || this.locked || this.mode !== mode || this.selectedId !== selectedId) return;
+    }
+    const own = item && item.id ? draftOf(this.drafts, item.id) : draft;
+    let opened = null;
     if (item && item.id) {
       const { mode, selectedId } = this;
       // Edit the current version, whole (card number and codes, hidden fields), not the copy
@@ -2669,11 +3044,19 @@ export class VaultView {
       // Meanwhile the user opened something else, or a second Edit got here first.
       if (this.destroyed || this.locked || this.mode !== mode || this.selectedId !== selectedId) return;
     }
+    if (own) {
+      const { mode, selectedId } = this;
+      // Gone meanwhile (saved in another window, too old): the editor opens without it.
+      opened = await invoke("draft_open", { id: own.id }).catch(() => null);
+      // A new item's vault is chosen among the open ones: right after an unlock they aren't known yet.
+      if (opened && !own.item_id && !this.openVaults.length) await this.loadTeams();
+      if (this.destroyed || this.locked || this.mode !== mode || this.selectedId !== selectedId) return;
+    }
     this.stopLive();
     this.mode = "edit";
     this.settingsView = null;
     const editor = this.editor = new Editor(this.pane, item, {
-      onSaved: (saved) => {
+      onSaved: (saved, { addFile = false } = {}) => {
         // Saved after the user left the editor (or the vault locked): whatever is open now stays.
         if (this.editor !== editor || this.mode !== "edit") {
           this.reload();
@@ -2682,7 +3065,12 @@ export class VaultView {
         this.selectedId = saved.id;
         this.editor = null;
         this.showDetail(saved);
-        this.reload();
+        const added = !(item && item.id);
+        this.reload().then(() => {
+          if (added) this.revealAdded(saved.id);
+          const files = this.mode === "detail" ? this.files : null;
+          if (addFile && files && files.item.id === saved.id && files.canAdd) files.add();
+        });
       },
       // The newer version instead of what was typed (the item changed while it was edited).
       onNewer: (id) => {
@@ -2704,8 +3092,27 @@ export class VaultView {
       kind,
       tags: this.tagFilter ? [this.tagFilter] : [],
       vaults: this.openVaults,
-      vault: defaultSaveVault(this.openVaults, this.vaultFilter),
+      vault: (opened && saveVaultChoices(this.openVaults).some((v) => v.id === opened.summary.vault_id) && opened.summary.vault_id)
+        || defaultSaveVault(this.openVaults, this.vaultFilter),
+      drafts: {
+        put: (d) => invoke("draft_put", { draft: d }),
+        discard: (id) => {
+          this.drafts = this.drafts.filter((d) => d.id !== id);
+          return invoke("draft_discard", { id }).then(() => this.loadDrafts());
+        },
+      },
     });
+    if (fill) editor.resume(layDraft(editor.collect({ peek: true }), fill));
+    if (!opened) return;
+    const form = await this.draftForm(opened, editor);
+    if (this.editor !== editor || this.mode !== "edit") return;
+    if (form) {
+      editor.resume(form, opened.summary.id);
+      return;
+    }
+    this.editor = null;
+    this.showDetail(shown);
+    this.loadDrafts();
   }
 
   newItem(kind = "login") {
@@ -2779,14 +3186,24 @@ export class VaultView {
     this.leavePane();
     this.mode = "generator";
     const close = () => this.showEmpty();
+    const recent = recentlyGenerated({
+      onSave: (password, site) => this.leave(() => {
+        this.selectedId = null;
+        this.renderList();
+        this.edit(null, "login", { fill: { password, ...(site ? { urls: [`https://${site}`] } : {}) } });
+      }),
+      onOpen: (id) => this.showItem(id),
+    });
     const inner = h("div", { class: "pane-inner generator-page" },
       h("div", { class: "pane-header" },
         iconButton("back", withShortcut(t("common.back"), t("keys.esc")), close),
         h("h2", { class: "grow", text: t("rail.generator") })),
       h("p", { class: "muted", text: t("rail.generator_intro") }),
-      generatorPanel(null),
+      generatorPanel({ onCopied: () => recent.load() }),
       h("div", { class: "row" },
-        h("button", { class: "btn", type: "button", on: { click: () => this.showSettings({ page: "generator" }) } }, icon("mail"), t("settings.generator"))));
+        h("button", { class: "btn", type: "button", on: { click: () => this.showSettings({ page: "generator" }) } }, icon("mail"), t("settings.generator"))),
+      recent.el);
+    recent.load();
     inner.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".modal-backdrop")) {
         e.preventDefault();
@@ -2918,6 +3335,7 @@ export class VaultView {
       onEdit: (id) => this.editById(id),
       onOpen: (id) => this.showItem(id),
       onFindDuplicates: () => this.showImport({ duplicates: true }),
+      onRead: () => this.loadFinds(),
       onError: (e, retry) => this.failed(e, retry),
     });
   }
@@ -2999,8 +3417,37 @@ export class VaultView {
     this.paintRail();
   }
 
-  async importDropped() {
-    if (this.locked) return this.withUnlock(() => this.importDropped());
+  /** The files section dropped files can go to: that of the open item, on its page or in the editor. */
+  dropSection() {
+    const s = this.mode === "edit" ? this.editor && this.editor.files : this.mode === "detail" ? this.files : null;
+    return s && !this.locked && s.canAdd ? s : null;
+  }
+
+  /** What the drop overlay says: `{ title, sub }`. */
+  dropText() {
+    const s = this.dropSection();
+    return s
+      ? { title: t("main.drop_attach_title"), sub: t("main.drop_attach_sub", { title: s.item.title || t("common.untitled") }) }
+      : { title: t("main.drop_title"), sub: t("main.drop_sub") };
+  }
+
+  /** `files`: the names of the files dropped on the window; null for an export read from the screen, which is imported. */
+  async importDropped(files = null) {
+    if (files && !files.length) {
+      toast(t("main.drop_folder"));
+      return;
+    }
+    if (this.locked) return this.withUnlock(() => this.importDropped(files));
+    const section = files && this.dropSection();
+    if (section) {
+      const choice = await askDropped(files, section.item.title || t("common.untitled"));
+      if (!choice) return;
+      if (choice === "attach") {
+        if (this.dropSection() === section) section.add("attachment_add_dropped");
+        return;
+      }
+    }
+    if (files && files.length > 1) toast(t("main.drop_ignored", { files: files.slice(1).join(", ") }), "", 10000);
     this.showImport({ dropped: true });
   }
 
@@ -3032,6 +3479,7 @@ export class VaultView {
     this.importView = new ImportView(this.pane, {
       onClose: () => { this.importView = null; this.showEmpty(); },
       onImported: () => this.reload(),
+      vaultName: () => (this.status && this.status.active_vault_name) || "",
       onReviewMerges: (pairs, done) => this.reviewMerges(pairs, done),
     }, options);
   }
@@ -3043,6 +3491,7 @@ export class VaultView {
     }
     if (this.signedOut) openSignInAgainDialog({ onDone: () => this.reload() });
     else if (this.signInNeeded) this.googleSignInAgain();
+    else if (!(this.syncState || {}).last_error && Object.values(this.sharedSync()).some((l) => l.length)) this.showTeams("shared");
     else if (!(this.syncState || {}).last_error && waitingCount(this.waiting)) this.showSettings({ section: "sync" });
     else this.syncNow();
   }
@@ -3076,6 +3525,7 @@ export class VaultView {
       const text = errorText(e);
       // sync_now's error says whether this device is signed out (any language).
       this.syncStatus({ last_error: text, signed_out: !!(e && e.signed_out) });
+      this.syncFailed(text);
     }
   }
 }

@@ -3,7 +3,7 @@
 // passes through this window), Ctrl+O opens the item in the main window (Cmd on a Mac). Other kinds
 // open in the main window on Enter. Closes when it loses focus, like a launcher.
 
-import { emptyNote, errorText, escapeHides, h, icon, invoke, keyLabel, listen, mount, t, tx } from "./lib.js";
+import { emptyNote, errorText, escapeHides, h, icon, invoke, keyLabel, listen, mount, t, tn, tx } from "./lib.js";
 import { isMac } from "./platform.js";
 import { itemAvatar, watchIcons } from "./siteicons.js";
 import { quickAccessKey, quickAccessRows } from "./views/quickaccess-model.js";
@@ -15,6 +15,8 @@ let searchSeq = 0;
 // The search on its way (null when the list matches what is typed).
 let searching = null;
 let closing = null;
+// How many of this PC's vaults aren't open: no search looks into them.
+let closedVaults = 0;
 
 const input = h("input", {
   class: "input",
@@ -71,7 +73,9 @@ function renderList() {
   selected = Math.max(0, Math.min(items.length - 1, selected));
   renderFoot();
   if (!items.length) {
-    mount(list, h("li", { class: "empty", role: "presentation" }, emptyNote("search", input.value.trim() ? t("quickpick.no_matches") : t("quickaccess.empty"))));
+    const typed = !!input.value.trim();
+    mount(list, h("li", { class: "empty", role: "presentation" },
+      emptyNote("search", typed ? t("quickpick.no_matches") : t("quickaccess.empty"), typed && closedVaults ? tn("vault.not_searched", closedVaults) : null)));
     return;
   }
   mount(
@@ -159,7 +163,8 @@ function act(i, what) {
   return copy(item, "password", t("quickaccess.copied_password"));
 }
 
-async function load() {
+async function load(p) {
+  closedVaults = (p && p.closed_vaults) || 0;
   clearTimeout(closing);
   closing = null;
   input.value = "";

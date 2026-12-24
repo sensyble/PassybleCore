@@ -29,8 +29,9 @@ pub fn open(app: &AppHandle) {
             if agent.is_locked() && !pass_agent::Ui::request_unlock(state.ui.as_ref()) {
                 return;
             }
+            let closed = crate::vaults::closed_count(&state.settings(), &agent);
             crate::webview_memory::wake(&app, "quickaccess");
-            let _ = app.emit_to("quickaccess", "quickaccess", ());
+            let _ = app.emit_to("quickaccess", "quickaccess", json!({ "closed_vaults": closed }));
             popups::show_quick_access(&app);
         });
 }

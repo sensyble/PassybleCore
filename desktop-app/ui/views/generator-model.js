@@ -18,6 +18,19 @@ export function siteOf(urls) {
   return "";
 }
 
+const GENERATED_FROM = {
+  generator: t("rail.generator"),
+  tray: t("generated.from_tray"),
+  shortcut: t("generated.from_shortcut"),
+  extension: t("generated.from_extension"),
+};
+
+/** Where a recently generated password was used. The site is what the browser reported, so the text says so. */
+export const generatedFrom = (entry) => (entry.site ? t("generated.from_browser", { site: entry.site }) : GENERATED_FROM[entry.source] || "Passyble");
+
+/** The command that copies what the generator shows. A password is also kept under "Recently generated", a PIN never. */
+export const copyCommand = (options) => (options.pin ? "copy_secret" : "copy_generated");
+
 /** The e-mail sources the generator offers, from `generator_settings`, the default first. */
 export function emailSources(settings) {
   const sources = [];

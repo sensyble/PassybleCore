@@ -16,6 +16,10 @@ const KEYS = [
   ["new", "Mod+N"],
   ["edit", "Mod+E"],
   ["save", "Mod+S"],
+  // The user name and the code as in Quick access, whose Enter copies the password.
+  ["copy_username", "Mod+C"],
+  ["copy_password", "Mod+Shift+P"],
+  ["copy_code", "Mod+Shift+C"],
   ["settings", "Mod+,"],
   ["lock", "Mod+L"],
   ["lock_full", "Mod+Shift+L"],
@@ -26,7 +30,7 @@ const KEYS = [
   ["cancel", "Esc"],
 ];
 
-export const WINDOW_COMMANDS = ["search", "new", "edit", "settings", "lock", "lock_full", "trash", "close"];
+export const WINDOW_COMMANDS = ["search", "new", "edit", "copy_username", "copy_password", "copy_code", "settings", "lock", "lock_full", "trash", "close"];
 
 export function commandKeys(command, mac) {
   const entry = KEYS.find(([id]) => id === command);
@@ -45,6 +49,9 @@ export function commandLabel(command) {
     new: t("editor.new_item"),
     edit: t("common.edit"),
     save: t("common.save"),
+    copy_username: t("vault.copy_username"),
+    copy_password: t("vault.copy_password"),
+    copy_code: t("vault.copy_totp"),
     settings: t("settings.title"),
     lock: t("tray.lock"),
     lock_full: t("tray.lock_completely"),
