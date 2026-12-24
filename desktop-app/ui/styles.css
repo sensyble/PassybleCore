@@ -1421,6 +1421,7 @@ body.has-version-bar #root { height: calc(100% - 44px); }
 .teams-table th, .teams-table td { padding: 6px 10px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border); }
 .teams-table thead th { position: sticky; top: 0; background: var(--surface-raised); font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .teams-table tbody th { font-weight: 500; }
+.teams-table .access-note { margin-top: 3px; color: var(--text-2); font-size: var(--fs-caption); white-space: nowrap; }
 .teams-table tr.muted td { color: var(--text-3); }
 .teams-table td.warn { color: var(--text-2); }
 .teams-table .small-select { min-width: 120px; height: var(--h-small); padding-top: 2px; padding-bottom: 2px; font-size: var(--fs-secondary); }

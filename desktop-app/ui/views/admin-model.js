@@ -298,6 +298,69 @@ export function changedAccess(before, after) {
   return out;
 }
 
+/**
+ * Somebody else changed an access list (`base` to `now`) while `chosen` was picked from `base`. What was picked here
+ * stays; the rest follows `now`, so saving never gives back access that was taken away meanwhile. `notes`: per grant
+ * key what differs, `{ saved }` (the role stored now, where the pick differs) or `{ was }` (the role before the
+ * other change); null is no access.
+ */
+export function mergeAccess(base, chosen, now) {
+  let access = [...(now || [])];
+  const notes = {};
+  for (const key of new Set([...(base || []), ...(chosen || []), ...(now || [])].map(grantKey))) {
+    const was = grantRole(base, key);
+    const picked = grantRole(chosen, key);
+    const saved = grantRole(now, key);
+    if (picked !== was) {
+      access = setGrant(access, key, picked);
+      if (picked !== saved) notes[key] = { saved };
+    } else if (saved !== was) {
+      notes[key] = { was };
+    }
+  }
+  return { access, notes };
+}
+
+/**
+ * Saves the picked lists (`chosen`, by vault id). `state`: `{ base, version, sent }` by vault id, the lists the dialog
+ * was opened with, their versions, and the lists it sent without hearing whether they were saved. `sendAll(steps)`,
+ * `load()` (the lists saved now, `{ [id]: { access, version } }`) and `isStale(e)` come from the page. Resolves
+ * `{ count, left }`, or `{ now }` when somebody else changed a list: that one was not saved.
+ */
+export async function saveAccess(state, chosen, { sendAll, load, isStale }) {
+  let count = 0;
+  let last = null;
+  for (let again = false; ; again = true) {
+    const steps = changedAccess(state.base, chosen).map(({ vaultId, access }) => ({
+      cmd: "org_vault_access",
+      args: { vaultId, access, accessVersion: state.version[vaultId] },
+      start: () => { last = { vaultId, access }; },
+      done: () => {
+        state.base[vaultId] = access;
+        count += 1;
+      },
+    }));
+    try {
+      const left = await sendAll(steps);
+      return { count, left };
+    } catch (e) {
+      if (!isStale(e)) {
+        if (last) (state.sent[last.vaultId] = state.sent[last.vaultId] || []).push(last.access);
+        throw e;
+      }
+      const now = await load();
+      const same = (a, b) => !changedAccess({ v: a }, { v: b }).length;
+      // The list may be newer only because of a save from here whose answer or follow-up failed.
+      const ours = Object.keys(state.base).every((id) => now[id] && [state.base[id], ...(state.sent[id] || [])].some((list) => same(list, now[id].access)));
+      if (!ours || again) return { now };
+      for (const id of Object.keys(state.base)) {
+        state.base[id] = now[id].access;
+        state.version[id] = now[id].version;
+      }
+    }
+  }
+}
+
 export function accessSummary(grants, kind = "team") {
   const list = grants || [];
   const everyone = list.find((g) => g.everyone);

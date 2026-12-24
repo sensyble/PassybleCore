@@ -2380,7 +2380,8 @@ access, admin recovery: `send_create`, `send_list`, `send_revoke`, `send_pick_fi
 `org_invite_cancel`, `org_confirm` (checks the fingerprint, then adds the person to every shared vault they should
 be in that this user manages), `org_set_role`, `org_offboard` (`rotated`, `failed`, `waiting` and the "change the
 passwords they could see" list), `org_departments`, `org_department_create`, `org_department_rename`, `org_department_delete`,
-`org_department_member`, `org_vault_create`, `org_vault_access`, `org_vault_delete`, `org_policies`,
+`org_department_member`, `org_vault_create`, `org_vault_access` (`access_version`: of the list that was changed; if somebody
+else changed it since, nothing is saved), `org_vault_delete`, `org_policies`,
 `org_policies_set`, `org_member_password_mode` (a Team member's own password mode, or the team's),
 `org_activity`, `org_admin_recovery_requests`, `org_admin_recovery_approve`, `org_billing_open`.
 The item commands (`list_items`, `search`, `get_item`, `save_item` with `vault_id`, ...) span every open vault
@@ -2599,7 +2600,7 @@ Unknown account names are treated alike. Wrong two-factor codes (§3.7) count ex
   Every such error also has a stable code in the `X-Pass-Error` header (for JSON errors the same as
   `error`): `too_many_sign_ins`, `too_many_resets`, `too_many_signups`, `password_change_required` (a limited
   device), `no_vault_access`, `vault_not_uploaded`, `quota_exceeded` (507), `email_unavailable`,
-  `enter_user_or_email`, `signup_closed`, `invalid_user_name`, `enter_email`, `choose_user_name`,
+  `enter_user_or_email`, `signup_closed`, `signup_email_unavailable`, `invalid_user_name`, `enter_email`, `choose_user_name`,
   `choose_password`, `user_name_taken`, `invalid_device_name`, `kdf_unsupported`, `kdf_out_of_range`,
   `unknown_language`, `no_such_device`, `not_found`, `internal_error`, `wrong_password`,
   `authentication_required`, `invalid_credentials`, `invalid_request` (followed by an English detail). They
@@ -2612,7 +2613,8 @@ Unknown account names are treated alike. Wrong two-factor codes (§3.7) count ex
   (`set_language`, §1): `password_change_required` → `Network(server.password_change_required)`,
   `email_unavailable` → `Network(server.cant_send_email)`, `unknown_language` →
   `Network(server.unknown_language)` (with the server's message as detail), `no_such_device` →
-  `NotFound(server.no_such_device)`; apps match these keys with `core_message_is`, not text. Older
+  `NotFound(server.no_such_device)`; apps match these keys with `core_message_is`, not text.
+  `signup_email_unavailable` (§3.6) keeps the server's own sentence, which says to ask for an account. Older
   servers without the header still work through their English text.
 * JSON endpoints (`POST /api/v1/...`, including version restore) require `Content-Type: application/json`
   (415 otherwise): a web page can't send that cross-site without a CORS preflight, which the server doesn't
@@ -2798,7 +2800,7 @@ it from `GET /api/v1/info` (`features.signup`) and offer "Create an account" onl
 | request | mode | answer |
 |---|---|---|
 | `POST /api/v1/signup` any body | `closed` | 403 `text/plain` "sign-up is closed on this server; ask its administrator for an invite" |
-| `{ "email", "user"? }` | `invite` | `202 { "accepted": true, "check_email": true }` for every well-formed address, sent before any lookup. In the background: unless an account already has that address (then nothing happens), create the account (not admin; vault `personal`; `user` if valid and free, else derived from the address: local part before `+`, lowercase, other characters → `-`, made unique with a number), store the address, issue an `invite` code (§3.4, `invite_ttl_hours`) and e-mail it like an admin invite. The account is marked `signup_pending`; if the invite expires unused it is removed (at the next sign-up request). 400 invalid address / name |
+| `{ "email", "user"? }` | `invite` | `202 { "accepted": true, "check_email": true }` for every well-formed address, sent before any lookup. In the background: unless an account already has that address (then nothing happens), create the account (not admin; vault `personal`; `user` if valid and free, else derived from the address: local part before `+`, lowercase, other characters → `-`, made unique with a number), store the address, issue an `invite` code (§3.4, `invite_ttl_hours`) and e-mail it like an admin invite. The account is marked `signup_pending`; if the invite expires unused it is removed (at the next sign-up request). 400 invalid address / name. 503 `signup_email_unavailable` (since 0.2) when the server can't send e-mail: before any lookup and the same for every address, and no account is created |
 | `{ "user", "new_salt", "new_kdf", "new_auth" }` | `open` | `201 { "user", "created": true }`: the account with that password (the user's own: not `must_change`), vault `personal`; then `POST /api/v1/login`. A `user` with `@` only serves to derive the name (no address is stored: it would be unverified). 409 name taken, 400 invalid name / password parameters (same rules as `POST /api/v1/password`) |
 
 All modes: at most `server.signup_max_per_hour` requests per IP and hour (default 5) and 20 times that in
