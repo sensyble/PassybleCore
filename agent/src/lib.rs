@@ -34,7 +34,7 @@ pub mod timing;
 #[cfg(feature = "gdrive")]
 pub use agent::GDriveTarget;
 pub use agent::{
-    core_error_is,
+    core_error_is, drafts_file, drafts_files,
     Agent, AgentConfig, AgentHost, FileRemote, KeptFile, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
     LockKind, OldCopy, PasswordPolicy, PasswordPolicyMode, PendingOtp, TeamsSummary, Timers, VaultKind,
     VaultRef, WindowMatch, DELETE_UNDO_WINDOW, USE_SAVE_DELAY,
@@ -47,6 +47,7 @@ pub use cli::{
     CliAction, CliCaller, CliDecision, CliGrant, CliRequest, GRANT_IDLE as CLI_GRANT_IDLE,
 };
 pub use protocol::cli::{CliError, CLI_REQUESTS_PER_MINUTE};
+pub use kept_list::vault_id_of;
 pub use ssh::{SshClient, SshDecision, SshGrant, SshSignRequest};
 pub use kept_list::{set_default_sealer as set_default_kept_sealer, Sealer as KeptSealer};
 

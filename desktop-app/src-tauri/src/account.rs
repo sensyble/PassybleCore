@@ -902,6 +902,7 @@ fn sign_out_now(app: &AppHandle, choice: SignOutChoice) -> Res<bool> {
         });
         Ok(())
     })?;
+    crate::drafts::remove_damaged();
     crate::teams::account_changed(app);
     Ok(account.is_some())
 }

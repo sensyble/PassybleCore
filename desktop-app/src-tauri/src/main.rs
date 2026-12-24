@@ -218,9 +218,10 @@ fn main() {
             pass_core::set_language(Some(locale.to_string()));
             twofactor::server_language(&handle, locale, false);
             let listed: Vec<String> = settings.vaults.iter().map(|v| v.id.clone()).collect();
+            let vaults = settings.vaults.clone();
             thread::spawn(move || {
                 undo::sweep_removed_hello(&listed);
-                drafts::sweep(&listed);
+                drafts::sweep(&vaults);
             });
             let state = Arc::new(AppState::new(handle.clone(), settings.clone()));
             app.manage(state.clone());

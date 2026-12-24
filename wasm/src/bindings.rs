@@ -270,18 +270,25 @@ impl BrowserAgent {
         self.host.take_save()
     }
 
-    /// Hands in the stored drafts file: after `load`, before `unlock` or `unlockWithKey`.
-    /// `{"result": {}}`.
+    /// Hands in the stored drafts file (`undefined`: there is none) and the kept damaged one: once
+    /// after each `load`, before `unlock` or `unlockWithKey`. `{"result": {}}`.
     #[wasm_bindgen(js_name = loadDrafts)]
-    pub fn load_drafts(&self, file: Vec<u8>) -> String {
-        envelope(self.host.load_drafts(file))
+    pub fn load_drafts(&self, file: Option<Vec<u8>>, damaged: Option<Vec<u8>>) -> String {
+        envelope(self.host.load_drafts(file, damaged))
     }
 
     /// The sealed drafts file if it changed since the last call (ask wherever `takeSave` is
-    /// asked, and after every call below); an empty array: delete the stored one.
+    /// asked, and after every call below); an empty array: delete the stored one. Throws
+    /// `not_loaded` before `loadDrafts`: then nothing stored may be touched.
     #[wasm_bindgen(js_name = takeDrafts)]
-    pub fn take_drafts(&self) -> Option<Vec<u8>> {
-        self.host.take_drafts()
+    pub fn take_drafts(&self) -> Result<Option<Vec<u8>>, JsError> {
+        self.host.take_drafts().map_err(js_error)
+    }
+
+    /// A drafts file that couldn't be read, to keep and hand in again; an empty array: delete it.
+    #[wasm_bindgen(js_name = takeDamagedDrafts)]
+    pub fn take_damaged_drafts(&self) -> Option<Vec<u8>> {
+        self.host.take_damaged_drafts()
     }
 
     /// Keeps an unsaved edit (`input`: JSON, docs/EXTENSION_VAULT.md): `{"result": {"id"}}`, `null`
@@ -303,11 +310,18 @@ impl BrowserAgent {
         envelope(self.host.drafts_keep_vaults(ids))
     }
 
-    /// `{"result": {"summary", "base_updated_at", "base", "mine"}}`.
+    /// `{"result": {"summary", "base_updated_at", "base", "mine"}}`, or `verification_required`
+    /// without a `grant` when each use is confirmed.
     #[wasm_bindgen(js_name = draftOpen)]
-    pub fn draft_open(&self, id: &str, shared: Option<JsSharedRef>) -> JsString {
+    pub fn draft_open(
+        &self,
+        id: &str,
+        shared: Option<JsSharedRef>,
+        grant: Option<String>,
+    ) -> JsString {
+        let shared = shared.as_ref().map(|s| &s.0);
         secret_out(Zeroizing::new(envelope(
-            self.host.draft_open(id, shared.as_ref().map(|s| &s.0)),
+            self.host.draft_open(id, shared, grant.as_deref()),
         )))
     }
 

@@ -448,7 +448,7 @@ pub(crate) fn remove(path: &Path) {
 pub(crate) fn remove(_: &Path) {}
 
 /// The id of the vault in a vault file (from its cleartext header), `None` if it isn't a vault.
-pub(crate) fn vault_id_of(bytes: &[u8]) -> Option<String> {
+pub fn vault_id_of(bytes: &[u8]) -> Option<String> {
     #[derive(Deserialize)]
     struct Header {
         vault_id: String,

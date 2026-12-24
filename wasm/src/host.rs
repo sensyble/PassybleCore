@@ -18,8 +18,11 @@ use crate::ui::{BrowserUi, RequestGrants};
 /// The vault file's key in the in-memory store. Never a path on disk.
 pub const VAULT_PATH: &str = "passyble/pass.vault";
 
-/// The key of the vault's drafts file (`drafts.rs`) in the store.
-pub const DRAFTS_PATH: &str = "passyble/pass.drafts";
+/// The folder of the vault's drafts file (`drafts.rs`) in the store.
+const DRAFTS_DIR: &str = "passyble/drafts";
+
+/// What [`BrowserHost::take_drafts`] fails with before [`BrowserHost::load_drafts`].
+pub const DRAFTS_NOT_LOADED: &str = "not_loaded";
 
 /// How long a grant from [`BrowserHost::verify_password`] or an unlock may be attached to a
 /// request: the extension retries the request right after verifying.
@@ -89,6 +92,10 @@ struct Written {
     vault: Option<Vec<u8>>,
     /// Empty: the stored drafts are to be deleted.
     drafts: Option<Vec<u8>>,
+    /// A copy that can't be read. Empty: it is to be deleted.
+    damaged: Option<Vec<u8>>,
+    /// The extension said which drafts it has stored ([`BrowserHost::load_drafts`]).
+    drafts_loaded: bool,
 }
 
 pub type HostResult = Result<Value, RpcError>;
@@ -179,7 +186,8 @@ impl BrowserHost {
             device_id.to_string(),
             Duration::from_secs(config.auto_lock_secs.max(1)),
         );
-        agent_config.drafts = Some(PathBuf::from(DRAFTS_PATH));
+        agent_config.drafts = Some(PathBuf::from(DRAFTS_DIR));
+        store.hold(Path::new(DRAFTS_DIR));
         let agent = Agent::with_host(
             agent_config,
             ui.clone(),
@@ -245,10 +253,16 @@ impl BrowserHost {
             self.agent.lock_as(LockKind::Full);
         }
         // Another vault's drafts are not this one's. The same vault (a newer copy) keeps them.
-        let before = self.store.get(Self::path());
-        if before.and_then(|f| pass_agent_vault_id(&f)).as_ref() != Some(&vault_id) {
-            self.store.delete(Path::new(DRAFTS_PATH));
-            self.written().drafts = None;
+        if self.vault_id().as_ref() != Some(&vault_id) {
+            let mut written = self.written();
+            if let Some(before) = self.vault_id() {
+                for path in pass_agent::drafts_files(Path::new(DRAFTS_DIR), &before) {
+                    self.store.delete(&path);
+                }
+            }
+            (written.drafts, written.damaged) = (None, None);
+            written.drafts_loaded = false;
+            self.store.hold(Path::new(DRAFTS_DIR));
         }
         self.store.put(Self::path(), file);
         Ok(json!({ "vault_id": vault_id }))
@@ -271,6 +285,9 @@ impl BrowserHost {
             ));
         }
         self.agent.create_vault(password)?;
+        // A new vault has no drafts stored anywhere.
+        self.written().drafts_loaded = true;
+        self.store.release();
         let vault_id = self.agent.peek_vault().map(|v| v.vault_id());
         Ok(json!({ "vault_id": vault_id, "grant": self.issue_grant() }))
     }
@@ -514,19 +531,48 @@ impl BrowserHost {
         self.written().vault.take()
     }
 
-    /// Hands in the drafts file the extension stored for this vault: after [`BrowserHost::load`],
-    /// before the unlock. Only while locked.
-    pub fn load_drafts(&self, file: Vec<u8>) -> HostResult {
-        if !self.agent.is_locked() {
+    /// Hands in the drafts file the extension stored for this vault, `None` if there is none, and the
+    /// copy it kept of [`BrowserHost::take_damaged_drafts`]: once after [`BrowserHost::load`], best
+    /// before the unlock. Again only while locked.
+    pub fn load_drafts(&self, file: Option<Vec<u8>>, damaged: Option<Vec<u8>>) -> HostResult {
+        let vault_id = self.vault_id().ok_or_else(no_vault)?;
+        if !self.agent.is_locked() && self.written().drafts_loaded {
             return Err(rpc(ErrorCode::InvalidState, "Lock the vault first"));
         }
-        self.store.put(Path::new(DRAFTS_PATH), file);
+        let [_, _, path, aside] = pass_agent::drafts_files(Path::new(DRAFTS_DIR), &vault_id);
+        for (path, bytes) in [(path, file), (aside, damaged)] {
+            match bytes.filter(|b| !b.is_empty()) {
+                Some(bytes) => self.store.put(&path, bytes),
+                None => self.store.delete(&path),
+            }
+        }
+        self.written().drafts_loaded = true;
+        self.store.release();
+        // Unlocked already: read now, and what was kept meanwhile is added to it.
+        self.agent.flush_drafts();
         Ok(json!({}))
     }
 
     /// The sealed drafts file if it changed since the last call; empty: delete the stored one.
-    pub fn take_drafts(&self) -> Option<Vec<u8>> {
-        self.written().drafts.take()
+    /// `Err` until [`BrowserHost::load_drafts`] was called: what is stored must not be replaced by a
+    /// vault that never saw it.
+    pub fn take_drafts(&self) -> Result<Option<Vec<u8>>, RpcError> {
+        let mut written = self.written();
+        if !written.drafts_loaded {
+            return Err(rpc(ErrorCode::InvalidState, DRAFTS_NOT_LOADED));
+        }
+        Ok(written.drafts.take())
+    }
+
+    /// A drafts file that couldn't be read (damaged, a newer format, a key that isn't here), for the
+    /// extension to keep and hand in again; empty: what it kept can go.
+    pub fn take_damaged_drafts(&self) -> Option<Vec<u8>> {
+        self.written().damaged.take()
+    }
+
+    /// The id of the vault that was loaded or created.
+    fn vault_id(&self) -> Option<String> {
+        pass_agent_vault_id(&self.store.get(Self::path())?)
     }
 
     /// What the agent wrote, sorted out of the store.
@@ -535,8 +581,13 @@ impl BrowserHost {
         for (path, bytes) in self.store.take_written() {
             if path.as_path() == Self::path() {
                 written.vault = bytes;
-            } else if path.as_path() == Path::new(DRAFTS_PATH) {
-                written.drafts = Some(bytes.unwrap_or_default());
+            } else if path.starts_with(DRAFTS_DIR) {
+                let bytes = Some(bytes.unwrap_or_default());
+                if path.extension().is_some_and(|e| e == "damaged") {
+                    written.damaged = bytes;
+                } else {
+                    written.drafts = bytes;
+                }
             }
         }
         written

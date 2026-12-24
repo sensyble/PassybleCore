@@ -49,6 +49,7 @@ struct DraftStore {
     fail_write: AtomicBool,
     /// Every write and removal, in order.
     log: Mutex<Vec<PathBuf>>,
+    fail_vault: AtomicBool,
 }
 
 impl DraftStore {
@@ -58,6 +59,12 @@ impl DraftStore {
         }
         Ok(())
     }
+}
+
+/// The id in the vault file `name`, which its drafts file is named after.
+fn id_of(store: &DraftStore, name: &str) -> String {
+    let file: Value = serde_json::from_slice(&store.files.get(&vault_path(name)).unwrap()).unwrap();
+    file["vault_id"].as_str().unwrap().to_string()
 }
 
 impl VaultStore for DraftStore {
@@ -70,6 +77,9 @@ impl VaultStore for DraftStore {
     }
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         self.check(path, &self.fail_write)?;
+        if self.fail_vault.load(Ordering::SeqCst) && path.starts_with("vaults") {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "in use"));
+        }
         self.log.lock().unwrap().push(path.into());
         self.files.write(path, bytes)
     }
@@ -96,13 +106,10 @@ fn vault_path(name: &str) -> PathBuf {
     PathBuf::from("vaults").join(format!("{name}.vault"))
 }
 
-fn drafts_path(name: &str) -> PathBuf {
-    PathBuf::from("drafts").join(format!("{name}.bin"))
-}
 
 fn config(name: &str) -> AgentConfig {
     let mut config = AgentConfig::new(vault_path(name), "laptop".into(), AUTO_LOCK);
-    config.drafts = Some(drafts_path(name));
+    config.drafts = Some("drafts".into());
     config
 }
 
@@ -146,8 +153,30 @@ fn unlocked() -> Setup {
 }
 
 impl Setup {
+    /// The place of vault `name`'s drafts file.
+    fn path(&self, name: &str) -> PathBuf {
+        PathBuf::from("drafts").join(format!("{}.bin", id_of(&self.store, name)))
+    }
+
+    fn aside(&self, name: &str) -> PathBuf {
+        PathBuf::from("drafts").join(format!("{}.bin.damaged", id_of(&self.store, name)))
+    }
+
     fn file(&self) -> Option<Vec<u8>> {
-        self.store.files.get(&drafts_path("one"))
+        self.store.files.get(&self.path("one"))
+    }
+
+    fn set_aside(&self) -> Option<Vec<u8>> {
+        self.store.files.get(&self.aside("one"))
+    }
+
+    /// Another vault's file comes to vault one's place, as when the app's list entry is pointed at it.
+    fn swap_vaults(&self) {
+        let (one, two) = (vault_path("one"), vault_path("two"));
+        let files = &self.store.files;
+        let (a, b) = (files.get(&one).unwrap(), files.get(&two).unwrap());
+        files.put(&one, b);
+        files.put(&two, a);
     }
 
     fn relock(&self) {
@@ -230,7 +259,7 @@ fn nothing_is_written_without_a_change() {
     s.agent.generated_list().unwrap();
     s.relock();
     let log = s.store.log.lock().unwrap().clone();
-    assert!(!log.contains(&drafts_path("one")), "{log:?}");
+    assert!(!log.contains(&s.path("one")), "{log:?}");
 }
 
 #[test]
@@ -273,17 +302,150 @@ fn a_failed_write_is_made_up_for_by_the_lock() {
 #[test]
 fn a_damaged_file_is_set_aside_and_the_unlock_goes_on() {
     let s = setup();
-    s.store.files.put(&drafts_path("one"), b"not a drafts file".to_vec());
+    s.store.files.put(&s.path("one"), b"not a drafts file".to_vec());
     s.agent.unlock(PASSWORD).unwrap();
     assert!(!s.agent.is_locked());
     assert_eq!(s.file(), None);
-    let aside = PathBuf::from("drafts").join("one.bin.damaged");
-    assert_eq!(s.store.files.get(&aside).unwrap(), b"not a drafts file");
+    assert_eq!(s.set_aside().unwrap(), b"not a drafts file");
     s.agent.draft_put(new_login("typed-pass-1")).unwrap();
     s.relock();
     assert_eq!(s.agent.drafts().unwrap().len(), 1);
-    s.agent.forget_drafts();
-    assert_eq!((s.file(), s.store.files.get(&aside)), (None, None));
+    assert!(s.set_aside().is_some(), "still not readable, still there");
+    s.agent.forget_drafts(&id_of(&s.store, "one"));
+    assert_eq!((s.file(), s.set_aside()), (None, None));
+
+    // "Clear" takes it along, also when only it exists.
+    s.store.files.put(&s.aside("one"), b"not a drafts file".to_vec());
+    s.agent.generated_clear().unwrap();
+    assert_eq!(s.set_aside(), None);
+    s.store.files.put(&s.aside("one"), b"not a drafts file".to_vec());
+    s.agent.lock_as(LockKind::Full);
+    s.agent.forget_drafts(&id_of(&s.store, "one"));
+    assert_eq!(s.set_aside(), None);
+}
+
+#[test]
+fn a_file_set_aside_comes_back_with_its_key() {
+    let s = unlocked();
+    let old_vault = s.store.files.get(&vault_path("one")).unwrap();
+    let vault = s.agent.vault().unwrap();
+    vault.change_master_password("another demo password".into()).unwrap();
+    s.agent.save().unwrap();
+    s.agent.draft_put(new_login("typed-pass-1")).unwrap();
+    s.agent.lock_as(LockKind::Full);
+    // A sync client brings the older vault file back.
+    let new_vault = s.store.files.get(&vault_path("one")).unwrap();
+    s.store.files.put(&vault_path("one"), old_vault);
+    s.agent.unlock(PASSWORD).unwrap();
+    assert!(s.agent.drafts().unwrap().is_empty());
+    assert!(s.set_aside().is_some());
+    s.agent.draft_put(DraftInput { title: "Other".into(), ..new_login("typed-pass-2") }).unwrap();
+    s.agent.lock_as(LockKind::Full);
+
+    s.store.files.put(&vault_path("one"), new_vault);
+    s.agent.unlock("another demo password").unwrap();
+    let mut titles: Vec<String> = s.agent.drafts().unwrap().into_iter().map(|d| d.title).collect();
+    titles.sort();
+    assert_eq!(titles, ["Other", "Shop"]);
+    assert_eq!(s.set_aside(), None, "taken over and written");
+    s.agent.lock_as(LockKind::Full);
+    s.agent.unlock("another demo password").unwrap();
+    assert_eq!(s.agent.drafts().unwrap().len(), 2);
+}
+
+#[test]
+fn a_file_is_its_vaults_whatever_the_entry_points_at() {
+    let s = unlocked();
+    s.agent.draft_put(new_login("typed-pass-1")).unwrap();
+    s.agent.lock_as(LockKind::Full);
+    let file = s.file().unwrap();
+    s.agent.generated_used("Gen-for-one", GeneratedSource::Tray, None);
+    s.swap_vaults();
+    s.agent.unlock(PASSWORD).unwrap();
+    assert!(s.agent.drafts().unwrap().is_empty());
+    assert!(s.generated().is_empty(), "what waited was generated for another vault");
+    assert_eq!((s.file(), s.set_aside()), (None, None));
+    assert_eq!(s.store.files.get(&s.path("two")), Some(file.clone()), "untouched");
+    s.agent.lock_as(LockKind::Full);
+
+    // Even a file under the wrong name isn't damaged: it goes to where its vault looks for it.
+    let theirs = s.path("two");
+    s.store.files.delete(&theirs);
+    s.store.files.put(&s.path("one"), file);
+    s.agent.unlock(PASSWORD).unwrap();
+    assert_eq!((s.file(), s.set_aside()), (None, None));
+    s.agent.lock_as(LockKind::Full);
+    s.swap_vaults();
+    s.agent.unlock(PASSWORD).unwrap();
+    assert_eq!(s.agent.drafts().unwrap().len(), 1);
+    assert_eq!((s.file().is_some(), s.set_aside()), (true, None));
+
+    // Another path: nothing that waits goes along, also when only the path changes.
+    s.agent.lock_as(LockKind::Full);
+    s.agent.generated_used("Gen-for-one", GeneratedSource::Tray, None);
+    s.agent.reconfigure(config("two"));
+    s.agent.reconfigure(config("one"));
+    s.agent.unlock(PASSWORD).unwrap();
+    assert!(s.generated().is_empty());
+}
+
+#[test]
+fn a_failed_save_of_a_new_master_password_leaves_the_drafts_readable() {
+    // By the change itself, by the next draft, by a lock.
+    for step in [0, 1, 2] {
+        let s = unlocked();
+        s.agent.draft_put(new_login("typed-pass-1")).unwrap();
+        s.store.fail_vault.store(true, Ordering::SeqCst);
+        let vault = s.agent.vault().unwrap();
+        vault.change_master_password("another demo password".into()).unwrap();
+        assert!(s.agent.save().is_err());
+        if step > 0 {
+            let d = DraftInput { title: "Two".into(), ..new_login("typed-pass-2") };
+            s.agent.draft_put(d).unwrap();
+            s.agent.generated_list().unwrap();
+        }
+        if step == 2 {
+            let _ = s.agent.save_and_lock_as(LockKind::Full);
+        }
+        // The app is killed here. The vault file has the old password.
+        let again = Setup {
+            agent: Agent::with_host(
+                config("one"),
+                Arc::new(CopyUi),
+                AgentHost {
+                    store: s.store.clone(),
+                    clock: s.clock.clone(),
+                    timers: Timers::Host,
+                },
+            ),
+            store: s.store.clone(),
+            clock: s.clock.clone(),
+        };
+        s.store.fail_vault.store(false, Ordering::SeqCst);
+        again.agent.unlock(PASSWORD).unwrap();
+        assert_eq!(again.agent.drafts().unwrap().len(), 1 + usize::from(step > 0), "{step}");
+        assert_eq!(again.set_aside(), None, "{step}");
+    }
+}
+
+#[test]
+fn a_save_that_works_at_last_seals_the_drafts_with_the_new_key() {
+    let s = unlocked();
+    s.agent.draft_put(new_login("typed-pass-1")).unwrap();
+    s.store.fail_vault.store(true, Ordering::SeqCst);
+    let vault = s.agent.vault().unwrap();
+    vault.change_master_password("another demo password".into()).unwrap();
+    assert!(s.agent.save().is_err());
+    let before = s.file();
+    s.store.fail_vault.store(false, Ordering::SeqCst);
+    s.agent.save().unwrap();
+    assert_ne!(s.file(), before);
+    s.agent.lock_as(LockKind::Full);
+    s.store.log.lock().unwrap().clear();
+    s.agent.unlock("another demo password").unwrap();
+    assert_eq!(s.agent.drafts().unwrap().len(), 1);
+    let log = s.store.log.lock().unwrap().clone();
+    assert!(!log.contains(&s.path("one")), "had the new key already");
 }
 
 #[test]
@@ -318,7 +480,7 @@ fn a_new_master_password_seals_the_file_again() {
 
     // A copy still under the old key (the app ended before): read, and sealed again by the unlock.
     s.agent.lock_as(LockKind::Full);
-    s.store.files.put(&drafts_path("one"), under_old.clone());
+    s.store.files.put(&s.path("one"), under_old.clone());
     s.agent.unlock("another demo password").unwrap();
     let after = s.file().unwrap();
     assert_ne!(after, under_old, "no copy under the old key stays");
@@ -380,16 +542,38 @@ fn passwords_generated_while_locked_wait_for_the_unlock() {
 }
 
 #[test]
+fn what_the_extension_leaves_waiting_pushes_out_only_its_own() {
+    let s = setup();
+    s.agent.generated_used("Gen-tray", GeneratedSource::Tray, None);
+    s.agent.generated_used("Gen-both", GeneratedSource::Shortcut, None);
+    s.agent.generated_used("Gen-both", GeneratedSource::Page, Some("a.example"));
+    for i in 0..9 {
+        s.agent.generated_used(&format!("Page-{i}"), GeneratedSource::Page, Some("b.example"));
+    }
+    s.agent.unlock(PASSWORD).unwrap();
+    let list = s.agent.generated_list().unwrap();
+    assert_eq!(list.iter().filter(|(g, _)| g.source.is_extension()).count(), 5);
+    let app: Vec<_> = list.iter().filter(|(g, _)| !g.source.is_extension()).collect();
+    assert_eq!(app.len(), 2);
+    assert_eq!((app[0].0.source, app[0].0.site.as_str()), (GeneratedSource::Shortcut, "a.example"));
+    assert_eq!(s.generated().last().unwrap(), "Gen-tray");
+}
+
+#[test]
 fn forgetting_wipes_the_file_the_memory_and_what_waits() {
     let s = unlocked();
+    let one = id_of(&s.store, "one");
     s.agent.draft_put(new_login("typed-pass-1")).unwrap();
-    s.agent.forget_drafts();
+    s.agent.forget_drafts(&id_of(&s.store, "two"));
+    assert!(s.file().is_some(), "not this vault's");
+    assert_eq!(s.agent.drafts().unwrap().len(), 1);
+    s.agent.forget_drafts(&one);
     assert_eq!(s.file(), None);
     assert!(s.agent.drafts().unwrap().is_empty());
     s.agent.draft_put(new_login("typed-pass-1")).unwrap();
     s.agent.lock_as(LockKind::Full);
     s.agent.generated_used("Gen-pass-1", GeneratedSource::Tray, None);
-    s.agent.forget_drafts();
+    s.agent.forget_drafts(&one);
     assert_eq!(s.file(), None);
     s.agent.unlock(PASSWORD).unwrap();
     assert!(s.agent.drafts().unwrap().is_empty());
@@ -491,6 +675,56 @@ fn a_shared_vaults_drafts_go_only_when_it_is_left() {
 }
 
 #[test]
+fn a_shared_vault_taken_away_while_locked_loses_its_drafts_at_the_unlock() {
+    let s = unlocked();
+    let shared = with_shared(&s, MemberRole::Edit);
+    let configs = |of: &[usize]| of.iter().map(|i| shared[*i].0.clone()).collect::<Vec<_>>();
+    let fill = || {
+        for d in s.agent.drafts().unwrap() {
+            s.agent.draft_discard(&d.id).unwrap();
+        }
+        for (_, vault_id, item_id) in &shared {
+            s.agent.draft_put(shared_edit(vault_id, item_id)).unwrap();
+        }
+        s.agent.draft_put(new_login("typed-pass-1")).unwrap();
+        s.agent.lock_as(LockKind::Full);
+    };
+    let left = || {
+        s.agent.set_linked_vaults(configs(&[0, 1]));
+        s.agent.drafts().unwrap().len()
+    };
+    // Left on this device while it is locked.
+    fill();
+    let file = s.store.files.get(&shared[1].0.path).unwrap();
+    s.agent.remove_shared(&shared[1].0.key, true);
+    s.store.files.put(&shared[1].0.path, file);
+    s.agent.unlock(PASSWORD).unwrap();
+    assert_eq!(left(), 2);
+
+    // The service answered that only the first one is left.
+    fill();
+    s.agent.set_linked_vaults(configs(&[0]));
+    s.agent.drafts_keep_linked();
+    s.agent.unlock(PASSWORD).unwrap();
+    assert_eq!(left(), 2);
+    // The same while unlocked.
+    fill();
+    s.agent.unlock(PASSWORD).unwrap();
+    assert_eq!(left(), 3);
+    s.agent.set_linked_vaults(configs(&[0]));
+    s.agent.drafts_keep_linked();
+    assert_eq!(left(), 2);
+
+    // A linked vault that was never here could be the one with the drafts: nothing goes.
+    fill();
+    let unknown = LinkedVaultConfig::local("o-acme/new", "new", "acc_bob", "shared/new.vault".into());
+    s.agent.set_linked_vaults(vec![shared[0].0.clone(), unknown]);
+    s.agent.drafts_keep_linked();
+    s.agent.unlock(PASSWORD).unwrap();
+    assert_eq!(left(), 3);
+}
+
+#[test]
 fn a_vault_opened_to_use_only_takes_no_drafts() {
     for role in [MemberRole::View, MemberRole::Fill] {
         let s = unlocked();
@@ -551,15 +785,54 @@ fn the_extension_records_what_it_copied_or_filled_and_reads_nothing() {
     s.call("generate.used", json!({ "password": other, "url": "file:///C:/Users/demo/x.html" }));
     assert_eq!(s.agent.generated_list().unwrap()[0].0.site, "");
 
-    for method in ["generated.list", "generated.password", "drafts.list", "draft.open"] {
-        let r = s.call(method, json!({ "id": list[0].0.id }));
-        assert!(r["error"].is_object(), "{method}: {r}");
-    }
     for _ in 0..40 {
         s.call("generate.used", json!({ "password": other }));
     }
     let r = s.call("generate.used", json!({ "password": other }));
     assert_eq!(r["error"]["code"], "rate_limited");
+}
+
+/// Every method the agent answers, from the code that tells them apart.
+fn protocol_methods() -> Vec<String> {
+    [
+        include_str!("../../src/protocol.rs"),
+        include_str!("../../src/protocol/ai.rs"),
+        include_str!("../../src/protocol/cli.rs"),
+    ]
+    .iter()
+    .flat_map(|source| source.lines())
+    .filter_map(|line| line.trim().strip_prefix('"')?.split_once("\" =>"))
+    .map(|(method, _)| method.to_string())
+    .collect()
+}
+
+#[test]
+fn no_method_reads_a_draft_or_a_recorded_password() {
+    let s = unlocked();
+    let filled = s.generate(json!({}));
+    s.call("generate.used", json!({ "password": filled }));
+    s.agent.generated_used("Gen-pass-1", GeneratedSource::Tray, None);
+    s.agent.draft_put(new_login("typed-pass-1")).unwrap();
+    let draft = s.agent.drafts().unwrap()[0].id.clone();
+    let entry = s.agent.generated_list().unwrap()[0].0.id.clone();
+    let methods = protocol_methods();
+    for known in ["status", "items.get", "items.reveal", "sync.now", "ai.reveal", "cli.get"] {
+        assert!(methods.iter().any(|m| m == known), "{known} not found in the code");
+    }
+    assert!(methods.len() > 70, "{}", methods.len());
+    for method in &methods {
+        assert!(!method.contains("draft") && !method.starts_with("generated"), "{method}");
+        for id in [&draft, &entry] {
+            if s.agent.is_locked() {
+                s.agent.unlock(PASSWORD).unwrap();
+            }
+            let answer = s.call(method, json!({ "id": id, "query": "", "url": "https://a.example" }));
+            let answer = answer.to_string();
+            for secret in [filled.as_str(), "Gen-pass-1", "typed-pass-1"] {
+                assert!(!answer.contains(secret), "{method}");
+            }
+        }
+    }
 }
 
 #[test]

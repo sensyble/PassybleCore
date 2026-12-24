@@ -4,12 +4,14 @@
 use super::*;
 use crate::drafts::{
     draft_merge, DRAFT_KEEP_MS, GENERATED_KEEP_MS, MAX_DRAFTS, MAX_DRAFTS_FILE_BYTES, MAX_GENERATED,
+    MAX_GENERATED_EXTENSION,
 };
 use crate::vault::KdfParams;
 use crate::{AccountKey, CustomField, Item, ItemKind, MemberChange, SharedKind, UserKeyset, WifiData};
 use serde_json::{json, Value};
 
 const NOW: i64 = 1_790_000_000_000;
+const DAY: i64 = 24 * 60 * 60 * 1000;
 
 fn fast_kdf() -> KdfParams {
     KdfParams {
@@ -54,6 +56,13 @@ fn store(v: &Vault, now: i64) -> Vec<u8> {
     let file = v.drafts_file_at(now).unwrap().expect("something to store");
     v.drafts_stored(file.mark);
     file.bytes
+}
+
+/// The app is used every day from `from` to `to`, so the clock is believed.
+fn daily(v: &Vault, from: i64, to: i64) {
+    for now in (from..to).step_by(DAY as usize) {
+        v.generated_list_at(now);
+    }
 }
 
 fn passwords(v: &Vault) -> Vec<String> {
@@ -240,6 +249,7 @@ fn a_new_master_password_seals_the_file_again() {
     let old_file = store(&v, NOW);
     let old_copy = Vault::unlock(v.serialize().unwrap(), "demo master".into(), "x".into()).unwrap();
     v.change_password("demo master".into(), "another demo".into()).unwrap();
+    v.drafts_vault_saved(v.serialize().unwrap());
     let changed = store(&v, NOW);
     assert!(!old_copy.drafts_load_at(Some(changed.clone()), NOW), "the old key opens nothing new");
 
@@ -263,6 +273,7 @@ fn a_new_master_password_seals_the_file_again() {
     w.generated_record_at("Gen-pass-1", GeneratedSource::Tray, "", NOW);
     let bytes = w.drafts_file_at(NOW).unwrap().unwrap();
     w.change_password("demo master".into(), "another demo".into()).unwrap();
+    w.drafts_vault_saved(w.serialize().unwrap());
     w.drafts_stored(bytes.mark);
     assert!(w.drafts_file_at(NOW).unwrap().is_some());
 }
@@ -279,6 +290,7 @@ fn linking_to_an_account_keeps_the_file_readable() {
     let linked = Vault::unlock_with_account_key(v.serialize().unwrap(), &ak, "x".into()).unwrap();
     assert!(linked.drafts_load_at(Some(file), NOW));
     v.unlink_from_account("another demo".into()).unwrap();
+    v.drafts_vault_saved(v.serialize().unwrap());
     assert!(v.drafts_file_at(NOW).unwrap().is_some(), "unlinking makes a new key");
 }
 
@@ -309,11 +321,43 @@ fn drafts_have_limits() {
     let mut again = new_draft(&v, "One more");
     again.id = id.clone();
     let half = NOW + DRAFT_KEEP_MS / 2;
+    daily(&v, NOW, half);
     assert_eq!(v.draft_put_at(&v, again, half).unwrap(), Some(id.clone()), "the same draft");
     store(&v, half);
+    daily(&v, half, half + DRAFT_KEEP_MS);
     assert_eq!(v.drafts_of_at(&v, half + DRAFT_KEEP_MS - 1).len(), 1);
     let gone = v.drafts_file_at(half + DRAFT_KEEP_MS).unwrap().unwrap();
     assert!(gone.bytes.is_empty(), "the file goes with its last entry");
+}
+
+const APP: usize = MAX_GENERATED - MAX_GENERATED_EXTENSION;
+
+#[test]
+fn the_extension_and_the_app_push_out_only_their_own() {
+    let v = home();
+    v.drafts_load_at(None, NOW);
+    let mut now = NOW;
+    let mut add = |what: &str, source, n: usize| {
+        for i in 0..n {
+            now += 1;
+            assert!(v.generated_record_at(&format!("{what}-{i}"), source, "", now));
+        }
+    };
+    let count = |extension: bool| {
+        let list = v.generated_list_at(NOW + 1000);
+        list.iter().filter(|g| g.source.is_extension() == extension).count()
+    };
+    add("Tray", GeneratedSource::Tray, 3);
+    add("Copied", GeneratedSource::Extension, 60);
+    add("Filled", GeneratedSource::Page, 60);
+    assert_eq!((count(false), count(true)), (3, MAX_GENERATED_EXTENSION));
+    // One the app used isn't the extension's to push out, even when it uses the same one.
+    add("Tray", GeneratedSource::Page, 1);
+    add("Filled", GeneratedSource::Page, 60);
+    assert!(passwords(&v).contains(&"Tray-0".to_string()));
+    add("Tray", GeneratedSource::Shortcut, 60);
+    assert_eq!((count(false), count(true)), (APP, MAX_GENERATED_EXTENSION));
+    assert_eq!(v.generated_list_at(NOW + 1000).len(), MAX_GENERATED);
 }
 
 #[test]
@@ -331,34 +375,212 @@ fn generated_passwords_have_limits() {
     }
     let late = NOW + MAX_GENERATED as i64 + 1;
     let list = v.generated_list_at(late);
-    assert_eq!(list.len(), MAX_GENERATED);
+    assert_eq!(list.len(), APP, "the rest is the extension's");
     assert_eq!(list[0].at, late);
 
     // The same one again: one entry, on top, with the site it once had.
-    assert!(v.generated_record_at("Gen-9", GeneratedSource::Page, "shop.example", late + 1));
-    assert!(v.generated_record_at("Gen-9", GeneratedSource::Generator, "", late + 2));
+    assert!(v.generated_record_at("Gen-40", GeneratedSource::Page, "shop.example", late + 1));
+    assert_eq!(v.generated_list_at(late + 1)[0].source, GeneratedSource::Tray, "still the app's");
+    assert!(v.generated_record_at("Gen-40", GeneratedSource::Generator, "", late + 2));
     let list = v.generated_list_at(late + 2);
-    assert_eq!(list.len(), MAX_GENERATED);
+    assert_eq!(list.len(), APP);
     assert_eq!((list[0].at, list[0].source, list[0].site.as_str(), list[0].length),
-        (late + 2, GeneratedSource::Page, "shop.example", 5));
+        (late + 2, GeneratedSource::Generator, "shop.example", 6));
 
     v.generated_delete(list[0].id.clone());
-    assert_eq!(v.generated_list_at(late + 2).len(), MAX_GENERATED - 1);
-    assert_eq!(v.generated_list_at(NOW + 2 + GENERATED_KEEP_MS).len(), MAX_GENERATED - 2);
+    assert_eq!(v.generated_list_at(late + 2).len(), APP - 1);
+    daily(&v, NOW, NOW + GENERATED_KEEP_MS);
+    // The oldest two are Gen-22 and Gen-23.
+    assert_eq!(v.generated_list_at(NOW + 23 + GENERATED_KEEP_MS).len(), APP - 3);
     assert!(v.generated_list_at(late + GENERATED_KEEP_MS).is_empty());
+}
+
+/// A vault with a draft and a password made at NOW, and its file.
+fn with_both() -> (Arc<Vault>, Vec<u8>) {
+    let v = home();
+    v.drafts_load_at(None, NOW);
+    v.generated_record_at("Gen-pass-1", GeneratedSource::Tray, "", NOW);
+    v.draft_put_at(&v, new_draft(&v, "x"), NOW).unwrap();
+    let file = store(&v, NOW);
+    (v, file)
+}
+
+/// How many drafts and passwords an unlock at `now` finds, and the file it leaves.
+fn unlock_at(v: &Arc<Vault>, file: Vec<u8>, now: i64) -> ((usize, usize), Vec<u8>) {
+    v.drafts_reset();
+    assert!(v.drafts_load_at(Some(file.clone()), now));
+    let found = (v.drafts_of_at(v, now).len(), v.generated_list_at(now).len());
+    let left = v.drafts_file_at(now).unwrap().map(|f| {
+        v.drafts_stored(f.mark);
+        f.bytes
+    });
+    (found, left.unwrap_or(file))
+}
+
+#[test]
+fn a_clock_far_ahead_deletes_nothing_until_another_day_agrees() {
+    let (v, file) = with_both();
+    // Wrong once, then right again.
+    let (found, after) = unlock_at(&v, file.clone(), NOW + 400 * DAY);
+    assert_eq!(found, (1, 1));
+    let (found, after) = unlock_at(&v, after, NOW + 400 * DAY + DAY / 2);
+    assert_eq!(found, (1, 1), "the same day says nothing new");
+    let (found, _) = unlock_at(&v, after, NOW + DAY);
+    assert_eq!(found, (1, 1));
+    assert_eq!(v.generated_list_at(NOW + DAY)[0].at, NOW);
+
+    // Really that much later: the next day they go.
+    let (_, after) = unlock_at(&v, file.clone(), NOW + 40 * DAY);
+    let (found, after) = unlock_at(&v, after, NOW + 41 * DAY);
+    assert_eq!(found, (0, 0));
+    assert!(after.is_empty());
+
+    // Two odd times that say different things don't agree.
+    let (_, after) = unlock_at(&v, file, NOW - 2000 * DAY);
+    let (found, _) = unlock_at(&v, after, NOW + 100 * DAY);
+    assert_eq!(found, (1, 1));
+}
+
+#[test]
+fn a_clock_behind_lowers_no_time_and_deletes_nothing() {
+    let (v, file) = with_both();
+    let before = NOW - 400 * DAY;
+    let (found, after) = unlock_at(&v, file, before);
+    assert_eq!(found, (1, 1));
+    assert_eq!(v.generated_list_at(before)[0].at, NOW);
+    // What is made meanwhile isn't older than what was there.
+    v.generated_record_at("Gen-pass-2", GeneratedSource::Tray, "", before);
+    v.draft_put_at(&v, new_draft(&v, "y"), before).unwrap();
+    assert!(v.generated_list_at(before).iter().all(|g| g.at == NOW));
+    let after = v.drafts_file_at(before).unwrap().map_or(after, |f| f.bytes);
+    let (found, _) = unlock_at(&v, after, NOW + DAY / 24);
+    assert_eq!(found, (2, 2));
 }
 
 #[test]
 fn a_clock_that_was_ahead_keeps_nothing_for_ever() {
+    let (v, _) = with_both();
+    let ahead = NOW + 10 * GENERATED_KEEP_MS;
+    v.generated_record_at("Gen-pass-2", GeneratedSource::Tray, "", ahead);
+    v.draft_put_at(&v, new_draft(&v, "y"), ahead).unwrap();
+    assert_eq!(v.generated_list_at(NOW + 1)[0].at, NOW + 1);
+    daily(&v, NOW, NOW + DRAFT_KEEP_MS + DAY);
+    assert!(v.drafts_of_at(&v, NOW + DRAFT_KEEP_MS + 1).is_empty());
+    daily(&v, NOW + DRAFT_KEEP_MS, NOW + GENERATED_KEEP_MS + DAY);
+    assert!(v.generated_list_at(NOW + GENERATED_KEEP_MS + 1).is_empty());
+}
+
+#[test]
+fn drafts_wait_for_a_vault_file_with_the_new_key() {
+    let (v, _) = with_both();
+    let old_copy = Vault::unlock(v.serialize().unwrap(), "demo master".into(), "x".into()).unwrap();
+    let old_file = v.serialize().unwrap();
+    v.change_password("demo master".into(), "another demo".into()).unwrap();
+    v.drafts_vault_saved(old_file);
+    // The vault file couldn't be stored: what the drafts are sealed with is still the key it has.
+    v.generated_record_at("Gen-pass-2", GeneratedSource::Tray, "", NOW + 1);
+    let file = store(&v, NOW + 1);
+    assert!(old_copy.drafts_load_at(Some(file), NOW + 1));
+    assert_eq!(passwords(&old_copy), ["Gen-pass-2", "Gen-pass-1"]);
+    assert!(v.drafts_file_at(NOW + 1).unwrap().is_none());
+    v.drafts_vault_saved(home().serialize().unwrap());
+    assert!(v.drafts_file_at(NOW + 1).unwrap().is_none(), "another vault's file says nothing");
+    // Stored at last.
+    let new_file = v.serialize().unwrap();
+    v.drafts_vault_saved(new_file.clone());
+    let file = store(&v, NOW + 1);
+    assert!(!old_copy.drafts_load_at(Some(file.clone()), NOW + 1));
+    let again = Vault::unlock(new_file, "another demo".into(), "x".into()).unwrap();
+    assert!(again.drafts_load_at(Some(file), NOW + 1));
+}
+
+#[test]
+fn a_file_set_aside_is_read_when_its_key_is_there() {
+    // An older copy of the vault doesn't know the key yet.
+    let (v, _) = with_both();
+    let old = Vault::unlock(v.serialize().unwrap(), "demo master".into(), "x".into()).unwrap();
+    v.change_password("demo master".into(), "another demo".into()).unwrap();
+    v.drafts_vault_saved(v.serialize().unwrap());
+    let aside = store(&v, NOW);
+    assert!(!old.drafts_load_at(Some(aside.clone()), NOW));
+    assert!(!old.drafts_recover_at(&aside, NOW));
+
+    let new = Vault::unlock(v.serialize().unwrap(), "another demo".into(), "x".into()).unwrap();
+    new.drafts_load_at(None, NOW + 5);
+    new.generated_record_at("Gen-pass-2", GeneratedSource::Tray, "", NOW + 5);
+    new.generated_record_at("Gen-pass-0", GeneratedSource::Tray, "", NOW - 5);
+    store(&new, NOW + 5);
+    assert!(new.drafts_recover_at(&aside, NOW + 5));
+    assert_eq!(passwords(&new), ["Gen-pass-2", "Gen-pass-1", "Gen-pass-0"], "by time");
+    assert_eq!(new.drafts_of_at(&new, NOW + 5).len(), 1);
+    assert!(new.drafts_file_at(NOW + 5).unwrap().is_some());
+    store(&new, NOW + 5);
+    // Again: nothing twice.
+    assert!(new.drafts_recover_at(&aside, NOW + 5));
+    assert!(new.drafts_file_at(NOW + 5).unwrap().is_none());
+    assert_eq!(crate::drafts_file_vault(&aside), Some(v.vault_id()));
+    assert_eq!(crate::drafts_file_vault(b"{}"), None);
+}
+
+#[test]
+fn a_new_items_draft_moves_with_the_vault_it_is_to_be_saved_in() {
+    let (boss, _, item) = shared();
+    let v = home();
+    v.drafts_load(None);
+    let id = v.draft_put(v.clone(), new_draft(&v, "Mine")).unwrap().unwrap();
+    let moved = DraftInput { id: id.clone(), ..new_draft(&boss, "Mine") };
+    assert_eq!(v.draft_put(boss.clone(), moved).unwrap(), Some(id.clone()));
+    assert!(v.drafts_of(v.clone()).is_empty(), "no copy stays behind");
+    assert_eq!(v.drafts_of(boss.clone()).len(), 1);
+    assert_eq!(v.lock().drafts.drafts.len(), 1);
+    // The id of a new item's draft never takes over an existing item's, nor the other way round.
+    let of_item = input(&boss, Some(&item), json!({}), json!({ "title": "t" }));
+    let other = v.draft_put(boss.clone(), DraftInput { id: id.clone(), ..of_item }).unwrap().unwrap();
+    assert_ne!(other, id);
+    let fresh = DraftInput { id: other.clone(), ..new_draft(&v, "New") };
+    assert_ne!(v.draft_put(v.clone(), fresh).unwrap(), Some(other));
+    assert_eq!(v.lock().drafts.drafts.len(), 3);
+}
+
+#[test]
+fn the_file_never_gets_too_large_to_be_read() {
     let v = home();
     v.drafts_load_at(None, NOW);
-    v.generated_record_at("Gen-pass-1", GeneratedSource::Tray, "", NOW + 10 * GENERATED_KEEP_MS);
-    v.draft_put_at(&v, new_draft(&v, "x"), NOW + 10 * GENERATED_KEEP_MS).unwrap();
-    let file = store(&v, NOW);
-    assert!(v.drafts_load_at(Some(file), NOW));
-    assert_eq!(v.generated_list_at(NOW)[0].at, NOW);
-    assert!(v.generated_list_at(NOW + GENERATED_KEEP_MS).is_empty());
-    assert!(v.drafts_of_at(&v, NOW + DRAFT_KEEP_MS).is_empty());
+    // Backslashes, which JSON doubles once in the form and once more in the file.
+    let big = "\\".repeat(crate::drafts::MAX_DRAFT_BYTES / 2 - 100);
+    for i in 0..MAX_DRAFTS {
+        let mut d = new_draft(&v, &format!("New {i}"));
+        d.mine_json = json!({ "notes": big }).to_string();
+        v.draft_put_at(&v, d, NOW + i as i64).unwrap();
+    }
+    v.generated_record_at("Gen-pass-1", GeneratedSource::Tray, "", NOW + 20);
+    let file = store(&v, NOW + 20);
+    assert!(file.len() <= MAX_DRAFTS_FILE_BYTES);
+    assert!(file.len() > MAX_DRAFTS_FILE_BYTES * 3 / 4, "no more goes than has to");
+    let left = v.drafts_of_at(&v, NOW + 20);
+    assert!(left.len() < MAX_DRAFTS && left[0].title == format!("New {}", MAX_DRAFTS - 1));
+    v.drafts_reset();
+    assert!(v.drafts_load_at(Some(file), NOW + 20));
+    assert_eq!(v.drafts_of_at(&v, NOW + 20), left);
+    assert_eq!(passwords(&v), ["Gen-pass-1"]);
+}
+
+#[test]
+fn an_older_copy_of_the_vault_deletes_no_draft() {
+    let v = home();
+    v.drafts_load(None);
+    let older = v.serialize().unwrap();
+    let item = v.upsert(login("Router", "a")).unwrap();
+    let edit = input(&v, Some(&item), json!({ "password": "a" }), json!({ "password": "b" }));
+    let id = v.draft_put(v.clone(), edit).unwrap().unwrap();
+    let file = v.drafts_file().unwrap().unwrap().bytes;
+    let old = Vault::unlock(older, "demo master".into(), "x".into()).unwrap();
+    assert!(old.drafts_load(Some(file)));
+    assert!(old.drafts_of(old.clone()).is_empty(), "not known here");
+    assert!(is_err(old.draft_open(old.clone(), id.clone()), "drafts.gone"));
+    assert!(old.drafts_file().unwrap().is_none(), "and still in the file");
+    old.merge_remote(v.serialize().unwrap()).unwrap();
+    assert_eq!(old.drafts_of(old.clone())[0].id, id);
 }
 
 #[test]

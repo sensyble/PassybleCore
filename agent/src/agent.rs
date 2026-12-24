@@ -12,6 +12,7 @@ use pass_core::{registrable_domain, Item, ItemKind, ItemSummary, PassError, Vaul
 #[path = "drafts.rs"]
 mod drafts;
 pub(crate) use drafts::site_of;
+pub use drafts::{drafts_file, drafts_files};
 #[path = "files.rs"]
 mod files;
 #[path = "linked.rs"]
@@ -61,9 +62,9 @@ pub struct AgentConfig {
     /// An app-private folder for this vault's copies on a key it replaced ([`old_key_path`]), never
     /// a synced one. `None`: next to the vault file.
     pub old_key_dir: Option<PathBuf>,
-    /// Where this vault's unsaved edits and recently generated passwords are kept (`drafts.rs`), sealed
-    /// with a key derived from the vault's: an app-private file, never in a synced folder. `None`:
-    /// memory only, gone with the lock.
+    /// The app-private folder for unsaved edits and recently generated passwords (`drafts.rs`), never a
+    /// synced one: one file per vault, named after the id in the vault file ([`drafts_file`]) and sealed
+    /// with a key derived from the vault's. `None`: memory only, gone with the lock.
     pub drafts: Option<PathBuf>,
 }
 
@@ -958,8 +959,8 @@ impl Agent {
             return false;
         }
         self.flush_drafts();
-        if self.cfg().drafts != config.drafts {
-            self.drop_waiting_generated();
+        if self.cfg().vault_path != config.vault_path {
+            self.drop_waiting_drafts();
         }
         // The shared vaults belong to this vault's account: saved, then forgotten with it (the app
         // lists the next vault's with `set_linked_vaults`).
@@ -1745,6 +1746,10 @@ impl Agent {
                 Replaced::Written(stamp) => {
                     file.unsaved = false;
                     file.seen = stamp;
+                    // The drafts are sealed with a new vault key only once this file has it.
+                    if vault.drafts_await_vault() {
+                        vault.drafts_vault_saved(bytes);
+                    }
                     return Ok(());
                 }
                 // Someone else's copy landed after the merge: merge it too and write again.
@@ -1764,7 +1769,11 @@ impl Agent {
             return Ok(current);
         }
         let bytes = self.store.read(&file.path).map_err(io_err)?;
+        let stored = vault.drafts_await_vault().then(|| bytes.clone());
         vault.merge_remote(bytes)?;
+        if let Some(stored) = stored {
+            vault.drafts_vault_saved(stored);
+        }
         file.seen = current;
         Ok(current)
     }

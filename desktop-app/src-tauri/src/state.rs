@@ -291,7 +291,7 @@ pub fn agent_config(settings: &Settings) -> AgentConfig {
         old_key_dir: settings
             .active()
             .map(|v| crate::settings::old_key_copies_dir(&v.id)),
-        drafts: settings.active().map(|v| crate::drafts::path(&v.id)),
+        drafts: settings.active().map(|_| crate::drafts::dir()),
     }
 }
 
