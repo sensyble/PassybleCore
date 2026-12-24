@@ -332,6 +332,7 @@ fn setup(ui: Arc<FakeUi>) -> (tempfile::TempDir, Arc<Agent>) {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         ui.clone(),
     );
@@ -1085,6 +1086,7 @@ fn auto_lock() {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         ui.clone(),
     );
@@ -1107,6 +1109,7 @@ fn browsing_alone_does_not_keep_the_vault_unlocked() {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         Arc::new(FakeUi::default()),
     );
@@ -1335,6 +1338,7 @@ fn auto_lock_keeps_edits_that_could_not_be_saved() {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         ui,
     );
@@ -4575,6 +4579,7 @@ fn account_status_and_screen_for_the_extension_in_app_mode() {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         Arc::new(BareUi),
     );
@@ -5313,6 +5318,7 @@ fn auto_lock_is_a_soft_lock_and_the_list_follows_edits() {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         ui.clone(),
     );
@@ -5957,6 +5963,7 @@ fn unlock_cancel_with_the_default_ui_cancels_nothing() {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         Arc::new(BareUi),
     );
@@ -6037,6 +6044,7 @@ fn starts_soft_locked_from_the_kept_list() {
         gdrive: None,
         kept_list: Some(dir.path().join("kept").join("vault-1.bin")),
         old_key_dir: None,
+        drafts: None,
     };
     {
         let agent = Agent::new(config.clone(), Arc::new(FakeUi::default()));
@@ -7044,6 +7052,7 @@ fn password_check_is_not_vault_activity() {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         Arc::new(FakeUi::default()),
     );
@@ -7445,6 +7454,7 @@ fn trap_agent() -> (tempfile::TempDir, Arc<Agent>, Arc<PromptTrap>) {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         },
         ui.clone(),
     );

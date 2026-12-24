@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-generated-copy"
+description = "Enables the generated_copy command without any pre-configured scope."
+commands.allow = ["generated_copy"]
+
+[[permission]]
+identifier = "deny-generated-copy"
+description = "Denies the generated_copy command without any pre-configured scope."
+commands.deny = ["generated_copy"]

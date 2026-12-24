@@ -151,6 +151,10 @@ pub fn type_generated(app: &AppHandle, target: &Target) {
         pass_agent::Ui::vault_changed(state.ui.as_ref());
     }
     let copied = clipboard::copy_secret(&password).is_ok();
+    if saved.is_err() {
+        // In no item, but typed or copied: still found among the recently generated.
+        crate::drafts::record(&state, &password, pass_core::GeneratedSource::Shortcut);
+    }
     let mut blocked = None;
     let typed = platform::window_unchanged(target, true) && platform::focus(target) && {
         blocked = not_ready(target);

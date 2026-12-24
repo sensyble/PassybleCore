@@ -13,6 +13,7 @@ pub mod attachments;
 pub mod breach_watch;
 mod clock;
 mod crypto;
+mod drafts;
 // Passkey import and export in the FIDO Credential Exchange Format (work package A5).
 pub mod cxf;
 mod encoding;
@@ -79,6 +80,12 @@ pub use ai::{is_ai_access_field, item_ai_access, item_with_ai_access, AiAccess, 
 // Where Argon2id runs: the browser extension's WebAssembly hands it to a separate, short-lived
 // module. Unset everywhere else.
 pub use crypto::{random_token, set_argon2id_runner, Argon2idRunner};
+// Unsaved edits and recently generated passwords of a home vault, on this device only.
+pub use drafts::{
+    draft_merge, generated_recordable, Draft, DraftInput, DraftMerge, DraftSummary, DraftsFile, Generated, GeneratedSaved,
+    GeneratedSource, DRAFT_KEEP_MS, GENERATED_KEEP_MS, MAX_DRAFTS, MAX_DRAFTS_FILE_BYTES,
+    MAX_DRAFT_BYTES, MAX_GENERATED,
+};
 pub use encoding::{b64url_decode, b64url_encode};
 pub use error::{PassError, Result};
 // Whether the vault keys are locked in RAM (out of swap and crash dumps); the desktop app logs it.

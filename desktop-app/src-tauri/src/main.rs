@@ -30,6 +30,7 @@ mod command_threads;
 mod commands;
 mod contact_pins;
 mod devices;
+mod drafts;
 mod errors;
 mod export;
 mod front;
@@ -217,7 +218,10 @@ fn main() {
             pass_core::set_language(Some(locale.to_string()));
             twofactor::server_language(&handle, locale, false);
             let listed: Vec<String> = settings.vaults.iter().map(|v| v.id.clone()).collect();
-            thread::spawn(move || undo::sweep_removed_hello(&listed));
+            thread::spawn(move || {
+                undo::sweep_removed_hello(&listed);
+                drafts::sweep(&listed);
+            });
             let state = Arc::new(AppState::new(handle.clone(), settings.clone()));
             app.manage(state.clone());
 
@@ -423,6 +427,16 @@ fn main() {
             commands::copy_field,
             commands::password_history_entry,
             commands::copy_history_password,
+            drafts::draft_put,
+            drafts::drafts_list,
+            drafts::draft_open,
+            drafts::draft_discard,
+            drafts::generated_list,
+            drafts::generated_password,
+            drafts::generated_copy,
+            drafts::generated_delete,
+            drafts::generated_clear,
+            drafts::copy_generated,
             commands::change_master_password,
             commands::get_settings,
             commands::open_sensyble_site,

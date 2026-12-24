@@ -588,5 +588,9 @@
   "import.cxf.field.generated_password": "생성된 비밀번호",
   "export.cxf.skip.counter": "이 패스키는 로그인 횟수를 기록하고 있어서 다른 앱으로 옮길 수 없어요",
   "export.cxf.skip.ssh_key": "SSH 키가 암호 문구로 보호되어 있거나 내보낼 수 없는 유형이에요",
-  "export.cxf.skip.files": "첨부 파일은 아직 이 형식으로 내보낼 수 없어요"
+  "export.cxf.skip.files": "첨부 파일은 아직 이 형식으로 내보낼 수 없어요",
+  "drafts.gone": "이 항목은 더 이상 없어요",
+  "drafts.invalid": "저장하지 않은 이 변경 사항을 읽을 수 없어요",
+  "drafts.too_large": "저장하지 않은 이 변경 사항은 너무 커서 보관할 수 없어요",
+  "drafts.not_home": "저장하지 않은 변경 사항은 내 보관함에만 보관돼요"
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-generated-clear"
+description = "Enables the generated_clear command without any pre-configured scope."
+commands.allow = ["generated_clear"]
+
+[[permission]]
+identifier = "deny-generated-clear"
+description = "Denies the generated_clear command without any pre-configured scope."
+commands.deny = ["generated_clear"]

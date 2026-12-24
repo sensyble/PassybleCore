@@ -188,6 +188,7 @@ fn features(hello_in_browser: bool, host: &[&'static str]) -> Vec<&'static str> 
     features.push("generate.email");
     // `generate` with `mode: "pin"`.
     features.push("generate.pin");
+    features.push("generate.used");
     features.push("password.check");
     // Also covers `sites.name_for`.
     features.push("sites.suggest");
@@ -720,6 +721,7 @@ impl Agent {
             "totp.popup" => self.rpc_totp_popup(parse(params)?),
             "generate" => self.rpc_generate(parse(params)?),
             "generate.copy" => self.rpc_generate_copy(parse(params)?),
+            "generate.used" => self.rpc_generate_used(parse(params)?),
             "generate.username" => self.rpc_generate_username(parse(params)?),
             "generate.options" => self.rpc_generate_options(),
             "generate.email" => self.rpc_generate_email(parse(params)?),

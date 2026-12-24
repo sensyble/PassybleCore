@@ -588,5 +588,9 @@
   "import.cxf.field.generated_password": "生成されたパスワード",
   "export.cxf.skip.counter": "このパスキーはサインイン回数を記録しているため、別のアプリに移せません",
   "export.cxf.skip.ssh_key": "SSH キーがパスフレーズで保護されているか、エクスポートできない種類です",
-  "export.cxf.skip.files": "添付ファイルはこの形式ではまだエクスポートできません"
+  "export.cxf.skip.files": "添付ファイルはこの形式ではまだエクスポートできません",
+  "drafts.gone": "この項目はもうありません",
+  "drafts.invalid": "この未保存の変更を読み取れません",
+  "drafts.too_large": "この未保存の変更は大きすぎて保持できません",
+  "drafts.not_home": "未保存の変更はご自分の保管庫でのみ保持されます"
 }

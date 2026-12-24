@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-generated-list"
+description = "Enables the generated_list command without any pre-configured scope."
+commands.allow = ["generated_list"]
+
+[[permission]]
+identifier = "deny-generated-list"
+description = "Denies the generated_list command without any pre-configured scope."
+commands.deny = ["generated_list"]

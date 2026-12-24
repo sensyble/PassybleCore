@@ -10,7 +10,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use pass_agent::LockKind;
-use pass_core::{generate_password, PasswordOptions};
+use pass_core::{generate_password, GeneratedSource, PasswordOptions};
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
@@ -150,7 +150,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "teams" => show_teams(app, ""),
             "lock" => lock_soon(app),
             "lock_full" => lock_and_forget_list_soon(app),
-            "generate" => generate_and_copy(app),
+            "generate" => generate_and_copy(app, GeneratedSource::Tray),
             "sync" => sync_now(app),
             "breach_cancel" => crate::health::cancel(app),
             "quit" => crate::leaving::quit(app),
@@ -222,18 +222,24 @@ pub fn sync_now(app: &AppHandle) {
 }
 
 /// "Generate password" (tray or global shortcut): a new password, copied and cleared after 45 s. The windows say
-/// so, and a notification while nobody looks at them.
-pub fn generate_and_copy(app: &AppHandle) {
+/// so, and a notification while nobody looks at them. Kept among the recently generated passwords.
+pub fn generate_and_copy(app: &AppHandle, source: GeneratedSource) {
     let app = app.clone();
     // The clipboard can wait for the program that owns it.
-    crate::command_threads::ordered("generate password", move || generate_and_copy_now(&app));
+    crate::command_threads::ordered("generate password", move || {
+        generate_and_copy_now(&app, source)
+    });
 }
 
-fn generate_and_copy_now(app: &AppHandle) {
+fn generate_and_copy_now(app: &AppHandle, source: GeneratedSource) {
     let message = match generate_password(PasswordOptions::default())
         .map(zeroize::Zeroizing::new)
         .map_err(|e| e.to_string())
-        .and_then(|p| clipboard::copy_secret(&p))
+        .and_then(|p| {
+            clipboard::copy_secret(&p)?;
+            crate::drafts::record(&app.state::<Arc<AppState>>(), &p, source);
+            Ok(())
+        })
     {
         Ok(()) => tr!("tray.generated_copied"),
         Err(e) => crate::errors::logged(tr!("tray.generate_failed"), "generate password", e),

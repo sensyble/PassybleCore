@@ -9,6 +9,9 @@ use std::time::Duration;
 use pass_core::host_lock::{slow_work, HostLock};
 use pass_core::{registrable_domain, Item, ItemKind, ItemSummary, PassError, Vault};
 
+#[path = "drafts.rs"]
+mod drafts;
+pub(crate) use drafts::site_of;
 #[path = "files.rs"]
 mod files;
 #[path = "linked.rs"]
@@ -58,6 +61,10 @@ pub struct AgentConfig {
     /// An app-private folder for this vault's copies on a key it replaced ([`old_key_path`]), never
     /// a synced one. `None`: next to the vault file.
     pub old_key_dir: Option<PathBuf>,
+    /// Where this vault's unsaved edits and recently generated passwords are kept (`drafts.rs`), sealed
+    /// with a key derived from the vault's: an app-private file, never in a synced folder. `None`:
+    /// memory only, gone with the lock.
+    pub drafts: Option<PathBuf>,
 }
 
 impl AgentConfig {
@@ -73,6 +80,7 @@ impl AgentConfig {
             gdrive: None,
             kept_list: None,
             old_key_dir: None,
+            drafts: None,
         }
     }
 }
@@ -146,8 +154,8 @@ struct State {
     /// [`MAX_CROSS_FILLS`].
     cross_fills: Vec<CrossFill>,
     /// Hashes of the passwords `generate` returned, so `generate.copy` copies those and nothing
-    /// else. Never the passwords.
-    generated: VecDeque<(Instant, Vec<u8>)>,
+    /// else. Never the passwords. `true`: a PIN.
+    generated: VecDeque<(Instant, Vec<u8>, bool)>,
     /// The shared vaults beside the home vault (`linked.rs`).
     linked: linked::LinkedState,
     /// Vaults closed by a lock that a request may still be changing (`retired.rs`).
@@ -374,6 +382,9 @@ pub struct Agent {
     /// One write or removal of the kept lists at a time. A list is only written after checking,
     /// with this held, that it is still wanted, so a list told to go never comes back.
     kept_lock: Mutex<()>,
+    /// The drafts file (`drafts.rs`): one read or write at a time, and what waits for an unlock. Lock
+    /// order: after `file_lock`, before `state`.
+    drafts: Mutex<drafts::DraftsRuntime>,
     /// The open vaults and their [`Vault::revision`] when [`Ui::lists_changed`] was last
     /// considered ([`Agent::announce_changes`]). Empty while locked. Lock order: taken last, never
     /// while holding `state`.
@@ -646,6 +657,7 @@ impl Agent {
             }),
             shared_lock: Mutex::new(()),
             kept_lock: Mutex::new(()),
+            drafts: Mutex::default(),
             announced: Mutex::new(Vec::new()),
             sync_lock: Mutex::new(()),
             keep_list: AtomicBool::new(true),
@@ -944,6 +956,10 @@ impl Agent {
         if !relock {
             *self.cfg_mut() = config;
             return false;
+        }
+        self.flush_drafts();
+        if self.cfg().drafts != config.drafts {
+            self.drop_waiting_generated();
         }
         // The shared vaults belong to this vault's account: saved, then forgotten with it (the app
         // lists the next vault's with `set_linked_vaults`).
@@ -1343,6 +1359,7 @@ impl Agent {
             if self.cfg().vault_path.as_path() != path {
                 return Err(moved());
             }
+            self.flush_drafts();
             // Unlocking while already unlocked: the vault in memory may hold edits its file
             // doesn't have yet. If they can't be kept, stay as we were rather than drop them.
             let (previous, unsaved) = {
@@ -1387,6 +1404,8 @@ impl Agent {
         // of the unlock, so the first list already has their logins.
         self.open_linked();
         crate::timing::mark("unlock: shared vaults opened");
+        self.open_drafts();
+        crate::timing::mark("unlock: drafts read");
         // Notify before writing the kept list: the extension is waiting to fill the login the
         // user picked while locked.
         self.ui.notify_lock_state(false);
@@ -1446,6 +1465,7 @@ impl Agent {
     /// Drops the unlocked vault without saving it. [`LockKind::Soft`] keeps the list of items only
     /// while "Keep list visible when locked" is on.
     pub fn lock_as(&self, kind: LockKind) {
+        self.flush_drafts();
         let locked = self.close_vault(kind, false);
         self.after_lock(locked);
     }
@@ -1555,6 +1575,8 @@ impl Agent {
 
     /// [`Agent::save_and_lock`] with a [`LockKind`] ("Lock completely" is [`LockKind::Full`]).
     pub fn save_and_lock_as(&self, kind: LockKind) -> Result<(), PassError> {
+        // Only what an earlier write couldn't store; whatever comes of it, the vault locks.
+        self.flush_drafts();
         // The shared vaults first (their records go into the home vault's write below).
         self.write_dirty_linked();
         let (saved, locked) = {
@@ -1664,6 +1686,8 @@ impl Agent {
         self.announce_changes();
         if result.is_ok() {
             self.files_after_save();
+            // Sealed again once the file with a new vault key (a new master password) is written.
+            self.flush_drafts();
         }
         result.and(late)
     }
@@ -2134,26 +2158,28 @@ impl Agent {
             .is_some_and(|at| now.saturating_duration_since(*at) < EDIT_GRANT)
     }
 
-    /// Remembers a password `generate` just returned, as a hash (see [`GENERATED_GRANT`]).
-    pub(crate) fn remember_generated(&self, password: &str) {
+    /// Remembers a password or PIN `generate` just returned, as a hash (see [`GENERATED_GRANT`]).
+    pub(crate) fn remember_generated(&self, password: &str, pin: bool) {
         let now = self.now();
         let mut state = self.state();
         forget_old_generated(&mut state.generated, now);
         state
             .generated
-            .push_back((now, pass_core::sha256(password.as_bytes().to_vec())));
+            .push_back((now, pass_core::sha256(password.as_bytes().to_vec()), pin));
         if state.generated.len() > MAX_GENERATED {
             state.generated.pop_front();
         }
     }
 
-    /// True when `generate` returned `password` a moment ago ([`Agent::remember_generated`]).
-    pub(crate) fn recently_generated(&self, password: &str) -> bool {
+    /// Whether `generate` returned `password` a moment ago ([`Agent::remember_generated`]), and if
+    /// so whether it is a PIN.
+    pub(crate) fn recently_generated(&self, password: &str) -> Option<bool> {
         let hash = pass_core::sha256(password.as_bytes().to_vec());
         let now = self.now();
         let mut state = self.state();
         forget_old_generated(&mut state.generated, now);
-        state.generated.iter().any(|(_, known)| *known == hash)
+        let mut known = state.generated.iter().rev();
+        known.find(|(_, h, _)| *h == hash).map(|(_, _, pin)| *pin)
     }
 
     /// The lists `logins.search` read last time, if any.
@@ -2357,8 +2383,8 @@ fn idle_since(state: &State, now: Instant) -> Duration {
 }
 
 /// Drops what is older than [`GENERATED_GRANT`].
-fn forget_old_generated(generated: &mut VecDeque<(Instant, Vec<u8>)>, now: Instant) {
-    generated.retain(|(at, _)| now.duration_since(*at) < GENERATED_GRANT);
+fn forget_old_generated(generated: &mut VecDeque<(Instant, Vec<u8>, bool)>, now: Instant) {
+    generated.retain(|(at, _, _)| now.duration_since(*at) < GENERATED_GRANT);
 }
 
 #[cfg(test)]
@@ -2415,7 +2441,7 @@ mod generated_tests {
     #[test]
     fn a_generated_password_is_forgotten_after_the_grant() {
         let at = Instant::now();
-        let mut generated = VecDeque::from([(at, vec![1u8])]);
+        let mut generated = VecDeque::from([(at, vec![1u8], false)]);
         forget_old_generated(
             &mut generated,
             at + GENERATED_GRANT - Duration::from_secs(1),
