@@ -82,7 +82,7 @@ ocb3 = { version = "=0.1.0", optional = true, default-features = false, features
 psl = "2"
 # The QR code of a Wi-Fi network (src/wifi.rs) and the test QR code of the image import. MIT OR
 # Apache-2.0, no default features (no image or SVG rendering).
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 rand = "0.8"
 rqrr = { version = "0.11", optional = true, default-features = false }
 # TLS crypto from aws-lc-rs: the hybrid post-quantum key exchange X25519MLKEM768 (ML-KEM-768 +
