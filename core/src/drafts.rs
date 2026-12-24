@@ -20,6 +20,9 @@ pub const MAX_DRAFT_BYTES: usize = 512 * 1024;
 pub const DRAFT_KEEP_MS: i64 = 7 * DAY_MS;
 /// Most generated passwords kept; the oldest goes first.
 pub const MAX_GENERATED: usize = 50;
+/// How many of them are for what the browser extension used. It pushes out only its own, and the app
+/// only the app's.
+pub const MAX_GENERATED_EXTENSION: usize = 20;
 /// A generated password goes this long after its last use.
 pub const GENERATED_KEEP_MS: i64 = 30 * DAY_MS;
 /// Most characters of a generated password (the longest passphrase is far below).
@@ -32,6 +35,10 @@ const MAX_LABEL_CHARS: usize = 300;
 pub const MAX_DRAFTS_FILE_BYTES: usize = 8 * 1024 * 1024;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// A clock further than this from the last one is doubted ([`DraftsState::clock_agrees`]).
+const MAX_JUMP_MS: i64 = 3 * DAY_MS;
+/// How long after the first a second look at a doubted clock may confirm it.
+const DOUBT_KEEP_MS: i64 = 30 * DAY_MS;
 const FORMAT: &str = "passyble-drafts";
 const VERSION: u32 = 1;
 const KEY_INFO: &[u8] = b"pass/drafts-key/v1";
@@ -120,6 +127,11 @@ pub enum GeneratedSource {
 }
 
 impl GeneratedSource {
+    /// Told by the browser extension, not by the app.
+    pub fn is_extension(self) -> bool {
+        matches!(self, GeneratedSource::Extension | GeneratedSource::Page)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             GeneratedSource::Generator => "generator",
@@ -143,7 +155,7 @@ pub struct Generated {
     /// Its length in characters.
     pub length: u32,
     pub source: GeneratedSource,
-    /// The site's host name, empty if there is none.
+    /// The site's host name as the browser reported it, empty if there is none.
     pub site: String,
 }
 
@@ -313,6 +325,11 @@ struct Contents {
     drafts: Vec<StoredDraft>,
     #[serde(default)]
     generated: Vec<StoredGenerated>,
+    /// [`DraftsState::seen`] and [`DraftsState::doubt`].
+    #[serde(default)]
+    seen: i64,
+    #[serde(default)]
+    doubt: i64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -342,6 +359,13 @@ pub(crate) struct DraftsState {
     /// What [`DraftsState::file`] handed out last.
     pending: Option<Pending>,
     marks: u64,
+    /// After a key change, the vault key of the stored vault file, until the file with the new key is
+    /// stored too: the drafts are sealed with a key only once a vault file has it.
+    vault_key: Option<Key>,
+    /// The device's clock when it was last believed (within a day), 0 before the first time.
+    seen: i64,
+    /// When a clock far from `seen` was first met, 0 if there was none.
+    doubt: i64,
 }
 
 struct Pending {
@@ -396,10 +420,10 @@ impl DraftsState {
 
     /// Forgets everything in memory. What is stored is deleted by the host.
     pub fn reset(&mut self) {
-        let marks = self.marks;
         *self = DraftsState {
             loaded: true,
-            marks,
+            marks: self.marks,
+            vault_key: self.vault_key.take(),
             ..Default::default()
         };
     }
@@ -416,68 +440,181 @@ impl DraftsState {
     ) -> bool {
         self.loaded = true;
         self.pending = None;
+        self.stored_key = None;
         let Some(file) = file else {
-            self.stored_key = None;
             return true;
         };
-        let opened = [key]
-            .into_iter()
-            .chain(earlier.iter().rev())
-            .map(file_key)
-            .find_map(|k| Some((open_file(file, vault_id, &k)?, k)));
-        let Some((contents, stored_key)) = opened else {
-            self.stored_key = None;
+        let Some((contents, stored_key)) = open_any(file, vault_id, key, earlier) else {
             return false;
         };
         self.stored_key = Some(stored_key);
         self.stored = self.generation;
+        (self.seen, self.doubt) = (contents.seen, contents.doubt);
         let added = !self.drafts.is_empty() || !self.generated.is_empty();
-        let drafts = std::mem::replace(&mut self.drafts, contents.drafts);
-        let generated = std::mem::replace(&mut self.generated, contents.generated);
-        for d in drafts.into_iter().rev() {
-            self.insert_draft(d);
-        }
-        for g in generated.into_iter().rev() {
-            self.insert_generated(g);
-        }
+        self.add_older(contents);
         if added {
             self.touch();
-        }
-        // A clock that was ahead must not keep an entry for ever.
-        for at in self
-            .drafts
-            .iter_mut()
-            .map(|d| &mut d.changed_at)
-            .chain(self.generated.iter_mut().map(|g| &mut g.at))
-        {
-            *at = (*at).min(now);
         }
         self.prune(now);
         true
     }
 
+    /// Adds what a file that was set aside has and this state doesn't. `false`: still not readable.
+    pub fn recover(&mut self, file: &[u8], vault_id: &str, key: &Key, earlier: &[Key], now: i64) -> bool {
+        let Some((contents, _)) = open_any(file, vault_id, key, earlier) else {
+            return false;
+        };
+        let before = (self.drafts.len(), self.generated.len());
+        self.add_older(contents);
+        if before != (self.drafts.len(), self.generated.len()) {
+            self.drafts.sort_by_key(|d| std::cmp::Reverse(d.changed_at));
+            self.generated.sort_by_key(|g| std::cmp::Reverse(g.at));
+            self.touch();
+        }
+        self.prune(now);
+        true
+    }
+
+    /// Puts a file's entries under those in memory, which win.
+    fn add_older(&mut self, contents: Contents) {
+        for d in contents.drafts {
+            if !self.drafts.iter().any(|known| replaces(known, &d)) {
+                self.drafts.push(d);
+            }
+        }
+        for g in contents.generated {
+            if !self.generated.iter().any(|known| known.password == g.password) {
+                self.generated.push(g);
+            }
+        }
+    }
+
+    /// Whether things may go by their age at `now`. A clock more than [`MAX_JUMP_MS`] ahead of the
+    /// last one, or more than a day behind it, may be wrong: nothing goes by age until a second look
+    /// on another day finds about the same time.
+    fn clock_agrees(&mut self, now: i64) -> bool {
+        if self.seen == 0 {
+            let times = self.drafts.iter().map(|d| d.changed_at);
+            let newest = times.chain(self.generated.iter().map(|g| g.at)).max();
+            self.seen = newest.unwrap_or(now);
+        }
+        let apart = now.saturating_sub(self.seen);
+        if -DAY_MS < apart && apart < DAY_MS {
+            if self.doubt != 0 {
+                self.doubt = 0;
+                self.touch();
+            }
+            return true;
+        }
+        let since_doubt = now.saturating_sub(self.doubt);
+        let doubted = self.doubt != 0 && (0..=DOUBT_KEEP_MS).contains(&since_doubt);
+        if !(DAY_MS..=MAX_JUMP_MS).contains(&apart) && !(doubted && since_doubt >= DAY_MS) {
+            if !doubted {
+                self.doubt = now;
+                self.touch();
+            }
+            return false;
+        }
+        (self.seen, self.doubt) = (now, 0);
+        self.touch();
+        true
+    }
+
+    /// The time for something that happens at `now`: never far before the last believed clock.
+    fn stamp(&self, now: i64) -> i64 {
+        if now.saturating_sub(self.seen) <= -DAY_MS {
+            self.seen
+        } else {
+            now
+        }
+    }
+
     /// Drops what is too old or too many.
     pub fn prune(&mut self, now: i64) {
+        let agrees = self.clock_agrees(now);
         let before = (self.drafts.len(), self.generated.len());
-        self.drafts
-            .retain(|d| !expired(d.changed_at, now, DRAFT_KEEP_MS));
-        self.generated
-            .retain(|g| !expired(g.at, now, GENERATED_KEEP_MS));
-        self.drafts.truncate(MAX_DRAFTS);
-        self.generated.truncate(MAX_GENERATED);
+        if agrees {
+            let times = self.drafts.iter_mut().map(|d| &mut d.changed_at);
+            let times = times.chain(self.generated.iter_mut().map(|g| &mut g.at));
+            // Made while the clock was ahead: such an entry must not stay for ever.
+            for at in times.filter(|at| at.saturating_sub(now) >= DAY_MS) {
+                *at = now;
+            }
+            self.drafts
+                .retain(|d| !expired(d.changed_at, now, DRAFT_KEEP_MS));
+            self.generated
+                .retain(|g| !expired(g.at, now, GENERATED_KEEP_MS));
+        }
+        self.limit();
         if before != (self.drafts.len(), self.generated.len()) {
             self.touch();
         }
     }
 
-    /// The file to store, if something changed since the stored one or the vault has a new key.
+    /// Drops the oldest beyond each limit.
+    fn limit(&mut self) {
+        self.drafts.truncate(MAX_DRAFTS);
+        let (mut extension, mut app) = (0, 0);
+        self.generated.retain(|g| {
+            let (count, most) = if g.source.is_extension() {
+                (&mut extension, MAX_GENERATED_EXTENSION)
+            } else {
+                (&mut app, MAX_GENERATED - MAX_GENERATED_EXTENSION)
+            };
+            *count += 1;
+            *count <= most
+        });
+    }
+
+    /// The vault gets a new key; its file still has `old`.
+    pub fn vault_key_changes(&mut self, old: &Key) {
+        if self.vault_key.is_none() {
+            self.vault_key = Some(old.clone());
+        }
+    }
+
+    /// Whether the stored vault file still has an earlier key, as far as this state was told.
+    pub fn awaits_vault(&self) -> bool {
+        self.vault_key.is_some()
+    }
+
+    /// The stored vault file has the vault's current key.
+    pub fn vault_stored(&mut self) {
+        self.vault_key = None;
+    }
+
+    /// The contents as JSON, small enough that the sealed file can be read again.
+    fn plain(&mut self, vault_id: &str) -> Result<Zeroizing<Vec<u8>>> {
+        loop {
+            let contents = Contents {
+                drafts: self.drafts.clone(),
+                generated: self.generated.clone(),
+                seen: self.seen,
+                doubt: self.doubt,
+            };
+            let plain = Zeroizing::new(serde_json::to_vec(&contents).map_err(|_| invalid())?);
+            // Base64 of the text and its tag, and the wrapper around it.
+            let sealed = (plain.len() + 16).div_ceil(3) * 4 + vault_id.len() + 256;
+            if sealed <= MAX_DRAFTS_FILE_BYTES {
+                return Ok(plain);
+            }
+            // The oldest goes. Only drafts are ever that large.
+            if self.drafts.pop().is_none() {
+                return Err(PassError::InvalidInput(tr!("drafts.too_large")));
+            }
+            self.touch();
+        }
+    }
+
+    /// The file to store, if something changed since the stored one or the stored vault file has a new
+    /// key. `key`: the vault's.
     pub fn file(&mut self, vault_id: &str, key: &Key, now: i64) -> Result<Option<DraftsFile>> {
         self.prune(now);
         if !self.loaded {
             return Ok(None);
         }
         let empty = self.drafts.is_empty() && self.generated.is_empty();
-        let key = file_key(key);
+        let key = file_key(self.vault_key.as_ref().unwrap_or(key));
         let same_key = self
             .stored_key
             .as_ref()
@@ -493,11 +630,7 @@ impl DraftsState {
         let bytes = if empty {
             Vec::new()
         } else {
-            let contents = Contents {
-                drafts: self.drafts.clone(),
-                generated: self.generated.clone(),
-            };
-            let plain = Zeroizing::new(serde_json::to_vec(&contents).map_err(|_| invalid())?);
+            let plain = self.plain(vault_id)?;
             let (nonce, ct) = crypto::seal(&key, &plain, &aad(vault_id))?;
             serde_json::to_vec(&Wrapper {
                 format: FORMAT.into(),
@@ -530,14 +663,9 @@ impl DraftsState {
 
     /// Adds or replaces the draft with its id or, for an existing item, of its item.
     fn insert_draft(&mut self, draft: StoredDraft) {
-        self.drafts.retain(|d| {
-            d.id != draft.id
-                && (draft.item_id.is_empty()
-                    || d.item_id != draft.item_id
-                    || d.vault_id != draft.vault_id)
-        });
+        self.drafts.retain(|d| !replaces(&draft, d));
         self.drafts.insert(0, draft);
-        self.drafts.truncate(MAX_DRAFTS);
+        self.limit();
     }
 
     /// Keeps what `input` changed. `None`: it changed nothing, and there is no draft of it now.
@@ -545,14 +673,18 @@ impl DraftsState {
         let base = Zeroizing::new(input.base_json);
         let mine = Zeroizing::new(input.mine_json);
         let (base, mine) = diff(&object(&base)?, &object(&mine)?);
-        // The item's draft, else the one with this id (never another item's).
+        // An existing item has one draft, whatever id the editor knows. A new item's is found by its id
+        // alone, so that it moves along when another vault is chosen to save in.
         let known = self
             .drafts
             .iter()
             .find(|d| {
-                d.vault_id == input.vault_id
-                    && d.item_id == input.item_id
-                    && (!d.item_id.is_empty() || d.id == input.id)
+                d.item_id == input.item_id
+                    && if d.item_id.is_empty() {
+                        d.id == input.id
+                    } else {
+                        d.vault_id == input.vault_id
+                    }
             })
             .map(|d| d.id.clone());
         if base.is_empty() && mine.is_empty() {
@@ -568,7 +700,7 @@ impl DraftsState {
             kind: label(&input.kind),
             title: label(&input.title),
             base_updated_at: input.base_updated_at,
-            changed_at: now,
+            changed_at: self.stamp(now),
             base: Value::Object(base).to_string(),
             mine: Value::Object(mine).to_string(),
         };
@@ -593,8 +725,8 @@ impl DraftsState {
         }
     }
 
-    /// Adds a password on top; the same one again only moves up (and keeps its site if the new
-    /// use has none).
+    /// Adds a password on top; the same one again only moves up. It keeps its site if the new use has
+    /// none, and stays the app's once the app used it: the extension can't push it out then.
     fn insert_generated(&mut self, mut entry: StoredGenerated) {
         if let Some(i) = self
             .generated
@@ -603,13 +735,15 @@ impl DraftsState {
         {
             let old = self.generated.remove(i);
             entry.id = old.id.clone();
-            if entry.site.is_empty() && !old.site.is_empty() {
+            if entry.site.is_empty() {
                 entry.site = old.site.clone();
+            }
+            if entry.source.is_extension() && !old.source.is_extension() {
                 entry.source = old.source;
             }
         }
         self.generated.insert(0, entry);
-        self.generated.truncate(MAX_GENERATED);
+        self.limit();
     }
 
     /// Records a password that was copied or filled. `false`: a PIN, empty or absurdly long.
@@ -620,7 +754,7 @@ impl DraftsState {
         self.insert_generated(StoredGenerated {
             id: new_id(),
             password: password.to_string(),
-            at: now,
+            at: self.stamp(now),
             source,
             site: label(site),
         });
@@ -642,6 +776,25 @@ impl DraftsState {
             self.touch();
         }
     }
+}
+
+/// Whether `new` takes the place of `old`: the same draft, or one of the same existing item.
+fn replaces(new: &StoredDraft, old: &StoredDraft) -> bool {
+    new.id == old.id
+        || (!new.item_id.is_empty() && new.item_id == old.item_id && new.vault_id == old.vault_id)
+}
+
+/// The id of the vault a drafts file says it belongs to, `None` if it isn't a drafts file.
+pub fn drafts_file_vault(file: &[u8]) -> Option<String> {
+    let w: Wrapper = serde_json::from_slice(file).ok()?;
+    (w.format == FORMAT).then_some(w.vault_id)
+}
+
+/// Opens `file` with the vault's key or an earlier one: its contents and the file's key.
+fn open_any(file: &[u8], vault_id: &str, key: &Key, earlier: &[Key]) -> Option<(Contents, Key)> {
+    let keys = std::iter::once(key).chain(earlier.iter().rev());
+    keys.map(file_key)
+        .find_map(|k| Some((open_file(file, vault_id, &k)?, k)))
 }
 
 /// The contents of `file` if it is vault `vault_id`'s, sealed with `key` and whole.

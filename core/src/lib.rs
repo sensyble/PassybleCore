@@ -82,9 +82,9 @@ pub use ai::{is_ai_access_field, item_ai_access, item_with_ai_access, AiAccess, 
 pub use crypto::{random_token, set_argon2id_runner, Argon2idRunner};
 // Unsaved edits and recently generated passwords of a home vault, on this device only.
 pub use drafts::{
-    draft_merge, generated_recordable, Draft, DraftInput, DraftMerge, DraftSummary, DraftsFile, Generated, GeneratedSaved,
-    GeneratedSource, DRAFT_KEEP_MS, GENERATED_KEEP_MS, MAX_DRAFTS, MAX_DRAFTS_FILE_BYTES,
-    MAX_DRAFT_BYTES, MAX_GENERATED,
+    draft_merge, drafts_file_vault, generated_recordable, Draft, DraftInput, DraftMerge, DraftSummary,
+    DraftsFile, Generated, GeneratedSaved, GeneratedSource, DRAFT_KEEP_MS, GENERATED_KEEP_MS, MAX_DRAFTS,
+    MAX_DRAFTS_FILE_BYTES, MAX_DRAFT_BYTES, MAX_GENERATED, MAX_GENERATED_EXTENSION,
 };
 pub use encoding::{b64url_decode, b64url_encode};
 pub use error::{PassError, Result};

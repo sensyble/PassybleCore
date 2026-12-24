@@ -2168,6 +2168,7 @@ impl Inner {
             previous.push((key, sealed));
         }
         self.previous_keys = previous;
+        self.drafts.vault_key_changes(&self.vk);
         self.vk = new_vk;
         self.key_check = key_check;
         for record in self.records.values_mut() {
