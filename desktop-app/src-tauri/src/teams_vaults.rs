@@ -65,6 +65,14 @@ pub fn key_of_path(path: &str) -> String {
         .to_string()
 }
 
+fn vault_key(v: &WhoamiVault) -> String {
+    if v.vault.is_empty() {
+        key_of_path(&v.path)
+    } else {
+        v.vault.clone()
+    }
+}
+
 pub fn configs_for(
     backend: &Backend,
     vaults: &[WhoamiVault],
@@ -74,11 +82,7 @@ pub fn configs_for(
         .iter()
         .filter(|v| v.shared && !v.path.is_empty())
         .map(|v| {
-            let key = if v.vault.is_empty() {
-                key_of_path(&v.path)
-            } else {
-                v.vault.clone()
-            };
+            let key = vault_key(v);
             let name = labels(&key)
                 .filter(|l| !l.trim().is_empty())
                 .unwrap_or_else(|| teams::vault_name(&key));
@@ -281,8 +285,9 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
     let mut confirm_ids: Vec<String> = Vec::new();
     let mut since: Option<i64> = None;
     let mut unanswered = false;
-    // Whether the cloud answered, and everything that was asked did, with every vault it named usable.
-    let (mut cloud_answered, mut all_answered) = (false, true);
+    let home = state.settings().active_vault;
+    let linked_before = agent.as_ref().map(|a| a.linked_ids()).unwrap_or_default();
+    let mut answers: Vec<crate::teams_drafts::Answer> = Vec::new();
     for backend in backends(app) {
         let api = backend.api();
         let whoami = match api.whoami() {
@@ -291,7 +296,6 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
                 // The account or this device is gone from the backend: its vaults go as before.
                 let gone = matches!(e, ApiError::Refused { status: 401 | 403 | 404, .. });
                 last_error = Some(e.message());
-                all_answered = false;
                 if gone {
                     continue;
                 }
@@ -322,8 +326,10 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
         let own_labels = state.settings().teams.map(|t| t.labels).unwrap_or_default();
         let labels = |key: &str| own_labels.get(key).cloned().or_else(|| label_of(key));
         let mut list = configs_for(&backend, &whoami.vaults, &labels);
-        cloud_answered |= matches!(backend, Backend::Cloud { .. });
-        all_answered &= list.len() == shared.len();
+        if crate::teams_drafts::names_all(&backend, orgs.as_deref(), !cache().held.is_empty()) {
+            let keys = shared.iter().map(vault_key).collect();
+            answers.push(crate::teams_drafts::Answer::new(&backend, keys));
+        }
         for c in &mut list {
             c.org = org_of(&c.key);
             seen_keys.push(c.key.clone());
@@ -395,9 +401,7 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
             // After the last thing that changes a members list by itself: a handover follows one list.
             crate::teams_handover::run(app, agent);
         }
-        if names_every_vault(signed_in, orgs.is_some(), cloud_answered, all_answered) {
-            agent.drafts_keep_linked();
-        }
+        crate::teams_drafts::drop_gone(&state, agent, home.as_deref(), &answers, linked_before);
     }
     let names: Vec<(String, String)> = configs
         .iter()
@@ -427,12 +431,6 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
     teams::emit_changed(app);
     crate::tray::teams_visible(app, overview_visible(app));
     Ok(overview(app))
-}
-
-/// Whether a refresh heard of every shared vault this account has, so that the unsaved edits of any other
-/// can go. Not when signed out, offline or refused (this device may just have been signed out).
-fn names_every_vault(signed_in: bool, orgs: bool, cloud_answered: bool, all_answered: bool) -> bool {
-    signed_in && orgs && cloud_answered && all_answered
 }
 
 pub fn refresh_soon(app: &AppHandle) {
@@ -1835,15 +1833,6 @@ mod tests {
         assert!(manages(&config, &open) && !manages(&config, &old));
         config.manage = false;
         assert!(!manages(&config, &open));
-    }
-
-    #[test]
-    fn drafts_go_only_after_a_complete_answer() {
-        assert!(names_every_vault(true, true, true, true));
-        for missing in 0..4 {
-            let has = |i: usize| i != missing;
-            assert!(!names_every_vault(has(0), has(1), has(2), has(3)), "{missing}");
-        }
     }
 
     #[test]

@@ -1487,10 +1487,10 @@ impl Agent {
         Ok((vault, taken))
     }
 
-    /// The vault ids of the linked vaults, `None` if one of them isn't known: it was never opened and
-    /// its file isn't here.
-    pub(super) fn linked_ids(&self) -> Option<Vec<String>> {
-        let known: Vec<(PathBuf, Option<String>)> = {
+    /// The linked vaults with their vault ids, without those whose id isn't known: never opened, and the
+    /// file isn't here.
+    pub fn linked_ids(&self) -> Vec<(LinkedVaultConfig, String)> {
+        let known: Vec<(LinkedVaultConfig, Option<String>)> = {
             let state = self.state();
             let linked = &state.linked;
             let id_of = |key: &str| {
@@ -1499,11 +1499,14 @@ impl Agent {
                     .or_else(|| linked.runtime.get(key)?.vault_id.clone())
             };
             let configs = linked.configs.iter();
-            configs.map(|c| (c.path.clone(), id_of(&c.key))).collect()
+            configs.map(|c| (c.clone(), id_of(&c.key))).collect()
         };
         known
             .into_iter()
-            .map(|(path, id)| id.or_else(|| self.vault_file_id_at(&path)))
+            .filter_map(|(c, id)| {
+                let id = id.or_else(|| self.vault_file_id_at(&c.path))?;
+                Some((c, id))
+            })
             .collect()
     }
 
@@ -1543,7 +1546,7 @@ impl Agent {
                     ids.push(id);
                 }
             }
-            self.drop_drafts_of(ids);
+            self.drafts_drop_vaults(ids);
         }
         if let Some(kept) = self.shared_kept_path(key) {
             let _one = self.kept_lock();

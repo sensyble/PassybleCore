@@ -2281,8 +2281,8 @@ with one file per vault id (`drafts_file`, `drafts_files`), `None`: in memory on
 for an item's), `generated_delete(id)`, `generated_clear()`. Each writes the file before it returns; `InvalidPassword` while
 locked, except `generated_used`, which then waits for the unlock. `forget_drafts(vault_id)` deletes that vault's files and what is in
 memory, with the vault's local copy. `remove_shared(key, true)` deletes that vault's drafts; a vault that is only not listed keeps
-them until `drafts_keep_linked()`, which deletes the drafts of every shared vault that isn't linked: only after the account service
-answered completely. Both also work while locked, for the next unlock.
+them until `drafts_drop_vaults(ids)`: after an answer of the service, only for vaults the same backend listed for the same account
+before and no longer lists (`linked_ids()` has the ids). Both also work while locked, for the next unlock.
 
 Linked vaults (`agent/src/linked.rs`, "Linked vaults" above): the app hands over the shared vaults its account can
 open with `set_linked_vaults(Vec<LinkedVaultConfig>)` (`key` "<owner>/<vault>", `name`, `account` (the backend's

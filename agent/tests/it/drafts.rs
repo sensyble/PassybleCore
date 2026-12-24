@@ -701,10 +701,10 @@ fn a_shared_vault_taken_away_while_locked_loses_its_drafts_at_the_unlock() {
     s.agent.unlock(PASSWORD).unwrap();
     assert_eq!(left(), 2);
 
-    // The service answered that only the first one is left.
+    // The service no longer names the second one.
     fill();
     s.agent.set_linked_vaults(configs(&[0]));
-    s.agent.drafts_keep_linked();
+    s.agent.drafts_drop_vaults(vec![shared[1].1.clone()]);
     s.agent.unlock(PASSWORD).unwrap();
     assert_eq!(left(), 2);
     // The same while unlocked.
@@ -712,16 +712,15 @@ fn a_shared_vault_taken_away_while_locked_loses_its_drafts_at_the_unlock() {
     s.agent.unlock(PASSWORD).unwrap();
     assert_eq!(left(), 3);
     s.agent.set_linked_vaults(configs(&[0]));
-    s.agent.drafts_keep_linked();
+    s.agent.drafts_drop_vaults(vec![shared[1].1.clone()]);
     assert_eq!(left(), 2);
 
-    // A linked vault that was never here could be the one with the drafts: nothing goes.
-    fill();
+    // The ids are known while locked too, but not that of a vault that was never here.
     let unknown = LinkedVaultConfig::local("o-acme/new", "new", "acc_bob", "shared/new.vault".into());
+    s.agent.lock_as(LockKind::Full);
     s.agent.set_linked_vaults(vec![shared[0].0.clone(), unknown]);
-    s.agent.drafts_keep_linked();
-    s.agent.unlock(PASSWORD).unwrap();
-    assert_eq!(left(), 3);
+    let ids: Vec<_> = s.agent.linked_ids().into_iter().map(|(c, id)| (c.key, id)).collect();
+    assert_eq!(ids, [(shared[0].0.key.clone(), shared[0].1.clone())]);
 }
 
 #[test]

@@ -38,10 +38,9 @@ pub(super) struct DraftsRuntime {
     waiting: Vec<Waiting>,
     /// The set aside file was taken over: it goes once what it had is written.
     recovered: bool,
-    /// Shared vaults that went, and the only ones the account still has, as far as the drafts file
-    /// doesn't know it yet (it is read at the unlock).
+    /// Shared vaults that went, as far as the drafts file doesn't know it yet (it is read at the
+    /// unlock).
     left: Vec<String>,
-    keep: Option<Vec<String>>,
 }
 
 impl DraftsRuntime {
@@ -58,12 +57,8 @@ impl DraftsRuntime {
         for id in &self.left {
             vault.drafts_drop_vault(id.clone());
         }
-        if let Some(keep) = &self.keep {
-            vault.drafts_keep_vaults(keep.clone());
-        }
         if self.path_of(vault).is_some() {
             self.left.clear();
-            self.keep = None;
         }
     }
 }
@@ -252,37 +247,19 @@ impl Agent {
         let mut rt = self.drafts_rt();
         rt.waiting.clear();
         rt.left.clear();
-        rt.keep = None;
     }
 
-    /// The drafts of a shared vault the account left. While locked, or with the file not read yet, they
-    /// go at the unlock.
-    pub(super) fn drop_drafts_of(&self, vault_ids: Vec<String>) {
-        self.shared_gone(|rt| rt.left.extend(vault_ids));
-    }
-
-    /// Deletes the drafts of every shared vault that is not among the linked ones
-    /// ([`Agent::set_linked_vaults`]), at the next unlock while locked. Only right after the account
-    /// service answered completely: never when offline, signed out or after a failed request. Does
-    /// nothing while the id of a linked vault isn't known (its file was never here).
-    pub fn drafts_keep_linked(&self) {
-        if let Some(ids) = self.linked_ids() {
-            self.shared_gone(|rt| {
-                // One that is back isn't gone.
-                rt.left.retain(|id| !ids.contains(id));
-                rt.keep = Some(ids);
-            });
-        }
-    }
-
-    fn shared_gone(&self, note: impl FnOnce(&mut DraftsRuntime)) {
+    /// Deletes the drafts of shared vaults the account left or that were taken from it. While locked, or
+    /// with the file not read yet, they go at the unlock. After an answer of the service: only vaults the
+    /// same backend listed for the same account before and no longer lists.
+    pub fn drafts_drop_vaults(&self, vault_ids: Vec<String>) {
         let home = self.peek_vault();
         {
             let mut rt = self.drafts_rt();
             if let Some(home) = &home {
                 self.read_drafts(&mut rt, home);
             }
-            note(&mut rt);
+            rt.left.extend(vault_ids);
             if let Some(home) = &home {
                 rt.drop_gone(home);
             }
