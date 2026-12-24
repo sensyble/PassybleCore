@@ -119,7 +119,7 @@ fn write_atomic(
             fs::create_dir_all(dir)?;
         }
     }
-    let tmp = path.with_extension("vault.tmp");
+    let tmp = temp_path(path);
     {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(bytes)?;
@@ -149,6 +149,12 @@ fn write_atomic(
             }
         }
     }
+}
+
+/// The temporary file [`FileStore`] writes before it renames it to `path`. One is left behind only if
+/// the app ended in between.
+pub fn temp_path(path: &Path) -> PathBuf {
+    path.with_extension("vault.tmp")
 }
 
 /// Flushes the folder that holds `path`, so a rename into it is on the disk (Unix; best effort).
@@ -259,6 +265,8 @@ pub struct MemoryStore {
 
 #[derive(Debug, Default)]
 struct MemoryFiles {
+    /// See [`MemoryStore::hold`].
+    held: Option<PathBuf>,
     /// Contents and the version they were written with.
     files: BTreeMap<PathBuf, (Vec<u8>, u64)>,
     /// The last version handed out.
@@ -297,6 +305,16 @@ impl MemoryStore {
         self.files().files.get(path).map(|(bytes, _)| bytes.clone())
     }
 
+    /// Reading anything in folder `dir` fails from now on, until [`MemoryStore::release`]: the host
+    /// hasn't said yet which files it has there, so a missing one is not known to be missing.
+    pub fn hold(&self, dir: &Path) {
+        self.files().held = Some(dir.to_path_buf());
+    }
+
+    pub fn release(&self) {
+        self.files().held = None;
+    }
+
     /// The host deletes a file (not reported by [`MemoryStore::take_written`]).
     pub fn delete(&self, path: &Path) {
         let mut files = self.files();
@@ -315,6 +333,9 @@ impl MemoryStore {
 
 impl VaultStore for MemoryStore {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        if self.files().held.as_deref().is_some_and(|dir| path.starts_with(dir)) {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "not handed in yet"));
+        }
         self.get(path)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such file"))
     }

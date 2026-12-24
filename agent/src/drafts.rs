@@ -2,6 +2,9 @@
 //! file, when it is written, and passwords generated while the vault is locked. What is kept, for
 //! how long and under which key is pass-core's (`core/src/drafts.rs`).
 //!
+//! The file is named after the id in the vault file, not after the app's list entry or the vault's path:
+//! those can point at another vault tomorrow.
+//!
 //! Every change is written before the call answers, so a lock has nothing to wait for. A write that
 //! failed is tried again with the next change and before a lock, and never stops a lock.
 
@@ -10,7 +13,8 @@ use zeroize::Zeroizing;
 
 use super::*;
 
-/// Passwords generated while locked that wait for the next unlock, at most (the oldest go first).
+/// Passwords generated while locked that wait for the next unlock, at most (the oldest go first): this
+/// many of the app's and as many of the extension's.
 const MAX_WAITING: usize = 5;
 /// How long they wait.
 const WAITING_KEEP: Duration = Duration::from_secs(12 * 60 * 60);
@@ -22,6 +26,8 @@ struct Waiting {
     site: String,
     at: Instant,
     unix_ms: i64,
+    /// The vault it was generated for, `None` if its file couldn't be read then.
+    vault_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -30,6 +36,12 @@ pub(super) struct DraftsRuntime {
     /// vault: a change that ends after a lock still goes to the right place.
     open: Option<(Weak<Vault>, PathBuf)>,
     waiting: Vec<Waiting>,
+    /// The set aside file was taken over: it goes once what it had is written.
+    recovered: bool,
+    /// Shared vaults that went, and the only ones the account still has, as far as the drafts file
+    /// doesn't know it yet (it is read at the unlock).
+    left: Vec<String>,
+    keep: Option<Vec<String>>,
 }
 
 impl DraftsRuntime {
@@ -39,6 +51,37 @@ impl DraftsRuntime {
             .filter(|(v, _)| std::ptr::eq(v.as_ptr(), Arc::as_ptr(vault)))
             .map(|(_, path)| path.as_path())
     }
+
+    /// Deletes the drafts of the shared vaults that went, again at the unlock if `vault`'s file isn't
+    /// read yet.
+    fn drop_gone(&mut self, vault: &Arc<Vault>) {
+        for id in &self.left {
+            vault.drafts_drop_vault(id.clone());
+        }
+        if let Some(keep) = &self.keep {
+            vault.drafts_keep_vaults(keep.clone());
+        }
+        if self.path_of(vault).is_some() {
+            self.left.clear();
+            self.keep = None;
+        }
+    }
+}
+
+/// Vault `vault_id`'s file in the folder of [`AgentConfig::drafts`].
+pub fn drafts_file(dir: &Path, vault_id: &str) -> PathBuf {
+    let safe = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    let name: String = vault_id.chars().filter(safe).collect();
+    dir.join(format!("{name}.bin"))
+}
+
+/// Everything there may be of vault `vault_id` in that folder: the file, the one set aside
+/// (`.damaged`) and the temporary files of both.
+pub fn drafts_files(dir: &Path, vault_id: &str) -> [PathBuf; 4] {
+    let file = drafts_file(dir, vault_id);
+    let aside = aside(&file);
+    let temp = crate::store::temp_path;
+    [temp(&file), temp(&aside), file, aside]
 }
 
 /// Where a file that can't be read is put.
@@ -77,8 +120,10 @@ impl Agent {
             self.read_drafts(&mut rt, &vault);
             std::mem::take(&mut rt.waiting)
         };
+        let id = vault.vault_id();
         for w in waiting {
-            if self.since(w.at) < WAITING_KEEP {
+            let here = w.vault_id.as_ref().is_none_or(|of| *of == id);
+            if here && self.since(w.at) < WAITING_KEEP {
                 vault.generated_record_at(&w.password, w.source, &w.site, w.unix_ms);
             }
         }
@@ -91,16 +136,15 @@ impl Agent {
         if rt.path_of(vault).is_some() || !self.is_open(vault) {
             return;
         }
-        let Some(path) = self.cfg().drafts.clone() else {
+        let Some(dir) = self.cfg().drafts.clone() else {
             return;
         };
+        let path = drafts_file(&dir, &vault.vault_id());
+        let mut unread = None;
         match self.store.read(&path) {
             Ok(bytes) => {
                 if !vault.drafts_load(Some(bytes.clone())) {
-                    eprintln!("pass-agent: the drafts file could not be read and was set aside");
-                    if self.store.write(&aside(&path), &bytes).is_ok() {
-                        let _ = self.store.remove(&path);
-                    }
+                    unread = Some(bytes);
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -111,7 +155,31 @@ impl Agent {
                 return;
             }
         }
+        // One set aside earlier may be readable now (a vault file with its key came back).
+        rt.recovered = match self.store.read(&aside(&path)) {
+            Ok(bytes) => vault.drafts_recover(bytes),
+            Err(_) => false,
+        };
+        if let Some(bytes) = unread {
+            self.set_aside(&dir, &path, &bytes);
+            // The place is taken by the newer one.
+            rt.recovered = false;
+        }
         rt.open = Some((Arc::downgrade(vault), path));
+        rt.drop_gone(vault);
+    }
+
+    /// Puts a file that can't be read beside `path`. Another vault's (somebody renamed it) isn't
+    /// damaged: it goes where that vault looks for it.
+    fn set_aside(&self, dir: &Path, path: &Path, bytes: &[u8]) {
+        eprintln!("pass-agent: the drafts file could not be read and was set aside");
+        let its_own = pass_core::drafts_file_vault(bytes)
+            .map(|id| aside(&drafts_file(dir, &id)))
+            .filter(|to| !self.store.exists(to));
+        let to = its_own.unwrap_or_else(|| aside(path));
+        if self.store.write(&to, bytes).is_ok() {
+            let _ = self.store.remove(path);
+        }
     }
 
     /// Writes the drafts file if something changed. `false`: the change is only in memory.
@@ -119,26 +187,30 @@ impl Agent {
         // Nothing else is written meanwhile, so an older state never lands on a newer one.
         let mut rt = self.drafts_rt();
         self.read_drafts(&mut rt, vault);
-        let Some(path) = rt.path_of(vault) else {
+        let Some(path) = rt.path_of(vault).map(Path::to_path_buf) else {
             return false;
         };
         let written = match vault.drafts_file() {
-            Ok(None) => return true,
+            Ok(None) => Ok(()),
             Ok(Some(file)) => {
                 let result = if file.bytes.is_empty() {
-                    match self.store.remove(path) {
+                    match self.store.remove(&path) {
                         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
                         _ => Ok(()),
                     }
                 } else {
-                    self.store.write(path, &file.bytes)
+                    self.store.write(&path, &file.bytes)
                 };
                 result.map(|()| vault.drafts_stored(file.mark))
             }
             Err(e) => Err(io::Error::other(e.to_string())),
         };
-        if let Err(e) = &written {
-            eprintln!("pass-agent: the drafts file could not be written: {e}");
+        match &written {
+            Ok(()) if std::mem::take(&mut rt.recovered) => {
+                let _ = self.store.remove(&aside(&path));
+            }
+            Ok(()) => {}
+            Err(e) => eprintln!("pass-agent: the drafts file could not be written: {e}"),
         }
         written.is_ok()
     }
@@ -151,35 +223,72 @@ impl Agent {
         }
     }
 
-    /// Deletes the drafts file and everything it had, with the vault's local data.
-    pub fn forget_drafts(&self) {
-        let vault = self.peek_vault();
+    /// Deletes vault `vault_id`'s drafts file and everything it had, with the vault's local data. It
+    /// need not be the vault that is chosen now.
+    pub fn forget_drafts(&self, vault_id: &str) {
+        let vault = self.peek_vault().filter(|v| v.vault_id() == vault_id);
+        let mut rt = self.drafts_rt();
+        rt.waiting
+            .retain(|w| w.vault_id.as_deref().is_some_and(|of| of != vault_id));
+        if let Some(vault) = &vault {
+            vault.drafts_reset();
+            rt.recovered = false;
+        }
+        let Some(dir) = self.cfg().drafts.clone() else {
+            return;
+        };
+        let file = drafts_file(&dir, vault_id);
+        // A change that ends after the lock must not bring the file back.
+        if vault.is_none() && rt.open.as_ref().is_some_and(|(_, path)| *path == file) {
+            rt.open = None;
+        }
+        for path in drafts_files(&dir, vault_id) {
+            let _ = self.store.remove(&path);
+        }
+    }
+
+    /// What waits for the unlock of a vault that isn't chosen any more.
+    pub(super) fn drop_waiting_drafts(&self) {
         let mut rt = self.drafts_rt();
         rt.waiting.clear();
-        let path = self.cfg().drafts.clone();
-        match &vault {
-            Some(vault) => vault.drafts_reset(),
-            // A change that ends after the lock must not bring the file back.
-            None => rt.open = None,
-        }
-        if let Some(path) = path {
-            let _ = self.store.remove(&path);
-            let _ = self.store.remove(&aside(&path));
-        }
+        rt.left.clear();
+        rt.keep = None;
     }
 
-    /// Passwords waiting for the unlock of a vault that isn't this app's any more.
-    pub(super) fn drop_waiting_generated(&self) {
-        self.drafts_rt().waiting.clear();
-    }
-
-    /// The drafts of a shared vault the account left.
+    /// The drafts of a shared vault the account left. While locked, or with the file not read yet, they
+    /// go at the unlock.
     pub(super) fn drop_drafts_of(&self, vault_ids: Vec<String>) {
-        if let Some(home) = self.peek_vault() {
-            for id in vault_ids {
-                home.drafts_drop_vault(id);
+        self.shared_gone(|rt| rt.left.extend(vault_ids));
+    }
+
+    /// Deletes the drafts of every shared vault that is not among the linked ones
+    /// ([`Agent::set_linked_vaults`]), at the next unlock while locked. Only right after the account
+    /// service answered completely: never when offline, signed out or after a failed request. Does
+    /// nothing while the id of a linked vault isn't known (its file was never here).
+    pub fn drafts_keep_linked(&self) {
+        if let Some(ids) = self.linked_ids() {
+            self.shared_gone(|rt| {
+                // One that is back isn't gone.
+                rt.left.retain(|id| !ids.contains(id));
+                rt.keep = Some(ids);
+            });
+        }
+    }
+
+    fn shared_gone(&self, note: impl FnOnce(&mut DraftsRuntime)) {
+        let home = self.peek_vault();
+        {
+            let mut rt = self.drafts_rt();
+            if let Some(home) = &home {
+                self.read_drafts(&mut rt, home);
             }
-            self.write_drafts(&home);
+            note(&mut rt);
+            if let Some(home) = &home {
+                rt.drop_gone(home);
+            }
+        }
+        if let Some(home) = &home {
+            self.write_drafts(home);
         }
     }
 
@@ -282,20 +391,38 @@ impl Agent {
         if !pass_core::generated_recordable(password) {
             return false;
         }
+        let vault_id = self.vault_file_id();
         let mut rt = self.drafts_rt();
         let now = self.now();
         rt.waiting
             .retain(|w| now.saturating_duration_since(w.at) < WAITING_KEEP);
-        rt.waiting.retain(|w| w.password.as_str() != password);
+        // The same one again, as in the vault's own list (`insert_generated` in pass-core).
+        let same = rt.waiting.iter().position(|w| w.password.as_str() == password);
+        let old = same.map(|i| rt.waiting.remove(i));
+        let app_used = old.as_ref().filter(|w| !w.source.is_extension());
+        let source = match app_used {
+            Some(old) if source.is_extension() => old.source,
+            _ => source,
+        };
+        let site = match &old {
+            Some(old) if site.is_empty() => old.site.clone(),
+            _ => site.to_string(),
+        };
         rt.waiting.push(Waiting {
             password: Zeroizing::new(password.to_string()),
             source,
-            site: site.to_string(),
+            site,
             at: now,
             unix_ms: self.unix_ms(),
+            vault_id,
         });
-        let excess = rt.waiting.len().saturating_sub(MAX_WAITING);
-        rt.waiting.drain(..excess);
+        // Neither the app's nor the extension's push out the other's.
+        let share = |w: &Waiting| w.source.is_extension() == source.is_extension();
+        if rt.waiting.iter().filter(|w| share(w)).count() > MAX_WAITING {
+            if let Some(oldest) = rt.waiting.iter().position(share) {
+                rt.waiting.remove(oldest);
+            }
+        }
         true
     }
 
@@ -338,10 +465,15 @@ impl Agent {
         Ok(())
     }
 
+    /// Deletes all of them, and with them a file that was set aside: nobody can say what it has.
     pub fn generated_clear(&self) -> Result<(), PassError> {
         let home = self.drafts_home()?;
         home.generated_clear();
         self.write_drafts(&home);
+        let rt = self.drafts_rt();
+        if let Some(path) = rt.path_of(&home) {
+            let _ = self.store.remove(&aside(path));
+        }
         Ok(())
     }
 }

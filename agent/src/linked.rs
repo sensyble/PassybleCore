@@ -1472,10 +1472,30 @@ impl Agent {
         Ok((vault, taken))
     }
 
+    /// The vault ids of the linked vaults, `None` if one of them isn't known: it was never opened and
+    /// its file isn't here.
+    pub(super) fn linked_ids(&self) -> Option<Vec<String>> {
+        let known: Vec<(PathBuf, Option<String>)> = {
+            let state = self.state();
+            let linked = &state.linked;
+            let id_of = |key: &str| {
+                let open = linked.open.iter().find(|o| o.key == key);
+                open.map(|o| o.id.clone())
+                    .or_else(|| linked.runtime.get(key)?.vault_id.clone())
+            };
+            let configs = linked.configs.iter();
+            configs.map(|c| (c.path.clone(), id_of(&c.key))).collect()
+        };
+        known
+            .into_iter()
+            .map(|(path, id)| id.or_else(|| self.vault_file_id_at(&path)))
+            .collect()
+    }
+
     /// Drops shared vault `key` from the list (the user left it, or was removed); with
     /// `delete_file` its local copy too, and those kept beside it.
     pub fn remove_shared(&self, key: &str, delete_file: bool) {
-        let (path, gone, ids) = {
+        let (path, gone, mut ids) = {
             let mut state = self.state();
             let path = state.linked.config(key).map(|c| c.path.clone());
             state.linked.configs.retain(|c| c.key != key);
@@ -1502,6 +1522,12 @@ impl Agent {
         };
         // With the vault's local copy only: a vault that is just not listed now keeps its drafts.
         if delete_file {
+            // Not opened since the start: the id is in its local copy.
+            if let Some(id) = path.as_deref().and_then(|p| self.vault_file_id_at(p)) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
             self.drop_drafts_of(ids);
         }
         if let Some(kept) = self.shared_kept_path(key) {
