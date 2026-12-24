@@ -175,7 +175,8 @@ pub fn sweep_removed_hello(listed: &[String]) {
     }
 }
 
-fn removed_marks(dir: &std::path::Path) -> Vec<String> {
+/// The vault ids marked as removed in `dir` (`<id>.removed`).
+pub(crate) fn removed_marks(dir: &std::path::Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };

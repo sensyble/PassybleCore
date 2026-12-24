@@ -253,8 +253,10 @@ pub async fn remove_vault(app: AppHandle, id: String) -> Result<Value, String> {
         let removed = state.update_settings(|s| s.remove_vault(&id).ok_or_else(not_listed))?;
         // Its list kept for the next start goes at once (Undo brings it back at the next unlock).
         settings::remove_kept_list(&removed.id);
-        // Its Windows Hello data goes after the undo window, or at the next start if Pass exits first.
+        // Its Windows Hello data and its unsaved edits go after the undo window, or at the next start if Pass exits
+        // first.
         hello::mark_removed(&removed.id);
+        crate::drafts::mark_removed(&removed.id);
         let secret = removed
             .webdav
             .as_ref()
@@ -283,10 +285,11 @@ pub async fn remove_vault(app: AppHandle, id: String) -> Result<Value, String> {
     .map_err(|e| crate::errors::internal("background task", e))?
 }
 
-/// After the undo window of a removed vault: its Windows Hello data, and its Google account's
-/// sign-in on this PC if no other vault uses it.
+/// After the undo window of a removed vault: its Windows Hello data, its unsaved edits and recently
+/// generated passwords, and its Google account's sign-in on this PC if no other vault uses it.
 fn forget(app: &AppHandle, entry: &settings::VaultEntry) {
     hello::remove(&entry.id);
+    crate::drafts::remove(app_state(app).agent().as_deref(), &entry.id);
     crate::gdrive::forget_removed(app, entry);
 }
 
@@ -306,6 +309,7 @@ pub async fn undo_remove_vault(app: AppHandle, id: String) -> Result<(), String>
             Ok(())
         })?;
         hello::unmark_removed(&entry.id);
+        crate::drafts::unmark_removed(&entry.id);
         if let (Some(webdav), Some(secret)) = (&entry.webdav, &removed.secret) {
             settings::set_webdav_password(&entry.id, webdav, secret)?;
         }
