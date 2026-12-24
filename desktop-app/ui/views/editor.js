@@ -535,6 +535,8 @@ export class Editor {
     this.appRows = appRows(it.android_apps, it.android_never_show);
     this.appList = h("div", { class: "url-rows", role: "group", "aria-labelledby": "e-apps-label" });
     this.renderAppRows();
+    this.pwUndo = h("div", { role: "status" });
+    this.lastGenerated = "";
     this.pwCheck = h("div", { class: "pw-check", role: "status", "aria-live": "polite", "aria-label": t("editor.pw_check") });
     this.password.addEventListener("input", () => this.schedulePasswordCheck());
     for (const el of [this.username, this.title]) el.addEventListener("input", () => this.schedulePasswordCheck());
@@ -627,7 +629,7 @@ export class Editor {
         h("div", { class: "field" }, h("label", { for: "e-user", text: t("editor.username") }),
           h("div", { class: "input-group" }, this.username, userGenBtn)),
         h("div", { class: "field" }, h("label", { for: "e-pass", text: t("field.password") }),
-          h("div", { class: "input-group" }, this.password, this.reveal, genBtn, genOptions), this.pwCheck)),
+          h("div", { class: "input-group" }, this.password, this.reveal, genBtn, genOptions), this.pwUndo, this.pwCheck)),
       h("div", { class: "field" }, h("label", { for: "e-totp", text: t("editor.totp") }), this.totp, this.totpScan, this.totpStatus),
       userGenSlot,
     );
@@ -1191,12 +1193,29 @@ export class Editor {
       return;
     }
     if (n !== this.genSeq || !this.password.isConnected) return;
+    this.offerOldPassword(this.password.value);
     this.password.value = pw;
+    this.lastGenerated = pw;
     pw = "";
     this.showPassword(true);
     this.dirty = true;
     if (focus) this.password.focus();
     this.checkPassword();
+  }
+
+  /** A generated password took the place of `old`: Undo brings it back, however many were generated since. */
+  offerOldPassword(old) {
+    if (!old || old === this.lastGenerated) return;
+    const undo = h("button", { class: "btn small", type: "button", on: { click: () => {
+      this.genSeq += 1;
+      this.password.value = old;
+      this.lastGenerated = "";
+      this.dirty = true;
+      mount(this.pwUndo);
+      this.password.focus();
+      this.checkPassword();
+    } } }, icon("undo"), t("common.undo"));
+    mount(this.pwUndo, h("div", { class: "row pw-undo" }, h("span", { class: "hint grow", text: t("editor.pw_replaced") }), undo));
   }
 
   /** The generator's options in a dropdown under `anchor`; every change is remembered and fills a new password. */

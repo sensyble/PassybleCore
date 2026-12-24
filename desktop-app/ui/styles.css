@@ -1022,6 +1022,10 @@ button.tag-chip { padding-right: 12px; }
 .trash-row, .health-row { align-items: center; min-height: 64px; gap: 12px; }
 .trash-row .value, .health-row .value { padding: 0; }
 .trash-title, .health-title { font-weight: 600; }
+.trash-tools { display: flex; flex-direction: column; gap: 10px; }
+.trash-tools[hidden] { display: none; }
+.trash-tools > .row { flex-wrap: wrap; row-gap: 4px; }
+.trash-tools .grow { flex: 1 0 auto; color: var(--text-2); font-size: var(--fs-secondary); }
 .trash-row .actions, .health-row .actions { opacity: 1; gap: 4px; align-items: center; }
 .btn.icon.danger, .btn.icon.danger:hover { color: var(--danger); }
 .trash-empty { height: auto; padding: var(--sp-6) 0; }

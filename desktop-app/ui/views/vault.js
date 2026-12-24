@@ -21,7 +21,7 @@ import { generatorPanel } from "./generator.js";
 import { recentlyGenerated } from "./generated.js";
 import { openExportDialog } from "./export.js";
 import { HealthView } from "./health.js";
-import { matchesFilter, rowSubtitle, tagTree, unverifiedCopy } from "./items-model.js";
+import { copyFieldFor, matchesFilter, rowSubtitle, tagTree, unverifiedCopy } from "./items-model.js";
 import { dateExpired, detailRows, isTypedKind, kindLabel, qrPath, typeFilterLabel, typeFilters } from "./item-types-model.js";
 import { TrashView } from "./trash.js";
 import { AttachmentsSection, setFilesWaiting } from "./attachments.js";
@@ -184,6 +184,13 @@ function lockedCap(label, onClick) {
 const TAGS_SHOWN = 3;
 /** The draft of the editor a lock closed. Kept over a full lock, which builds this view anew; only its id. */
 let setAside = null;
+
+/** Text is selected on the page or in a field: Ctrl+C is about that. */
+function textSelected() {
+  const field = document.activeElement;
+  if (field && typeof field.selectionStart === "number" && field.selectionStart !== field.selectionEnd) return true;
+  return !!String(window.getSelection() || "");
+}
 
 export class VaultView {
   constructor(root, status, onLockChange) {
@@ -1583,8 +1590,23 @@ export class VaultView {
         this.edit(this.current);
         return true;
       case "trash": return this.trashKey(e);
+      case "copy_username": return this.copyKey("username");
+      case "copy_password": return this.copyKey("password");
+      case "copy_code": return this.copyKey("totp");
       default: return false;
     }
+  }
+
+  /** Copies a field of the open item, or of the one chosen in the list. False: the key stays the page's own (Ctrl+C with text selected). */
+  copyKey(field) {
+    if (!["detail", "empty"].includes(this.mode) || document.querySelector(".modal-backdrop")) return false;
+    if (field === "username" && textSelected()) return false;
+    const item = this.known.get(this.selectedId) || this.items.find((i) => i.id === this.selectedId);
+    if (!item || this.multi.size) return false;
+    const copy = copyFieldFor(item, field, itemCaps(item));
+    if (copy.why) toast(copy.why);
+    else this.copyFor(item.id, field, copy.label);
+    return true;
   }
 
   trashKey(e) {
