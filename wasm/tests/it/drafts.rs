@@ -129,6 +129,15 @@ fn what_is_stored_is_never_replaced_before_it_was_handed_in() {
     let both = again.take_drafts().unwrap().expect("both to store");
     assert_ne!(both, stored);
 
+    // What was written and not taken yet is newer than what is stored.
+    again.draft_put(&new_login("typed-pass-3"), None).unwrap();
+    again.lock(false).unwrap();
+    assert_eq!(code(again.load_drafts(Some(stored.clone()), None)), "invalid_state");
+    let three = again.take_drafts().unwrap().expect("still there");
+    again.load_drafts(Some(three), None).unwrap();
+    again.unlock(PASSWORD).unwrap();
+    assert_eq!(count(again.drafts(None), "drafts"), 3);
+
     // With nothing stored there is nothing to delete either.
     let fresh = new_host();
     fresh.load(vault.clone()).unwrap();

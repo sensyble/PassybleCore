@@ -533,11 +533,18 @@ impl BrowserHost {
 
     /// Hands in the drafts file the extension stored for this vault, `None` if there is none, and the
     /// copy it kept of [`BrowserHost::take_damaged_drafts`]: once after [`BrowserHost::load`], best
-    /// before the unlock. Again only while locked.
+    /// before the unlock. Again only while locked and after everything written was taken: the stored copy
+    /// is older than that.
     pub fn load_drafts(&self, file: Option<Vec<u8>>, damaged: Option<Vec<u8>>) -> HostResult {
         let vault_id = self.vault_id().ok_or_else(no_vault)?;
-        if !self.agent.is_locked() && self.written().drafts_loaded {
-            return Err(rpc(ErrorCode::InvalidState, "Lock the vault first"));
+        {
+            let written = self.written();
+            if written.drafts_loaded && !self.agent.is_locked() {
+                return Err(rpc(ErrorCode::InvalidState, "Lock the vault first"));
+            }
+            if written.drafts.is_some() || written.damaged.is_some() {
+                return Err(rpc(ErrorCode::InvalidState, "Take the written drafts first"));
+            }
         }
         let [_, _, path, aside] = pass_agent::drafts_files(Path::new(DRAFTS_DIR), &vault_id);
         for (path, bytes) in [(path, file), (aside, damaged)] {
