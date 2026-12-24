@@ -4024,8 +4024,19 @@ fn generate_makes_every_shape_the_extension_offers() {
         json!({ "symbol_set": "a" }),
         json!({ "mode": "passphrase", "max_chars": 5 }),
         json!({ "uppercase": false, "lowercase": false, "digits": false, "symbols": false }),
+        json!({ "uppercase": false, "lowercase": false, "digits": false, "symbols": false, "length": 20, "symbol_set": "!" }),
+        json!({ "length": 3 }),
+        json!({ "length": 0 }),
+        json!({ "length": 2, "digits": false, "symbol_set": "!" }),
     ] {
         assert_eq!(code(&call(&agent, "generate", bad.clone())), "invalid_params", "{bad}");
+    }
+    // A short length is raised, never taken as it is: every type asked for is still in there.
+    for _ in 0..30 {
+        let p = made(json!({ "length": 4, "symbol_set": "!" }));
+        assert_eq!(p.len(), 8, "{p}");
+        assert!(p.contains('!') && p.contains(|c: char| c.is_ascii_digit()), "{p}");
+        assert!(p.contains(|c: char| c.is_ascii_uppercase()) && p.contains(|c: char| c.is_ascii_lowercase()), "{p}");
     }
     let r = call(&agent, "generate", json!({ "mode": "passphrase", "words": 20, "max_chars": 30 }));
     assert!(r["result"]["words"].as_u64().unwrap() <= 7, "{r}");
@@ -7228,6 +7239,8 @@ fn background_requests_are_not_activity() {
             json!({ "origin": "https://github.com", "rpId": "github.com" }),
         ),
         ("vaults.pins", json!({})),
+        // An open popup's own refresh, not a person typing.
+        ("logins.search", json!({ "query": "git", "background": true })),
     ];
     for (method, params) in background {
         let answer = call(&agent, method, params);
@@ -7241,11 +7254,25 @@ fn background_requests_are_not_activity() {
     // Exactly the methods listed as background ones.
     assert_eq!(pass_agent::BACKGROUND_METHODS.len(), 29);
 
+    // Anything but `true` is a search by the person, and no other method takes the parameter.
+    for (method, params) in [
+        ("logins.search", json!({ "query": "git" })),
+        ("logins.search", json!({ "query": "git", "background": "true" })),
+        ("logins.search", json!({ "query": "git", "background": false })),
+        ("logins.fill", json!({ "url": page, "id": item.id, "background": true })),
+    ] {
+        std::thread::sleep(PAUSE);
+        let answer = call(&agent, method, params.clone());
+        assert!(answer.get("result").is_some(), "{method} {params}: {answer}");
+        assert!(agent.idle_for() < PAUSE, "{method} {params} is activity");
+    }
+    let before = uses(&ui);
+
     // A fill is use: the timer starts again and so does the per-fill grace period.
     let fill = call(&agent, "logins.fill", json!({ "url": page, "id": item.id }));
     assert_eq!(fill["result"]["password"], "pw");
     assert!(agent.idle_for() < PAUSE);
-    assert_eq!(uses(&ui), 1);
+    assert_eq!(uses(&ui), before + 1);
 }
 
 #[test]
