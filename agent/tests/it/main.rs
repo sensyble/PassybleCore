@@ -8,6 +8,8 @@ mod ai;
 #[cfg(feature = "native")]
 mod ai_linked;
 #[cfg(feature = "native")]
+mod app_window;
+#[cfg(feature = "native")]
 mod cli;
 #[cfg(feature = "native")]
 mod file_races;

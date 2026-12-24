@@ -50,11 +50,26 @@ fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D:
     Option::<String>::deserialize(d).map(Some)
 }
 
+/// The host feature for `app.show_item` without a page ([`Agent::rpc_show_any_item`]).
+const SHOW_ANY_ITEM: &str = "app.show_item.any";
+
+/// `{}` and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NoParams {}
+
 #[derive(Deserialize)]
 pub(super) struct EditRef {
     url: String,
     #[serde(alias = "item_id")]
     id: String,
+}
+
+impl EditRef {
+    /// `app.show_item` from an extension page that stands for no website.
+    pub(super) fn names_no_page(&self) -> bool {
+        self.url.is_empty()
+    }
 }
 
 /// The editable fields. Missing ones are left as they are; `totp: null` or `""` removes 2FA.
@@ -484,13 +499,19 @@ impl Agent {
             title: item.title.clone(),
         })?;
         self.grant_edit(&item.id);
+        Ok(self.editor_json(&vault_ref, &item))
+    }
+
+    /// A login as the editor gets it: every editable field, the 2FA secret only as its settings and
+    /// current code.
+    fn editor_json(&self, vault_ref: &crate::VaultRef, item: &Item) -> Value {
         let urls: Vec<&String> = item.urls.iter().filter(|u| is_web_entry(u)).collect();
         let rules: Vec<&UrlRule> = item
             .url_rules
             .iter()
             .filter(|r| is_web_entry(&r.url))
             .collect();
-        Ok(json!({
+        json!({
             "id": item.id,
             "title": item.title,
             "username": item.username,
@@ -502,10 +523,10 @@ impl Agent {
                 totp_info(t, self.now_secs()).unwrap_or_else(|| json!({ "invalid": true }))
             }),
             "has_passkey": !item.passkeys.is_empty(),
-            "vault": vault_json(&vault_ref),
+            "vault": vault_json(vault_ref),
             // A view member's login: shown without Save or Delete.
             "read_only": !vault_ref.can_edit,
-        }))
+        })
     }
 
     /// The login of this site `id` and its vault, for a change: `read_only` in a vault this user
@@ -810,6 +831,145 @@ impl Agent {
             ));
         }
         Ok(json!({ "shown": true }))
+    }
+
+    /// `app.show_item` with an empty `url`: "Open in Passyble" for an item that belongs to no page (a
+    /// card, a note...). Any live item of the open vaults, on a host that announces
+    /// `app.show_item.any`; the answer says nothing about the item. Works soft-locked too.
+    pub(super) fn rpc_show_any_item(&self, p: EditRef) -> RpcResult {
+        let (list, _) = self.listed()?;
+        if !self.ui.host_features().contains(&SHOW_ANY_ITEM) {
+            return Err(RpcError::new(
+                ErrorCode::UrlMismatch,
+                "item does not belong to this site",
+            ));
+        }
+        if !list.iter().any(|i| i.id == p.id) {
+            return Err(RpcError::new(ErrorCode::NotFound, "no such item"));
+        }
+        if !self.ui.show_item(&p.id) {
+            return Err(RpcError::new(
+                ErrorCode::NotSupported,
+                "this Passyble app can't show an item",
+            ));
+        }
+        Ok(json!({ "shown": true }))
+    }
+
+    /// `app.new_item`: the app's empty form for a new item. It takes no values, so nothing from
+    /// outside ends up in the form. Works soft-locked too (the app unlocks first).
+    pub(super) fn rpc_new_item(&self, _: NoParams) -> RpcResult {
+        self.listed()?;
+        if !self.ui.new_item() {
+            return Err(RpcError::new(
+                ErrorCode::NotSupported,
+                "this Passyble app can't open its form for a new item",
+            ));
+        }
+        Ok(json!({ "shown": true }))
+    }
+}
+
+/// The editor of a host that is the user's own app: the vault in the browser extension, whose popup
+/// and Settings page edit any login, of whatever site or none. These are no protocol methods and
+/// must never become any: a request that comes through [`Agent::handle`] stays bound to the logins of
+/// its page (`logins.update`, `logins.delete`). Verified like those.
+impl Agent {
+    /// The live login `id` and its vault, whatever its websites. Never an unverified copy: that one
+    /// is reviewed first.
+    fn any_login(
+        &self,
+        id: &str,
+    ) -> Result<(crate::VaultRef, std::sync::Arc<pass_core::Vault>, Item), RpcError> {
+        self.check_writable()?;
+        let opened = self.opened_or_locked()?;
+        let (vault_ref, vault) = opened
+            .holding(id)
+            .cloned()
+            .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such item"))?;
+        let item = current_item(&vault, id)?;
+        if item.kind != ItemKind::Login || vault.is_quarantined(id.to_string()) {
+            return Err(RpcError::new(ErrorCode::NotFound, "no such item"));
+        }
+        Ok((vault_ref, vault, item))
+    }
+
+    /// Login `id` as `logins.get_for_edit` answers it.
+    pub fn any_login_for_edit(&self, id: &str) -> Result<Value, RpcError> {
+        self.unlocked()?;
+        self.edit_rate()?;
+        let (vault_ref, _, item) = self.any_login(id)?;
+        if !vault_ref.can_reveal {
+            return Err(fill_only());
+        }
+        self.verified(Reason::EditLogin {
+            title: item.title.clone(),
+        })?;
+        self.grant_edit(&item.id);
+        Ok(self.editor_json(&vault_ref, &item))
+    }
+
+    /// The current 2FA code of login `id` for the open editor, with its settings (never the secret).
+    pub fn any_login_code(&self, id: &str) -> Result<Value, RpcError> {
+        self.unlocked()?;
+        let (vault_ref, _, item) = self.any_login(id)?;
+        if !vault_ref.can_reveal {
+            return Err(fill_only());
+        }
+        self.verified_edit(
+            &item.id,
+            Reason::EditLogin {
+                title: item.title.clone(),
+            },
+        )?;
+        item.totp
+            .as_deref()
+            .and_then(|t| totp_info(t, self.now_secs()))
+            .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "this login has no 2FA code"))
+    }
+
+    /// Changes the given fields of login `id` (`fields` as in `logins.update`).
+    pub fn any_login_update(&self, id: &str, fields: Value) -> Result<Value, RpcError> {
+        let fields: Fields = serde_json::from_value(fields).map_err(|e| invalid(e.to_string()))?;
+        self.unlocked()?;
+        self.edit_rate()?;
+        let (vault_ref, vault, mut item) = self.any_login(id)?;
+        if !vault_ref.can_edit {
+            return Err(read_only());
+        }
+        fields.clone().apply(&mut item)?;
+        self.verified_edit(
+            &item.id,
+            Reason::SaveChanges {
+                title: item.title.clone(),
+            },
+        )?;
+        let mut item = current_item(&vault, &item.id)?;
+        fields.apply(&mut item)?;
+        let saved = vault.upsert(item)?;
+        self.edited()?;
+        Ok(with_vault(summary(&saved), &vault_ref))
+    }
+
+    /// Moves login `id` to the trash, where Undo and the trash view find it.
+    pub fn any_login_delete(&self, id: &str) -> Result<Value, RpcError> {
+        self.unlocked()?;
+        self.edit_rate()?;
+        let (vault_ref, vault, item) = self.any_login(id)?;
+        if !vault_ref.can_edit {
+            return Err(read_only());
+        }
+        self.verified_edit(&item.id, Reason::DeleteLogin { title: item.title })?;
+        vault.delete(item.id)?;
+        self.edited()?;
+        Ok(json!({ "deleted": true }))
+    }
+
+    /// Checks a 2FA link or secret typed in the editor: its settings and current code. Saves nothing.
+    pub fn totp_preview(&self, text: &str) -> Result<Value, RpcError> {
+        self.unlocked()?;
+        let value = totp_value(text)?.ok_or_else(|| invalid("2FA secret is empty"))?;
+        Ok(totp_info(&value, self.now_secs()).unwrap_or_else(|| json!({})))
     }
 }
 

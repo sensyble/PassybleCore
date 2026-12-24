@@ -4,6 +4,7 @@
 mod account;
 #[cfg(not(target_arch = "wasm32"))]
 mod drive;
+mod edit;
 mod host;
 mod teams;
 mod typed;
