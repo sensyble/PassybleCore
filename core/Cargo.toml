@@ -48,7 +48,7 @@ base64 = "0.22"
 cbc = { version = "=0.1.2", features = ["alloc"] }
 # OpenPGP v2 SEIPD with EAX (feature `import-pgp`). Same RustCrypto generation as aes-gcm.
 eax = { version = "=0.5.0", optional = true, default-features = false, features = ["alloc"] }
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 csv = "1"
 # Shared vaults: Ed25519 signatures of the member list and of each user's public keys. No `fast`
 # tables: a few signatures per change don't need them.
