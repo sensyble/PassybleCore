@@ -295,6 +295,24 @@ fn notes_cards_and_identities_are_made_and_changed_with_the_same_editor() {
     assert_eq!(code(host.login_item(&id(&note), None)), "not_found");
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn a_save_that_may_only_add_leaves_the_sites_login_alone() {
+    let host = host();
+    let id = add(&host, login("GitHub", &["https://github.com"]));
+    let save = |username: &str| -> Value {
+        let params = json!({ "url": "https://github.com/login", "username": username, "password": "demo-new-1", "only_new": true });
+        let line = json!({ "id": 1, "method": "logins.save", "params": params }).to_string();
+        serde_json::from_str(&host.handle(&line)).unwrap()
+    };
+    assert_eq!(save("OCTO")["error"]["code"], "already_exists");
+    assert_eq!(
+        host.login_item(&id, None).unwrap()["password"],
+        "demo-pass-1"
+    );
+    assert_ne!(save("kim")["result"]["id"], json!(id));
+}
+
 /// Bob's browser with Alice's vault open, in which he has `role`.
 fn shared_with(host: &BrowserHost, role: MemberRole) -> (Arc<Vault>, SharedVault, String) {
     let made = host.ensure_keyset("acc_bob").unwrap();
