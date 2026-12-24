@@ -260,5 +260,5 @@ test("New item from the extension leaves a form with unsaved changes alone", () 
   assert.match(main, /opensNewItem\(keepEdit, view\)\) view\.newItem\(kind\)/);
   assert.match(main, /keepEdit: !!\(p && p\.keep_edit\)/);
   const ui = readFileSync(new URL("../../src-tauri/src/ui.rs", import.meta.url), "utf8");
-  assert.match(ui, /"new-item",\s*json!\(\{ "kind": "login", "keep_edit": true \}\)/);
+  assert.match(ui, /let form = json!\(\{ "kind": "login", "keep_edit": true \}\);[^}]*"new-item", form\)/);
 });
