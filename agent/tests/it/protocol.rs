@@ -7259,7 +7259,7 @@ fn background_requests_are_not_activity() {
         ("logins.search", json!({ "query": "git" })),
         ("logins.search", json!({ "query": "git", "background": "true" })),
         ("logins.search", json!({ "query": "git", "background": false })),
-        ("logins.copy", json!({ "id": item.id, "field": "username", "background": true })),
+        ("logins.fill", json!({ "url": page, "id": item.id, "background": true })),
     ] {
         std::thread::sleep(PAUSE);
         let answer = call(&agent, method, params.clone());
