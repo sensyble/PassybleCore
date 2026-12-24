@@ -60,9 +60,16 @@ impl BrowserHost {
         Ok(json!({}))
     }
 
-    /// `{ "summary", "base_updated_at", "base", "mine" }`.
-    pub fn draft_open(&self, id: &str, shared: Option<&SharedVault>) -> HostResult {
+    /// `{ "summary", "base_updated_at", "base", "mine" }`; `verification_required` without a `grant`
+    /// when each use is confirmed: the values are an item's secrets.
+    pub fn draft_open(
+        &self,
+        id: &str,
+        shared: Option<&SharedVault>,
+        grant: Option<&str>,
+    ) -> HostResult {
         let (home, of) = self.draft_vaults(shared)?;
+        self.check_grant(grant)?;
         let draft = home.draft_open(of, id.to_string())?;
         self.agent().note_activity();
         Ok(draft.to_json())

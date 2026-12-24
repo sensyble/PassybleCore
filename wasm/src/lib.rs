@@ -20,5 +20,5 @@ pub use bindings::{
 
 pub use host::{
     envelope, master_password_check_json, site_suggestions_json, BrowserConfig, BrowserHost,
-    BrowserOptions, HostResult, DRAFTS_PATH, GRANT_TTL, VAULT_PATH,
+    BrowserOptions, HostResult, DRAFTS_NOT_LOADED, GRANT_TTL, VAULT_PATH,
 };
