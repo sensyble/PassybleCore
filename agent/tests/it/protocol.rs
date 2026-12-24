@@ -4024,8 +4024,19 @@ fn generate_makes_every_shape_the_extension_offers() {
         json!({ "symbol_set": "a" }),
         json!({ "mode": "passphrase", "max_chars": 5 }),
         json!({ "uppercase": false, "lowercase": false, "digits": false, "symbols": false }),
+        json!({ "uppercase": false, "lowercase": false, "digits": false, "symbols": false, "length": 20, "symbol_set": "!" }),
+        json!({ "length": 3 }),
+        json!({ "length": 0 }),
+        json!({ "length": 2, "digits": false, "symbol_set": "!" }),
     ] {
         assert_eq!(code(&call(&agent, "generate", bad.clone())), "invalid_params", "{bad}");
+    }
+    // A short length is raised, never taken as it is: every type asked for is still in there.
+    for _ in 0..30 {
+        let p = made(json!({ "length": 4, "symbol_set": "!" }));
+        assert_eq!(p.len(), 8, "{p}");
+        assert!(p.contains('!') && p.contains(|c: char| c.is_ascii_digit()), "{p}");
+        assert!(p.contains(|c: char| c.is_ascii_uppercase()) && p.contains(|c: char| c.is_ascii_lowercase()), "{p}");
     }
     let r = call(&agent, "generate", json!({ "mode": "passphrase", "words": 20, "max_chars": 30 }));
     assert!(r["result"]["words"].as_u64().unwrap() <= 7, "{r}");

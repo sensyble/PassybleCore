@@ -167,6 +167,15 @@ impl Agent {
         let mut words = None;
         let password = match mode {
             "password" => {
+                let types = [p.uppercase, p.lowercase, p.digits, p.symbols];
+                let types = types.iter().filter(|on| **on != Some(false)).count();
+                // Not raised like other short lengths: such a request asks for something that can't be.
+                if p.length.is_some_and(|length| (length as usize) < types) {
+                    return Err(RpcError::new(
+                        ErrorCode::InvalidParams,
+                        "length is too short for the character types",
+                    ));
+                }
                 let options = PasswordOptions {
                     length: p.length.unwrap_or(20).clamp(8, 128),
                     symbols: p.symbols.unwrap_or(true),
