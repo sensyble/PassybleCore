@@ -236,8 +236,8 @@ impl BrowserAgent {
     /// Moves quarantined copy `id` to the trash: `{"result": {"deleted": true}}`. Then store
     /// `takeSave()`.
     #[wasm_bindgen(js_name = deleteQuarantined)]
-    pub fn delete_quarantined(&self, id: &str) -> String {
-        envelope(self.host.delete_quarantined(id))
+    pub fn delete_quarantined(&self, id: &str, grant: Option<String>) -> String {
+        envelope(self.host.delete_quarantined(id, grant.as_deref()))
     }
 
     /// Runs the agent's timers: call at `nextTickMs()` and after each request.
@@ -308,6 +308,13 @@ impl BrowserAgent {
     #[wasm_bindgen(js_name = draftsKeepVaults)]
     pub fn drafts_keep_vaults(&self, ids: &str) -> String {
         envelope(self.host.drafts_keep_vaults(ids))
+    }
+
+    /// `ids`: a JSON array of the shared vaults the account lost: listed by the service for this
+    /// account before, and missing in the list it just answered.
+    #[wasm_bindgen(js_name = draftsDropVaults)]
+    pub fn drafts_drop_vaults(&self, ids: &str) -> String {
+        envelope(self.host.drafts_drop_vaults(ids))
     }
 
     /// `{"result": {"summary", "base_updated_at", "base", "mine"}}`, or `verification_required`
@@ -394,11 +401,12 @@ impl BrowserAgent {
         envelope(self.host.typed_save(&edit, grant.as_deref()))
     }
 
-    /// Moves typed item `id` to the trash: `{"result": {"deleted": true}}`. Then store
+    /// Moves typed item `id` to the trash: `{"result": {"deleted": true}}`, or
+    /// `verification_required` without a `grant` when each use is confirmed. Then store
     /// `takeSave()`.
     #[wasm_bindgen(js_name = deleteTypedItem)]
-    pub fn typed_delete(&self, id: &str) -> String {
-        envelope(self.host.typed_delete(id))
+    pub fn typed_delete(&self, id: &str, grant: Option<String>) -> String {
+        envelope(self.host.typed_delete(id, grant.as_deref()))
     }
 
     /// Login `id` whole for the editor, of whatever site or none (`edit::login_item`), for the
@@ -455,11 +463,12 @@ impl BrowserAgent {
         envelope(self.host.trash_restore(id))
     }
 
-    /// Deletes item `id` in the trash for good: `{"result": {"purged": true}}`. Then store
+    /// Deletes item `id` in the trash for good: `{"result": {"purged": true}}`, or
+    /// `verification_required` without a `grant` when each use is confirmed. Then store
     /// `takeSave()`.
     #[wasm_bindgen(js_name = purgeTrashed)]
-    pub fn trash_purge(&self, id: &str) -> String {
-        envelope(self.host.trash_purge(id))
+    pub fn trash_purge(&self, id: &str, grant: Option<String>) -> String {
+        envelope(self.host.trash_purge(id, grant.as_deref()))
     }
 
     /// `{"result": {"enabled"}}`: the automatic breach checks of this browser's vault.

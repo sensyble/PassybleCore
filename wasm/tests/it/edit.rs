@@ -190,9 +190,9 @@ fn a_deleted_login_waits_in_the_trash_and_its_restore_reaches_the_other_device()
     }
 
     // Deleted for good: gone on both, and only from the trash.
-    assert_eq!(code(host.trash_purge(&id)), "not_found");
+    assert_eq!(code(host.trash_purge(&id, None)), "not_found");
     host.login_delete(&id, None).unwrap();
-    assert_eq!(host.trash_purge(&id).unwrap()["purged"], true);
+    assert_eq!(host.trash_purge(&id, None).unwrap()["purged"], true);
     sync(&host, &other);
     for device in [&host, &other] {
         assert!(trash_ids(&device.trash().unwrap()).is_empty());
@@ -238,11 +238,49 @@ fn with_each_use_confirmed_a_login_is_shown_once_per_grant_and_then_saved_withou
     host.login_delete(&id, Some(&grant())).unwrap();
 
     // The trash says no secret, so it needs no check.
-    assert_eq!(trash_ids(&host.trash().unwrap()), [id.clone()]);
+    assert_eq!(trash_ids(&host.trash().unwrap()), std::slice::from_ref(&id));
     host.lock(true).unwrap();
     assert_eq!(code(host.trash()), "locked");
     assert_eq!(code(host.trash_restore(&id)), "locked");
     assert_eq!(code(host.login_item(&id, None)), "locked");
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn with_each_use_confirmed_every_kind_is_deleted_only_with_a_grant() {
+    let host = host();
+    let made: Vec<String> = [
+        json!({ "kind": "note", "title": "Door", "notes": "4711" }),
+        json!({ "kind": "card", "title": "Visa" }),
+        json!({ "kind": "identity", "title": "Ann" }),
+    ]
+    .iter()
+    .map(|edit| {
+        let saved = host.typed_save(&edit.to_string(), None).unwrap();
+        saved["id"].as_str().unwrap().to_string()
+    })
+    .collect();
+    host.set_options(r#"{"verify_each_fill": true}"#).unwrap();
+    let grant = || {
+        let answer = host.verify_password(PASSWORD).unwrap();
+        answer["grant"].as_str().unwrap().to_string()
+    };
+    for id in &made {
+        assert_eq!(code(host.typed_delete(id, None)), "verification_required");
+        assert!(trash_ids(&host.trash().unwrap()).is_empty());
+        let once = grant();
+        host.typed_delete(id, Some(&once)).unwrap();
+        // For good: a check of its own. Putting it back needs none.
+        assert_eq!(
+            code(host.trash_purge(id, Some(&once))),
+            "verification_required"
+        );
+        host.trash_restore(id).unwrap();
+        host.typed_delete(id, Some(&grant())).unwrap();
+        assert_eq!(code(host.trash_purge(id, None)), "verification_required");
+        host.trash_purge(id, Some(&grant())).unwrap();
+        assert!(trash_ids(&host.trash().unwrap()).is_empty());
+    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), test)]
@@ -271,7 +309,7 @@ fn notes_cards_and_identities_are_made_and_changed_with_the_same_editor() {
     let id = |made: &Value| made["id"].as_str().unwrap().to_string();
     save(json!({ "id": id(&note), "kind": "note", "notes": "4712" })).unwrap();
     save(json!({ "id": id(&card), "kind": "card", "data": { "expiry_year": 2033 } })).unwrap();
-    host.typed_delete(&id(&identity)).unwrap();
+    host.typed_delete(&id(&identity), None).unwrap();
     sync(&host, &other);
 
     assert_eq!(other.typed_item(&id(&note), None).unwrap()["notes"], "4712");

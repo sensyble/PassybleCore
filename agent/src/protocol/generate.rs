@@ -8,8 +8,10 @@
 use std::time::Duration;
 
 use pass_core::{
-    generate_email, generate_password, generate_pin, generate_username, AliasService, EmailKind,
-    EmailOptions, GeneratedSource, PassError, PasswordOptions, PinOptions, UsernameKind, UsernameOptions,
+    generate_email, generate_passphrase, generate_passphrase_plain, generate_password,
+    generate_password_with, generate_pin, generate_username, AliasService, EmailKind, EmailOptions,
+    GeneratedSource, PassError, PasswordOptions, PinOptions, UsernameKind, UsernameOptions,
+    PASSPHRASE_DEFAULT_WORDS, PASSPHRASE_MAX_WORDS, PASSPHRASE_MIN_WORDS,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -22,17 +24,30 @@ use crate::Agent;
 const ALIASES_PER_MINUTE: usize = 10;
 const COPIES_PER_MINUTE: usize = 30;
 const MINUTE: Duration = Duration::from_secs(60);
+/// Passphrases tried for each number of words before one fits the field.
+const PASSPHRASE_TRIES: usize = 40;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(super) struct GenerateParams {
-    /// `password` (default) or `pin`.
+    /// `password` (default), `passphrase` or `pin`.
     mode: Option<String>,
     /// `password`: 8..=128 (default 20, out of range is clamped). `pin`: 4..=12 (default 6).
     length: Option<u32>,
     /// `password`: `false` for letters and digits only ("Letters and numbers only", for sites
-    /// that reject symbols).
+    /// that reject symbols). `passphrase`: `false` for words without hyphens.
     symbols: Option<bool>,
+    /// `password`: `false` leaves these characters out.
+    uppercase: Option<bool>,
+    lowercase: Option<bool>,
+    digits: Option<bool>,
+    /// `password`: the only special characters the website takes.
+    symbol_set: Option<String>,
+    /// `passphrase`: 4..=20 (default 6, out of range is clamped).
+    words: Option<u32>,
+    /// `passphrase`: what the field takes. The word count gives way.
+    min_chars: Option<usize>,
+    max_chars: Option<usize>,
     /// `pin`: `false` allows the PINs `pass_core::pin_is_weak` flags (default `true`).
     avoid_weak: Option<bool>,
 }
@@ -95,17 +110,82 @@ fn rpc_error(e: PassError) -> RpcError {
     RpcError::new(code, core_text(&e))
 }
 
+/// The website's special characters, each once.
+fn symbol_set(set: &str) -> Result<String, RpcError> {
+    let mut out = String::new();
+    for c in set.chars() {
+        if !c.is_ascii_punctuation() {
+            return Err(RpcError::new(
+                ErrorCode::InvalidParams,
+                "symbol_set takes ASCII punctuation only",
+            ));
+        }
+        if !out.contains(c) {
+            out.push(c);
+        }
+    }
+    if out.is_empty() {
+        return Err(RpcError::new(
+            ErrorCode::InvalidParams,
+            "symbol_set is empty",
+        ));
+    }
+    Ok(out)
+}
+
+/// A passphrase that fits the field, and its number of words: with the words asked for, else fewer, else a few more.
+fn fitting_passphrase(p: &GenerateParams) -> Result<(String, u32), RpcError> {
+    let wanted = p
+        .words
+        .unwrap_or(PASSPHRASE_DEFAULT_WORDS)
+        .clamp(PASSPHRASE_MIN_WORDS, PASSPHRASE_MAX_WORDS);
+    let fewer = (PASSPHRASE_MIN_WORDS..=wanted).rev();
+    let more = wanted + 1..=(wanted + 4).min(PASSPHRASE_MAX_WORDS);
+    let fits = p.min_chars.unwrap_or(0)..=p.max_chars.unwrap_or(usize::MAX);
+    for words in fewer.chain(more) {
+        for _ in 0..PASSPHRASE_TRIES {
+            let made = zeroize::Zeroizing::new(if p.symbols == Some(false) {
+                generate_passphrase_plain(words)
+            } else {
+                generate_passphrase(words, "-".into())
+            });
+            if fits.contains(&made.len()) {
+                return Ok((made.to_string(), words));
+            }
+        }
+    }
+    Err(RpcError::new(
+        ErrorCode::InvalidParams,
+        "no passphrase fits that length",
+    ))
+}
+
 impl Agent {
-    /// `generate`: a password, or with `mode: "pin"` a PIN. Remembered for `generate.copy`.
+    /// `generate`: a password, a passphrase, or with `mode: "pin"` a PIN. Remembered for `generate.copy`.
     pub(super) fn rpc_generate(&self, p: GenerateParams) -> RpcResult {
         let mode = p.mode.as_deref().unwrap_or("password");
+        let mut words = None;
         let password = match mode {
-            "password" => generate_password(PasswordOptions {
-                length: p.length.unwrap_or(20).clamp(8, 128),
-                symbols: p.symbols.unwrap_or(true),
-                ..Default::default()
-            })
-            .map_err(rpc_error)?,
+            "password" => {
+                let options = PasswordOptions {
+                    length: p.length.unwrap_or(20).clamp(8, 128),
+                    symbols: p.symbols.unwrap_or(true),
+                    uppercase: p.uppercase.unwrap_or(true),
+                    lowercase: p.lowercase.unwrap_or(true),
+                    digits: p.digits.unwrap_or(true),
+                    ..Default::default()
+                };
+                match p.symbol_set.as_deref() {
+                    None => generate_password(options),
+                    Some(set) => generate_password_with(options, &symbol_set(set)?),
+                }
+                .map_err(rpc_error)?
+            }
+            "passphrase" => {
+                let (passphrase, count) = fitting_passphrase(&p)?;
+                words = Some(count);
+                passphrase
+            }
             "pin" => {
                 let d = PinOptions::default();
                 generate_pin(PinOptions {
@@ -122,7 +202,11 @@ impl Agent {
             }
         };
         self.remember_generated(&password, mode == "pin");
-        Ok(json!({ "password": password }))
+        let mut answer = json!({ "password": password });
+        if let Some(words) = words {
+            answer["words"] = json!(words);
+        }
+        Ok(answer)
     }
 
     pub(super) fn rpc_generate_copy(&self, p: CopyParams) -> RpcResult {

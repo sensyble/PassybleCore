@@ -29,15 +29,22 @@ impl Default for PasswordOptions {
 }
 
 const AMBIGUOUS: &str = "Il1O0o";
+const SYMBOLS: &str = "!@#$%^&*()-_=+[]{};:,.?/~";
 
 /// Random password with at least one character from every enabled class.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn generate_password(options: PasswordOptions) -> Result<String> {
+    generate_password_with(options, SYMBOLS)
+}
+
+/// [`generate_password`] with `symbols` as the special characters: a website's own rule may take
+/// only some. At least one of them is in the password when `options.symbols` is on.
+pub fn generate_password_with(options: PasswordOptions, symbols: &str) -> Result<String> {
     let classes: Vec<Vec<char>> = [
         (options.lowercase, "abcdefghijklmnopqrstuvwxyz"),
         (options.uppercase, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
         (options.digits, "0123456789"),
-        (options.symbols, "!@#$%^&*()-_=+[]{};:,.?/~"),
+        (options.symbols && !symbols.is_empty(), symbols),
     ]
     .into_iter()
     .filter(|(enabled, _)| *enabled)
@@ -89,20 +96,30 @@ pub const PASSPHRASE_MAX_WORDS: u32 = 20;
 /// the digit.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn generate_passphrase(words: u32, separator: String) -> String {
+    passphrase(words, &separator, str::to_string)
+}
+
+/// A passphrase for a field that takes letters and digits only: no separator, each word starts
+/// with a capital letter and loses its hyphen (`yo-yo` becomes `Yoyo`).
+pub fn generate_passphrase_plain(words: u32) -> String {
+    passphrase(words, "", |word| capitalized(&word.replace('-', ""), true))
+}
+
+fn passphrase(words: u32, separator: &str, shape: impl Fn(&str) -> String) -> String {
     let list: Vec<&str> = PASSPHRASE_WORDS.lines().collect();
     let mut rng = rand::rngs::OsRng;
     let words = words.clamp(PASSPHRASE_MIN_WORDS, PASSPHRASE_MAX_WORDS) as usize;
     let digit_word = rng.gen_range(0..words);
     (0..words)
         .map(|i| {
-            let mut word = (*list.choose(&mut rng).expect("non-empty")).to_string();
+            let mut word = shape(list.choose(&mut rng).expect("non-empty"));
             if i == digit_word {
                 word.push(char::from(b'0' + rng.gen_range(0..10)));
             }
             word
         })
         .collect::<Vec<_>>()
-        .join(&separator)
+        .join(separator)
 }
 
 /// What kind of username [`generate_username`] makes.

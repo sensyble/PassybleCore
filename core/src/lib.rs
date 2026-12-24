@@ -102,7 +102,8 @@ pub use gdrive::{
     GDriveAccount, GDriveConfig, GDriveOldVersions, GDriveVault,
 };
 pub use generator::{
-    generate_email, generate_passphrase, generate_password, generate_username, EmailKind,
+    generate_email, generate_passphrase, generate_passphrase_plain, generate_password,
+    generate_password_with, generate_username, EmailKind,
     EmailOptions, PasswordOptions, UsernameKind, UsernameOptions, PASSPHRASE_DEFAULT_WORDS,
     PASSPHRASE_MAX_WORDS, PASSPHRASE_MIN_WORDS, USERNAME_SEPARATORS,
 };
