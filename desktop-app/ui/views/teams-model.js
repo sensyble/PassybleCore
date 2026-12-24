@@ -157,6 +157,13 @@ export function shareTargets(item, vaults, mode = "move", blocked = []) {
   return saveVaultChoices(vaults).filter((v) => v.id !== from && !off.has(v.id));
 }
 
+/** [`shareTargets`] of several items: every vault at least one of them can go to, the one for most of them first. */
+export function shareTargetsOfAll(items, vaults, mode = "move", blocked = []) {
+  const count = new Map();
+  for (const item of items) for (const v of shareTargets(item, vaults, mode, blocked)) count.set(v.id, (count.get(v.id) || 0) + 1);
+  return saveVaultChoices(vaults).filter((v) => count.has(v.id)).sort((a, b) => count.get(b.id) - count.get(a.id));
+}
+
 /** A message for a shared vault's status code (`teams_errors`), or the server's text. */
 export function linkedErrorText(error) {
   if (!error) return "";
@@ -193,9 +200,11 @@ const QUIET_ERRORS = new Set(["read_only_member", "subscription_inactive", "memb
 
 /** A shared vault's state: `{ text, cls }` with `cls` "warn" for a problem. `ago(ms)` words a time. */
 export function linkedState(v, ago = (ms) => formatDate(ms)) {
-  if (v && v.error && !QUIET_ERRORS.has(v.error.code)) return { text: linkedErrorText(v.error), cls: "warn" };
+  // With changes made here that didn't go up, both are said: the reason, and that the others don't have them.
+  if (v && v.error && !QUIET_ERRORS.has(v.error.code)) return { text: [linkedErrorText(v.error), v.pending && t("settings.changes_pending")].filter(Boolean).join(" · "), cls: "warn" };
   if (v && v.error) return { text: linkedErrorText(v.error), cls: "" };
   if (!v || !v.open) return { text: t("teams.not_opened"), cls: "" };
+  if (v.pending) return { text: t("settings.changes_pending"), cls: "" };
   if (v.last_sync_ms) return { text: t("teams.synced_ago", { ago: ago(v.last_sync_ms) }), cls: "" };
   return { text: t("teams.not_synced_yet"), cls: "" };
 }
@@ -283,6 +292,9 @@ export function attentionCount(overview) {
     + handoverAttention(overview)
     + (overview.vaults || []).filter((v) => needsTrust(v) || hasOldCopy(v)).length
     + (overview.vaults || []).filter((v) => !needsTrust(v) && signerState(v).state === "changed").length
+    // Vaults that wait for a stronger sign-in, and open ones that stopped syncing. Offline passes by itself.
+    + (overview.held || []).length
+    + (overview.vaults || []).filter((v) => v.open && !needsTrust(v) && !hasOldCopy(v) && v.error && v.error.code !== "network" && !QUIET_ERRORS.has(v.error.code)).length
     + ((overview.policy && overview.policy.violations) || []).length
     + (overview.keys && overview.keys.published === false ? 1 : 0);
 }

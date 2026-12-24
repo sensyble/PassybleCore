@@ -8,14 +8,16 @@
 //! when it changes. It never counts as activity for the auto-lock.
 //!
 //! What the checks find is told once per item and password: the windows get `breach-alert`
-//! (`{ title, text, count, item_ids }`, a toast whose button opens Password health) and the tray's
-//! tooltip says it. Several finds at once are one grouped notice.
+//! (`{ title, text, count, item_ids }`, a toast whose button opens Password health) and the system
+//! shows a notification without the item's name (notify.rs). Several finds at once are one grouped
+//! notice. Only what the user could really see counts as told; the rest is told again after the
+//! next start. A dot on Password health stays until it was open (`breach_watch_read`).
 //!
 //! The setting and the state live in each vault file on this PC only (pass-core
 //! `breach_watch.rs`): the home vault's switch decides, and the open shared vaults whose
 //! passwords the user may see follow it.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -136,6 +138,22 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// What the windows were told since the start, by item and check: a notification that couldn't be shown leaves the
+/// find untold in the vault, and it must not come back with every request.
+#[derive(Debug, Default)]
+pub(crate) struct Told(HashSet<(String, i64)>);
+
+impl Told {
+    /// Notes `alerts` and says whether any of them is new.
+    pub(crate) fn note(&mut self, alerts: &[pass_core::breach_watch::BreachAlert]) -> bool {
+        let mut new = false;
+        for a in alerts {
+            new |= self.0.insert((a.item_id.clone(), a.checked_at));
+        }
+        new
+    }
+}
+
 /// Starts the timer thread (once, at startup).
 pub fn start(app: &AppHandle) {
     let app = app.clone();
@@ -143,10 +161,11 @@ pub fn start(app: &AppHandle) {
         .name("breach-watch".into())
         .spawn(move || {
             let mut pacer = Pacer::default();
+            let mut told = Told::default();
             let mut last_save = Instant::now();
             let mut unsaved = false;
             loop {
-                let step = tick(&app, &mut pacer, &mut last_save, &mut unsaved);
+                let step = tick(&app, &mut pacer, &mut told, &mut last_save, &mut unsaved);
                 let wait = match step {
                     Step::Check => Duration::ZERO,
                     Step::Wait(d) => d.min(POLL),
@@ -160,7 +179,13 @@ pub fn start(app: &AppHandle) {
 }
 
 /// One look: what is due, one request if it is time, and the notices for what was found.
-fn tick(app: &AppHandle, pacer: &mut Pacer, last_save: &mut Instant, unsaved: &mut bool) -> Step {
+fn tick(
+    app: &AppHandle,
+    pacer: &mut Pacer,
+    told: &mut Told,
+    last_save: &mut Instant,
+    unsaved: &mut bool,
+) -> Step {
     let Some(agent) = app_state(app).agent() else {
         return Step::Idle;
     };
@@ -210,7 +235,7 @@ fn tick(app: &AppHandle, pacer: &mut Pacer, last_save: &mut Instant, unsaved: &m
     #[cfg(not(feature = "webdav"))]
     let _ = &vault;
     *unsaved = true;
-    notify_new(app, &agent);
+    notify_new(app, &agent, told);
     if last_save.elapsed() >= SAVE_EVERY {
         agent.save_soon();
         *unsaved = false;
@@ -219,19 +244,20 @@ fn tick(app: &AppHandle, pacer: &mut Pacer, last_save: &mut Instant, unsaved: &m
     Step::Check
 }
 
-/// Tells about passwords found and not told yet, then marks them told.
-fn notify_new(app: &AppHandle, agent: &pass_agent::Agent) {
+/// Tells about passwords found and not told yet. They count as told once the user could see it.
+fn notify_new(app: &AppHandle, agent: &pass_agent::Agent, told: &mut Told) {
     let mut titles = Vec::new();
     let mut ids = Vec::new();
+    let mut found = Vec::new();
     for vault in watched(agent) {
         let alerts = vault.breach_watch_alerts();
-        if alerts.is_empty() {
+        if !told.note(&alerts) {
             continue;
         }
-        let found: Vec<String> = alerts.iter().map(|a| a.item_id.clone()).collect();
+        let items: Vec<String> = alerts.iter().map(|a| a.item_id.clone()).collect();
         titles.extend(alerts.into_iter().map(|a| a.title));
-        vault.breach_watch_mark_notified(found.clone());
-        ids.extend(found);
+        ids.extend(items.clone());
+        found.push((vault, items));
     }
     if titles.is_empty() {
         return;
@@ -241,18 +267,24 @@ fn notify_new(app: &AppHandle, agent: &pass_agent::Agent) {
         "breach-alert",
         json!({ "title": title, "text": text, "count": titles.len(), "item_ids": ids }),
     );
-    crate::tray::notice(app, &title);
+    if crate::notify::tell_now(app, crate::notify::breach(titles.len())) {
+        for (vault, items) in found {
+            vault.breach_watch_mark_notified(items);
+        }
+    }
     agent.save_soon();
 }
 
-/// `{ enabled, found: [{ id, title, count, checked_at }] }` for Password health and Settings.
+/// `{ enabled, unread, found: [{ id, title, count, checked_at }] }` for Password health, its dot and Settings.
 pub(crate) fn status_json(agent: &pass_agent::Agent, home: &pass_core::Vault) -> Value {
-    let found: Vec<Value> = watched(agent)
+    let vaults = watched(agent);
+    let unread: usize = vaults.iter().map(|v| v.breach_watch_unread()).sum();
+    let found: Vec<Value> = vaults
         .iter()
         .flat_map(|v| v.breach_watch_found())
         .map(|a| json!({ "id": a.item_id, "title": a.title, "count": a.count, "checked_at": a.checked_at }))
         .collect();
-    json!({ "enabled": home.breach_watch_enabled(), "found": found })
+    json!({ "enabled": home.breach_watch_enabled(), "unread": unread, "found": found })
 }
 
 #[tauri::command]
@@ -262,6 +294,25 @@ pub async fn breach_watch_status(app: AppHandle) -> Res<Value> {
         let agent = state.require_agent()?;
         let home = agent.peek_vault().ok_or_else(|| VAULT_LOCKED.to_string())?;
         Ok(status_json(&agent, &home))
+    })
+    .await
+}
+
+/// Password health shows what the checks found: the dot goes, and nothing of it is told any more.
+#[tauri::command]
+pub async fn breach_watch_read(app: AppHandle) -> Res<()> {
+    blocking(move || {
+        let state = app_state(&app);
+        let agent = state.require_agent()?;
+        agent.peek_vault().ok_or_else(|| VAULT_LOCKED.to_string())?;
+        let mut changed = false;
+        for v in watched(&agent) {
+            changed |= v.breach_watch_mark_read();
+        }
+        if changed {
+            agent.save_soon();
+        }
+        Ok(())
     })
     .await
 }
@@ -291,6 +342,37 @@ mod tests {
 
     fn secs(s: u64) -> Duration {
         Duration::from_secs(s)
+    }
+
+    fn alert(item: &str, checked_at: i64) -> pass_core::breach_watch::BreachAlert {
+        pass_core::breach_watch::BreachAlert {
+            item_id: item.into(),
+            title: "Bank".into(),
+            count: 3,
+            checked_at,
+        }
+    }
+
+    /// A find that no notification could show stays untold in the vault, but the windows hear of it once per check.
+    #[test]
+    fn an_untold_find_is_not_repeated_with_every_request() {
+        let mut told = Told::default();
+        assert!(!told.note(&[]));
+        assert!(told.note(&[alert("a", 1)]));
+        assert!(!told.note(&[alert("a", 1)]));
+        assert!(told.note(&[alert("a", 1), alert("b", 1)]));
+        assert!(told.note(&[alert("a", 2)]), "found again a week later");
+    }
+
+    /// Told means seen: marked only after the notification was shown.
+    #[test]
+    fn a_find_counts_as_told_only_when_it_could_be_seen() {
+        let code = include_str!("breach_watch.rs");
+        let body = &code[code.find("fn notify_new(").unwrap()..];
+        let body = &body[..body.find("\n}").unwrap()];
+        let shown = body.find("if crate::notify::tell_now(").unwrap();
+        assert_eq!(body.matches("breach_watch_mark_notified").count(), 1);
+        assert!(body.find("breach_watch_mark_notified").unwrap() > shown);
     }
 
     #[test]

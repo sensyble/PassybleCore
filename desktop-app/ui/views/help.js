@@ -5,7 +5,7 @@
 // `openSettings(section)`, `openImport()`, `openGuide()`, `openRecovery()`; a missing action leaves its button out.
 
 import { h, icon, invoke, keyLabel, modal, mount, t, toast, errorText } from "../lib.js";
-import { hidden, isMac } from "../platform.js";
+import { hidden, isMac, onWindows } from "../platform.js";
 import { appKeys, commandLabel } from "./app-keys.js";
 
 const path = (...labels) => labels.join(" → ");
@@ -54,6 +54,8 @@ function content(id, ctx) {
   const hotkey = keyLabel(ctx.hotkey || "Ctrl+Alt+P");
   const settings = t("settings.title");
   const autofill = path(settings, t("settings.autofill"));
+  // The choices under "Open a vault" on the welcome screen (onboarding.js, openChoices).
+  const toOpen = (label) => path(t("onboarding.tile_open"), label);
   switch (id) {
     case "fill":
       return {
@@ -82,6 +84,9 @@ function content(id, ctx) {
       return {
         steps: [
           t("help.totp_1"),
+          onWindows()
+            ? t("help.totp_scan", { button: t("editor.scan_qr") })
+            : t("help.totp_picture", { picture: t("server.qr_from_picture"), clipboard: t("server.qr_from_clipboard") }),
           t("help.totp_2", { field: t("editor.totp") }),
           t("help.totp_3"),
           t("help.totp_4"),
@@ -105,13 +110,13 @@ function content(id, ctx) {
       return {
         intro: t("help.sync_intro"),
         steps: [
-          ctx.webdav ? t("help.sync_server", { path: path(settings, t("settings.sync"), "Passyble Server", t("settings.connect")), signin: t("vaults.sign_in_server") }) : null,
+          ctx.webdav ? t("help.sync_server", { path: path(settings, t("settings.sync"), "Passyble Server", t("settings.connect")), signin: toOpen(t("vaults.sign_in_server")) }) : null,
           ctx.google
-            ? t("help.sync_google", { path: path(settings, t("settings.sync"), t("onboarding.google_backup")), restore: t("onboarding.google_restore") })
+            ? t("help.sync_google", { path: path(settings, t("settings.sync"), t("onboarding.google_backup")), restore: toOpen(t("onboarding.google_restore")) })
             : null,
-          t("help.sync_folder", { path: path(settings, t("settings.this_vault"), t("settings.file"), t("settings.move")), open: t("onboarding.open_existing_file") }),
+          t("help.sync_folder", { path: path(settings, t("settings.this_vault"), t("settings.file"), t("settings.move")), open: toOpen(t("onboarding.open_file")) }),
           ctx.webdav
-            ? t("help.sync_webdav", { path: path(settings, t("settings.sync"), "WebDAV"), restore: t("onboarding.webdav"), more: t("onboarding.more_options") })
+            ? t("help.sync_webdav", { path: path(settings, t("settings.sync"), "WebDAV"), restore: t("onboarding.webdav"), more: toOpen(t("onboarding.more_options")) })
             : null,
           ctx.webdav ? t("help.sync_phone") : null,
           t("help.sync_install"),

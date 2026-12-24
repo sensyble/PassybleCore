@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-items-share"
+description = "Enables the items_share command without any pre-configured scope."
+commands.allow = ["items_share"]
+
+[[permission]]
+identifier = "deny-items-share"
+description = "Denies the items_share command without any pre-configured scope."
+commands.deny = ["items_share"]

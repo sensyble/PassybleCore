@@ -7,7 +7,7 @@
 // `openNeedsCompareDialog` show the comparison (a loud warning when their keys changed) and run the command again
 // with the compared fingerprint, which pins them.
 
-import { confirmDialog, errorText, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, toast, tx } from "../lib.js";
+import { confirmDialog, errorText, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, tn, toast, tx } from "../lib.js";
 import { withAccountKey } from "./account-keys.js";
 import {
   compareFingerprints,
@@ -20,7 +20,7 @@ import {
   roleLabel,
   SEND_EXPIRY_DAYS,
   SEND_VIEWS,
-  shareTargets,
+  shareTargetsOfAll,
   sharingOutsideAllowed,
   vaultRoleLabel,
   waitText,
@@ -294,6 +294,36 @@ export function openNeedsCompareDialog(needs, { names = {}, onCompare }) {
  * (`blocked_vaults`, `sharing_note`). Resolves `{ item_id, vault }` or null.
  */
 export function openItemShareDialog(item, vaults, mode = "move", policy = null) {
+  return shareItemsDialog([item], vaults, mode, policy);
+}
+
+/** The same for several selected items: one answer that names those that couldn't go. */
+export async function openItemsShareDialog(items, vaults, mode = "move", policy = null) {
+  const done = await shareItemsDialog(items, vaults, mode, policy);
+  if (done && done.failed && done.failed.length) await shareFailures(done);
+  return done;
+}
+
+function shareFailures({ done, failed, mode, name }) {
+  return new Promise((resolve) => {
+    const title = tn(mode === "move" ? "share.not_moved" : "share.not_copied", failed.length);
+    const m = modal({ label: title, cls: "narrow", onClose: () => resolve() });
+    const ok = h("button", { class: "btn primary", type: "button", text: t("common.done"), on: { click: () => m.close() } });
+    mount(m.box,
+      h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("alert")), h("h2", { class: "grow", text: title })),
+      done ? h("p", { text: sharedText(mode, done, name) }) : null,
+      h("ul", { class: "share-failures" }, failed.map((f) =>
+        h("li", {}, h("strong", { text: f.title || t("common.untitled") }), h("span", { class: "muted", text: ` · ${f.reason}` })))),
+      h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), ok));
+    ok.focus();
+  });
+}
+
+const sharedText = (mode, count, vault) => tn(mode === "move" ? "share.moved_several" : "share.copied_several", count, { vault });
+
+function shareItemsDialog(items, vaults, mode, policy) {
+  const item = items[0];
+  const several = items.length > 1;
   const blocked = (policy && policy.blocked_vaults) || [];
   let current = mode;
   const list = h("div", { class: "export-formats", role: "radiogroup", "aria-label": t("share.target") });
@@ -312,7 +342,7 @@ export function openItemShareDialog(item, vaults, mode = "move", policy = null) 
       b.classList.toggle("active", m === current);
       b.setAttribute("aria-checked", String(m === current));
     }
-    const targets = shareTargets(item, vaults, current, blocked);
+    const targets = shareTargetsOfAll(items, vaults, current, blocked);
     if (!targets.some((v) => v.id === target)) target = targets.length ? targets[0].id : null;
     mount(list, targets.length
       ? targets.map((v) => {
@@ -332,13 +362,13 @@ export function openItemShareDialog(item, vaults, mode = "move", policy = null) 
     note.textContent = chosen
       ? (chosen.home
           ? t("share.note_home")
-          : current === "move" ? t("share.note_move", { vault: chosen.name }) : t("share.note_copy", { vault: chosen.name }))
+          : t(`share.note_${current === "move" ? "move" : "copy"}${several ? "_several" : ""}`, { vault: chosen.name }))
       : "";
   };
   paint();
-  const from = vaults.find((v) => v.id === itemVaultId(item));
+  const from = several ? null : vaults.find((v) => v.id === itemVaultId(item));
   return formDialog({
-    title: t("share.title", { title: item.title || t("common.untitled") }),
+    title: several ? tn("share.title_several", items.length) : t("share.title", { title: item.title || t("common.untitled") }),
     iconName: "share",
     cls: "",
     submit: t("share.submit"),
@@ -351,6 +381,12 @@ export function openItemShareDialog(item, vaults, mode = "move", policy = null) 
     ],
     onSubmit: async () => {
       if (!target) throw new Error(t("share.no_targets"));
+      if (several) {
+        const r = await invoke("items_share", { itemIds: items.map((i) => i.id), targetVaultId: target, mode: current });
+        const name = (r.vault && r.vault.name) || (vaults.find((v) => v.id === target) || {}).name || "";
+        if (!r.failed.length) toast(sharedText(current, r.done, name));
+        return { ...r, mode: current, name };
+      }
       const r = await invoke("item_share", { itemId: item.id, targetVaultId: target, mode: current });
       const name = (r && r.vault && r.vault.name) || (vaults.find((v) => v.id === target) || {}).name || "";
       toast(current === "move" ? t("share.moved", { vault: name }) : t("share.copied", { vault: name }));

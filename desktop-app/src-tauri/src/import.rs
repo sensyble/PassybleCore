@@ -98,15 +98,33 @@ fn key_file() -> MutexGuard<'static, Option<zeroize::Zeroizing<Vec<u8>>>> {
 /// Largest key file read (KeePass key files are a few hundred bytes; any file can be one).
 const MAX_KEY_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
-/// The file last dropped on the main window, until `import_dropped` asks for it, so the webview never names a path.
-static DROPPED: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+/// The files last dropped on the main window, until `import_dropped` or `attachment_add_dropped` asks for them, so
+/// the webview never names a path.
+static DROPPED: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
 
+/// Files dropped on the main window: the window hears their names and asks what to do with them. An empty list means
+/// that only folders were dropped.
 pub fn dropped(app: &AppHandle, paths: &[std::path::PathBuf]) {
-    let Some(path) = paths.iter().find(|p| p.is_file()) else {
+    if paths.is_empty() {
         return;
-    };
-    *DROPPED.lock().unwrap_or_else(|p| p.into_inner()) = Some(path.clone());
-    let _ = app.emit_to("main", "import-dropped", ());
+    }
+    let files: Vec<std::path::PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
+    let names = file_names(&files);
+    *DROPPED.lock().unwrap_or_else(|p| p.into_inner()) = files;
+    let _ = app.emit_to("main", "import-dropped", json!({ "files": names }));
+}
+
+fn file_names(files: &[std::path::PathBuf]) -> Vec<String> {
+    files
+        .iter()
+        .filter_map(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The dropped files, once: whoever takes them leaves none behind.
+pub fn take_dropped() -> Vec<std::path::PathBuf> {
+    std::mem::take(&mut *DROPPED.lock().unwrap_or_else(|p| p.into_inner()))
 }
 
 /// Google Authenticator export links read from the screen (screen_qr.rs) until the main window asks for their
@@ -127,7 +145,56 @@ fn pending() -> MutexGuard<'static, Option<Pending>> {
     PENDING.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// What the last import couldn't take over (entry, reason), for "Save list". Titles and reasons, no secrets.
+static LEFT_OUT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn left_out() -> MutexGuard<'static, Vec<(String, String)>> {
+    LEFT_OUT.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The list as text, one entry a line. Line breaks in a title would look like another entry.
+fn left_out_text(list: &[(String, String)]) -> String {
+    list.iter()
+        .map(|(entry, reason)| {
+            format!(
+                "{}: {}\r\n",
+                entry.replace(['\r', '\n'], " "),
+                reason.replace(['\r', '\n'], " ")
+            )
+        })
+        .collect()
+}
+
+/// "Save list" after an import: a text file with what wasn't imported and why. `null` if cancelled.
+#[tauri::command]
+pub async fn import_left_out_save(app: AppHandle) -> Res<Option<String>> {
+    blocking(move || {
+        app_state(&app).vault()?;
+        let text = left_out_text(&left_out());
+        if text.is_empty() {
+            return Err(tr!("errors.nothing_to_import"));
+        }
+        let _open = crate::front::own_dialog();
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title(tr!("import.left_out_save"))
+            .set_file_name("passyble-not-imported.txt")
+            .add_filter(tr!("dialog.text_filter"), &["txt"]);
+        if let Some(main) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&main);
+        }
+        let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        std::fs::write(&path, text).map_err(crate::errors::file_not_saved)?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+}
+
 pub fn clear() {
+    left_out().clear();
     *pending() = None;
     *encrypted() = None;
     *key_file() = None;
@@ -355,7 +422,8 @@ pub async fn import_dropped(app: AppHandle) -> Res<Option<Value>> {
             app_state(&app).vault()?;
             return stage(&app, links.as_bytes(), "").map(Some);
         }
-        let Some(path) = DROPPED.lock().unwrap_or_else(|p| p.into_inner()).take() else {
+        // One export at a time: the window names the files after the first, which stay out.
+        let Some(path) = take_dropped().into_iter().next() else {
             return Ok(None);
         };
         app_state(&app).vault()?;
@@ -393,6 +461,7 @@ pub async fn import_commit(
         if p.vault_id != vault.vault_id() {
             return Err(tr!("errors.different_vault_open"));
         }
+        let skipped = p.batch.preview(vault.clone()).skipped;
         let mut decisions = decisions.unwrap_or_default();
         if rest_keep_both == Some(true) {
             let listed: std::collections::HashSet<String> =
@@ -418,6 +487,7 @@ pub async fn import_commit(
             .require_agent()?
             .save()
             .map_err(crate::errors::friendly)?;
+        *left_out() = skipped.into_iter().map(|s| (s.entry, s.reason)).collect();
         state.kick_sync();
         let _ = app.emit("vault-changed", ());
         Ok(json!(result))
@@ -517,6 +587,31 @@ pub async fn merge_duplicates(app: AppHandle, merges: Vec<DuplicateMerge>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_files_are_named_and_taken_once() {
+        let files = vec![
+            std::path::PathBuf::from("a").join("logins.csv"),
+            std::path::PathBuf::from("b").join("scan.pdf"),
+        ];
+        assert_eq!(file_names(&files), ["logins.csv", "scan.pdf"]);
+        *DROPPED.lock().unwrap() = files.clone();
+        assert_eq!(take_dropped(), files);
+        assert!(take_dropped().is_empty());
+    }
+
+    #[test]
+    fn the_list_of_what_was_left_out_has_one_line_an_entry() {
+        let list = [
+            ("Office\nprinter".to_string(), "No password".to_string()),
+            ("Row 4".to_string(), "Empty".to_string()),
+        ];
+        assert_eq!(
+            left_out_text(&list),
+            "Office printer: No password\r\nRow 4: Empty\r\n"
+        );
+        assert!(left_out_text(&[]).is_empty());
+    }
 
     #[test]
     fn a_group_that_failed_is_reported_beside_those_merged() {

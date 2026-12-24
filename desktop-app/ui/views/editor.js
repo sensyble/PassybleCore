@@ -11,12 +11,13 @@ import { confirmDialog, confirmDiscard, dialogHead, errorText, expiryText, forma
 import { errorCode } from "./account-keys-model.js";
 import { generatorControls, generatorOptions, saveGeneratorOptions, usernamePanel } from "./generator.js";
 import { siteOf } from "./generator-model.js";
-import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, mergeEdit, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "./editor-model.js";
+import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, mergeEdit, notesCounter, notesMaxLength, ofSshKey, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, takeTheirs, titleForSite, urlRows } from "./editor-model.js";
+import { DraftKeeper } from "./drafts-model.js";
 import { CLASSIC_KINDS, formValues, isTypedKind, KIND_ICONS, kindLabel, selectOptions, sshCanSign, sshFileName, TYPED_KINDS, titleFromFields, typedForm, typedHeading, typedSave, typedTitlePlaceholder } from "./item-types-model.js";
 import { checkContext, passwordFeedback } from "./password-issues-model.js";
-import { saveVaultChoices, vaultRoleLabel } from "./teams-model.js";
+import { itemVaultId, saveVaultChoices, vaultRoleLabel } from "./teams-model.js";
 import { AttachmentsSection } from "./attachments.js";
-import { hidden, isMac, platformName } from "../platform.js";
+import { hidden, isMac, onWindows } from "../platform.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 
 const CHECK_DELAY_MS = 350;
@@ -167,50 +168,103 @@ function partName(key, kind) {
   }[key] || null;
 }
 
-/** What `mergeEdit` found new in the other version, one row per name: `[{ label, secret, text, both }]`. */
-function newerRows(theirs, fresh) {
+/** What the changed dialog shows of part `key` of `item`. */
+function partText(key, item) {
+  const [name, sub] = key.split(".");
+  const value = sub ? (item[name] || {})[sub] : item[key];
+  if (key.startsWith("card.expiry")) return expiryText((item.card || {}).expiry_month, (item.card || {}).expiry_year);
+  if (key === "fields") return (value || []).map((f) => `${f.name}: ${f.value}`).join(", ");
+  if (key === "passkeys") return (value || []).map((pk) => pk.user_name || pk.rp_id).join(", ");
+  if (Array.isArray(value) && value.every((v) => typeof v === "string")) return value.join(", ");
+  if (typeof value === "string") return value;
+  return value === null || value === undefined || value === false ? "" : t("editor.conflict_changed");
+}
+
+/**
+ * What `mergeEdit` found new in the other version `fresh`, one row per name: `[{ label, secret, text, both, mine, keys }]`.
+ * `mine`: what `item` (both together) has there, for the rows both changed.
+ */
+export function newerRows(theirs, fresh, item) {
   const rows = new Map();
-  for (const { key, value, both } of theirs) {
-    const name = partName(key, fresh.kind);
+  for (const { key, both } of theirs) {
+    // One SSH key is one choice: its parts never come from two versions.
+    const shown = ofSshKey(key) ? "ssh_key.private_key" : key;
+    const name = partName(shown, fresh.kind);
     if (!name) continue;
-    const text = key.startsWith("card.expiry") ? expiryText(fresh.card.expiry_month, fresh.card.expiry_year)
-      : key === "urls" ? value.map((r) => r.url).join(", ")
-      : key === "tags" ? value.join(", ")
-      : typeof value === "string" ? value
-      : value === null || value === undefined ? "" : t("editor.conflict_changed");
     const had = rows.get(name.label);
-    rows.set(name.label, { ...name, text, both: both || !!(had && had.both) });
+    const secret = !!name.secret || (key === "fields" && [...(fresh.fields || []), ...(item.fields || [])].some((f) => f.kind === "hidden"));
+    rows.set(name.label, {
+      label: name.label,
+      secret,
+      text: partText(shown, fresh),
+      mine: partText(shown, item),
+      both: both || !!(had && had.both),
+      keys: [...(had ? had.keys : []), key],
+    });
   }
   return [...rows.values()];
 }
 
+/** The parts to take from the newer version: the rows both changed where the user chose it. */
+export const theirKeys = (rows) => rows.filter((r) => r.both && r.pick === "theirs").flatMap((r) => r.keys);
+
+/** One value of a row of the changed dialog. */
+function conflictValue(label, text, secret, id) {
+  if (!text) return h("div", { class: "faint", id, text: t("editor.conflict_empty") });
+  if (secret) return secretInput({ value: text, readonly: true, "aria-label": label }, () => {}).el;
+  return h("div", { class: "conflict-text selectable", id, text });
+}
+
+/** A row both changed: the two values, and which one stays (`row.pick`; the user's own until they say otherwise). */
+function conflictChoice(row) {
+  const group = `conflict-${Math.random().toString(36).slice(2)}`;
+  row.pick = "mine";
+  const option = (pick, title, text) => {
+    const id = `${group}-${pick}`;
+    return h("div", { class: "conflict-option" },
+      h("label", {},
+        h("input", {
+          type: "radio",
+          name: group,
+          value: pick,
+          checked: pick === row.pick,
+          "aria-describedby": text && row.secret ? null : id,
+          on: { change: () => { row.pick = pick; } },
+        }),
+        h("span", { text: title })),
+      conflictValue(`${row.label}: ${title}`, text, row.secret, id));
+  };
+  return h("div", { class: "value conflict-choice", role: "radiogroup", "aria-label": row.label },
+    option("mine", t("editor.conflict_mine"), row.mine),
+    option("theirs", t("editor.conflict_theirs"), row.text),
+    h("div", { class: "hint", text: t("editor.conflict_both") }));
+}
+
 /**
  * The item changed while it was edited: what is new in the other version, and what to do with the edit. Resolves
- * "save" (both together), "newer" (the edit is dropped) or "keep" (back to the form; also Esc).
+ * "save" (both together; where both changed the same, `theirKeys` says what the user chose), "newer" (the edit is
+ * dropped) or "keep" (back to the form; also Esc). `draft`: the edit is a draft that isn't in a form yet, so "save" goes
+ * on editing and "keep" leaves it for later.
  */
-function openChangedDialog(rows) {
+export function openChangedDialog(rows, { draft = false } = {}) {
   return new Promise((resolve) => {
     let answer = "keep";
     const m = modal({ label: t("editor.conflict_title"), cls: "compare", onClose: () => resolve(answer) });
     const button = (label, cls, value) => h("button", { class: `btn ${cls}`.trim(), type: "button", text: label, on: { click: () => { answer = value; m.close(); } } });
-    const keep = button(t("editor.keep_editing"), "", "keep");
+    const keep = button(draft ? t("common.cancel") : t("editor.keep_editing"), "", "keep");
     mount(m.box,
       h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("history")), h("h2", { class: "grow", text: t("editor.conflict_title") })),
       h("p", { text: t("editor.conflict_text") }),
       h("div", { class: "section-title", text: t("editor.conflict_newer") }),
       h("div", { class: "fields conflict-rows" }, rows.map((r) => h("div", { class: "frow" },
         h("span", { class: "label", text: r.label }),
-        h("div", { class: "value" },
-          !r.text ? h("div", { class: "faint", text: t("editor.conflict_empty") })
-            : r.secret ? secretInput({ value: r.text, readonly: true, "aria-label": r.label }, () => {}).el
-            : h("div", { class: "conflict-text selectable", text: r.text }),
-          r.both ? h("div", { class: "hint", text: t("editor.conflict_both") }) : null)))),
-      h("p", { class: "muted", text: t("editor.conflict_rest") }),
+        r.both ? conflictChoice(r) : h("div", { class: "value" }, conflictValue(r.label, r.text, r.secret, null))))),
+      rows.every((r) => r.both) ? null : h("p", { class: "muted", text: t("editor.conflict_rest") }),
       h("div", { class: "row modal-actions" },
         button(t("editor.conflict_discard"), "danger", "newer"),
         h("span", { class: "spacer" }),
         keep,
-        button(t("editor.conflict_save"), "primary", "save")));
+        button(draft ? t("editor.keep_editing") : t("editor.conflict_save"), "primary", "save")));
     keep.focus();
   });
 }
@@ -401,6 +455,8 @@ export function tagEditor(initial, onChange) {
       if (input.value.trim()) add(input.value);
       return [...tags];
     },
+    /** The tags without ending the one being typed. */
+    peek: () => (input.value.trim() ? [...tags, input.value.trim()] : [...tags]),
   };
 }
 
@@ -408,7 +464,8 @@ export class Editor {
   /**
    * @param {object|null} item the item's full copy (`get_item_for_edit`), or null for a new one
    * @param {{kind?: string, tags?: string[], vaults?: object[], vault?: string}} options a new item's kind and tags;
-   * with shared vaults open, the vaults it can be saved in and the one chosen first
+   * with shared vaults open, the vaults it can be saved in and the one chosen first. `drafts`: `{ put, discard }`, to
+   * keep what is typed until it is saved
    */
   constructor(pane, item, hooks, options = {}) {
     this.pane = pane;
@@ -436,7 +493,71 @@ export class Editor {
     this.render();
     // To tell what the user changed from what changed elsewhere, if the item did meanwhile (`mergeEdit`).
     this.loaded = item ? JSON.parse(JSON.stringify(item)) : null;
-    this.untouched = item ? JSON.parse(JSON.stringify(this.collect())) : null;
+    // A new item's too: what is preset there (tag, options) makes no draft.
+    this.untouched = JSON.parse(JSON.stringify(this.collect()));
+    this.vaultId = (item && itemVaultId(item)) || "";
+    this.keepDrafts(options.drafts, "");
+  }
+
+  get dirty() {
+    return !!this.edited;
+  }
+
+  set dirty(on) {
+    this.edited = on;
+    if (on && this.keeper) this.keeper.changed();
+  }
+
+  /** Writes what is typed as a draft (drafts-model.js), so that a lock doesn't lose it. */
+  keepDrafts(drafts, id) {
+    if (this.keeper) this.keeper.stop();
+    this.drafts = drafts || null;
+    this.keeper = drafts
+      ? new DraftKeeper({
+          id,
+          put: drafts.put,
+          discard: drafts.discard,
+          input: () => {
+            const mine = this.collect({ peek: true });
+            return {
+              vault_id: this.item.id ? this.vaultId : this.saveVault || "",
+              item_id: this.item.id || "",
+              kind: this.item.kind,
+              title: mine.title,
+              base_updated_at: (this.loaded && this.loaded.updated_at) || 0,
+              base: this.untouched,
+              mine,
+            };
+          },
+        })
+      : null;
+  }
+
+  /**
+   * Goes on with an edit that wasn't saved: `item` is the form with it, `draftId` its draft; without one it is a start
+   * (a generated password) that nothing kept yet.
+   */
+  resume(item, draftId = "") {
+    this.item = JSON.parse(JSON.stringify(item));
+    this.item.card = this.item.card || {};
+    this.item.identity = this.item.identity || {};
+    this.typedValues = formValues(this.item, this.item.kind);
+    this.fieldRows = (this.item.fields || []).map((f) => ({ name: f.name || "", value: f.value || "", kind: f.kind || "text" }));
+    this.detailsShown = this.detailsShown || detailsOpen(this.item);
+    this.keepDrafts(this.drafts, draftId);
+    this.render();
+    if (draftId) {
+      mount(this.back, icon("history"), h("span", { class: "grow", text: t("editor.draft_back") }),
+        h("button", { class: "btn small", type: "button", text: t("editor.discard_confirm"), on: { click: () => this.cancel() } }));
+      this.back.hidden = false;
+    }
+    if (draftId) this.edited = true;
+    else this.dirty = true;
+  }
+
+  /** The form was left without saving, by the user's choice. */
+  dropDraft() {
+    if (this.keeper) this.keeper.end();
   }
 
   render() {
@@ -467,15 +588,24 @@ export class Editor {
     this.appRows = appRows(it.android_apps, it.android_never_show);
     this.appList = h("div", { class: "url-rows", role: "group", "aria-labelledby": "e-apps-label" });
     this.renderAppRows();
+    this.pwUndo = h("div", { role: "status" });
+    this.lastGenerated = "";
     this.pwCheck = h("div", { class: "pw-check", role: "status", "aria-live": "polite", "aria-label": t("editor.pw_check") });
     this.password.addEventListener("input", () => this.schedulePasswordCheck());
     for (const el of [this.username, this.title]) el.addEventListener("input", () => this.schedulePasswordCheck());
     this.totp = input("e-totp", it.totp || "", { class: "input mono", placeholder: t("editor.totp_placeholder"), autocomplete: "off" });
     this.totpStatus = h("div", { class: "hint" });
     // Reading the screen is Windows only.
-    this.totpScanBtn = h("button", { class: "btn small", type: "button", title: t("editor.scan_qr_tip"), on: { click: () => this.scanTotp() } }, icon("qr"), t("editor.scan_qr"));
+    // Windows reads the screen itself; elsewhere a screenshot does, from a file or the clipboard.
+    const scanBtn = (cmd, iconName, text, tip) => h("button", { class: "btn small", type: "button", title: tip, on: { click: () => this.scanTotp(cmd) } }, icon(iconName), text);
+    this.totpScanBtns = onWindows()
+      ? [scanBtn("qr_scan_screen", "qr", t("editor.scan_qr"), t("editor.scan_qr_tip"))]
+      : [
+          scanBtn("totp_qr_from_file", "image", t("server.qr_from_picture"), null),
+          scanBtn("totp_qr_from_clipboard", "qr", t("server.qr_from_clipboard"), t("server.qr_from_clipboard_other")),
+        ];
     this.totpChoices = h("span", { class: "totp-scan" });
-    this.totpScan = ["windows", ""].includes(platformName()) ? h("div", { class: "totp-scan" }, this.totpScanBtn, this.totpChoices) : null;
+    this.totpScan = h("div", { class: "totp-scan" }, this.totpScanBtns, this.totpChoices);
     this.notes = h("textarea", { class: "input", id: "e-notes", rows: "4", maxlength: String(notesMaxLength((it.notes || "").length)) });
     this.notes.value = it.notes || "";
     this.notesCount = h("div", { class: "hint notes-count", "aria-live": "polite" });
@@ -559,7 +689,7 @@ export class Editor {
         h("div", { class: "field" }, h("label", { for: "e-user", text: t("editor.username") }),
           h("div", { class: "input-group" }, this.username, userGenBtn)),
         h("div", { class: "field" }, h("label", { for: "e-pass", text: t("field.password") }),
-          h("div", { class: "input-group" }, this.password, this.reveal, genBtn, genOptions), this.pwCheck)),
+          h("div", { class: "input-group" }, this.password, this.reveal, genBtn, genOptions), this.pwUndo, this.pwCheck)),
       h("div", { class: "field" }, h("label", { for: "e-totp", text: t("editor.totp") }), this.totp, this.totpScan, this.totpStatus),
       userGenSlot,
     );
@@ -600,6 +730,7 @@ export class Editor {
       caps: { edit: true, reveal: true, readOnly: false, fillOnly: false },
       editor: true,
       onChanged: () => { this.filesChanged = true; },
+      onSaveFirst: () => this.save({ addFile: true }),
       onError: (e) => toast(errorText(e), "error"),
     });
 
@@ -617,8 +748,14 @@ export class Editor {
       h("div", { class: "pane-header" },
         this.heading = h("h2", { class: "grow" }),
         kind),
+      this.back = h("div", { class: "locked-note draft-note", role: "status", hidden: true }),
       h("div", { class: "card editor-card" },
         h("div", { class: "field" }, h("label", { for: "e-title", text: t("field.title") }), titleField),
+        // In sight, not under "More details": a private login saved into a shared vault is seen by all its members.
+        this.vaultSelect
+          ? h("div", { class: "field" }, h("label", { for: "e-vault", text: t("editor.save_in") }), this.vaultSelect,
+              h("span", { class: "hint", text: t("editor.save_in_hint") }))
+          : null,
         this.loginMain,
         this.cardFields,
         this.identityFields,
@@ -626,10 +763,6 @@ export class Editor {
         this.notesMain,
         this.detailsToggle),
       this.details = h("div", { class: "more-body", id: detailsId }, h("div", { class: "card editor-card" },
-        this.vaultSelect
-          ? h("div", { class: "field" }, h("label", { for: "e-vault", text: t("editor.save_in") }), this.vaultSelect,
-              h("span", { class: "hint", text: t("editor.save_in_hint") }))
-          : null,
         this.loginMore,
         this.notesMore,
         h("div", { class: "col" },
@@ -673,6 +806,12 @@ export class Editor {
       else this.save();
     };
     document.addEventListener("keydown", this.keys);
+    // The window goes away or behind another one: what was typed is written now.
+    this.away = () => {
+      if (this.keeper && this.isOpen()) this.keeper.flush();
+    };
+    window.addEventListener("blur", this.away);
+    document.addEventListener("visibilitychange", this.away);
 
     mount(this.pane, h("div", { class: "pane-inner" }, form));
     this.showDetails(this.detailsShown);
@@ -1115,12 +1254,29 @@ export class Editor {
       return;
     }
     if (n !== this.genSeq || !this.password.isConnected) return;
+    this.offerOldPassword(this.password.value);
     this.password.value = pw;
+    this.lastGenerated = pw;
     pw = "";
     this.showPassword(true);
     this.dirty = true;
     if (focus) this.password.focus();
     this.checkPassword();
+  }
+
+  /** A generated password took the place of `old`: Undo brings it back, however many were generated since. */
+  offerOldPassword(old) {
+    if (!old || old === this.lastGenerated) return;
+    const undo = h("button", { class: "btn small", type: "button", on: { click: () => {
+      this.genSeq += 1;
+      this.password.value = old;
+      this.lastGenerated = "";
+      this.dirty = true;
+      mount(this.pwUndo);
+      this.password.focus();
+      this.checkPassword();
+    } } }, icon("undo"), t("common.undo"));
+    mount(this.pwUndo, h("div", { class: "row pw-undo" }, h("span", { class: "hint grow", text: t("editor.pw_replaced") }), undo));
   }
 
   /** The generator's options in a dropdown under `anchor`; every change is remembered and fills a new password. */
@@ -1369,21 +1525,26 @@ export class Editor {
     }
   }
 
-  async scanTotp() {
-    this.totpScanBtn.disabled = true;
+  async scanTotp(cmd) {
+    const busy = (on) => { for (const b of this.totpScanBtns) b.disabled = on; };
+    busy(true);
     mount(this.totpChoices);
     this.totpStatus.className = "hint";
-    this.totpStatus.textContent = t("qrscan.scanning");
+    this.totpStatus.textContent = t(cmd === "qr_scan_screen" ? "qrscan.scanning" : "qrscan.scanning_picture");
     let found;
     try {
-      found = await invoke("qr_scan_screen");
+      found = await invoke(cmd);
     } catch (e) {
-      this.totpScanBtn.disabled = false;
+      busy(false);
       this.totpStatus.className = "error-text";
       this.totpStatus.textContent = errorText(e);
       return;
     }
-    this.totpScanBtn.disabled = false;
+    busy(false);
+    if (!found) {
+      this.checkTotp();
+      return;
+    }
     const codes = found.codes || [];
     if (codes.length === 1) {
       this.useScanned(codes[0]);
@@ -1420,6 +1581,11 @@ export class Editor {
   detachKeys() {
     if (this.keys) document.removeEventListener("keydown", this.keys);
     this.keys = null;
+    if (this.away) {
+      window.removeEventListener("blur", this.away);
+      document.removeEventListener("visibilitychange", this.away);
+      this.away = null;
+    }
     this.closePopup();
   }
 
@@ -1445,11 +1611,12 @@ export class Editor {
     }
     this.dirty = false;
     this.detachKeys();
+    this.dropDraft();
     this.hooks.onCancel();
   }
 
-  /** The item as the form has it now. */
-  collect() {
+  /** The item as the form has it now. `peek`: without ending a tag that is being typed. */
+  collect({ peek = false } = {}) {
     const it = this.item;
     const kind = it.kind;
     const identity = {};
@@ -1481,7 +1648,7 @@ export class Editor {
       fields: this.fieldRows
         .filter((f) => f.name.trim() || f.value)
         .map((f) => ({ name: f.name.trim(), value: f.value, kind: f.kind })),
-      tags: this.tags.values(),
+      tags: peek ? this.tags.peek() : this.tags.values(),
       ai_access: this.aiShare.checked ? this.aiMode.value : null,
     };
   }
@@ -1503,7 +1670,7 @@ export class Editor {
       if (!this.isOpen()) return null;
       const merged = mergeEdit({ loaded: this.loaded, fresh, base: this.untouched, mine: dto });
       item = merged.item;
-      const rows = newerRows(merged.theirs, fresh);
+      const rows = newerRows(merged.theirs, fresh, item);
       if (!rows.length) continue;
       const choice = merged.changed ? await openChangedDialog(rows) : "newer";
       if (!this.isOpen()) return null;
@@ -1511,14 +1678,17 @@ export class Editor {
       if (choice === "newer") {
         this.dirty = false;
         this.detachKeys();
+        this.dropDraft();
         this.hooks.onNewer(dto.id);
         return null;
       }
+      item = takeTheirs(item, fresh, theirKeys(rows));
       round = 1;
     }
   }
 
-  async save() {
+  /** `addFile`: a new item is saved first, then its page asks for the file. */
+  async save({ addFile = false } = {}) {
     // A second Save (click or Mod+S) while the first is on its way would save a new item twice.
     if (this.saving) return;
     this.error.textContent = "";
@@ -1560,8 +1730,9 @@ export class Editor {
       if (!saved) return;
       this.dirty = false;
       this.detachKeys();
+      this.dropDraft();
       toast(t("common.saved"));
-      this.hooks.onSaved(saved);
+      this.hooks.onSaved(saved, { addFile });
     } catch (e) {
       this.error.textContent = errorText(e);
     } finally {

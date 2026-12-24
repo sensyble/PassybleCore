@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-totp-qr-from-clipboard"
+description = "Enables the totp_qr_from_clipboard command without any pre-configured scope."
+commands.allow = ["totp_qr_from_clipboard"]
+
+[[permission]]
+identifier = "deny-totp-qr-from-clipboard"
+description = "Denies the totp_qr_from_clipboard command without any pre-configured scope."
+commands.deny = ["totp_qr_from_clipboard"]

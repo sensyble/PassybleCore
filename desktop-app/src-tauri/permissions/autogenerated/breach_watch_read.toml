@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-breach-watch-read"
+description = "Enables the breach_watch_read command without any pre-configured scope."
+commands.allow = ["breach_watch_read"]
+
+[[permission]]
+identifier = "deny-breach-watch-read"
+description = "Denies the breach_watch_read command without any pre-configured scope."
+commands.deny = ["breach_watch_read"]

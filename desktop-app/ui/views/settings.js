@@ -75,7 +75,7 @@ const hostOf = (url) => { try { return new URL(url).host; } catch { return url; 
 
 /** What "Save settings" sends (this class's fields): kept when the page is drawn again before a save. */
 const SAVED_FIELDS = ["vaultName", "autoLock", "hello", "helloInterval", "helloEachFill", "helloGrace", "davUrl", "davUser", "davPass",
-  "startMin", "startWithWindows", "autoUpdate", "passkeyProvider", "siteIcons", "keepList", "extIds", "language"];
+  "startMin", "startWithWindows", "autoUpdate", "passkeyProvider", "siteIcons", "keepList", "notifications", "extIds", "language"];
 
 export class SettingsView {
   /** `options.page`: page to open; `options.section`: main-page group to scroll to. */
@@ -974,6 +974,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
   displaySection() {
     const s = this.s;
     this.siteIcons = h("input", { type: "checkbox", checked: s.show_site_icons !== false });
+    this.notifications = h("input", { type: "checkbox", checked: s.notifications !== false });
     const languages = availableLanguages();
     this.language = select("s-lang", [["", t("settings.language_system")], ...languages.map((l) => [l.code, l.native === l.name ? l.native : `${l.native} (${l.name})`])], s.language || languagePreference() || "");
     return settingsGroup(t("settings.display"), [
@@ -988,6 +989,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
             info: t("settings.site_icons_info"),
           })
         : null,
+      settingsRow("bell", t("settings.notifications"), { control: this.notifications, value: t("settings.notifications_value"), info: t("settings.notifications_info") }),
     ]);
   }
 
@@ -1347,6 +1349,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       passkey_provider: this.passkeyProvider.checked,
       show_site_icons: this.s.site_icons_supported ? this.siteIcons.checked : null,
       keep_list_when_locked: this.keepList.checked,
+      notifications: this.notifications.checked,
       extra_extension_ids: this.extIds.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
     };
     const language = this.language.value;

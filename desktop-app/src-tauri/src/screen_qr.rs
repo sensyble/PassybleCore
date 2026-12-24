@@ -608,13 +608,41 @@ pub async fn qr_scan_screen(app: AppHandle) -> Res<Value> {
     let found = tauri::async_runtime::spawn_blocking(move || scan(&app))
         .await
         .map_err(|e| crate::errors::internal("background task", e))??;
+    editor_codes(&found, || tr!("qrscan.none_found"))
+}
+
+/// The editor's "Read QR from picture": the links in a picture the user picks, `null` if cancelled.
+#[tauri::command]
+pub async fn totp_qr_from_file(app: AppHandle) -> Res<Option<Value>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::server::qr_texts_from_file(&app, tr!("dialog.totp_picture_title"))?
+            .map(|texts| editor_codes(&classify(texts), || tr!("qrscan.none_in_picture")))
+            .transpose()
+    })
+    .await
+    .map_err(|e| crate::errors::internal("background task", e))?
+}
+
+/// The editor's "Read QR from clipboard": the links in the picture on the clipboard.
+#[tauri::command]
+pub async fn totp_qr_from_clipboard() -> Res<Value> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let found = classify(crate::server::qr_texts_from_clipboard()?);
+        editor_codes(&found, || tr!("qrscan.none_in_picture"))
+    })
+    .await
+    .map_err(|e| crate::errors::internal("background task", e))?
+}
+
+/// What the editor's field gets of `found`, or why there is nothing for it.
+fn editor_codes(found: &Found, none: impl FnOnce() -> String) -> Res<Value> {
     if found.links.is_empty() {
         return Err(if found.migration.is_some() {
             tr!("qrscan.migration_in_editor")
         } else if let Some(rejected) = &found.rejected {
             rejected.clone()
         } else {
-            tr!("qrscan.none_found")
+            none()
         });
     }
     Ok(json!({
@@ -703,6 +731,19 @@ mod tests {
             "the HOTP link is refused with a reason"
         );
         assert_eq!(found.other, 2);
+    }
+
+    #[test]
+    fn a_picture_gives_the_editor_its_two_factor_link_and_nothing_else() {
+        let texts = decode(800, 600, &screen_with_qr(LINK, 800, 600, 100, 100, 6));
+        let codes = editor_codes(&classify(texts), || "none".into()).unwrap();
+        assert_eq!(codes["codes"].as_array().unwrap().len(), 1);
+        assert_eq!(codes["codes"][0]["issuer"], "Example");
+        let pairing = classify(vec!["pass+server://h/dav/a?token=pst_t".into()]);
+        assert_eq!(
+            editor_codes(&pairing, || "none".into()).unwrap_err(),
+            "none"
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@
 // reviewed as groups with a "Merge" switch and, when passwords differ, which one to keep. Settings → Import →
 // Find duplicates shows the same review for logins saved twice and for authenticator codes that belong to a login.
 
-import { agoText, avatar, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, passwordField, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { agoText, avatar, confirmDiscard, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, passwordField, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 
 const HOW_TO = [
   ["Google Authenticator", t("import.howto.google_authenticator")],
@@ -83,6 +83,13 @@ class ClashReview {
     this.shown = 0;
     /** The master switch as last set: groups not shown (over the preview cap) follow it. */
     this.masterOn = true;
+    /** Something was decided here: leaving asks first. */
+    this.touched = false;
+  }
+
+  changed() {
+    this.touched = true;
+    this.onChange();
   }
 
   element() {
@@ -123,7 +130,7 @@ class ClashReview {
     for (const s of this.state.values()) s.merge = on;
     for (const g of this.groups.slice(0, this.shown)) this.refreshCard(g);
     this.paintMaster();
-    this.onChange();
+    this.changed();
   }
 
   /** The master switch keeps its own setting (the default for every group); its line says how many merge. */
@@ -169,7 +176,7 @@ class ClashReview {
       seg.append(h("button", {
         type: "button", role: "radio", dataset: { id: c.id }, text: choiceLabel(c, choices),
         title: c.modified_at ? t("import.last_changed", { date: dateText(c.modified_at) }) : (c.source === "import" ? t("import.no_date") : null),
-        on: { click: () => { st[field] = c.id; paint(); this.onChange(); } },
+        on: { click: () => { st[field] = c.id; paint(); this.changed(); } },
       }));
     }
     paint();
@@ -185,7 +192,7 @@ class ClashReview {
           st.merge = sw.checked;
           this.refreshCard(g);
           this.paintMaster();
-          this.onChange();
+          this.changed();
         },
       },
     });
@@ -229,6 +236,15 @@ class ClashReview {
   }
 }
 
+/** Entries an import can't take over, each with its reason. */
+function leftOutList(list) {
+  const max = 500;
+  return h("div", { class: "col" },
+    list.slice(0, max).map((s) =>
+      h("div", {}, h("strong", { text: s.entry }), h("span", { class: "muted", text: t("prompt.vault_suffix", { vault: s.reason }) }))),
+    list.length > max ? h("div", { class: "faint", text: tn("import.and_more", list.length - max) }) : null);
+}
+
 export class ImportView {
   /** `options.dropped`: a file was dropped on the window (preview right away); `options.duplicates`: open on Find duplicates. */
   constructor(pane, hooks, options = {}) {
@@ -253,9 +269,22 @@ export class ImportView {
     if (cancel) invoke("import_cancel").catch(() => {});
   }
 
+  /** Decisions of a review that weren't carried out, or links pasted and not looked at yet. */
+  unsaved() {
+    return !this.destroyed && ((!!this.review && this.review.touched) || (!!this.paste && this.paste.isConnected && !!this.paste.value.trim()));
+  }
+
+  /** Runs `go` at once, or, with unsaved decisions, only after the user chose to discard them. */
+  async leave(go) {
+    if (this.unsaved() && !(await confirmDiscard())) return;
+    if (!this.destroyed) go();
+  }
+
   close() {
-    this.destroy();
-    this.hooks.onClose();
+    return this.leave(() => {
+      this.destroy();
+      this.hooks.onClose();
+    });
   }
 
   header(title) {
@@ -265,12 +294,14 @@ export class ImportView {
   }
 
   renderStart(error) {
+    this.review = null;
     this.paste = h("textarea", {
       class: "input mono", rows: "4", spellcheck: "false", autocomplete: "off",
       placeholder: "otpauth-migration://offline?data=…\notpauth://totp/…",
       "aria-label": t("import.export_links"),
     });
     this.message = h("div", { class: "col" }, error ? h("div", { class: "banner error", text: error }) : null);
+    this.leftOut = [];
     mount(
       this.pane,
       h("div", { class: "pane-inner settings import" },
@@ -401,6 +432,8 @@ export class ImportView {
 
   renderPreview({ source, preview: p, hidden_rows: hidden, hidden_groups: hiddenGroups = 0, files: stagedFiles = 0 }) {
     const groups = p.groups || [];
+    const into = this.hooks.vaultName ? this.hooks.vaultName() : "";
+    this.leftOut = p.skipped;
     // Files the import brings (a Passyble export with files, a CXF file with files): "Also N files".
     const files = Math.max(0, Number(p.files ?? stagedFiles) || 0);
     const alsoFiles = (text) => (files ? `${text} · ${tn("import.also_files", files)}` : text);
@@ -459,7 +492,9 @@ export class ImportView {
       this.pane,
       h("div", { class: "pane-inner settings import" },
         this.header(t("import.preview_title")),
-        h("div", { class: "faint", text: [p.format_name, source].filter(Boolean).join(" · ") }),
+        h("div", {},
+          h("div", { class: "faint", text: [p.format_name, source].filter(Boolean).join(" · ") }),
+          into ? h("div", { class: "import-into", text: t("import.into", { vault: into }) }) : null),
         this.message = h("div", { class: "col" }),
         h("div", { class: "import-stats" }, tiles.added.el, tiles.merged.el, tiles.skipped.el, tiles.cant.el),
         files ? h("p", { class: "note-line" }, icon("fileText"), h("span", { class: "grow", text: tn("import.files_note", files) })) : null,
@@ -473,8 +508,7 @@ export class ImportView {
         p.skipped.length
           ? h("details", { class: "card" },
               h("summary", { text: tn("import.cant_import", p.skipped.length) }),
-              h("div", { class: "col" }, p.skipped.slice(0, 500).map((s) =>
-                h("div", {}, h("strong", { text: s.entry }), h("span", { class: "muted", text: t("prompt.vault_suffix", { vault: s.reason }) })))))
+              leftOutList(p.skipped))
           : null,
         rows.length
           ? h("section", { class: "set-group" },
@@ -483,7 +517,7 @@ export class ImportView {
           : null,
         hidden ? h("div", { class: "faint", text: tn("import.and_more", hidden) }) : null,
         h("div", { class: "row sticky-actions" }, summary, h("span", { class: "spacer" }),
-          h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => { invoke("import_cancel").catch(() => {}); this.renderStart(); } } }),
+          h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => this.leave(() => { invoke("import_cancel").catch(() => {}); this.renderStart(); }) } }),
           importBtn),
       ),
     );
@@ -511,15 +545,49 @@ export class ImportView {
             }
           : {};
         const r = await invoke("import_commit", args);
+        this.review = null;
         const done = { added: formatNumber(r.added), merged: formatNumber(r.merged), skipped: formatNumber(r.skipped) };
-        toast(r.skipped ? t("import.done_skipped", done) : t("import.done", done), "", 5000);
+        const text = r.skipped ? t("import.done_skipped", done) : t("import.done", done);
         this.hooks.onImported && this.hooks.onImported();
+        if (this.leftOut.length && !this.destroyed) {
+          this.renderResult(text, this.leftOut);
+          return;
+        }
+        toast(text, "", 5000);
         // Left while it was importing: the page open now stays.
         if (!this.destroyed) this.hooks.onClose();
       } finally {
         button.disabled = false;
       }
     });
+  }
+
+  /** After an import that left entries out: which ones and why, until the user goes on. */
+  renderResult(text, leftOut) {
+    const copy = () => invoke("copy_secret", { text: leftOut.map((s) => `${s.entry}: ${s.reason}`).join("\n") })
+      .then(() => toast(t("import.left_out_copied")))
+      .catch((e) => toast(errorText(e), "error"));
+    const save = () => this.run(async () => {
+      if (await invoke("import_left_out_save")) toast(t("import.left_out_saved"));
+    });
+    const title = h("h3", { class: "set-head", tabindex: "-1", text: tn("import.left_out", leftOut.length) });
+    mount(
+      this.pane,
+      h("div", { class: "pane-inner settings import import-result" },
+        this.header(t("import.result_title")),
+        this.message = h("div", { class: "col" }),
+        h("p", { role: "status", text }),
+        h("section", { class: "set-group" },
+          title,
+          h("p", { class: "hint", text: t("import.left_out_hint") }),
+          h("div", { class: "card" }, leftOutList(leftOut))),
+        h("div", { class: "row sticky-actions" },
+          h("button", { class: "btn", type: "button", on: { click: copy } }, icon("copy"), t("import.left_out_copy")),
+          h("button", { class: "btn", type: "button", on: { click: save } }, icon("download"), t("import.left_out_save")),
+          h("span", { class: "spacer" }),
+          h("button", { class: "btn primary", type: "button", text: t("common.done"), on: { click: () => this.close() } }))),
+    );
+    title.focus({ preventScroll: true });
   }
 
   findDuplicates() {
@@ -566,6 +634,7 @@ export class ImportView {
     const summary = h("span", { class: "import-summary" });
     const mergeBtn = h("button", { class: "btn primary", type: "button", on: { click: () => this.mergeDuplicates(review, mergeBtn) } });
     const review = groups.length ? new ClashReview(groups, { mode: "vault", onChange: () => update() }) : null;
+    this.review = review;
     const update = () => {
       const on = groups.filter((g) => review.state.get(g.id).merge);
       const removed = on.reduce((n, g) => n + g.item_ids.length - 1, 0);
@@ -586,7 +655,7 @@ export class ImportView {
                 h("h3", { class: "set-head", text: t("import.review_duplicates", { count: formatNumber(groups.length) }) }),
                 review.element()),
               h("div", { class: "row sticky-actions" }, summary, h("span", { class: "spacer" }),
-                h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => this.renderStart() } }),
+                h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => this.leave(() => this.renderStart()) } }),
                 mergeBtn),
             ]
           : suggestions.length

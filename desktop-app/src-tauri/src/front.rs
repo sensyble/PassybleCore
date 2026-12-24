@@ -178,6 +178,12 @@ pub fn lock_changed(locked: bool) {
     lock(&FRONT).vault_lock(locked, Instant::now());
 }
 
+/// Whether the person has the main window in front of them now: it has the focus, and they are at the desktop.
+pub fn person_looks() -> bool {
+    let front = lock(&FRONT);
+    front.focused && !front.away.contains(&true)
+}
+
 /// Passyble brings the main window up itself, or the person opened it, which gives its own grant.
 pub fn main_shown() {
     lock(&FRONT).shown = Some(Instant::now());

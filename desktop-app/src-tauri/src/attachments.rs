@@ -442,24 +442,43 @@ pub async fn attachment_add(app: AppHandle, id: String) -> Res<Option<Value>> {
         if paths.is_empty() {
             return Ok(None);
         }
-        // The vault may have locked while the dialog was open.
-        let (vault_ref, vault, _) = item_in(&app, &id)?;
-        editable(&vault_ref)?;
-        let added = add_paths(&vault, &id, &paths);
-        if added.added > 0 {
-            saved(&app)?;
-        }
-        let item = vault.get(id).ok_or_else(|| tr!("errors.item_not_found"))?;
-        Ok(Some(json!({
-            "attachments": infos_in(&vault, &item.attachments),
-            "added": added.added,
-            "too_large": added.too_large,
-            "too_many": added.too_many,
-            "failed": added.failed,
-            "usage": usage_json(&vault),
-        })))
+        attach(&app, id, &paths).map(Some)
     })
     .await
+}
+
+/// The files just dropped on the main window, attached to item `id`. `null` if they were taken already.
+#[tauri::command]
+pub async fn attachment_add_dropped(app: AppHandle, id: String) -> Res<Option<Value>> {
+    blocking(move || {
+        let (vault_ref, _, _) = item_in(&app, &id)?;
+        editable(&vault_ref)?;
+        let paths = crate::import::take_dropped();
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        attach(&app, id, &paths).map(Some)
+    })
+    .await
+}
+
+fn attach(app: &AppHandle, id: String, paths: &[PathBuf]) -> Res<Value> {
+    // The vault may have locked while the dialog was open.
+    let (vault_ref, vault, _) = item_in(app, &id)?;
+    editable(&vault_ref)?;
+    let added = add_paths(&vault, &id, paths);
+    if added.added > 0 {
+        saved(app)?;
+    }
+    let item = vault.get(id).ok_or_else(|| tr!("errors.item_not_found"))?;
+    Ok(json!({
+        "attachments": infos_in(&vault, &item.attachments),
+        "added": added.added,
+        "too_large": added.too_large,
+        "too_many": added.too_many,
+        "failed": added.failed,
+        "usage": usage_json(&vault),
+    }))
 }
 
 /// Open: the file decrypted into a private folder and opened with its default app.

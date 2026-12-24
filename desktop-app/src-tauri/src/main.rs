@@ -8,6 +8,8 @@
 // %LOCALAPPDATA%\Pass\logs\pass.log (and stderr when there is one). The native host stays a console
 // program: it talks to the browser over stdio.
 #![windows_subsystem = "windows"]
+// The answer of `get_settings` is one long `json!`.
+#![recursion_limit = "256"]
 
 mod account;
 mod account_keys;
@@ -41,8 +43,10 @@ mod hello;
 mod i18n;
 mod import;
 mod known_keys;
+mod leaving;
 mod merge;
 mod native_messaging;
+mod notify;
 mod otpauth;
 mod otpauth_handler;
 mod passkey_provider;
@@ -374,6 +378,9 @@ fn main() {
         .invoke_handler(read_only::gate(tauri::generate_handler![
             commands::status,
             webview_memory::perf_painted,
+            commands::note_input,
+            leaving::quit_answer,
+            leaving::unsaved_kept,
             commands::vault_suggestions,
             commands::pick_vault_file,
             commands::pick_vault_save,
@@ -452,6 +459,7 @@ fn main() {
             import::import_commit,
             import::import_cancel,
             import::import_dropped,
+            import::import_left_out_save,
             import::find_duplicates,
             import::merge_duplicates,
             merge::merge_preview,
@@ -524,7 +532,9 @@ fn main() {
             health::password_health,
             breach_watch::breach_watch_status,
             breach_watch::breach_watch_set,
+            breach_watch::breach_watch_read,
             attachments::attachment_add,
+            attachments::attachment_add_dropped,
             attachments::attachment_open,
             attachments::attachment_save_as,
             attachments::attachment_rename,
@@ -663,6 +673,7 @@ fn main() {
             teams_vaults::shared_trust_confirm,
             teams_vaults::shared_signer_pin,
             teams_vaults::item_share,
+            teams_vaults::items_share,
             teams_vaults::direct_share_start,
             teams_vaults::vault_items_vaults,
             teams_vaults::emergency_items,
@@ -730,6 +741,8 @@ fn main() {
             screen_qr::qrscan_again,
             screen_qr::qrscan_import,
             screen_qr::qr_scan_screen,
+            screen_qr::totp_qr_from_file,
+            screen_qr::totp_qr_from_clipboard,
             commands::sync_all,
             titlebar::window_snap_layouts,
         ]))

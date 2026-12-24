@@ -210,3 +210,23 @@ export function unverifiedCopy(item, canEdit, locked) {
     unlockFirst: !!canEdit && (!!locked || !item.quarantined_version),
   };
 }
+
+/**
+ * What a copy key does with `item`: `{ label }` (copy it) or `{ why }` (it has none, or this member may only fill it).
+ * `field`: "username", "password" or "totp", as `copy_field` names them; `caps`: `itemCaps(item)`.
+ */
+export function copyFieldFor(item, field, caps) {
+  const login = item.kind === "login";
+  if (field === "username") return login && item.username ? { label: t("field.username") } : { why: t("quickaccess.no_username") };
+  if (field === "password") return login && item.has_password && caps.reveal ? { label: t("field.password") } : { why: t("quickaccess.no_password") };
+  return item.has_totp && caps.reveal ? { label: t("vault.code") } : { why: t("quickaccess.no_code") };
+}
+
+/** Ids of the trash's rows that match what is typed: the title or the line under it, every word. */
+export function trashMatches(items, query) {
+  const words = String(query || "").toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((i) => {
+    const text = `${i.title || ""} ${rowSubtitle(i)}`.toLocaleLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}

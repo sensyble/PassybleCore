@@ -113,13 +113,7 @@ pub fn teams_visible(app: &AppHandle, visible: bool) {
     }
 }
 
-/// A Teams and Family notification: the tray tooltip says it until the next lock change, and open windows toast it.
-pub fn notify(app: &AppHandle, text: &str) {
-    let _ = app.emit("toast", text);
-    notice(app, text);
-}
-
-/// A notice in the tray tooltip until the next lock change.
+/// A notice in the tray tooltip until the next lock change: where no system notification can be shown (notify.rs).
 pub fn notice(app: &AppHandle, text: &str) {
     let handle = app.clone();
     let text = text.to_string();
@@ -159,7 +153,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "generate" => generate_and_copy(app, GeneratedSource::Tray),
             "sync" => sync_now(app),
             "breach_cancel" => crate::health::cancel(app),
-            "quit" => quit(app),
+            "quit" => crate::leaving::quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -192,7 +186,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// "Sync now" (tray or global shortcut): every open vault with sync, after an unlock if needed. Reports in the
-/// windows, and in the tray tooltip while the main window isn't on screen.
+/// windows, and in a notification while nobody looks at them.
 pub fn sync_now(app: &AppHandle) {
     let app = app.clone();
     let _ = std::thread::Builder::new()
@@ -221,14 +215,14 @@ pub fn sync_now(app: &AppHandle) {
                     serde_json::json!({ "section": "sync" }),
                 );
                 popups::show_main(&app);
-            } else if !popups::main_on_screen(&app) {
-                notice(&app, &message);
+            } else {
+                crate::notify::tell(&app, crate::notify::sync(&report));
             }
         });
 }
 
 /// "Generate password" (tray or global shortcut): a new password, copied and cleared after 45 s. The windows say
-/// so, and the tray tooltip while the main window isn't on screen. Kept among the recently generated passwords.
+/// so, and a notification while nobody looks at them. Kept among the recently generated passwords.
 pub fn generate_and_copy(app: &AppHandle, source: GeneratedSource) {
     let app = app.clone();
     // The clipboard can wait for the program that owns it.
@@ -251,9 +245,7 @@ fn generate_and_copy_now(app: &AppHandle, source: GeneratedSource) {
         Err(e) => crate::errors::logged(tr!("tray.generate_failed"), "generate password", e),
     };
     let _ = app.emit("toast", &message);
-    if !popups::main_on_screen(app) {
-        notice(app, &message);
-    }
+    crate::notify::tell(app, crate::notify::generated(message));
 }
 
 pub(crate) fn tooltip(locked: bool, soft: bool) -> String {
@@ -340,8 +332,8 @@ const SETTLE: Duration = Duration::from_secs(3);
 /// Passyble without windows behind, which every later start would hand over to.
 const EXIT_LOCK: Duration = Duration::from_secs(15);
 
-/// Quit from the tray or the menu bar. The work is done on a thread of its own: saving can wait for a slow drive.
-pub fn quit(app: &AppHandle) {
+/// Ends Passyble, after leaving.rs asked about unsaved changes. The work is done on a thread of its own: saving can wait for a slow drive.
+pub fn quit_now(app: &AppHandle) {
     static QUITTING: AtomicBool = AtomicBool::new(false);
     if QUITTING.swap(true, Ordering::SeqCst) {
         // Chosen again while the vault is still being saved.

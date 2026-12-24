@@ -4,7 +4,7 @@
 // only with "Mention the website".
 
 import { errorText, h, icon, invoke, mount, t, toast } from "../lib.js";
-import { emailSources, PIN_MAX, PIN_MIN, pinLength } from "./generator-model.js";
+import { copyCommand, emailSources, PIN_MAX, PIN_MIN, pinLength } from "./generator-model.js";
 
 const STORE_KEY = "pass.generator";
 const DEFAULTS = {
@@ -132,7 +132,8 @@ export function generatorControls(options, onChange, { pin = false } = {}) {
   return { kindSwitch, charOpts, wordOpts, pinOpts, sync };
 }
 
-export function generatorPanel() {
+/** `onCopied`: after a password was copied (and kept). */
+export function generatorPanel({ onCopied = null } = {}) {
   const options = loadOptions();
   const preview = h("div", { class: "preview selectable", "aria-live": "polite" });
   const { kindSwitch, charOpts, wordOpts, pinOpts, sync } = generatorControls(options, () => generate(), { pin: true });
@@ -175,8 +176,8 @@ export function generatorPanel() {
         class: "btn primary",
         type: "button",
         on: {
-          click: () => current && invoke("copy_secret", { text: current })
-            .then(() => toast(t("common.copied_clears")))
+          click: () => current && invoke(copyCommand(options), { text: current })
+            .then(() => { toast(t("common.copied_clears")); if (onCopied) onCopied(); })
             .catch((e) => toast(errorText(e), "error")),
         },
       }, icon("copy"), t("common.copy")),

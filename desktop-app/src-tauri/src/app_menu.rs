@@ -236,7 +236,7 @@ fn run(app: &AppHandle, id: &str) {
         }
         Some(Route::Lock) => tray::lock_soon(app),
         Some(Route::LockFull) => tray::lock_and_forget_list_soon(app),
-        Some(Route::Quit) => tray::quit(app),
+        Some(Route::Quit) => crate::leaving::quit(app),
         Some(Route::CloseOther) => {
             let front = app
                 .webview_windows()

@@ -250,6 +250,8 @@ pub struct Settings {
     /// password, 2FA code, note or edit asks to unlock first (`pass_agent::LockKind::Soft`). On by
     /// default, also for older files.
     pub keep_list_when_locked: bool,
+    /// System notifications (`notify.rs`) while the main window isn't in front. On by default, also for older files.
+    pub notifications: bool,
     /// "Don't show this again" on the notice before a breach check (`health_breach_notice`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub breach_notice_hidden: bool,
@@ -331,6 +333,7 @@ impl Default for Settings {
             app_versions_endpoint: None,
             show_site_icons: true,
             keep_list_when_locked: true,
+            notifications: true,
             breach_notice_hidden: false,
             language: None,
             extension_connected: false,
@@ -1033,6 +1036,7 @@ mod tests {
             s.keep_list_when_locked,
             "the list stays visible when locked unless turned off"
         );
+        assert!(s.notifications, "notifications are on unless turned off");
     }
 
     #[test]
@@ -1064,6 +1068,14 @@ mod tests {
         assert_eq!(back, s);
         s.keep_list_when_locked = true;
         assert_eq!(s.to_json()["keep_list_when_locked"], true);
+    }
+
+    #[test]
+    fn notifications_setting_round_trips() {
+        let (s, _) = parse(r#"{"notifications":false}"#, false);
+        assert!(!s.notifications);
+        let (back, _) = parse(&s.to_json().to_string(), false);
+        assert_eq!(back, s);
     }
 
     #[test]

@@ -1295,7 +1295,7 @@ fn poll(app: &AppHandle) {
         [one] => tr!("support.notify_reply", reference = one),
         many => trn!("support.notify_replies", many.len() as i64),
     };
-    crate::tray::notice(app, &text);
+    crate::notify::tell(app, crate::notify::support(&fresh));
     let _ = app.emit_to(
         "main",
         "support-reply",

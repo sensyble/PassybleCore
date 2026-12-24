@@ -10,6 +10,7 @@
 // requests answer `{step: "two_factor"}` and are sent again with the code (each code works once).
 
 import { dialogHead, errorText, h, icon, iconButton, invoke, modal, mount, passwordField, t, toast, trustDialog } from "../lib.js";
+import { onWindows } from "../platform.js";
 import { masterFeedback, masterIssueText, masterNames } from "./master-password-model.js";
 import { afterPasswordChange } from "./password-change.js";
 import { minStrength, strengthCheck } from "./teams-model.js";
@@ -343,7 +344,7 @@ function serverField(onLink) {
       input,
       h("span", { class: "tools" },
         iconButton("image", t("signin.qr_picture"), () => fromQr("server_qr_from_file"), "ghost small"),
-        iconButton("qr", t("signin.qr_clipboard"), () => fromQr("server_qr_from_clipboard"), "ghost small")),
+        iconButton("qr", t(onWindows() ? "signin.qr_clipboard" : "signin.qr_clipboard_other"), () => fromQr("server_qr_from_clipboard"), "ghost small")),
     ),
     h("span", { class: "hint", text: t("signin.server_hint") }),
     error,

@@ -420,7 +420,7 @@ cd ..\Android
     "Allow screen lock" and "Confirm each fill" are on the More security options page; "Finish setting up Pass" on
     the list has Not now. See also item 38.
 29. **Windows: easier to use (desktop)**: (a) Fresh profile (rename `%APPDATA%\Pass`): the welcome screen has two
-    big choices, **Use on this PC** and **Sign in to Passyble Server**, plus **Open an existing vault file**; WebDAV and
+    big choices, **Use on this PC** and **Sign in to Passyble Server**, plus **Open a vault file**; WebDAV and
     pairing links are under More options. Use on this PC: the cursor is in the master password, Tab → Repeat →
     Enter creates the vault (name and location under More options; default "Personal" in `%APPDATA%\Pass`). Both
     password fields have an eye toggle and say "Caps Lock is on" when it is. (b) Right after that (and after any
