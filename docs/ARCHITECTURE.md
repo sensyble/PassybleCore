@@ -1246,15 +1246,18 @@ file, is never synced, and nothing in it changes an item's version or starts a s
   itself. Only for vaults the account may edit and whose secrets it may see: a draft never shows a fill-only secret. Deleted
   when saved, discarded or expired, when the item is deleted for good (an item this copy of the vault doesn't know keeps
   its draft), when that right is gone and when the vault is left: right away or, while locked, at the next unlock, and after a
-  complete answer of the service that no longer names the vault (never because it can't be reached or the account is
-  signed out). An 11th draft removes the oldest without a word, and so does a file that would get larger than 8 MiB.
+  answer of the backend that listed the vault for this account before and no longer does (never because it can't be reached or
+  asked, or the account is signed out or another one, nor while an organisation's sign-in rules hold vaults back). An 11th draft removes the
+  oldest without a word, and so does a file that would get larger than 8 MiB.
 * **Recently generated.** The last 50 for 30 days, recorded when copied or filled: time, where, the site, and (worked out
   when the list is read) the item that has it. Never a PIN, a master password or a recovery code. The list has no
   passwords; showing or copying one is a reveal under the same rules as an item's password. 20 of the 50 are for what the
   browser extension used, 30 for the app's own: neither pushes out the other's. The site is what the browser reported
   for the tab, and is shown as that.
 * **Age and the clock.** Nothing goes by age while the clock is more than 3 days ahead of the last one or more than a day
-  behind it, until a second look on another day (within 30) finds the new time too.
+  behind it, until a second look on another day finds the new time too (after a clock that was behind: within 30 days).
+* **Known limit.** When a list entry is pointed at another vault file, the drafts file of the vault it had stays: it is used
+  again if that vault comes back, and nothing deletes it otherwise.
 * **Order.** The app hands over an edit while it is typed; the agent writes it before it answers (`agent/src/drafts.rs`), so
   a lock has nothing to ask for. A write that failed is tried again before the lock, and never stops it. A password
   generated while the vault is locked waits in memory (at most 5 of the app's and 5 of the extension's, for 12 hours) for the

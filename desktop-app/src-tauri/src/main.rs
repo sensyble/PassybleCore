@@ -76,6 +76,7 @@ mod teams;
 mod support;
 mod sync_schedule;
 mod teams_admin;
+mod teams_drafts;
 mod teams_handover;
 mod teams_key_due;
 mod teams_old_copy;

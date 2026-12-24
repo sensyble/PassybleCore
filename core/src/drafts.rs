@@ -37,7 +37,7 @@ pub const MAX_DRAFTS_FILE_BYTES: usize = 8 * 1024 * 1024;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// A clock further than this from the last one is doubted ([`DraftsState::clock_agrees`]).
 const MAX_JUMP_MS: i64 = 3 * DAY_MS;
-/// How long after the first a second look at a doubted clock may confirm it.
+/// How long after the first a second look at a clock that was behind may confirm it.
 const DOUBT_KEEP_MS: i64 = 30 * DAY_MS;
 const FORMAT: &str = "passyble-drafts";
 const VERSION: u32 = 1;
@@ -491,7 +491,9 @@ impl DraftsState {
 
     /// Whether things may go by their age at `now`. A clock more than [`MAX_JUMP_MS`] ahead of the
     /// last one, or more than a day behind it, may be wrong: nothing goes by age until a second look
-    /// on another day finds about the same time.
+    /// on another day finds it going on from there. However long that takes when it was ahead: somebody
+    /// may open the app every other month. After a clock that was behind, a much later one is a new
+    /// doubt.
     fn clock_agrees(&mut self, now: i64) -> bool {
         if self.seen == 0 {
             let times = self.drafts.iter().map(|d| d.changed_at);
@@ -507,7 +509,9 @@ impl DraftsState {
             return true;
         }
         let since_doubt = now.saturating_sub(self.doubt);
-        let doubted = self.doubt != 0 && (0..=DOUBT_KEEP_MS).contains(&since_doubt);
+        let doubted = self.doubt != 0
+            && since_doubt >= 0
+            && (self.doubt > self.seen || since_doubt <= DOUBT_KEEP_MS);
         if !(DAY_MS..=MAX_JUMP_MS).contains(&apart) && !(doubted && since_doubt >= DAY_MS) {
             if !doubted {
                 self.doubt = now;
