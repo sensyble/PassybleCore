@@ -165,8 +165,9 @@ cd ..\Android
 14. **Windows multi-vault**: start a build of this version on a profile from an older build. The single vault
     shows up as the first entry of "Your vaults" (named "Personal" or after its file), unlocks with the same master
     password, keeps its WebDAV sync and Windows Hello, and `settings.json.pre-vaults` holds the old file. Then:
-    "Create new vault" (name it "Work") and "Add existing vault" (a second file, or WebDAV restore) both append to
-    the list and open the new vault. Switch vault (the vault name at the top of the sidebar; Ctrl+L only soft-locks): the vault list comes
+    **Add vault** → **Create a vault** (name it "Work") and **Add vault** → **Open a vault file** (a second file)
+    both append to the list and open the new vault. Switch vault (the vault name at the top of the sidebar; Ctrl+L only
+    soft-locks): the vault list comes
     back with the last used vault selected and shows each vault's location and last-opened time. Unlock the
     other vault: the extension, the auto-type hotkey and (if enabled) Windows' passkey list now show only its
     items; WebDAV sync and cloud-folder reload follow it. Turn Windows Hello on for one vault only and check the
@@ -191,14 +192,14 @@ cd ..\Android
     saved login carries the e-mail from the first page (FLAG_DELAY_SAVE). Note: Android normally shows the save prompt
     only when at least one value was typed (e.g. the username), not for purely autofilled forms.
 17. **Windows: Connect to Passyble Server**: run `pass-server init --public-url https://<PC IP>:8443`, `user add`,
-    `pair <user> --device "This PC"`, `serve` (self-signed TLS). In Passyble: Add existing vault → From Passyble Server,
+    `pair <user> --device "This PC"`, `serve` (self-signed TLS). In Passyble: Add vault → More options → Pairing link,
     paste the link (also try Read QR from picture…, and Read QR from clipboard with a Win+Shift+S snip of the terminal
     QR). The check shows host, account, device and "Pinned self-signed certificate"; with no vault on the server,
-    create one and check `pass-server versions` after the next edit. Pair a second device: From Passyble Server on it
-    downloads the vault after the master password; Settings → This vault → Use Passyble Server… on a different vault
+    create one and check `pass-server versions` after the next edit. Pair a second device: Pairing link on it
+    downloads the vault after the master password; Settings → Sync → Passyble Server → Connect on a different vault
     reports "different vault" and changes nothing. Delete `data_dir/tls/` and restart the server: sync reports
     "The server's certificate changed since this device connected…" (what to do, no raw TLS error). From the extension, `server.pair` opens the same dialog
-    prefilled (unlocked: for the open vault; locked: the From Passyble Server form).
+    prefilled (unlocked: for the open vault; locked: the add form).
 18. **Android multi-vault**: install this build over the single-vault build with a vault, WebDAV sync and
     biometrics set up. Passyble shows **Your vaults** with one entry "Personal" (location "This device · WebDAV
     <host>"); it unlocks with the same master password and the same fingerprint, and Settings → Sync still has the
@@ -240,7 +241,7 @@ cd ..\Android
     by this link" and "Sign-in key: Included (hidden)"; a `v=2` or `https://` link shows why it is refused (in plain words,
     no parameter names) and can't be sent.
     **Send to Passyble**: the field clears, the popup says "Check the Passyble window to finish connecting", and the desktop
-    app shows "Connect to Passyble Server" prefilled (unlocked: for the open vault; locked: the From Passyble Server form);
+    app shows "Connect to Passyble Server" prefilled (unlocked: for the open vault; locked: the add form);
     confirm there and check sync works. Quit Passyble and send again: Passyble starts in the background and shows the dialog;
     with the native host unregistered it says "Pass isn't running. Install and start…". With an
     older desktop build: "Update Pass". Check the token isn't in `chrome://extensions` → service worker console, nor
@@ -314,8 +315,9 @@ cd ..\Android
 25. **Passyble Server accounts: sign in with a password (desktop)**: `pass-server init --public-url https://<PC IP>:8443`,
     `pass-server user add alice --email alice@example.com --initial-password` (type `temporary1` twice), `pass-server invite alice`,
     `pass-server serve`. `pass-server user list` shows `password: must change`; `state.json` doesn't contain
-    `temporary1`. In Passyble (first start, or the vault list's **Sign in to Passyble Server**): paste the invite link
-    (also try the Read the QR code buttons, from a picture / the clipboard): server and user fill in and "Pinned self-signed certificate" shows;
+    `temporary1`. In Passyble (first start: **Open a vault** → **Sign in to Passyble Server**; later: **Add vault**
+    → **Passyble Server**): paste the invite link (also try the Read the QR code buttons, from a picture / the
+    clipboard): server and user fill in and "Pinned self-signed certificate" shows;
     a wrong password says "Wrong user name, e-mail or password. Check Caps Lock…" (and after 10 tries: "Too many
     attempts. Wait 15 minutes…").
     Password `temporary1` → **Choose your password** (too short / mismatch are refused) → `only alice knows` → the
@@ -419,9 +421,9 @@ cd ..\Android
     QR code says so. "Open with" on a CSV in Files works the same; images are not offered there. (g) Settings:
     "Allow screen lock" and "Confirm each fill" are on the More security options page; "Finish setting up Pass" on
     the list has Not now. See also item 38.
-29. **Windows: easier to use (desktop)**: (a) Fresh profile (rename `%APPDATA%\Pass`): the welcome screen has two
-    big choices, **Use on this PC** and **Sign in to Passyble Server**, plus **Open a vault file**; WebDAV and
-    pairing links are under More options. Use on this PC: the cursor is in the master password, Tab → Repeat →
+29. **Windows: easier to use (desktop)**: (a) Fresh profile (rename `%APPDATA%\Pass`): the welcome screen has three
+    big choices, **Create a vault**, **Open a vault** and **Sign in to Passyble**; under Open a vault, WebDAV and
+    pairing links are under More options. Create a vault: the cursor is in the master password, Tab → Repeat →
     Enter creates the vault (name and location under More options; default "Personal" in `%APPDATA%\Pass`). Both
     password fields have an eye toggle and say "Caps Lock is on" when it is. (b) Right after that (and after any
     master-password unlock of a vault without Windows Hello) the item list shows **Unlock with Windows Hello next
@@ -484,8 +486,8 @@ cd ..\Android
     mode: "Can't reach …" in the quiet status line; it syncs on reconnect. Windows: step 32.
 32. **Windows: Google Drive backup and restore** (docs/GOOGLE_DRIVE.md): in the same Google Cloud project add a
     *Desktop app* OAuth client and build with `PASS_GOOGLE_CLIENT_ID` / `PASS_GOOGLE_CLIENT_SECRET` set (or
-    `Core/desktop-app/src-tauri/google-oauth.env`). (a) Built without them: no Google option anywhere (welcome screen,
-    Add existing vault, Settings → Sync). (b) Fresh profile → **Use on this PC** → master password twice
+    `Core/desktop-app/src-tauri/google-oauth.env`). (a) Built without them: no Google option anywhere (Open a vault
+    on the welcome screen, Add vault, Settings → Sync). (b) Fresh profile → **Create a vault** → master password twice
     → switch on **Back up to Google Drive** (the zero-knowledge note appears, the button says **Sign in with Google
     and create**) → the default browser opens Google's account picker and consent ("See, create, and delete its own
     configuration data in your Google Drive"); Passyble shows "Finish signing in with Google in your browser" with
@@ -496,7 +498,7 @@ cd ..\Android
     again; deny on the consent screen: "Google sign-in was cancelled in the browser…"; untick the Drive permission:
     "Pass needs permission to use its own folder…". (d) Add an item: ~10 s later Settings → Sync shows
     "Synced just now". (e) The Android phone from step 31 (same account): **Restore from Google Drive** lists this vault; edits
-    on both sides meet after **Sync now**. On a second Windows profile or PC: **Restore from Google Drive** → sign
+    on both sides meet after **Sync now**. On a second Windows profile or PC: **Open a vault** → **Restore from Drive** → sign
     in → list (name, date, size) → master password (a wrong one: "Wrong master password…", nothing written) → the
     vault opens from `%LOCALAPPDATA%\Pass\vaults\<id>.vault`; the vault list says "Google Drive · <you>".
     (f) An existing local vault (or one on plain WebDAV) → Settings → **Back up to Google Drive…** → signed in →
@@ -1721,7 +1723,7 @@ cd ..\Android
     myaccount.google.com → Security → Third-party apps). Untick the Drive box on Google's consent screen: "Allow Passyble to use
     Google Drive, then try again.", nothing is created. Again with the box ticked: it works.
 99. **Created in the browser, seen in the apps** (a Google test account on the Windows app and an Android phone). Create a vault
-    "Browser test" in Drive, save a demo login. Windows: Add a vault → Restore from Google Drive lists "Browser test"; it opens
+    "Browser test" in Drive, save a demo login. Windows: Add vault → Google Drive lists "Browser test"; it opens
     with the same master password and has the login. Android: the same with Restore from Google Drive.
 100. **Made in the app, opened in the browser** (as in 99). A vault the Windows app keeps in Drive: Choose a vault lists it, a
      wrong master password says so, the right one opens it with all logins. Upload a vault file: a `.vault` file and its master
