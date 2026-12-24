@@ -1661,6 +1661,11 @@
     "many": "{count} de plus hors de ce filtre",
     "other": "{count} de plus hors de ce filtre"
   },
+  "vault.not_searched": {
+    "one": "{count} autre coffre n’est pas ouvert et n’a pas été parcouru",
+    "other": "{count} autres coffres ne sont pas ouverts et n’ont pas été parcourus",
+    "many": "{count} autres coffres ne sont pas ouverts et n’ont pas été parcourus"
+  },
   "vault.filter_showing": "Filtre : {filter}",
   "vault.has_totp": "Avec code 2FA",
   "vault.locked_title": "Verrouillé : les mots de passe, codes 2FA et notes sont masqués. Cliquez pour déverrouiller.",

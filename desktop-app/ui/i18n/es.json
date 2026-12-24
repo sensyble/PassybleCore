@@ -1658,6 +1658,10 @@
     "many": "{count} más fuera de este filtro",
     "other": "{count} más fuera de este filtro"
   },
+  "vault.not_searched": {
+    "one": "Hay otra bóveda sin abrir en la que no se buscó",
+    "other": "Hay {count} bóvedas más sin abrir en las que no se buscó"
+  },
   "vault.filter_showing": "Filtro: {filter}",
   "vault.has_totp": "Tiene código 2FA",
   "vault.locked_title": "Bloqueada: las contraseñas, los códigos 2FA y las notas están ocultos. Haz clic para desbloquear.",

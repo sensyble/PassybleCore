@@ -135,6 +135,21 @@ pub fn mark_opened(state: &AppState, id: &str) {
     });
 }
 
+/// How many of this PC's vaults aren't open now, so no search looks into them.
+pub fn closed_count(settings: &Settings, agent: &pass_agent::Agent) -> usize {
+    let open: Vec<String> = agent.open_vaults().into_iter().map(|(r, _)| r.id).collect();
+    closed_of(settings, &open)
+}
+
+fn closed_of(settings: &Settings, open: &[String]) -> usize {
+    settings
+        .vaults
+        .iter()
+        .filter(|v| settings.active_vault.as_deref() != Some(v.id.as_str()))
+        .filter(|v| !v.vault_id.as_ref().is_some_and(|id| open.contains(id)))
+        .count()
+}
+
 pub fn list_json(settings: &Settings) -> Vec<Value> {
     let roots = setup_guide::cloud_roots();
     let now = now_ms();
@@ -408,5 +423,23 @@ mod tests {
         assert_eq!(at, [Some(42), None, Some(42)]);
         assert!(!s.vaults[0].local_reminder_due(true, 43));
         assert!(s.vaults[1].local_reminder_due(true, 43));
+    }
+
+    #[test]
+    fn vaults_that_are_not_open_are_counted() {
+        let mut s = Settings::default();
+        for id in ["home", "team", "old"] {
+            s.vaults.push(VaultEntry {
+                id: id.into(),
+                vault_id: Some(format!("v-{id}")),
+                ..Default::default()
+            });
+        }
+        s.active_vault = Some("home".into());
+        assert_eq!(closed_of(&s, &["v-home".into()]), 2);
+        assert_eq!(closed_of(&s, &["v-home".into(), "v-team".into()]), 1, "open beside the home vault");
+        // Never opened on this PC, so its vault id isn't known: not open.
+        s.vaults[2].vault_id = None;
+        assert_eq!(closed_of(&s, &["v-home".into(), "v-team".into()]), 1);
     }
 }

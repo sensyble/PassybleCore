@@ -1545,6 +1545,9 @@
   "vault.filter_outside": {
     "other": "{count} lagi di luar filter ini"
   },
+  "vault.not_searched": {
+    "other": "{count} brankas lain tidak terbuka dan tidak dicari"
+  },
   "vault.filter_showing": "Filter: {filter}",
   "vault.has_totp": "Memiliki kode 2FA",
   "vault.locked_title": "Terkunci: kata sandi, kode 2FA, dan catatan disembunyikan. Klik untuk membuka kunci.",

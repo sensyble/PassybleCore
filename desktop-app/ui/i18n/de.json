@@ -1603,6 +1603,10 @@
     "one": "{count} weiterer außerhalb dieses Filters",
     "other": "{count} weitere außerhalb dieses Filters"
   },
+  "vault.not_searched": {
+    "one": "{count} anderer Tresor ist nicht geöffnet und wurde nicht durchsucht",
+    "other": "{count} andere Tresore sind nicht geöffnet und wurden nicht durchsucht"
+  },
   "vault.filter_showing": "Filter: {filter}",
   "vault.has_totp": "Hat 2FA-Code",
   "vault.locked_title": "Gesperrt: Passwörter, 2FA-Codes und Notizen sind ausgeblendet. Klicke zum Entsperren.",

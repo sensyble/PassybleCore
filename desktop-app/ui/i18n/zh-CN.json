@@ -1545,6 +1545,9 @@
   "vault.filter_outside": {
     "other": "此筛选之外还有 {count} 个"
   },
+  "vault.not_searched": {
+    "other": "另有 {count} 个密码库未打开，未被搜索"
+  },
   "vault.filter_showing": "筛选：{filter}",
   "vault.has_totp": "有 2FA 验证码",
   "vault.locked_title": "已锁定：密码、2FA 验证码和笔记已隐藏。点击解锁。",

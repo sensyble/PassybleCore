@@ -729,7 +729,8 @@ button.pill.warn:hover { border-color: var(--warning-text); }
 .offer { display: flex; align-items: center; gap: 12px; margin: 0 12px 8px; padding: 14px; border-radius: var(--r-popover); background: var(--surface); border: 1px solid transparent; }
 .offer > svg { width: 26px; height: 26px; color: var(--accent); }
 .offer .t { font-weight: 600; }
-.offer .row { margin-top: 8px; }
+.offer .row { margin-top: 8px; flex-wrap: wrap; row-gap: 4px; }
+.offer .row > .btn { white-space: nowrap; }
 .offer.local-reminder { align-items: flex-start; }
 .offer.local-reminder > svg { color: var(--warning-text); flex: none; }
 .offer.local-reminder .hint + .hint { margin-top: 4px; }
@@ -1364,10 +1365,16 @@ body.has-version-bar #root { height: calc(100% - 44px); }
   .ring .bar { transition: none; }
   .progress.busy .progress-bar { animation: none !important; transform: none; width: 100% !important; opacity: 0.4; }
 }
-/* Short windows (down to 520px) with the tags open and an offer card: the list keeps two rows and
-   the sidebar scrolls as a whole, so the footer (New, Settings, Lock) never drops out of sight. */
+/* Notes above the list come one at a time; on a short window the open tags make room for one, so the list keeps
+   about four rows. Below that the sidebar scrolls as a whole and the footer never drops out of sight. */
+.side-note:not([hidden]) ~ .side-note { display: none; }
+@media (max-height: 640px) {
+  .app > .sidebar:has(> .side-note:not([hidden])) .tag-panel { display: none; }
+  .side-note > .offer { padding: 10px 12px; gap: 10px; }
+  .side-note > .offer > svg { width: 20px; height: 20px; }
+}
 .app > .sidebar { overflow-x: hidden; overflow-y: auto; }
-.app > .sidebar > .list { min-height: 112px; }
+.app > .sidebar > .list { min-height: 184px; }
 .app > .sidebar > .sidebar-bottom { position: sticky; bottom: 0; }
 
 .badge-vault { display: inline-flex; align-items: center; gap: 3px; min-width: 40px; max-width: 120px; padding: 0 6px; border-radius: var(--r-mark); background: var(--fill-hover); color: var(--text-3); font-size: var(--fs-badge); font-weight: 500; line-height: 16px; }
@@ -1631,7 +1638,7 @@ body:has(.app.has-rail) #toasts { left: calc(var(--rail-w) + var(--side-w) + (10
 .app > .sidebar > .sidebar-foot { position: sticky; bottom: 0; z-index: 1; flex: none; display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 8px; border-top: 1px solid var(--border); background: var(--side-bg); }
 .sidebar-foot .vault-switch { min-height: var(--h-control); padding: 4px 10px; border-radius: var(--r-control); font-size: var(--fs-body); font-weight: 600; }
 .sidebar-foot .vault-switch > svg:first-child { color: var(--text-2); }
-.sidebar-foot .vault-head .pill { flex: none; }
+.sidebar-foot .vault-head .pill { flex: none; max-width: 100%; height: auto; min-height: 26px; padding-block: 3px; white-space: normal; text-align: start; }
 .sidebar-account { display: flex; align-items: center; gap: 2px; }
 .sidebar-account .account-who { flex: 1; min-width: 0; justify-content: flex-start; gap: 10px; min-height: var(--h-control); padding: 4px 10px 4px 5px; border-radius: var(--r-control); color: var(--text-2); font-size: var(--fs-secondary); font-weight: 500; text-align: left; }
 .sidebar-account .account-who:hover { color: var(--text); }

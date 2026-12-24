@@ -54,7 +54,7 @@ import { SettingsView } from "./settings.js";
 import { openSignInAgainDialog } from "./signin.js";
 import { UnlockPanel } from "./unlock.js";
 import { openLinkDialog, openUnlinkDialog } from "./account-keys.js";
-import { whereText } from "./vault-where-model.js";
+import { closedVaults, whereText } from "./vault-where-model.js";
 import { vaultMenuActions } from "./vault-actions.js";
 import { breachWatch, healthButtonLabel } from "./health-model.js";
 import { escapeCloses, pressCloses } from "./menu-layers-model.js";
@@ -263,13 +263,15 @@ export class VaultView {
     });
     this.signInNeeded = false;
     this.signedOut = false;
-    this.offer = h("div", { hidden: true });
-    this.linkOffer = h("div", { hidden: true });
-    this.ruleCard = h("div", { hidden: true });
+    // Notes above the list: styles.css shows the first of them only, so the list stays in sight.
+    this.offer = h("div", { class: "side-note", hidden: true });
+    this.linkOffer = h("div", { class: "side-note", hidden: true });
+    this.ruleCard = h("div", { class: "side-note", hidden: true });
     this.localReminder = new LocalReminder({ onSetUp: (vault) => this.setUpSync(vault) });
     this.multi = new Set();
     this.selectBar = h("div", { class: "select-bar", role: "toolbar", "aria-label": t("vault.selected_items"), hidden: true });
-    this.mergeHint = h("div", { hidden: true });
+    this.localReminder.el.classList.add("side-note");
+    this.mergeHint = h("div", { class: "side-note", hidden: true });
     this.suggestions = [];
     this.gearBtn = railButton("gear", withShortcut(t("rail.settings"), "Mod+,"), () => this.showSettings(), "nav-settings");
     this.gearBtn.classList.add("has-badge");
@@ -338,9 +340,9 @@ export class VaultView {
           { class: "sidebar" },
           h("div", { class: "sidebar-top" }, this.filters, this.tagPanel),
           this.settingsNav,
-          this.offer,
           this.ruleCard,
           this.linkOffer,
+          this.offer,
           this.localReminder.el,
           this.mergeHint,
           this.selectBar,
@@ -1135,11 +1137,19 @@ export class VaultView {
       toast(shown.text, shown.kind);
       this.reload();
     } catch (e) {
-      this.syncStatus({ last_error: errorText(e) });
+      const text = errorText(e);
+      this.syncStatus({ last_error: text });
+      this.syncFailed(text);
     } finally {
       this.syncRunning = false;
       this.renderSyncBtn();
     }
+  }
+
+  /** Why a sync the user asked for failed, where they look; Settings, Sync has what helps. */
+  syncFailed(text) {
+    const open = { label: t("settings.title"), icon: "gear", onClick: () => this.showSettings({ section: "sync" }) };
+    toast(text, "error", 0, this.mode === "settings" ? {} : { action: open });
   }
 
   syncStatus(status) {
@@ -1392,6 +1402,20 @@ export class VaultView {
         tn("vault.filter_outside", n)));
   }
 
+  /** What an empty list says while the vault has items: the filter that hides matches, or the vaults a search leaves out. */
+  noMatches() {
+    const outside = this.outsideFilter();
+    const closed = this.itemsQuery && !this.locked ? closedVaults(this.status && this.status.vaults, this.openVaults) : [];
+    let action = null;
+    if (this.filterParts().length) {
+      action = h("button", { class: "btn small", type: "button", on: { click: () => this.clearFilters() } }, t("vault.filter_clear"));
+    } else if (closed.length) {
+      action = h("button", { class: "btn small", type: "button", "aria-haspopup": "menu", on: { click: () => this.openVaultMenu(action) } }, t("vault.switch_title"));
+    }
+    const text = outside ? tn("vault.filter_outside", outside) : closed.length ? tn("vault.not_searched", closed.length) : null;
+    return emptyNote("search", t("quickpick.no_matches"), text, action);
+  }
+
   /** Shows a login that was just added in the list: a search or filter that hides it goes. An edited one can leave its filter. */
   async revealAdded(id) {
     if (this.visibleItems().some((i) => i.id === id)) return;
@@ -1416,14 +1440,8 @@ export class VaultView {
     this.listHead.textContent = this.countText;
     if (this.tagCount) this.tagCount.textContent = this.countText;
     if (!items.length) {
-      const filtered = this.hasItems();
-      const outside = this.outsideFilter();
       mount(this.list, h("li", { class: "empty" },
-        filtered
-          ? emptyNote("search", t("quickpick.no_matches"), outside ? tn("vault.filter_outside", outside) : null, this.filterParts().length
-            ? h("button", { class: "btn small", type: "button", on: { click: () => this.clearFilters() } }, t("vault.filter_clear"))
-            : null)
-          : emptyNote("key", t("vault.empty_title"), t("vault.empty_text"))));
+        this.hasItems() ? this.noMatches() : emptyNote("key", t("vault.empty_title"), t("vault.empty_text"))));
       return;
     }
     const place = listPlace(this.list);
@@ -3376,6 +3394,7 @@ export class VaultView {
       const text = errorText(e);
       // sync_now's error says whether this device is signed out (any language).
       this.syncStatus({ last_error: text, signed_out: !!(e && e.signed_out) });
+      this.syncFailed(text);
     }
   }
 }

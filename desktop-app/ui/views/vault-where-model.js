@@ -62,3 +62,9 @@ export function whereText(vault, translate) {
   const w = vaultWhere(vault);
   return w ? translate(w.key, w.params) : "";
 }
+
+/** This PC's vaults (`status.vaults`) that aren't open now, so no search looks into them. `open`: `vault_items_vaults`. */
+export function closedVaults(vaults, open) {
+  const ids = new Set((open || []).map((v) => v.id));
+  return (vaults || []).filter((v) => !v.active && !ids.has(v.vault_id));
+}

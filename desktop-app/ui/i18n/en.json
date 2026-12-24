@@ -1606,6 +1606,10 @@
     "one": "{count} more outside this filter",
     "other": "{count} more outside this filter"
   },
+  "vault.not_searched": {
+    "one": "{count} other vault isn't open and wasn't searched",
+    "other": "{count} other vaults aren't open and weren't searched"
+  },
   "vault.filter_showing": "Filter: {filter}",
   "vault.has_totp": "Has 2FA code",
   "vault.locked_title": "Locked: passwords, 2FA codes and notes are hidden. Click to unlock.",
