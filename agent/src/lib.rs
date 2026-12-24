@@ -464,9 +464,16 @@ pub trait Ui: Send + Sync {
     }
     /// A credential was just used ([`Agent::note_use`]). Must not block.
     fn credential_used(&self) {}
-    /// `app.show_item`: bring up the main window on that item. `false` if this UI can't.
+    /// `app.show_item`: bring up the main window on that item. `false` if this UI can't. One that
+    /// finds every kind of item announces `app.show_item.any` ([`Ui::host_features`]).
     fn show_item(&self, item_id: &str) -> bool {
         let _ = item_id;
+        false
+    }
+    /// `app.new_item`: bring up the main window with its empty form for a new item. A form open
+    /// there with unsaved changes stays (then only the window comes up). Must not block. `false`
+    /// if this UI can't; one that can also announces `app.new_item` ([`Ui::host_features`]).
+    fn new_item(&self) -> bool {
         false
     }
     /// `logins.copy` or `generate.copy`: put `text` on the clipboard as a secret. `false` if this

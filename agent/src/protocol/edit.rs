@@ -50,11 +50,26 @@ fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D:
     Option::<String>::deserialize(d).map(Some)
 }
 
+/// The host feature for `app.show_item` without a page ([`Agent::rpc_show_any_item`]).
+const SHOW_ANY_ITEM: &str = "app.show_item.any";
+
+/// `{}` and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NoParams {}
+
 #[derive(Deserialize)]
 pub(super) struct EditRef {
     url: String,
     #[serde(alias = "item_id")]
     id: String,
+}
+
+impl EditRef {
+    /// `app.show_item` from an extension page that stands for no website.
+    pub(super) fn names_no_page(&self) -> bool {
+        self.url.is_empty()
+    }
 }
 
 /// The editable fields. Missing ones are left as they are; `totp: null` or `""` removes 2FA.
@@ -484,13 +499,19 @@ impl Agent {
             title: item.title.clone(),
         })?;
         self.grant_edit(&item.id);
+        Ok(self.editor_json(&vault_ref, &item))
+    }
+
+    /// A login as the editor gets it: every editable field, the 2FA secret only as its settings and
+    /// current code.
+    fn editor_json(&self, vault_ref: &crate::VaultRef, item: &Item) -> Value {
         let urls: Vec<&String> = item.urls.iter().filter(|u| is_web_entry(u)).collect();
         let rules: Vec<&UrlRule> = item
             .url_rules
             .iter()
             .filter(|r| is_web_entry(&r.url))
             .collect();
-        Ok(json!({
+        json!({
             "id": item.id,
             "title": item.title,
             "username": item.username,
@@ -502,10 +523,10 @@ impl Agent {
                 totp_info(t, self.now_secs()).unwrap_or_else(|| json!({ "invalid": true }))
             }),
             "has_passkey": !item.passkeys.is_empty(),
-            "vault": vault_json(&vault_ref),
+            "vault": vault_json(vault_ref),
             // A view member's login: shown without Save or Delete.
             "read_only": !vault_ref.can_edit,
-        }))
+        })
     }
 
     /// The login of this site `id` and its vault, for a change: `read_only` in a vault this user
@@ -807,6 +828,42 @@ impl Agent {
             return Err(RpcError::new(
                 ErrorCode::NotSupported,
                 "this Passyble app can't show a login",
+            ));
+        }
+        Ok(json!({ "shown": true }))
+    }
+
+    /// `app.show_item` with an empty `url`: "Open in Passyble" for an item that belongs to no page (a
+    /// card, a note...). Any live item of the open vaults, on a host that announces
+    /// `app.show_item.any`; the answer says nothing about the item. Works soft-locked too.
+    pub(super) fn rpc_show_any_item(&self, p: EditRef) -> RpcResult {
+        let (list, _) = self.listed()?;
+        if !self.ui.host_features().contains(&SHOW_ANY_ITEM) {
+            return Err(RpcError::new(
+                ErrorCode::UrlMismatch,
+                "item does not belong to this site",
+            ));
+        }
+        if !list.iter().any(|i| i.id == p.id) {
+            return Err(RpcError::new(ErrorCode::NotFound, "no such item"));
+        }
+        if !self.ui.show_item(&p.id) {
+            return Err(RpcError::new(
+                ErrorCode::NotSupported,
+                "this Passyble app can't show an item",
+            ));
+        }
+        Ok(json!({ "shown": true }))
+    }
+
+    /// `app.new_item`: the app's empty form for a new item. It takes no values, so nothing from
+    /// outside ends up in the form. Works soft-locked too (the app unlocks first).
+    pub(super) fn rpc_new_item(&self, _: NoParams) -> RpcResult {
+        self.listed()?;
+        if !self.ui.new_item() {
+            return Err(RpcError::new(
+                ErrorCode::NotSupported,
+                "this Passyble app can't open its form for a new item",
             ));
         }
         Ok(json!({ "shown": true }))

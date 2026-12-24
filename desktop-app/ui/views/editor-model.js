@@ -120,6 +120,9 @@ export function cancelStep({ popup = false, list = false, dirty = false } = {}) 
   return dirty ? "ask" : "close";
 }
 
+/** Whether a request for a new item opens its form. `keepEdit` (the extension's): not over a form with unsaved changes. */
+export const opensNewItem = (keepEdit, view) => !(keepEdit && view && view.unsaved && view.unsaved());
+
 export const NOTES_MAX = 20000;
 export const FIELD_VALUE_MAX = 5000;
 export const FIELD_NAME_MAX = 500;

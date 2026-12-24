@@ -742,7 +742,11 @@ impl Agent {
             "notes.create" => self.rpc_note_create(parse(params)?),
             "notes.append" => self.rpc_note_append(parse(params)?),
             "items.import" => self.rpc_items_import(parse(params)?),
-            "app.show_item" => self.rpc_show_item(parse(params)?),
+            "app.show_item" => match parse::<edit::EditRef>(params)? {
+                p if p.names_no_page() => self.rpc_show_any_item(p),
+                p => self.rpc_show_item(p),
+            },
+            "app.new_item" => self.rpc_new_item(parse(params)?),
             "icons.get" => self.rpc_icons_get(parse(params)?),
             "otp.outcome" => self.rpc_otp_outcome(parse(params)?),
             "logins.search" => self.rpc_search(parse(params)?),

@@ -144,6 +144,7 @@ fn blocked_requests(id: &str, card_id: &str) -> Vec<(&'static str, Value)> {
         ("totp.from_image", json!({ "url": url, "image": "AA" })),
         ("notes.create", json!({ "fields": { "title": "Recovery codes", "notes": "1111" } })),
         ("notes.append", json!({ "id": id, "text": "5555" })),
+        ("app.new_item", json!({})),
         ("items.import", json!({ "file": "AAAA", "key": "AAAA" })),
         ("otp.outcome", json!({ "url": url, "outcome": "filled" })),
         ("cards.fill", json!({ "url": url, "id": card_id })),
