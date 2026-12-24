@@ -1341,7 +1341,8 @@ if (key) agent.unlockWithKey(new Uint8Array(key), idleMs);
 | `totpPreview(text)` | a 2FA secret or `otpauth://` link | the code now | `invalid_params`. Nothing is kept |
 | `trash()` | | `{"items": [{"id", "kind", "title", "detail", "trashed_at", "purge_at"}], "retention_ms"}` | Newest first, no secrets. Also on `SharedVault` |
 | `restoreTrashed(id)` | | `{"restored": true, "id", "kind", "title"}` | `not_found` if it isn't in the trash. Also on `SharedVault` (`read_only` for a view or fill member) |
-| `purgeTrashed(id)` | | `{"purged": true}` | Deleted for good, on every device after the next sync. As above |
+| `purgeTrashed(id, grant)` | | `{"purged": true}` | Deleted for good, on every device after the next sync. `not_found`, and `verification_required` as for `deleteLogin`. Also on `SharedVault`, without a grant: there the extension asks for the check itself |
+| `deleteTypedItem(id, grant)`, `deleteQuarantined(id, grant)` | an item of any other kind; an unverified copy | `{"deleted": true}` | Into the trash, `verification_required` as for `deleteLogin` |
 | `tick()` | | | Runs a due save and the auto-lock |
 | `nextTickMs()` | | ms until `tick` has work, or `undefined` | Ask after every call; an alarm or timer then calls `tick` |
 | `idleMs()` | | ms since the last use | Keep it with the key for `unlockWithKey` |

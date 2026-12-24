@@ -2069,7 +2069,7 @@ the state), `ssh_agent_revoke { fingerprint, programKey }`, `ssh_agent_copy { wh
   page; its card has a one-time token of its own). A form submitted with the filled username and password shows
   this card again on the next page instead of the save banner, until it is answered. **Add <site> to this
   login** (`cross.add { token }`) → `logins.add_url { id, url, token: <add_url_token> }`; **Save a copy for
-  <site>** (`cross.copy { token }`) → `logins.save { url, username, password }` (a new login); **Not now**
+  <site>** (`cross.copy { token }`) → `logins.save { url, username, password, only_new: true }` (a new login; `already_exists`: the "Update password?" banner for that one instead); **Not now**
   (`cross.dismiss { token }`) forgets the secrets and the save banner for that submit. The content script only
   ever has its card's token; the agent's token and the password stay in the background. On a page that looks
   like the login's site (the fill's `lookalike`) the card repeats the warning.

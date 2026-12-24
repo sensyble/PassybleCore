@@ -110,11 +110,15 @@ impl BrowserHost {
     }
 
     /// Deletes item `id` in the trash for good, on every device once synced, and saves:
-    /// `{ "purged": true }`. `not_found` for an item that isn't in the trash.
-    pub fn trash_purge(&self, id: &str) -> HostResult {
-        self.used_vault()?
-            .purge(id.to_string())
-            .map_err(RpcError::from)?;
+    /// `{ "purged": true }`. `not_found` for an item that isn't in the trash,
+    /// `verification_required` without a grant when each use is confirmed.
+    pub fn trash_purge(&self, id: &str, grant: Option<&str>) -> HostResult {
+        let vault = self.used_vault()?;
+        if !vault.trash_summaries().iter().any(|s| s.id == id) {
+            return Err(RpcError::new(ErrorCode::NotFound, "not in the trash"));
+        }
+        self.check_grant(grant)?;
+        vault.purge(id.to_string()).map_err(RpcError::from)?;
         self.edited()?;
         Ok(json!({ "purged": true }))
     }

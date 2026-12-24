@@ -441,11 +441,12 @@ impl BrowserHost {
 
     /// Moves quarantined copy `id` to the trash (the normal delete) and saves:
     /// `{ "deleted": true }`. Only a quarantined copy: anything else is `not_found`.
-    pub fn delete_quarantined(&self, id: &str) -> HostResult {
+    pub fn delete_quarantined(&self, id: &str, grant: Option<&str>) -> HostResult {
         let vault = self.open_vault()?;
         if vault.quarantined_version(id.to_string()).is_none() {
             return Err(rpc(ErrorCode::NotFound, "no such copy"));
         }
+        self.check_grant(grant)?;
         vault.delete(id.to_string())?;
         self.vault_edited()?;
         Ok(json!({ "deleted": true }))
