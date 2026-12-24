@@ -2378,6 +2378,7 @@
   "startup.settings_title": "Passyble can't read its settings",
   "startup.settings_text": "Another program may be using Passyble's settings file, for example a backup. Wait a moment, then try again. If this keeps happening, restart your computer.\n\nYour vaults are safe, and nothing was changed.\n\n{path}",
   "startup.hangs_title": "Passyble isn't responding",
+  "startup.hangs_restart": "Passyble is already open but has stopped responding. Restart it now?\n\nEverything you saved is kept.",
   "startup.hangs_text": "Passyble is already open but has stopped responding. Press Ctrl+Shift+Esc, end Passyble in Task Manager, then open it again.\n\nEverything you saved is kept.",
   "errors.copy_failed": "Passyble couldn't copy to the clipboard. Try again.",
   "errors.open_folder_failed": "Passyble couldn't open the folder. Open it yourself in File Explorer.",

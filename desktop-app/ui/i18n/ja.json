@@ -2308,6 +2308,7 @@
   "startup.settings_title": "Passyble の設定を読み取れません",
   "startup.settings_text": "バックアップなど、ほかのプログラムが Passyble の設定ファイルを使用している可能性があります。少し待ってから、もう一度お試しください。何度も起こる場合は、コンピューターを再起動してください。\n\n保管庫は安全で、何も変更されていません。\n\n{path}",
   "startup.hangs_title": "Passyble が応答していません",
+  "startup.hangs_restart": "Passyble はすでに開いていますが、応答しなくなっています。今すぐ再起動しますか？\n\n保存した内容はそのまま残っています。",
   "startup.hangs_text": "Passyble はすでに開いていますが、応答しなくなっています。Ctrl+Shift+Esc を押し、タスク マネージャーで Passyble を終了してから、もう一度開いてください。\n\n保存した内容はそのまま残っています。",
   "errors.copy_failed": "クリップボードにコピーできませんでした。もう一度お試しください。",
   "errors.open_folder_failed": "フォルダーを開けませんでした。エクスプローラーでご自身で開いてください。",

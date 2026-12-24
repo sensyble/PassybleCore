@@ -28,6 +28,12 @@ pub fn system_message(title: &str, text: &str) {
     pass_windows::dialog::tell(title, text);
 }
 
+/// Asks a question with Windows' own Yes and No, without a window of Passyble's own. `true`: Yes.
+#[cfg(windows)]
+pub fn system_ask(title: &str, text: &str) -> bool {
+    pass_windows::dialog::ask(title, text)
+}
+
 /// Shows an error with "Try again" and "Close" (on Windows its own Retry and Cancel). `true`: try again.
 #[cfg(windows)]
 pub fn system_retry(title: &str, text: &str) -> bool {

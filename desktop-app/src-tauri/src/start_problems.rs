@@ -11,7 +11,10 @@ use crate::settings::{settings_path, Settings};
 /// How long a second start waits for the Passyble that is already open. One that is still starting on a slow PC answers
 /// late; one whose window thread hangs never does.
 #[cfg(windows)]
-const FIRST_COPY_ANSWERS: Duration = Duration::from_secs(20);
+const FIRST_COPY_ANSWERS: Duration = Duration::from_secs(10);
+/// How long the end of a Passyble that hangs may take.
+#[cfg(windows)]
+const FIRST_COPY_ENDS: Duration = Duration::from_secs(10);
 
 /// The settings. When settings.json is there but can't be read (another program holds it, access denied), after the
 /// tries of [`Settings::load`]: says so and tries again as often as the person wants, else quits. The file is never
@@ -48,14 +51,23 @@ fn load_until(
 }
 
 /// Started while another Passyble is open: the single-instance plugin hands this start over to it, and quits without a
-/// word when that one no longer answers. Then this says so first. `identifier` is the app's (the plugin names its
-/// window after it).
+/// word when that one no longer answers. Then this offers to restart Passyble: it ends the one that hangs, and this start
+/// goes on as the only one. `identifier` is the app's (the plugin names its window after it).
 #[cfg(windows)]
 pub fn warn_if_first_copy_hangs(identifier: &str) {
     let (class, title) = (format!("{identifier}-sic"), format!("{identifier}-siw"));
     if pass_windows::window::answers(&class, &title, FIRST_COPY_ANSWERS) == Some(false) {
         i18n::apply_preference(None);
-        platform::system_message(&tr!("startup.hangs_title"), &tr!("startup.hangs_text"));
+        if !platform::system_ask(&tr!("startup.hangs_title"), &tr!("startup.hangs_restart")) {
+            return;
+        }
+        // It may have come back while the question was open: then it only gets this start handed over.
+        if pass_windows::window::answers(&class, &title, Duration::from_secs(1)) != Some(false) {
+            return;
+        }
+        if !pass_windows::window::end_owner(&class, &title, FIRST_COPY_ENDS) {
+            platform::system_message(&tr!("startup.hangs_title"), &tr!("startup.hangs_text"));
+        }
     }
 }
 

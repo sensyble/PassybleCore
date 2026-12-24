@@ -2308,6 +2308,7 @@
   "startup.settings_title": "Passyble tidak dapat membaca pengaturannya",
   "startup.settings_text": "Program lain mungkin sedang menggunakan file pengaturan Passyble, misalnya pencadangan. Tunggu sebentar, lalu coba lagi. Jika terus terjadi, mulai ulang komputer Anda.\n\nBrankas Anda aman dan tidak ada yang diubah.\n\n{path}",
   "startup.hangs_title": "Passyble tidak merespons",
+  "startup.hangs_restart": "Passyble sudah terbuka tetapi berhenti merespons. Mulai ulang sekarang?\n\nSemua yang sudah Anda simpan tetap ada.",
   "startup.hangs_text": "Passyble sudah terbuka tetapi berhenti merespons. Tekan Ctrl+Shift+Esc, akhiri Passyble di Task Manager, lalu buka lagi.\n\nSemua yang sudah Anda simpan tetap ada.",
   "errors.copy_failed": "Passyble tidak dapat menyalin ke papan klip. Coba lagi.",
   "errors.open_folder_failed": "Passyble tidak dapat membuka folder. Buka sendiri di File Explorer.",

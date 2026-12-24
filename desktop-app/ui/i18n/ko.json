@@ -2308,6 +2308,7 @@
   "startup.settings_title": "Passyble이 설정을 읽을 수 없어요",
   "startup.settings_text": "백업 같은 다른 프로그램이 Passyble 설정 파일을 사용하고 있을 수 있어요. 잠시 기다린 다음 다시 시도하세요. 계속 반복되면 컴퓨터를 다시 시작하세요.\n\n보관함은 안전하며 변경된 내용은 없어요.\n\n{path}",
   "startup.hangs_title": "Passyble이 응답하지 않아요",
+  "startup.hangs_restart": "Passyble이 이미 열려 있지만 응답하지 않아요. 지금 다시 시작할까요?\n\n저장한 내용은 모두 그대로 있어요.",
   "startup.hangs_text": "Passyble이 이미 열려 있지만 응답하지 않아요. Ctrl+Shift+Esc를 누르고 작업 관리자에서 Passyble을 끝낸 다음 다시 여세요.\n\n저장한 내용은 모두 그대로 있어요.",
   "errors.copy_failed": "Passyble이 클립보드에 복사하지 못했어요. 다시 시도하세요.",
   "errors.open_folder_failed": "Passyble이 폴더를 열지 못했어요. 파일 탐색기에서 직접 여세요.",

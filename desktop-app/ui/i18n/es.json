@@ -2435,6 +2435,7 @@
   "startup.settings_title": "Passyble no puede leer su configuración",
   "startup.settings_text": "Puede que otro programa esté usando el archivo de configuración de Passyble, por ejemplo una copia de seguridad. Espera un momento y vuelve a intentarlo. Si sigue ocurriendo, reinicia el equipo.\n\nTus bóvedas están a salvo y no se ha cambiado nada.\n\n{path}",
   "startup.hangs_title": "Passyble no responde",
+  "startup.hangs_restart": "Passyble ya está abierto, pero ha dejado de responder. ¿Reiniciarlo ahora?\n\nTodo lo que guardaste se conserva.",
   "startup.hangs_text": "Passyble ya está abierto, pero ha dejado de responder. Pulsa Ctrl+Mayús+Esc, finaliza Passyble en el Administrador de tareas y vuelve a abrirlo.\n\nTodo lo que guardaste se conserva.",
   "errors.copy_failed": "Passyble no pudo copiar al portapapeles. Inténtalo de nuevo.",
   "errors.open_folder_failed": "Passyble no pudo abrir la carpeta. Ábrela tú en el Explorador de archivos.",

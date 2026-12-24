@@ -2375,6 +2375,7 @@
   "startup.settings_title": "Passyble kann seine Einstellungen nicht lesen",
   "startup.settings_text": "Möglicherweise verwendet gerade ein anderes Programm die Einstellungsdatei von Passyble, zum Beispiel eine Datensicherung. Warte einen Moment und versuche es dann erneut. Wenn das immer wieder passiert, starte deinen Computer neu.\n\nDeine Tresore sind sicher, und es wurde nichts geändert.\n\n{path}",
   "startup.hangs_title": "Passyble reagiert nicht",
+  "startup.hangs_restart": "Passyble ist bereits geöffnet, reagiert aber nicht mehr. Jetzt neu starten?\n\nAlles, was du gespeichert hast, bleibt erhalten.",
   "startup.hangs_text": "Passyble ist bereits geöffnet, reagiert aber nicht mehr. Drücke Strg+Umschalt+Esc, beende Passyble im Task-Manager und öffne es dann erneut.\n\nAlles, was du gespeichert hast, bleibt erhalten.",
   "errors.copy_failed": "Passyble konnte nichts in die Zwischenablage kopieren. Versuche es erneut.",
   "errors.open_folder_failed": "Passyble konnte den Ordner nicht öffnen. Öffne ihn selbst im Datei-Explorer.",
