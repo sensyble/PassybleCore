@@ -14,9 +14,9 @@
 import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withoutStop, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { autoStartFailed, forgetFailedStart, listMayAskHello } from "./unlock-model.js";
-import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS, newerRows, openChangedDialog } from "./editor.js";
+import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS, newerRows, openChangedDialog, theirKeys } from "./editor.js";
 import { draftOf, FLUSH_LIMIT_MS, layDraft, newDrafts } from "./drafts-model.js";
-import { mergeEdit } from "./editor-model.js";
+import { mergeEdit, takeTheirs } from "./editor-model.js";
 import { generatorPanel } from "./generator.js";
 import { recentlyGenerated } from "./generated.js";
 import { openExportDialog } from "./export.js";
@@ -448,7 +448,10 @@ export class VaultView {
     // Soft-locked: keep what was known (the list keeps its vault names).
     if (this.locked && this.teams) return;
     this.teams = overview;
+    const wereOpen = this.openVaults.length;
     this.openVaults = Array.isArray(vaults) ? vaults : [];
+    // A shared vault's drafts are listed while it is open.
+    if (this.openVaults.length !== wereOpen) this.loadDrafts();
     if (pins) this.setPins(pins.pins);
     const filter = validVaultFilter(this.vaultFilter, this.openVaults);
     const filterChanged = filter !== this.vaultFilter;
@@ -907,7 +910,13 @@ export class VaultView {
     setAside = null;
     const asked = this.unlockingFor;
     await this.loadDrafts();
-    const draft = id && this.drafts.find((d) => d.id === id);
+    const find = () => id && this.drafts.find((d) => d.id === id);
+    // One of a shared vault is listed once that vault is open.
+    if (id && !find()) {
+      await this.loadTeams();
+      await this.loadDrafts();
+    }
+    const draft = find();
     if (!draft || asked || this.destroyed || this.locked) return;
     if ((this.mode !== "empty" && this.mode !== "detail") || document.querySelector(".modal-backdrop, .menu")) return;
     this.openDraft(draft);
@@ -919,19 +928,24 @@ export class VaultView {
     if (!slot || !slot.isConnected) return;
     const list = this.locked ? [] : this.mode === "detail" ? [draftOf(this.drafts, this.current && this.current.id)].filter(Boolean)
       : this.mode === "empty" ? newDrafts(this.drafts) : [];
-    mount(slot, list.map((d) => h("div", { class: "locked-note draft-note", role: "note" },
+    const all = list.length < 2 ? null
+      : h("div", { class: "row draft-all" },
+        h("span", { class: "faint grow", text: t("draft.kept") }),
+        h("button", { class: "btn small ghost", type: "button", text: t("draft.discard_all"), on: { click: () => this.discardDraft(...list) } }));
+    mount(slot, all, list.map((d) => h("div", { class: "locked-note draft-note", role: "note" },
       icon("history"),
       h("div", { class: "grow" },
         d.item_id ? null : h("div", { class: "ellipsis", text: d.title || (KINDS.find(([k]) => k === d.kind) || KINDS[0])[1] }),
-        h("div", { class: d.item_id ? "" : "faint", text: `${t(d.item_id ? "draft.unsaved" : "draft.new_unsaved")} · ${agoText(d.changed_at)}` })),
+        h("div", { class: d.item_id ? "" : "faint", text: `${t(d.item_id ? "draft.unsaved" : "draft.new_unsaved")} · ${agoText(d.changed_at)}` }),
+        all ? null : h("div", { class: "faint", text: t("draft.kept") })),
       h("div", { class: "actions" },
         h("button", { class: "btn small ghost", type: "button", text: t("editor.discard_confirm"), on: { click: () => this.discardDraft(d) } }),
         h("button", { class: "btn small", type: "button", text: t("editor.keep_editing"), on: { click: () => this.openDraft(d) } })))));
   }
 
-  async discardDraft(draft) {
+  async discardDraft(...drafts) {
     if (!(await confirmDiscard())) return;
-    await invoke("draft_discard", { id: draft.id }).catch((e) => toast(errorText(e), "error"));
+    for (const { id } of drafts) await invoke("draft_discard", { id }).catch((e) => toast(errorText(e), "error"));
     this.loadDrafts();
   }
 
@@ -952,11 +966,11 @@ export class VaultView {
     if (!summary.base_changed || !summary.item_id) return edited;
     const before = layDraft(form, base, mine);
     const merged = mergeEdit({ loaded: before, fresh: form, base: before, mine: edited });
-    const rows = newerRows(merged.theirs, form);
+    const rows = newerRows(merged.theirs, form, merged.item);
     if (!rows.length) return merged.item;
     const choice = await openChangedDialog(rows, { draft: true });
     if (choice === "newer") invoke("draft_discard", { id: summary.id }).catch(() => {});
-    return choice === "save" ? merged.item : null;
+    return choice === "save" ? takeTheirs(merged.item, form, theirKeys(rows)) : null;
   }
 
   destroy() {
@@ -3008,6 +3022,12 @@ export class VaultView {
   async edit(item, kind = "login", { draft = null, fill = null } = {}) {
     if (this.locked) return this.withUnlock(() => this.edit(item, kind, { draft, fill }));
     let shown = null;
+    if (item && item.id) {
+      // Read again: the first write of this edit would replace a draft that isn't known here yet.
+      const { mode, selectedId } = this;
+      await this.loadDrafts();
+      if (this.destroyed || this.locked || this.mode !== mode || this.selectedId !== selectedId) return;
+    }
     const own = item && item.id ? draftOf(this.drafts, item.id) : draft;
     let opened = null;
     if (item && item.id) {

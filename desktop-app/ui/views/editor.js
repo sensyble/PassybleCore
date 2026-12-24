@@ -11,7 +11,7 @@ import { confirmDialog, confirmDiscard, dialogHead, errorText, expiryText, forma
 import { errorCode } from "./account-keys-model.js";
 import { generatorControls, generatorOptions, saveGeneratorOptions, usernamePanel } from "./generator.js";
 import { siteOf } from "./generator-model.js";
-import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, mergeEdit, notesCounter, notesMaxLength, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, titleForSite, urlRows } from "./editor-model.js";
+import { appRows, cancelStep, detailsOpen, editorKey, effectiveRule, FIELD_NAME_MAX, FIELD_VALUE_MAX, hiddenApps, isAppPin, mergeEdit, notesCounter, notesMaxLength, ofSshKey, ruleBadge, ruleOf, ruleOptions, savedUrls, siteQuery, siteUrl, takeEscape, takeTheirs, titleForSite, urlRows } from "./editor-model.js";
 import { DraftKeeper } from "./drafts-model.js";
 import { CLASSIC_KINDS, formValues, isTypedKind, KIND_ICONS, kindLabel, selectOptions, sshCanSign, sshFileName, TYPED_KINDS, titleFromFields, typedForm, typedHeading, typedSave, typedTitlePlaceholder } from "./item-types-model.js";
 import { checkContext, passwordFeedback } from "./password-issues-model.js";
@@ -168,27 +168,83 @@ function partName(key, kind) {
   }[key] || null;
 }
 
-/** What `mergeEdit` found new in the other version, one row per name: `[{ label, secret, text, both }]`. */
-export function newerRows(theirs, fresh) {
+/** What the changed dialog shows of part `key` of `item`. */
+function partText(key, item) {
+  const [name, sub] = key.split(".");
+  const value = sub ? (item[name] || {})[sub] : item[key];
+  if (key.startsWith("card.expiry")) return expiryText((item.card || {}).expiry_month, (item.card || {}).expiry_year);
+  if (key === "fields") return (value || []).map((f) => `${f.name}: ${f.value}`).join(", ");
+  if (key === "passkeys") return (value || []).map((pk) => pk.user_name || pk.rp_id).join(", ");
+  if (Array.isArray(value) && value.every((v) => typeof v === "string")) return value.join(", ");
+  if (typeof value === "string") return value;
+  return value === null || value === undefined || value === false ? "" : t("editor.conflict_changed");
+}
+
+/**
+ * What `mergeEdit` found new in the other version `fresh`, one row per name: `[{ label, secret, text, both, mine, keys }]`.
+ * `mine`: what `item` (both together) has there, for the rows both changed.
+ */
+export function newerRows(theirs, fresh, item) {
   const rows = new Map();
-  for (const { key, value, both } of theirs) {
-    const name = partName(key, fresh.kind);
+  for (const { key, both } of theirs) {
+    // One SSH key is one choice: its parts never come from two versions.
+    const shown = ofSshKey(key) ? "ssh_key.private_key" : key;
+    const name = partName(shown, fresh.kind);
     if (!name) continue;
-    const text = key.startsWith("card.expiry") ? expiryText(fresh.card.expiry_month, fresh.card.expiry_year)
-      : key === "urls" ? value.map((r) => r.url).join(", ")
-      : key === "tags" ? value.join(", ")
-      : typeof value === "string" ? value
-      : value === null || value === undefined ? "" : t("editor.conflict_changed");
     const had = rows.get(name.label);
-    rows.set(name.label, { ...name, text, both: both || !!(had && had.both) });
+    const secret = !!name.secret || (key === "fields" && [...(fresh.fields || []), ...(item.fields || [])].some((f) => f.kind === "hidden"));
+    rows.set(name.label, {
+      label: name.label,
+      secret,
+      text: partText(shown, fresh),
+      mine: partText(shown, item),
+      both: both || !!(had && had.both),
+      keys: [...(had ? had.keys : []), key],
+    });
   }
   return [...rows.values()];
 }
 
+/** The parts to take from the newer version: the rows both changed where the user chose it. */
+export const theirKeys = (rows) => rows.filter((r) => r.both && r.pick === "theirs").flatMap((r) => r.keys);
+
+/** One value of a row of the changed dialog. */
+function conflictValue(label, text, secret, id) {
+  if (!text) return h("div", { class: "faint", id, text: t("editor.conflict_empty") });
+  if (secret) return secretInput({ value: text, readonly: true, "aria-label": label }, () => {}).el;
+  return h("div", { class: "conflict-text selectable", id, text });
+}
+
+/** A row both changed: the two values, and which one stays (`row.pick`; the user's own until they say otherwise). */
+function conflictChoice(row) {
+  const group = `conflict-${Math.random().toString(36).slice(2)}`;
+  row.pick = "mine";
+  const option = (pick, title, text) => {
+    const id = `${group}-${pick}`;
+    return h("div", { class: "conflict-option" },
+      h("label", {},
+        h("input", {
+          type: "radio",
+          name: group,
+          value: pick,
+          checked: pick === row.pick,
+          "aria-describedby": text && row.secret ? null : id,
+          on: { change: () => { row.pick = pick; } },
+        }),
+        h("span", { text: title })),
+      conflictValue(`${row.label}: ${title}`, text, row.secret, id));
+  };
+  return h("div", { class: "value conflict-choice", role: "radiogroup", "aria-label": row.label },
+    option("mine", t("editor.conflict_mine"), row.mine),
+    option("theirs", t("editor.conflict_theirs"), row.text),
+    h("div", { class: "hint", text: t("editor.conflict_both") }));
+}
+
 /**
  * The item changed while it was edited: what is new in the other version, and what to do with the edit. Resolves
- * "save" (both together), "newer" (the edit is dropped) or "keep" (back to the form; also Esc). `draft`: the edit is a
- * draft that isn't in a form yet, so "save" goes on editing and "keep" leaves it for later.
+ * "save" (both together; where both changed the same, `theirKeys` says what the user chose), "newer" (the edit is
+ * dropped) or "keep" (back to the form; also Esc). `draft`: the edit is a draft that isn't in a form yet, so "save" goes
+ * on editing and "keep" leaves it for later.
  */
 export function openChangedDialog(rows, { draft = false } = {}) {
   return new Promise((resolve) => {
@@ -202,12 +258,8 @@ export function openChangedDialog(rows, { draft = false } = {}) {
       h("div", { class: "section-title", text: t("editor.conflict_newer") }),
       h("div", { class: "fields conflict-rows" }, rows.map((r) => h("div", { class: "frow" },
         h("span", { class: "label", text: r.label }),
-        h("div", { class: "value" },
-          !r.text ? h("div", { class: "faint", text: t("editor.conflict_empty") })
-            : r.secret ? secretInput({ value: r.text, readonly: true, "aria-label": r.label }, () => {}).el
-            : h("div", { class: "conflict-text selectable", text: r.text }),
-          r.both ? h("div", { class: "hint", text: t("editor.conflict_both") }) : null)))),
-      h("p", { class: "muted", text: t("editor.conflict_rest") }),
+        r.both ? conflictChoice(r) : h("div", { class: "value" }, conflictValue(r.label, r.text, r.secret, null))))),
+      rows.every((r) => r.both) ? null : h("p", { class: "muted", text: t("editor.conflict_rest") }),
       h("div", { class: "row modal-actions" },
         button(t("editor.conflict_discard"), "danger", "newer"),
         h("span", { class: "spacer" }),
@@ -441,7 +493,8 @@ export class Editor {
     this.render();
     // To tell what the user changed from what changed elsewhere, if the item did meanwhile (`mergeEdit`).
     this.loaded = item ? JSON.parse(JSON.stringify(item)) : null;
-    this.untouched = item ? JSON.parse(JSON.stringify(this.collect())) : null;
+    // A new item's too: what is preset there (tag, options) makes no draft.
+    this.untouched = JSON.parse(JSON.stringify(this.collect()));
     this.vaultId = (item && itemVaultId(item)) || "";
     this.keepDrafts(options.drafts, "");
   }
@@ -472,7 +525,7 @@ export class Editor {
               kind: this.item.kind,
               title: mine.title,
               base_updated_at: (this.loaded && this.loaded.updated_at) || 0,
-              base: this.untouched || {},
+              base: this.untouched,
               mine,
             };
           },
@@ -1617,7 +1670,7 @@ export class Editor {
       if (!this.isOpen()) return null;
       const merged = mergeEdit({ loaded: this.loaded, fresh, base: this.untouched, mine: dto });
       item = merged.item;
-      const rows = newerRows(merged.theirs, fresh);
+      const rows = newerRows(merged.theirs, fresh, item);
       if (!rows.length) continue;
       const choice = merged.changed ? await openChangedDialog(rows) : "newer";
       if (!this.isOpen()) return null;
@@ -1629,6 +1682,7 @@ export class Editor {
         this.hooks.onNewer(dto.id);
         return null;
       }
+      item = takeTheirs(item, fresh, theirKeys(rows));
       round = 1;
     }
   }

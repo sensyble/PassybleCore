@@ -25,8 +25,8 @@ const GENERATED_FROM = {
   extension: t("generated.from_extension"),
 };
 
-/** What a recently generated password was for: its website, else where it was made. */
-export const generatedFrom = (entry) => entry.site || GENERATED_FROM[entry.source] || "Passyble";
+/** Where a recently generated password was used. The site is what the browser reported, so the text says so. */
+export const generatedFrom = (entry) => (entry.site ? t("generated.from_browser", { site: entry.site }) : GENERATED_FROM[entry.source] || "Passyble");
 
 /** The command that copies what the generator shows. A password is also kept under "Recently generated", a PIN never. */
 export const copyCommand = (options) => (options.pin ? "copy_secret" : "copy_generated");

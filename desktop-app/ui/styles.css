@@ -833,6 +833,12 @@ label.set-row, .set-row.set-toggle { cursor: default; }
 .draft-note { flex-wrap: wrap; row-gap: 4px; text-align: left; }
 .locked-note.draft-note > .grow { flex: 1 1 150px; white-space: normal; }
 .draft-note > .actions { display: flex; gap: 4px; margin-left: auto; }
+.draft-all { align-self: stretch; }
+.conflict-choice { display: flex; flex-direction: column; gap: var(--sp-2); }
+.conflict-option { display: flex; flex-direction: column; gap: 4px; }
+.conflict-option > label { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.conflict-option > .conflict-text, .conflict-option > .faint { padding-left: 24px; }
+.conflict-option > .input-group { margin-left: 24px; }
 .gen-secret { overflow-wrap: anywhere; }
 .gen-row { flex-wrap: wrap; row-gap: 4px; }
 .gen-row > .value { flex: 1 1 190px; }
