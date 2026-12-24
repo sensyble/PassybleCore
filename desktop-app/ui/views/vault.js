@@ -3182,6 +3182,11 @@ export class VaultView {
     this.leave(() => this.openGenerator());
   }
 
+  /** The extension filled a generated password: "Recently generated", while its page is open. */
+  loadGenerated() {
+    if (this.mode === "generator" && this.generated) this.generated.load();
+  }
+
   openGenerator() {
     this.leavePane();
     this.mode = "generator";
@@ -3203,6 +3208,7 @@ export class VaultView {
       h("div", { class: "row" },
         h("button", { class: "btn", type: "button", on: { click: () => this.showSettings({ page: "generator" }) } }, icon("mail"), t("settings.generator"))),
       recent.el);
+    this.generated = recent;
     recent.load();
     inner.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector(".modal-backdrop")) {

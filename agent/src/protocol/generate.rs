@@ -247,6 +247,10 @@ impl Agent {
         let site = site_of(p.url.as_deref());
         let recorded =
             !pin && self.generated_used(&password, GeneratedSource::Page, Some(&site));
+        if recorded {
+            // An open "Recently generated" list shows it at once.
+            self.ui.vault_changed();
+        }
         Ok(json!({ "recorded": recorded }))
     }
 

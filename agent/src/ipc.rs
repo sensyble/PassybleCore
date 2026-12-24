@@ -9,6 +9,7 @@
 use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -297,11 +298,58 @@ fn client_pid(conn: &Stream) -> Option<u32> {
 /// reading, and gets no more events.
 const EVENT_QUEUE: usize = 64;
 
-/// A connected host: its writer, and the queue its own thread writes pushed events from, so
-/// [`Server::notify`] never waits on a host while it holds the list of clients.
+/// The event that says only "ask again": one that still waits for the host covers all changes up to
+/// the moment it is written, so a burst (an import, a merge) never fills the queue.
+const VAULT_CHANGED: &str = "vault_changed";
+
+/// A host's queue of pushed events; its own thread writes them ([`Events::new`]).
+struct Events {
+    queue: SyncSender<(Arc<str>, bool)>,
+    /// A [`VAULT_CHANGED`] is in the queue.
+    change_waits: Arc<AtomicBool>,
+}
+
+impl Events {
+    fn new() -> (Events, impl FnOnce(&mut dyn FnMut(&str) -> io::Result<()>)) {
+        let (queue, queued) = mpsc::sync_channel::<(Arc<str>, bool)>(EVENT_QUEUE);
+        let change_waits = Arc::new(AtomicBool::new(false));
+        let waits = change_waits.clone();
+        // Ends when the client is dropped from the list (the queue closes) or a write fails.
+        let write_all = move |write: &mut dyn FnMut(&str) -> io::Result<()>| {
+            for (line, change) in queued {
+                // Before the write: a change from now on is told again.
+                if change {
+                    waits.store(false, Ordering::SeqCst);
+                }
+                if write(&line).is_err() {
+                    break;
+                }
+            }
+        };
+        (Events { queue, change_waits }, write_all)
+    }
+
+    /// Queues `line`; `false` when the host gets no more events (it stopped reading, or is gone).
+    fn push(&self, line: &Arc<str>, change: bool) -> bool {
+        if change && self.change_waits.swap(true, Ordering::SeqCst) {
+            return true;
+        }
+        match self.queue.try_send((line.clone(), change)) {
+            Ok(()) => true,
+            Err(mpsc::TrySendError::Full(_)) => {
+                eprintln!("pass-agent: a host stopped reading its events; it gets no more");
+                false
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => false,
+        }
+    }
+}
+
+/// A connected host: its writer, and its events, so [`Server::notify`] never waits on a host while
+/// it holds the list of clients.
 struct Client {
     writer: Writer,
-    events: SyncSender<Arc<str>>,
+    events: Events,
 }
 
 /// Whether the process at the other end of a connection may use the browser protocol
@@ -560,18 +608,11 @@ impl Server {
         let cli_caller: Arc<std::sync::OnceLock<crate::CliCaller>> = Arc::default();
         let (recv, send) = conn.split();
         let writer: Writer = Arc::new(Mutex::new(send));
-        let (events, queued) = mpsc::sync_channel::<Arc<str>>(EVENT_QUEUE);
+        let (events, write_events) = Events::new();
         let event_writer = writer.clone();
-        // Ends when the client is dropped from the list (the queue closes) or a write fails.
         let _ = thread::Builder::new()
             .name("pass-ipc-events".into())
-            .spawn(move || {
-                for line in queued {
-                    if write_line(&event_writer, &line).is_err() {
-                        break;
-                    }
-                }
-            });
+            .spawn(move || write_events(&mut |line| write_line(&event_writer, line)));
         self.clients
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -727,14 +768,7 @@ impl Server {
         self.clients
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|c| match c.events.try_send(line.clone()) {
-                Ok(()) => true,
-                Err(mpsc::TrySendError::Full(_)) => {
-                    eprintln!("pass-agent: a host stopped reading its events; it gets no more");
-                    false
-                }
-                Err(mpsc::TrySendError::Disconnected(_)) => false,
-            });
+            .retain(|c| c.events.push(&line, event == VAULT_CHANGED));
     }
 }
 
@@ -1001,6 +1035,32 @@ mod tests {
     #[test]
     fn no_client_outside_a_request() {
         assert_eq!(request_client_pid(), None);
+    }
+
+    /// A host that reads nothing for a while (its browser is busy) gets one `vault_changed` for a
+    /// long burst and keeps getting events; a change after the write is told again.
+    #[test]
+    fn a_burst_of_changes_waits_as_one_event() {
+        let (events, write_events) = Events::new();
+        let changed: Arc<str> = "changed".into();
+        let locked: Arc<str> = "locked".into();
+        for _ in 0..10 * EVENT_QUEUE {
+            assert!(events.push(&changed, true));
+        }
+        assert!(events.push(&locked, false));
+        let mut got = Vec::new();
+        let mut late = Some(events);
+        write_events(&mut |line| {
+            got.push(line.to_string());
+            if line == "changed" {
+                // Changed again while the first one is being written.
+                if let Some(events) = late.take() {
+                    assert!(events.push(&changed, true));
+                }
+            }
+            Ok(())
+        });
+        assert_eq!(got, ["changed", "locked", "changed"]);
     }
 
     #[test]
