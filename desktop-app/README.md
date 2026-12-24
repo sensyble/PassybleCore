@@ -382,7 +382,7 @@ passwords are never checked, so a vault with an older, weaker one opens as befor
 Onboarding offers two big choices: **Use on this PC** (a new vault: just the master password, twice; the
 name and the location, e.g. a OneDrive folder, are under **More options**; tagged "New to Passyble? Start
 here." for whoever isn't sure which to pick) and **Sign in to Passyble Server**
-(see below), plus **Open an existing vault file**. Restoring from WebDAV and a Passyble Server pairing link are
+(see below), plus **Open a vault file**. Restoring from WebDAV and a Passyble Server pairing link are
 under **More options**. Restoring downloads the file, checks the master password, keeps a local copy and
 keeps syncing. Each of them adds the vault to the list (an optional name; the file name is used otherwise)
 and opens it. Every password field has a show/hide toggle and a Caps Lock warning; Enter submits.
