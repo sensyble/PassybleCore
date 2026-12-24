@@ -270,6 +270,97 @@ impl BrowserAgent {
         self.host.take_save()
     }
 
+    /// Hands in the stored drafts file (`undefined`: there is none) and the kept damaged one: once
+    /// after each `load`, before `unlock` or `unlockWithKey`. `{"result": {}}`.
+    #[wasm_bindgen(js_name = loadDrafts)]
+    pub fn load_drafts(&self, file: Option<Vec<u8>>, damaged: Option<Vec<u8>>) -> String {
+        envelope(self.host.load_drafts(file, damaged))
+    }
+
+    /// The sealed drafts file if it changed since the last call (ask wherever `takeSave` is
+    /// asked, and after every call below); an empty array: delete the stored one. Throws
+    /// `not_loaded` before `loadDrafts`: then nothing stored may be touched.
+    #[wasm_bindgen(js_name = takeDrafts)]
+    pub fn take_drafts(&self) -> Result<Option<Vec<u8>>, JsError> {
+        self.host.take_drafts().map_err(js_error)
+    }
+
+    /// A drafts file that couldn't be read, to keep and hand in again; an empty array: delete it.
+    #[wasm_bindgen(js_name = takeDamagedDrafts)]
+    pub fn take_damaged_drafts(&self) -> Option<Vec<u8>> {
+        self.host.take_damaged_drafts()
+    }
+
+    /// Keeps an unsaved edit (`input`: JSON, docs/EXTENSION_VAULT.md): `{"result": {"id"}}`, `null`
+    /// if nothing differs from the loaded form. `shared`: the open shared vault the item is in.
+    #[wasm_bindgen(js_name = draftPut)]
+    pub fn draft_put(&self, input: String, shared: Option<JsSharedRef>) -> String {
+        let input = Zeroizing::new(input);
+        envelope(self.host.draft_put(&input, shared.as_ref().map(|s| &s.0)))
+    }
+
+    /// `{"result": {"drafts": [...]}}` of the browser's own vault, or of `shared`.
+    pub fn drafts(&self, shared: Option<JsSharedRef>) -> String {
+        envelope(self.host.drafts(shared.as_ref().map(|s| &s.0)))
+    }
+
+    /// `ids`: a JSON array of every shared vault the account has, as the service just answered.
+    #[wasm_bindgen(js_name = draftsKeepVaults)]
+    pub fn drafts_keep_vaults(&self, ids: &str) -> String {
+        envelope(self.host.drafts_keep_vaults(ids))
+    }
+
+    /// `{"result": {"summary", "base_updated_at", "base", "mine"}}`, or `verification_required`
+    /// without a `grant` when each use is confirmed.
+    #[wasm_bindgen(js_name = draftOpen)]
+    pub fn draft_open(
+        &self,
+        id: &str,
+        shared: Option<JsSharedRef>,
+        grant: Option<String>,
+    ) -> JsString {
+        let shared = shared.as_ref().map(|s| &s.0);
+        secret_out(Zeroizing::new(envelope(
+            self.host.draft_open(id, shared, grant.as_deref()),
+        )))
+    }
+
+    #[wasm_bindgen(js_name = draftDiscard)]
+    pub fn draft_discard(&self, id: &str) -> String {
+        envelope(self.host.draft_discard(id))
+    }
+
+    /// `{"result": {"generated": [...]}}`, never the passwords.
+    #[wasm_bindgen(js_name = generatedList)]
+    pub fn generated_list(&self) -> String {
+        envelope(self.host.generated_list())
+    }
+
+    /// `{"result": {"saved": [...]}}`: the entries an item of the vault has.
+    #[wasm_bindgen(js_name = generatedSaved)]
+    pub fn generated_saved(&self, shared: Option<JsSharedRef>) -> String {
+        envelope(self.host.generated_saved(shared.as_ref().map(|s| &s.0)))
+    }
+
+    /// `{"result": {"password"}}`, or `verification_required` without a `grant` when each use is
+    /// confirmed.
+    #[wasm_bindgen(js_name = generatedPassword)]
+    pub fn generated_password(&self, id: &str, grant: Option<String>) -> JsString {
+        secret_out(Zeroizing::new(envelope(
+            self.host.generated_password(id, grant.as_deref()),
+        )))
+    }
+
+    #[wasm_bindgen(js_name = generatedDelete)]
+    pub fn generated_delete(&self, id: &str) -> String {
+        envelope(self.host.generated_delete(id))
+    }
+
+    #[wasm_bindgen(js_name = generatedClear)]
+    pub fn generated_clear(&self) -> String {
+        envelope(self.host.generated_clear())
+    }
+
     /// The encrypted vault file now (saved first while unlocked), `undefined` without a vault.
     #[wasm_bindgen(js_name = exportVault)]
     pub fn export_vault(&self) -> Option<Vec<u8>> {
@@ -762,6 +853,21 @@ impl JsUploadCopy {
     }
 }
 
+/// `{"result": {"item", "conflicts"}}`: a draft (as `draftOpen` gives it) put on today's form
+/// (`pass_core::draft_merge`). Needs no `BrowserAgent`.
+#[wasm_bindgen(js_name = draftMerge)]
+pub fn draft_merge(draft: String, current: String) -> JsString {
+    let (draft, current) = (Zeroizing::new(draft), Zeroizing::new(current));
+    secret_out(Zeroizing::new(envelope(crate::drafts::draft_merge(
+        &draft, &current,
+    ))))
+}
+
+/// An open shared vault handed to a call by `SharedVault.ref()`: an optional argument would
+/// otherwise use up the `SharedVault` itself.
+#[wasm_bindgen(js_name = SharedVaultRef)]
+pub struct JsSharedRef(teams::SharedVault);
+
 /// One open shared vault (`BrowserAgent.openShared`). Free it with `free()` when it locks.
 #[wasm_bindgen(js_name = SharedVault)]
 pub struct JsSharedVault {
@@ -770,6 +876,13 @@ pub struct JsSharedVault {
 
 #[wasm_bindgen(js_class = SharedVault)]
 impl JsSharedVault {
+    /// This vault for `draftPut`, `drafts`, `draftOpen` or `generatedSaved`: a new one for each
+    /// call, which uses it up.
+    #[wasm_bindgen(js_name = ref)]
+    pub fn shared_ref(&self) -> JsSharedRef {
+        JsSharedRef(self.inner.clone())
+    }
+
     /// `{"result": SharedInfo}`.
     pub fn info(&self) -> String {
         envelope(self.inner.info())

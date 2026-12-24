@@ -1224,6 +1224,47 @@ to unlock. Same model on Windows (desktop agent + app), Android and, through the
   while held, its one-time-code notification on **Show**. Copying never needs revealing. Autofill code rows
   (Android) show the item's name, never the code. The lists and the quick-pick don't show codes at all.
 
+### 12.1 Unsaved edits and recently generated passwords (`Core/core/src/drafts.rs`, `Core/core/src/vault/drafts.rs`)
+
+A lock closes an open editor, and a generated password that was only copied is in no item. Both are kept in one small
+**drafts file** per device and home vault (Windows: `%LOCALAPPDATA%\Pass\drafts\<vault id>.bin`, the id
+in the vault file, whatever list entry or path it is opened from). It is not part of the vault
+file, is never synced, and nothing in it changes an item's version or starts a sync.
+
+* **Sealing.** `{format, version, vault_id, nonce, ct}`: XChaCha20-Poly1305 with a key from HKDF-SHA256 of the home vault's
+  key (info `pass/drafts-key/v1`), associated data `pass/drafts/v1:<vault id>`. So it opens only while the vault is
+  unlocked and only for this vault. A home vault's key changes with a new master password; a file under an earlier key
+  (the vault remembers those) still opens and is sealed again right away. The new key is used only once a vault file with it
+  is stored (`Vault::drafts_vault_saved`), so a save that failed never leaves drafts nobody can open. Somebody who can
+  write to the device can put an older drafts file of the same vault back (replay): it opens, and shows edits and
+  passwords that were deleted since. Nothing of it is applied by itself, and it reveals nothing without the vault's key.
+* **Unreadable.** A file that doesn't open is set aside (`.damaged`), never blocks an unlock and is tried again at the
+  next ones: an older vault file may only lack the key. It goes once it was read, with "Clear", at a sign-out from the
+  account, with the vault's local data, or after 30 days.
+* **Drafts.** At most 10, 512 KiB each, for 7 days: the item, its version when it was loaded, and only the edited values with
+  the loaded ones they replace. An item changed meanwhile goes through the editor's usual conflict question; nothing is applied by
+  itself. Only for vaults the account may edit and whose secrets it may see: a draft never shows a fill-only secret. Deleted
+  when saved, discarded or expired, when the item is deleted for good (an item this copy of the vault doesn't know keeps
+  its draft), when that right is gone and when the vault is left: right away or, while locked, at the next unlock, and after a
+  answer of the backend that listed the vault for this account before and no longer does (never because it can't be reached or
+  asked, or the account is signed out or another one, nor while an organisation's sign-in rules hold vaults back). An 11th draft removes the
+  oldest without a word, and so does a file that would get larger than 8 MiB.
+* **Recently generated.** The last 50 for 30 days, recorded when copied or filled: time, where, the site, and (worked out
+  when the list is read) the item that has it. Never a PIN, a master password or a recovery code. The list has no
+  passwords; showing or copying one is a reveal under the same rules as an item's password. 20 of the 50 are for what the
+  browser extension used, 30 for the app's own: neither pushes out the other's. The site is what the browser reported
+  for the tab, and is shown as that.
+* **Age and the clock.** Nothing goes by age while the clock is more than 3 days ahead of the last one or more than a day
+  behind it, until a second look on another day finds the new time too (after a clock that was behind: within 30 days).
+* **Known limit.** When a list entry is pointed at another vault file, the drafts file of the vault it had stays: it is used
+  again if that vault comes back, and nothing deletes it otherwise.
+* **Order.** The app hands over an edit while it is typed; the agent writes it before it answers (`agent/src/drafts.rs`), so
+  a lock has nothing to ask for. A write that failed is tried again before the lock, and never stops it. A password
+  generated while the vault is locked waits in memory (at most 5 of the app's and 5 of the extension's, for 12 hours) for the
+  next unlock of the same vault.
+* **Wiped** with the vault's local copy (removed from the list, account vault deleted or reset). A sign-out that leaves the
+  vault file leaves this file too: it is sealed with the same vault's key.
+
 
 ## 13. Usage counts: the most used logins first (`Core/core/src/usage.rs`)
 

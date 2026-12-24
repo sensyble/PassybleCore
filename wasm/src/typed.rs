@@ -204,7 +204,7 @@ impl BrowserHost {
     }
 
     /// The unlocked vault without counting as a use (the breach checks run on their own).
-    fn quiet_vault(&self) -> Result<Arc<Vault>, RpcError> {
+    pub(crate) fn quiet_vault(&self) -> Result<Arc<Vault>, RpcError> {
         if !self.has_vault() {
             return Err(no_vault());
         }

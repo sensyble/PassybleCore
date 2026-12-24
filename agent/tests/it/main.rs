@@ -11,6 +11,7 @@ mod ai_linked;
 mod app_window;
 #[cfg(feature = "native")]
 mod cli;
+mod drafts;
 #[cfg(feature = "native")]
 mod file_races;
 #[cfg(feature = "native")]

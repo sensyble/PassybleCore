@@ -602,5 +602,9 @@
   "import.cxf.field.generated_password": "Contraseña generada",
   "export.cxf.skip.counter": "la llave de acceso ha contado sus inicios de sesión, y eso no se puede pasar a otra app",
   "export.cxf.skip.ssh_key": "la clave SSH está protegida con una frase de contraseña o es de un tipo que no se puede exportar",
-  "export.cxf.skip.files": "todavía no se pueden exportar archivos adjuntos en este formato"
+  "export.cxf.skip.files": "todavía no se pueden exportar archivos adjuntos en este formato",
+  "drafts.gone": "esta entrada ya no existe",
+  "drafts.invalid": "no se puede leer este cambio sin guardar",
+  "drafts.too_large": "este cambio sin guardar es demasiado grande para conservarlo",
+  "drafts.not_home": "los cambios sin guardar solo se conservan con tu propia bóveda"
 }

@@ -133,6 +133,7 @@ fn forget_here(app: &AppHandle, entry: &VaultEntry, delete_file: bool) -> Res<()
             .ok_or_else(|| tr!("errors.vault_not_listed"))
     })?;
     settings::remove_kept_list(&entry.id);
+    crate::drafts::remove(&state, entry);
     crate::hello::remove(&entry.id);
     if let Some(webdav) = &entry.webdav {
         settings::delete_webdav_password(&entry.id, webdav, false);

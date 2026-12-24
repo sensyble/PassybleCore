@@ -42,6 +42,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "generate.options",
     "generate.username",
     "generate.copy",
+    "generate.used",
     "vaults.list",
     "vaults.pins",
     "vaults.own",

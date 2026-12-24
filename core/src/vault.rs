@@ -25,6 +25,7 @@ use crate::{now_ms, PassError, Result};
 
 mod account;
 mod contacts;
+mod drafts;
 #[cfg(test)]
 pub(crate) use contacts::test_home_pinning;
 mod field_merge;
@@ -560,6 +561,9 @@ struct Inner {
     /// This device's breach-watch state ([`VaultFile::breach_watch`]); local file only. `None`
     /// until first used.
     breach_watch: Option<crate::breach_watch::BreachWatchState>,
+    /// Home vault: unsaved edits and recently generated passwords, in a file of their own
+    /// (`vault/drafts.rs`), never in this one.
+    drafts: crate::drafts::DraftsState,
     /// File attachments kept on this device: blobs waiting for upload, the garbage collector's
     /// map ([`VaultFile::local_files`]), and in memory only the staged blobs and the local cache.
     files: crate::attachments::FilesState,
@@ -2164,6 +2168,7 @@ impl Inner {
             previous.push((key, sealed));
         }
         self.previous_keys = previous;
+        self.drafts.vault_key_changes(&self.vk);
         self.vk = new_vk;
         self.key_check = key_check;
         for record in self.records.values_mut() {
@@ -2562,6 +2567,7 @@ impl Vault {
             sync: None,
             pending_members: BTreeMap::new(),
             breach_watch: None,
+            drafts: Default::default(),
             files: Default::default(),
             revision: 0,
             previous_keys: Vec::new(),
@@ -2651,6 +2657,7 @@ impl Vault {
             sync: file.sync,
             pending_members,
             breach_watch,
+            drafts: Default::default(),
             files: crate::attachments::FilesState::with_local(local_files),
             revision: 0,
             previous_keys,

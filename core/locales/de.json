@@ -595,5 +595,9 @@
   "import.cxf.field.generated_password": "Erzeugtes Passwort",
   "export.cxf.skip.counter": "der Passkey hat seine Anmeldungen gezählt, das lässt sich nicht in eine andere App übertragen",
   "export.cxf.skip.ssh_key": "der SSH-Schlüssel ist mit einer Passphrase geschützt oder von einem Typ, der sich nicht exportieren lässt",
-  "export.cxf.skip.files": "angehängte Dateien können in diesem Format noch nicht exportiert werden"
+  "export.cxf.skip.files": "angehängte Dateien können in diesem Format noch nicht exportiert werden",
+  "drafts.gone": "dieser Eintrag existiert nicht mehr",
+  "drafts.invalid": "diese nicht gespeicherte Änderung kann nicht gelesen werden",
+  "drafts.too_large": "diese nicht gespeicherte Änderung ist zu groß, um sie aufzubewahren",
+  "drafts.not_home": "nicht gespeicherte Änderungen werden nur bei deinem eigenen Tresor aufbewahrt"
 }

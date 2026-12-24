@@ -348,6 +348,7 @@ impl BrowserHost {
 
 /// One open shared vault ([`BrowserHost::open_shared`]). The extension keeps its file (IndexedDB,
 /// like the home vault's) and syncs it with the server itself.
+#[derive(Clone)]
 pub struct SharedVault {
     vault: Arc<Vault>,
     home: Arc<Vault>,
