@@ -32,6 +32,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "notes.get",
     "items.list",
     "items.get",
+    "items.version",
     "items.reveal",
     "attachments.list",
     "attachments.read",

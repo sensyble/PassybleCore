@@ -715,9 +715,10 @@ impl Agent {
     /// copy and closes (after saving) the ones no longer listed; locked, the list waits for the
     /// next unlock. Not activity.
     pub fn set_linked_vaults(&self, list: Vec<LinkedVaultConfig>) {
-        let (dropped, kept): (Vec<(PathBuf, OpenShared)>, Vec<OpenShared>) = {
+        let (dropped, kept, unlisted): (Vec<(PathBuf, OpenShared)>, Vec<OpenShared>, bool) = {
             let mut state = self.state();
             let linked = &mut state.linked;
+            let kept_lists = linked.kept.len();
             let keys: Vec<String> = list.iter().map(|c| c.key.clone()).collect();
             let (keep, drop): (Vec<OpenShared>, Vec<OpenShared>) = std::mem::take(&mut linked.open)
                 .into_iter()
@@ -736,7 +737,7 @@ impl Agent {
                     .any(|(k, rt)| keys.contains(k) && rt.vault_id.as_deref() == Some(&r.id))
             });
             linked.runtime.retain(|k, _| keys.contains(k));
-            (drop, linked.open.clone())
+            (drop, linked.open.clone(), linked.kept.len() != kept_lists)
         };
         for o in kept {
             if let Some(config) = list.iter().find(|c| c.key == o.key) {
@@ -753,9 +754,13 @@ impl Agent {
         }
         if !self.is_locked() {
             self.open_linked();
+            self.announce_changes();
         } else {
             // A start: the list came after the home vault's kept list.
             self.restore_shared_kept_lists();
+            if unlisted {
+                self.ui.lists_changed();
+            }
         }
     }
 
@@ -831,22 +836,25 @@ impl Agent {
     /// id. `InvalidPassword` while locked.
     pub fn add_session_vault(&self, name: &str, vault: Arc<Vault>) -> Result<(), PassError> {
         let id = vault.vault_id();
-        let mut state = self.state();
-        if state.vault.is_none() {
-            return Err(PassError::InvalidPassword);
+        {
+            let mut state = self.state();
+            if state.vault.is_none() {
+                return Err(PassError::InvalidPassword);
+            }
+            let vault_ref = VaultRef {
+                id: id.clone(),
+                name: name.to_string(),
+                home: false,
+                kind: VaultKind::Emergency,
+                role: None,
+                can_edit: false,
+                can_reveal: true,
+            };
+            let session = &mut state.linked.session;
+            session.retain(|(r, _)| r.id != id);
+            session.push((vault_ref, vault));
         }
-        let vault_ref = VaultRef {
-            id: id.clone(),
-            name: name.to_string(),
-            home: false,
-            kind: VaultKind::Emergency,
-            role: None,
-            can_edit: false,
-            can_reveal: true,
-        };
-        let session = &mut state.linked.session;
-        session.retain(|(r, _)| r.id != id);
-        session.push((vault_ref, vault));
+        self.announce_changes();
         Ok(())
     }
 
@@ -1017,6 +1025,7 @@ impl Agent {
             .linked
             .session
             .retain(|(r, _)| r.id != vault_id);
+        self.announce_changes();
     }
 
     /// The home vault's [`VaultRef`]; `None` while locked.
@@ -1568,6 +1577,12 @@ impl Agent {
             }
         }
         self.ui.vault_changed();
+        // Locked too: its kept list went with it.
+        if self.is_locked() {
+            self.ui.lists_changed();
+        } else {
+            self.announce_changes();
+        }
     }
 
     /// Moves (`remove`) or copies item `item_id` into the open vault `target_vault_id`, and
@@ -1809,6 +1824,7 @@ impl Agent {
         // It still isn't the current one.
         self.state().linked.set_error(key, error);
         self.ui.vault_changed();
+        self.announce_changes();
         Ok(())
     }
 

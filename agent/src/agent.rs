@@ -389,7 +389,7 @@ pub struct Agent {
     /// The open vaults and their [`Vault::revision`] when [`Ui::lists_changed`] was last
     /// considered ([`Agent::announce_changes`]). Empty while locked. Lock order: taken last, never
     /// while holding `state`.
-    announced: Mutex<Vec<(Weak<Vault>, u64)>>,
+    announced: Mutex<Vec<(Weak<Vault>, u64, VaultRef)>>,
     /// The connector for AI tools: grants, the log of recent requests, denials (`ai.rs`).
     /// Lock order: never held while taking `state`.
     pub(crate) ai: Mutex<crate::ai::AiState>,
@@ -1841,25 +1841,16 @@ impl Agent {
     }
 
     /// Tells the UI ([`Ui::lists_changed`]) when an open vault's contents changed since the last
-    /// call: an edit (in a window or from the extension), a merge of a synced or replaced file, or
-    /// another set of open vaults. Event-driven, so the extension asks again at once instead of
-    /// polling. Usage counts and sync bookkeeping don't move [`Vault::revision`] and are not
-    /// told. Nothing while locked (`lock_state` says that). Call without holding `state`.
+    /// call: an edit (in a window or from the extension), a merge of a synced or replaced file,
+    /// another set of open vaults, or what the user may do in one of them (its name, their role).
+    /// Event-driven, so the extension asks again at once instead of polling. Usage counts and
+    /// sync bookkeeping don't move [`Vault::revision`] and are not told. Nothing while locked
+    /// (`lock_state` says that). Call without holding `state`.
     pub(crate) fn announce_changes(&self) {
-        let vaults: Vec<Arc<Vault>> = {
-            let state = self.state();
-            match &state.vault {
-                Some(home) => std::iter::once(home.clone())
-                    .chain(state.linked.open.iter().map(|o| o.vault.clone()))
-                    .chain(state.linked.session.iter().map(|(_, v)| v.clone()))
-                    .collect(),
-                None => Vec::new(),
-            }
-        };
-        // Outside the state lock: each vault takes its own.
-        let now: Vec<(Weak<Vault>, u64)> = vaults
+        let vaults = self.open_vaults();
+        let now: Vec<(Weak<Vault>, u64, VaultRef)> = vaults
             .iter()
-            .map(|v| (Arc::downgrade(v), v.revision()))
+            .map(|(r, v)| (Arc::downgrade(v), v.revision(), r.clone()))
             .collect();
         let changed = {
             let mut last = self.announced.lock().unwrap_or_else(|p| p.into_inner());
@@ -1867,7 +1858,7 @@ impl Agent {
                 && last
                     .iter()
                     .zip(&now)
-                    .all(|((a, ra), (b, rb))| Weak::ptr_eq(a, b) && ra == rb);
+                    .all(|((a, ra, va), (b, rb, vb))| Weak::ptr_eq(a, b) && ra == rb && va == vb);
             if same {
                 return;
             }
