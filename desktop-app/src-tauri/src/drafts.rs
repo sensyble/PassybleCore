@@ -4,12 +4,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use pass_agent::Agent;
 use pass_core::{DraftInput, DraftSummary, GeneratedSource, PassError};
 use serde_json::{json, Value};
 use tauri::State;
 
+use crate::settings::VaultEntry;
 use crate::state::{AppState, VAULT_LOCKED};
 use crate::{clipboard, settings};
 
@@ -36,6 +37,8 @@ pub fn drafts_list(state: AppState_<'_>) -> Res<Vec<DraftSummary>> {
     state.require_agent()?.drafts().map_err(failed)
 }
 
+/// With its values, for the editor: under the rules of `get_item_for_edit` (only a vault the user may
+/// edit and whose secrets they may see), which asks for no confirmation of its own.
 #[tauri::command]
 pub fn draft_open(state: AppState_<'_>, id: String) -> Res<Value> {
     let agent = state.require_agent()?;
@@ -100,65 +103,120 @@ pub fn record(state: &AppState, password: &str, source: GeneratedSource) {
     }
 }
 
-// The files: `%LOCALAPPDATA%\Pass\drafts\<vault id>.bin`.
+// The files: `%LOCALAPPDATA%\Pass\drafts\<vault id>.bin` (`pass_agent::drafts_files`). The vault id is
+// the one in the vault file, not the id of the settings entry: an entry can point at another file later.
 
-fn dir() -> PathBuf {
+/// How long a file that couldn't be read is kept, and what a write that was cut off left behind.
+const LEFTOVER_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+pub fn dir() -> PathBuf {
     settings::local_dir().join("drafts")
 }
 
-fn file_in(dir: &Path, vault_id: &str, extension: &str) -> PathBuf {
-    let safe: String = vault_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    dir.join(format!("{safe}.{extension}"))
+/// The ids of the vaults `entry` has or had: the one seen at its last unlock and the one in its file.
+fn ids_of(entry: &VaultEntry) -> Vec<String> {
+    let in_file = std::fs::read(&entry.path)
+        .ok()
+        .and_then(|file| pass_agent::vault_id_of(&file));
+    let mut ids: Vec<String> = entry.vault_id.clone().into_iter().chain(in_file).collect();
+    ids.dedup();
+    ids
 }
 
-pub fn path(vault_id: &str) -> PathBuf {
-    file_in(&dir(), vault_id, "bin")
+/// Those that no entry in `others` has: the same vault may be listed twice.
+fn only_of(entry: &VaultEntry, others: &[VaultEntry]) -> Vec<String> {
+    let taken: Vec<String> = others
+        .iter()
+        .filter(|o| o.id != entry.id)
+        .flat_map(ids_of)
+        .collect();
+    let mut ids = ids_of(entry);
+    ids.retain(|id| !taken.contains(id));
+    ids
+}
+
+fn mark(dir: &Path, vault_id: &str) -> PathBuf {
+    pass_agent::drafts_file(dir, vault_id).with_extension("removed")
 }
 
 fn remove_in(dir: &Path, vault_id: &str) {
-    // The file, the one set aside, the agent's temporary files, and the mark last.
-    for extension in ["bin", "bin.damaged", "vault.tmp", "bin.vault.tmp", "removed"] {
-        let _ = std::fs::remove_file(file_in(dir, vault_id, extension));
+    for path in pass_agent::drafts_files(dir, vault_id) {
+        let _ = std::fs::remove_file(path);
+    }
+    let _ = std::fs::remove_file(mark(dir, vault_id));
+}
+
+/// The files of a vault taken off this PC, with its other data here, and what the agent still has of it
+/// in memory. Before its vault file is deleted, which names it.
+pub fn remove(state: &AppState, entry: &VaultEntry) {
+    for id in only_of(entry, &state.settings().vaults) {
+        if let Some(agent) = state.agent() {
+            agent.forget_drafts(&id);
+        }
+        remove_in(&dir(), &id);
     }
 }
 
-/// A vault's file, with its other data on this PC. When the vault is the agent's, also what the agent
-/// still has of it in memory.
-pub fn remove(agent: Option<&Agent>, vault_id: &str) {
-    let path = path(vault_id);
-    if let Some(agent) = agent.filter(|a| a.config().drafts.as_ref() == Some(&path)) {
-        agent.forget_drafts();
-    }
-    remove_in(&dir(), vault_id);
-}
-
-/// A vault taken off the list: its file goes after the undo window, or at the next start if Pass
+/// A vault taken off the list: its files go after the undo window, or at the next start if Pass
 /// exits first ([`sweep`]).
-pub fn mark_removed(vault_id: &str) {
-    if path(vault_id).exists() {
-        let _ = std::fs::write(file_in(&dir(), vault_id, "removed"), b"");
+pub fn mark_removed(state: &AppState, entry: &VaultEntry) {
+    mark_in(&dir(), &only_of(entry, &state.settings().vaults));
+}
+
+fn mark_in(dir: &Path, ids: &[String]) {
+    for id in ids {
+        if pass_agent::drafts_files(dir, id).iter().any(|p| p.exists()) {
+            let _ = std::fs::write(mark(dir, id), b"");
+        }
     }
 }
 
-pub fn unmark_removed(vault_id: &str) {
-    let _ = std::fs::remove_file(file_in(&dir(), vault_id, "removed"));
+pub fn unmark_removed(entry: &VaultEntry) {
+    for id in ids_of(entry) {
+        let _ = std::fs::remove_file(mark(&dir(), &id));
+    }
 }
 
-/// Removes the marked files. Never one whose vault is only missing from the list: the settings file
-/// may have been reset.
-pub fn sweep(listed: &[String]) {
-    sweep_in(&dir(), listed);
+/// Removes the marked files and old leftovers. Never one whose vault is only missing from the list: the
+/// settings file may have been reset.
+pub fn sweep(listed: &[VaultEntry]) {
+    let ids: Vec<String> = listed.iter().flat_map(ids_of).collect();
+    sweep_in(&dir(), &ids);
+    remove_leftovers();
 }
 
 fn sweep_in(dir: &Path, listed: &[String]) {
     for id in crate::undo::removed_marks(dir) {
-        if listed.contains(&id) {
-            let _ = std::fs::remove_file(file_in(dir, &id, "removed"));
+        let marked = mark(dir, &id);
+        if listed.iter().any(|l| mark(dir, l) == marked) {
+            let _ = std::fs::remove_file(marked);
         } else {
             remove_in(dir, &id);
+        }
+    }
+}
+
+/// After each unlock and at the start: files set aside as unreadable, and temporary ones, that are old.
+pub fn remove_leftovers() {
+    delete_in(&dir(), &["damaged", "tmp"], LEFTOVER_KEEP);
+}
+
+/// Signed out of the account, here or from another device: nobody will be able to say what an
+/// unreadable file has. The readable ones stay with their vault files.
+pub fn remove_damaged() {
+    delete_in(&dir(), &["damaged"], Duration::ZERO);
+}
+
+fn delete_in(dir: &Path, extensions: &[&str], older_than: Duration) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let extension = path.extension().and_then(|e| e.to_str());
+        let modified = entry.metadata().and_then(|m| m.modified()).ok();
+        let old = modified
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age >= older_than);
+        if extension.is_some_and(|e| extensions.contains(&e)) && (old || older_than.is_zero()) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -167,36 +225,108 @@ fn sweep_in(dir: &Path, listed: &[String]) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_a_removed_vaults_file_is_swept() {
-        let dir = std::env::temp_dir().join(format!("pass-drafts-sweep-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in [
-            "kept.bin",
-            "gone.bin",
-            "gone.bin.damaged",
-            "gone.removed",
-            "back.bin",
-            "back.removed",
-        ] {
-            std::fs::write(dir.join(name), b"x").unwrap();
+    /// An empty folder that goes with the test.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let dir = std::env::temp_dir().join(format!("pass-drafts-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Folder(dir)
         }
-        sweep_in(&dir, &["back".to_string()]);
-        let mut left: Vec<String> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["back.bin", "kept.bin"]);
-        let _ = std::fs::remove_dir_all(&dir);
+
+        fn put(&self, names: &[&str]) {
+            for name in names {
+                std::fs::write(self.0.join(name), b"x").unwrap();
+            }
+        }
+
+        fn names(&self) -> Vec<String> {
+            let entries = std::fs::read_dir(&self.0).unwrap();
+            let mut names: Vec<String> = entries
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        }
+
+        fn age(&self, name: &str, days: u64) {
+            let file = std::fs::File::options().write(true).open(self.0.join(name)).unwrap();
+            let at = std::time::SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+            file.set_modified(at).unwrap();
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn only_a_removed_vaults_files_are_swept() {
+        let f = Folder::new("sweep");
+        // The names the file store and the agent really use.
+        f.put(&["kept.bin", "kept.vault.tmp", "back.bin", "back.removed"]);
+        f.put(&["gone.bin", "gone.bin.damaged", "gone.vault.tmp", "gone.bin.vault.tmp", "gone.removed"]);
+        sweep_in(&f.0, &["back".to_string()]);
+        assert_eq!(f.names(), ["back.bin", "kept.bin", "kept.vault.tmp"]);
+        // Also when only the damaged one exists.
+        f.put(&["gone.bin.damaged"]);
+        mark_in(&f.0, &["gone".to_string(), "never".to_string()]);
+        assert!(f.names().contains(&"gone.removed".to_string()));
+        assert!(!f.names().contains(&"never.removed".to_string()));
+        sweep_in(&f.0, &[]);
+        assert_eq!(f.names(), ["back.bin", "kept.bin", "kept.vault.tmp"]);
+    }
+
+    #[test]
+    fn an_unreadable_file_goes_with_the_sign_out_or_after_30_days() {
+        let f = Folder::new("damaged");
+        let all = ["a.bin", "a.bin.damaged", "a.vault.tmp", "b.bin.damaged", "b.bin.vault.tmp"];
+        f.put(&all);
+        for name in ["a.bin", "a.vault.tmp", "b.bin.damaged"] {
+            f.age(name, 31);
+        }
+        f.age("a.bin.damaged", 29);
+        delete_in(&f.0, &["damaged", "tmp"], LEFTOVER_KEEP);
+        assert_eq!(f.names(), ["a.bin", "a.bin.damaged", "b.bin.vault.tmp"]);
+        delete_in(&f.0, &["damaged"], Duration::ZERO);
+        assert_eq!(f.names(), ["a.bin", "b.bin.vault.tmp"]);
+    }
+
+    #[test]
+    fn the_files_are_the_vaults_not_the_list_entrys() {
+        let f = Folder::new("ids");
+        let entry = |id: &str, seen: Option<&str>, in_file: &str| {
+            let path = f.0.join(format!("{id}.vault"));
+            std::fs::write(&path, json!({ "vault_id": in_file }).to_string()).unwrap();
+            VaultEntry {
+                id: id.into(),
+                path,
+                vault_id: seen.map(str::to_string),
+                ..Default::default()
+            }
+        };
+        let moved = entry("moved", Some("vault-a"), "vault-b");
+        let fresh = entry("fresh", None, "vault-c");
+        let twin = entry("twin", Some("vault-b"), "vault-b");
+        assert_eq!(ids_of(&fresh), ["vault-c"]);
+        assert_eq!(ids_of(&twin), ["vault-b"]);
+        assert_eq!(only_of(&moved, &[fresh.clone()]), ["vault-a", "vault-b"]);
+        // Listed twice: the other entry still needs it. Its own entry doesn't count.
+        assert_eq!(only_of(&moved, &[moved.clone(), twin]), ["vault-a"]);
     }
 
     #[test]
     fn a_vault_id_never_leaves_the_folder() {
         let dir = Path::new("drafts");
-        assert_eq!(file_in(dir, "a-1_B", "bin"), dir.join("a-1_B.bin"));
-        assert_eq!(file_in(dir, "../..\\x", "bin"), dir.join("x.bin"));
+        assert_eq!(mark(dir, "a-1_B"), dir.join("a-1_B.removed"));
+        for path in pass_agent::drafts_files(dir, "../..\\x") {
+            assert_eq!(path.parent(), Some(dir));
+        }
+        assert_eq!(pass_agent::drafts_file(dir, "../..\\x"), dir.join("x.bin"));
     }
 
     #[test]

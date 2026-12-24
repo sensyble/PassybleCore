@@ -27,13 +27,14 @@ pub fn is_signed_out(e: &PassError) -> bool {
 }
 
 /// Puts the sync status into the "signed out" state and tells the windows. The vault's list kept
-/// on disk for the next start is deleted (`Agent::forget_kept_list`): a device signed out from
+/// on disk for the next start is deleted (`Agent::forget_kept_list`), and drafts files nobody could read: a device signed out from
 /// another one may be lost or stolen.
 pub fn mark_signed_out(app: &AppHandle) {
     let state = app_state(app);
     if let Some(agent) = state.agent() {
         agent.forget_kept_list();
     }
+    crate::drafts::remove_damaged();
     let status = {
         let mut status = lock(&state.sync);
         status.signed_out = true;
