@@ -1109,12 +1109,15 @@ pub async fn org_vault_create(
     .await
 }
 
+/// `access_version`: of the list the person changed, as the page got it. The registry read here is
+/// newer, so its version would always match and refuse nothing.
 #[tauri::command]
 pub async fn org_vault_access(
     app: AppHandle,
     org: String,
     vault_id: String,
     access: Vec<Value>,
+    access_version: Option<String>,
 ) -> Res<Value> {
     blocking(move || {
         vaults_changeable(&app, &org)?;
@@ -1125,7 +1128,9 @@ pub async fn org_vault_access(
         roles_of(entry)?;
         let service_id = service_id(entry)?;
         let members = with_api(&app, |api, _| api.members(&org))?;
-        with_api(&app, |api, _| api.set_access(&org, &service_id, &access))?;
+        with_api(&app, |api, _| {
+            api.set_access(&org, &service_id, &access, access_version.as_deref())
+        })?;
         let mut people = org_people(&app, &agent, &org, &members);
         if let Some(info) = agent.shared_vault(&vault_id).and_then(|v| v.shared_info()) {
             for m in info.members {

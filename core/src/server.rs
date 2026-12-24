@@ -2012,6 +2012,29 @@ mod tests {
             other => panic!("{other:?}"),
         }
 
+        // At sign-up there is no password to reset: the server's own sentence says what to ask for.
+        let url = answer_once(
+            "503 Service Unavailable",
+            "signup_email_unavailable",
+            "this server can't send you an invite; ask for an account",
+        );
+        match server_signup(
+            url,
+            String::new(),
+            "a@example.com".into(),
+            String::new(),
+            vec![],
+        ) {
+            Err(PassError::Network(m)) => {
+                assert!(
+                    m.ends_with("can't send you an invite; ask for an account"),
+                    "{m}"
+                );
+                assert!(!m.contains("reset"), "{m}");
+            }
+            other => panic!("{other:?}"),
+        }
+
         let url = answer_once(
             "400 Bad Request",
             "unknown_language",

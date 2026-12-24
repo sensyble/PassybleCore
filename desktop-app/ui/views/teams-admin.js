@@ -9,7 +9,6 @@ import {
   accessSummary,
   activityActor,
   activityText,
-  changedAccess,
   csvForService,
   csvInviteRows,
   csvPreview,
@@ -19,6 +18,7 @@ import {
   MAX_AUTO_LOCK,
   memberActions,
   memberPasswordChoices,
+  mergeAccess,
   offboardSummary,
   orgActivity,
   orgDepartments,
@@ -30,6 +30,7 @@ import {
   policyChange,
   policyFields,
   policyForm,
+  saveAccess,
   seatsFull,
   seatsText,
   setGrant,
@@ -125,22 +126,28 @@ export class OrgAdminView {
     else toast(errorText(e), "error");
   }
 
-  async reload({ quiet = false } = {}) {
+  /** Everything the page shows, as the service has it now. */
+  async load() {
     const org = this.org.id;
+    const [overview, members, policies, departments] = await Promise.all([
+      invoke("org_overview", { org }),
+      invoke("org_members", { org }),
+      invoke("org_policies", { org }).catch((e) => ({ failed: errorText(e) })),
+      this.family ? [] : invoke("org_departments", { org }).catch(() => null),
+    ]);
+    const { members: people, invites } = orgPeople(members);
+    return { overview, members: people, invites, departments: orgDepartments(departments || overview), vaults: orgVaults(overview), policies };
+  }
+
+  async reload({ quiet = false } = {}) {
     const seq = this.reloadSeq = (this.reloadSeq || 0) + 1;
     const old = () => this.destroyed || seq !== this.reloadSeq;
     try {
-      const [overview, members, policies, departments] = await Promise.all([
-        invoke("org_overview", { org }),
-        invoke("org_members", { org }),
-        invoke("org_policies", { org }).catch((e) => ({ failed: errorText(e) })),
-        this.family ? [] : invoke("org_departments", { org }).catch(() => null),
-      ]);
+      const data = await this.load();
       if (old()) return;
-      const { members: people, invites } = orgPeople(members);
-      this.data = { overview, members: people, invites, departments: orgDepartments(departments || overview), vaults: orgVaults(overview), policies };
+      this.data = data;
       // The role may have changed meanwhile (the ownership was handed over).
-      if (overview && overview.role) this.org = { ...this.org, role: overview.role };
+      if (data.overview && data.overview.role) this.org = { ...this.org, role: data.overview.role };
     } catch (e) {
       if (old()) return;
       if (!quiet || !this.data) mount(this.el, retryRow(errorText(e), () => this.reload()));
@@ -157,7 +164,7 @@ export class OrgAdminView {
   }
 
   changed() {
-    this.reload({ quiet: true });
+    this.reloading = this.reload({ quiet: true });
     this.loadActivity();
     if (this.hooks.onChanged) this.hooks.onChanged();
   }
@@ -182,7 +189,7 @@ export class OrgAdminView {
   }
 
   /**
-   * Several changes one after the other, `[{ cmd, args, done }]`. When one fails, the ones before it stay done
+   * Several changes one after the other, `[{ cmd, args, done, start? }]`. When one fails, the ones before it stay done
    * (`done()` ran, the page reloads) and the error goes to the dialog. Resolves the people left out of access.
    */
   async sendAll(steps) {
@@ -190,6 +197,7 @@ export class OrgAdminView {
     let sent = 0;
     try {
       for (const s of steps) {
+        if (s.start) s.start();
         const r = await this.send(s.cmd, s.args);
         s.done();
         sent += 1;
@@ -393,7 +401,7 @@ export class OrgAdminView {
     // One vault that fails doesn't stop the others.
     for (const v of vaults) {
       try {
-        const r = await this.send("org_vault_access", { vaultId: vaultId(v), access: v.access });
+        const r = await this.send("org_vault_access", { vaultId: vaultId(v), access: v.access, accessVersion: v.access_version });
         updated += (r && r.vaults_updated) || 0;
         left.push(...((r && r.needs_compare) || []));
       } catch (e) {
@@ -874,8 +882,13 @@ export class OrgAdminView {
         rowButton(t("admin.vault_new"), () => this.newVault(), "tonal")));
   }
 
-  matrixTable(columns, grants) {
-    const subjects = matrixSubjects({ members: this.data.members, departments: this.data.departments, kind: this.org.kind });
+  /** `notes`: per vault, what somebody else's change made differ (`mergeAccess`); those rows come first. */
+  matrixTable(columns, grants, notes = {}) {
+    const noteOf = (column, key) => (notes[column] || {})[key];
+    const marked = (s) => columns.some((c) => noteOf(c.id, s.key));
+    const all = matrixSubjects({ members: this.data.members, departments: this.data.departments, kind: this.org.kind });
+    const subjects = [...all.filter(marked), ...all.filter((s) => !marked(s))];
+    const roleText = (role) => (role ? roleLabel(role) : t("admin.no_access"));
     const selects = [];
     const table = h("table", { class: "teams-table matrix" },
       h("thead", {}, h("tr", {},
@@ -891,7 +904,11 @@ export class OrgAdminView {
           // A share between people has no departments and no "everyone".
           sel.disabled = c.direct && !s.key.startsWith("account:");
           selects.push({ sel, key: s.key, column: c.id });
-          return h("td", {}, sel);
+          const note = noteOf(c.id, s.key);
+          if (!note) return h("td", {}, sel);
+          const id = `access-note-${selects.length}`;
+          sel.setAttribute("aria-describedby", id);
+          return h("td", {}, sel, h("div", { class: "access-note", id, text: "saved" in note ? t("admin.access_saved_now", { role: roleText(note.saved) }) : t("admin.access_was", { role: roleText(note.was) }) }));
         })))));
     const read = () => {
       const out = {};
@@ -902,26 +919,59 @@ export class OrgAdminView {
     return { el: h("div", { class: "teams-table-wrap" }, table), read };
   }
 
-  accessMatrix(vaults) {
+  /** `earlier`: `{ base, chosen }` of this dialog when somebody else changed the access before it was saved. */
+  async accessMatrix(vaults, earlier = null) {
     const columns = vaults.map((v) => ({ id: vaultId(v), name: vaultName(v), direct: v.kind === "direct" }));
-    const before = {};
-    for (const v of vaults) before[vaultId(v)] = v.access || [];
-    const matrix = this.matrixTable(columns, before);
-    formDialog({
+    const state = { base: {}, version: {}, sent: {} };
+    const shown = {};
+    const notes = {};
+    for (const v of vaults) {
+      const id = vaultId(v);
+      state.base[id] = shown[id] = v.access || [];
+      state.version[id] = v.access_version;
+      if (earlier) ({ access: shown[id], notes: notes[id] } = mergeAccess(earlier.base[id], earlier.chosen[id], v.access));
+    }
+    const matrix = this.matrixTable(columns, shown, notes);
+    let again = null;
+    await formDialog({
       title: vaults.length === 1 ? t("admin.access_title", { vault: vaultName(vaults[0]) }) : t("admin.access_matrix"),
       iconName: "users",
       cls: "wide",
-      body: [h("p", { class: "muted", text: t("admin.access_text") }), matrix.el, h("p", { class: "faint", text: t("admin.access_rotation_note") }),
-        riskBanners(this.risks((r) => columns.some((c) => c.id === r.vault_id)))],
+      body: [
+        earlier
+          ? h("div", { class: "banner warn", role: "alert" }, icon("alert"), h("span", { class: "grow", text: t("admin.access_changed") }))
+          : h("p", { class: "muted", text: t("admin.access_text") }),
+        matrix.el,
+        h("p", { class: "faint", text: t("admin.access_rotation_note") }),
+        riskBanners(this.risks((r) => columns.some((c) => c.id === r.vault_id))),
+      ],
       onSubmit: async () => {
-        const changes = changedAccess(before, matrix.read());
-        const left = await this.sendAll(changes.map((c) => ({
-          cmd: "org_vault_access", args: { vaultId: c.vaultId, access: c.access }, done: () => { before[c.vaultId] = c.access; },
-        })));
-        toast(changes.length ? tn("admin.access_saved", changes.length) : t("settings.no_changes"));
-        this.needsCompare(left);
+        const chosen = matrix.read();
+        let fresh = null;
+        const r = await saveAccess(state, chosen, {
+          sendAll: (steps) => this.sendAll(steps),
+          load: async () => {
+            fresh = await this.load();
+            return Object.fromEntries(fresh.vaults.filter((v) => v.access).map((v) => [vaultId(v), { access: v.access, version: v.access_version }]));
+          },
+          isStale: (e) => errorText(e) === t("errors.teams_access_changed"),
+        });
+        if (r.now) {
+          // A vault that is gone, or no longer managed here, can't be shown again.
+          const rest = columns.map((c) => fresh.vaults.find((v) => v.access && vaultId(v) === c.id)).filter(Boolean);
+          this.data = fresh;
+          this.render();
+          if (!rest.length) throw new Error(t("errors.teams_access_changed"));
+          again = [rest, { base: state.base, chosen }];
+          return;
+        }
+        // The next dialog starts from the list, and its version, as they are now.
+        if (r.count) await this.reloading;
+        toast(r.count ? tn("admin.access_saved", r.count) : t("settings.no_changes"));
+        this.needsCompare(r.left);
       },
     });
+    if (again) await this.accessMatrix(...again);
   }
 
   newVault() {

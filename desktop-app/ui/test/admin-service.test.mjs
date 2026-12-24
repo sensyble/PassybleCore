@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  accessSummary, activityActor, activityText, csvForService, csvInviteRows, csvPreview, offboardSummary, orgActivity, orgDepartments, orgPeople, orgVaults, peopleNames,
+  accessSummary, activityActor, activityText, csvForService, csvInviteRows, csvPreview, offboardSummary, mergeAccess, orgActivity, orgDepartments, orgPeople, orgVaults, peopleNames, saveAccess,
 } from "../views/admin-model.js";
 import { savedRequest, saveRequest } from "../views/teams-model.js";
 
@@ -177,4 +177,111 @@ test("a Team's page: sections in the sidebar, who waits first, and what the butt
   assert.match(teams, /if \(this\.hooks\.onSections\) this\.hooks\.onSections\(null\);/, "leaving gives the item list back");
   const view = readFileSync(new URL("../views/vault.js", import.meta.url), "utf8");
   assert.match(view, /this\.teamsView\.focus\(\);/, "out of the search box");
+});
+
+const ana = { account: "acc_ana", role: "manage" };
+const bob = (role) => ({ account: "acc_bob", role });
+const cy = (role) => ({ account: "acc_cy", role });
+
+test("an access list somebody else changed: the picks stay, the rest follows, and what differs is named", () => {
+  const base = [ana, bob("edit"), cy("view")];
+  // Bob was taken out meanwhile and Cy's role raised; here Cy was picked to edit and a department added.
+  const chosen = [ana, bob("edit"), cy("edit"), { department: "dep_1", role: "fill" }];
+  const { access, notes } = mergeAccess(base, chosen, [ana, cy("manage"), { everyone: true, role: "fill" }]);
+  assert.deepEqual(access, [ana, cy("edit"), { everyone: true, role: "fill" }, { department: "dep_1", role: "fill" }]);
+  assert.deepEqual(notes, {
+    "account:acc_bob": { was: "edit" },
+    "account:acc_cy": { saved: "manage" },
+    "department:dep_1": { saved: null },
+    everyone: { was: null },
+  });
+  assert.deepEqual(mergeAccess(base, chosen, chosen), { access: chosen, notes: {} }, "the same change: nothing differs");
+  assert.deepEqual(mergeAccess(base, base, base), { access: base, notes: {} });
+});
+
+/** The account service's vaults with their versions, and what the page needs of itself. */
+function accessService(vaults, { versions = true } = {}) {
+  const stale = new Error("access_changed");
+  const lists = structuredClone(vaults);
+  const versionOf = (id) => (versions ? JSON.stringify(lists[id]) : undefined);
+  const puts = [];
+  const service = {
+    lists,
+    puts,
+    loads: 0,
+    fail: null,
+    state: () => ({
+      base: structuredClone(lists),
+      version: Object.fromEntries(Object.keys(lists).map((id) => [id, versionOf(id)])),
+      sent: {},
+    }),
+    page: {
+      isStale: (e) => e === stale,
+      load: async () => {
+        service.loads += 1;
+        return Object.fromEntries(Object.keys(lists).map((id) => [id, { access: structuredClone(lists[id]), version: versionOf(id) }]));
+      },
+      sendAll: async (steps) => {
+        for (const s of steps) {
+          s.start();
+          puts.push(s.args);
+          if (s.args.accessVersion !== undefined && s.args.accessVersion !== versionOf(s.args.vaultId)) throw stale;
+          lists[s.args.vaultId] = s.args.access;
+          if (service.fail) throw service.fail;
+          s.done();
+        }
+        return [];
+      },
+    },
+  };
+  return service;
+}
+
+test("access is saved against the list the dialog was opened with", async () => {
+  const s = accessService({ v1: [ana, bob("edit")], v2: [ana] });
+  const state = s.state();
+  const opened = state.version.v1;
+  s.lists.v1 = [ana];
+  const chosen = { v1: [ana, bob("edit"), cy("view")], v2: [ana, cy("view")] };
+  const r = await saveAccess(state, chosen, s.page);
+  assert.equal(s.puts[0].accessVersion, opened);
+  assert.deepEqual(r.now.v1.access, [ana], "refused: what is saved now comes back");
+  assert.deepEqual(s.lists, { v1: [ana], v2: [ana] }, "nothing was saved");
+
+  // The dialog opened again on the new list saves with its version, and Bob stays out.
+  const next = s.state();
+  const v1 = mergeAccess(state.base.v1, chosen.v1, r.now.v1.access);
+  assert.deepEqual(v1.notes, { "account:acc_bob": { was: "edit" }, "account:acc_cy": { saved: null } });
+  assert.deepEqual(await saveAccess(next, { v1: v1.access, v2: chosen.v2 }, s.page), { count: 2, left: [] });
+  assert.deepEqual(s.lists, { v1: [ana, cy("view")], v2: [ana, cy("view")] });
+});
+
+test("a newer list from this dialog's own save is not somebody else's change", async () => {
+  const s = accessService({ v1: [ana], v2: [ana] });
+  const state = s.state();
+  s.fail = new Error("offline");
+  await assert.rejects(saveAccess(state, { v1: [ana, bob("edit")], v2: [ana] }, s.page), /offline/);
+  assert.equal(s.loads, 0);
+  s.fail = null;
+  const r = await saveAccess(state, { v1: [ana, bob("view")], v2: [ana] }, s.page);
+  assert.deepEqual(r, { count: 1, left: [] });
+  assert.deepEqual(s.lists.v1, [ana, bob("view")]);
+  assert.equal(s.puts.length, 3, "refused once, then sent with the new version");
+});
+
+test("a service without versions saves as before", async () => {
+  const s = accessService({ v1: [ana] }, { versions: false });
+  const state = s.state();
+  s.lists.v1 = [ana, bob("edit")];
+  assert.deepEqual(await saveAccess(state, { v1: [ana, cy("view")] }, s.page), { count: 1, left: [] });
+  assert.equal(JSON.stringify(s.puts[0]), JSON.stringify({ vaultId: "v1", access: [ana, cy("view")] }));
+  assert.equal(s.loads, 0);
+});
+
+test("the Team page passes the list's version on, from the dialog and when a new key is made", () => {
+  const admin = read("views/teams-admin.js");
+  assert.match(admin, /state\.version\[id\] = v\.access_version;/);
+  assert.match(admin, /"org_vault_access", \{ vaultId: vaultId\(v\), access: v\.access, accessVersion: v\.access_version \}/);
+  assert.match(admin, /isStale: \(e\) => errorText\(e\) === t\("errors\.teams_access_changed"\)/);
+  assert.match(admin, /sel\.setAttribute\("aria-describedby", id\)/);
 });

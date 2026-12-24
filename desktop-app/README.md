@@ -1830,7 +1830,9 @@ shared vault on the active vault's Passyble Server.
   key is wrapped only to people whose fingerprint this user compared, kept as pins in the home vault (synced,
   sealed). The account service's "confirmed" flag counts for nothing. Access changes (`org_confirm`,
   `org_vault_create`, `org_vault_access`, `org_department_member`) add or re-key only pinned people and return the
-  others as `needs_compare` (`not_verified`, or `changed` with a loud warning); `org_members` marks each member's
+  others as `needs_compare` (`not_verified`, or `changed` with a loud warning). `org_vault_access` names the list the
+  dialog was opened with (`access_version`): if somebody else changed it since, nothing is saved and the dialog shows
+  what differs, with the person's own picks kept; `org_members` marks each member's
   `pin`. A direct share and a new self-hosted vault compare first, then wrap (`direct_share_start`,
   `server_vault_create` answer `needs_compare` and make nothing until called again with the compared
   `fingerprint`, which pins). Admin recovery enrolment (`admin_recovery_enroll`, `account_admin_recovery_enroll`)

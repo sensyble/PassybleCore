@@ -140,6 +140,7 @@ fn known_code_text(code: &str) -> Option<String> {
         "fingerprint_mismatch" => tr!("errors.teams_fingerprint_mismatch"),
         "seats_needed" => tr!("errors.teams_seats_needed"),
         "transfer_required" => tr!("errors.teams_transfer_required"),
+        "access_changed" => tr!("errors.teams_access_changed"),
         "no_cloud_plan" => tr!("errors.teams_no_cloud_plan"),
         "not_vault_manager" | "not_allowed" | "not_admin" => tr!("errors.teams_not_allowed"),
         "outside_sharing" => tr!("errors.teams_outside_sharing"),
@@ -1152,11 +1153,24 @@ impl<'a> AccountApi<'a> {
         )
     }
 
-    pub fn set_access(&self, g: &str, v: &str, access: &[Value]) -> Result<Value, ApiError> {
+    /// Replaces the whole access list. `version`: the `access_version` of the list the change was made
+    /// from; when the list changed since, the service saves nothing (`409 access_changed`). An older
+    /// service gives no version, and then nothing is checked.
+    pub fn set_access(
+        &self,
+        g: &str,
+        v: &str,
+        access: &[Value],
+        version: Option<&str>,
+    ) -> Result<Value, ApiError> {
+        let mut body = json!({ "access": access });
+        if let Some(version) = version.filter(|v| !v.is_empty()) {
+            body["access_version"] = json!(version);
+        }
         self.call(
             "PUT",
             &format!("{}/vaults/{}/access", Self::org(g), segment(v)),
-            Some(json!({ "access": access })),
+            Some(body),
         )
     }
 
@@ -2258,6 +2272,7 @@ pub(crate) mod tests {
         { "id": "shv_eng", "vault_id": "3f1c", "label": "Engineering", "kind": "department",
           "role": "manage", "owner": "o-acme", "server_name": "v-eng",
           "vault_path": "/dav/o-acme/v-eng.vault", "needs_rotation": true,
+          "access_version": "qLv0mJ3n2kT8xYcR",
           "grants": [ { "account": "acc_alice", "role": "manage" },
                       { "department": "dep_eng", "role": "edit" },
                       { "everyone": true, "role": "fill" } ],
@@ -2296,6 +2311,35 @@ pub(crate) mod tests {
         // A vault this account doesn't manage comes without lists: not known, never "nobody".
         assert_eq!(vaults[1]["access"], Value::Null);
         assert_eq!(vaults[1]["people"], Value::Null);
+    }
+
+    /// The version of the list a change was made from goes to the page and back, and a refusal reads
+    /// as the text the access dialog knows it by.
+    #[test]
+    fn an_access_change_names_the_list_it_was_made_from() {
+        const CHANGED: &str = r#"{"error":"access_changed","message":"Jemand anderes war schneller."}"#;
+        let fake = Fake::with(vec![(200, VAULTS), (409, CHANGED), (204, ""), (204, "")]);
+        let api = AccountApi::new("https://a", "t", &fake);
+        let vaults = api.vaults("g1").unwrap();
+        let version = vaults[0]["access_version"].as_str();
+        assert_eq!(version, Some("qLv0mJ3n2kT8xYcR"));
+        assert_eq!(vaults[1].get("access_version"), None);
+        let access = [json!({ "everyone": true, "role": "view" })];
+        let e = api.set_access("g1", "shv_eng", &access, version).unwrap_err();
+        assert_eq!((e.status(), e.code()), (409, "access_changed"));
+        assert_eq!(e.message(), crate::i18n::tr!("errors.teams_access_changed"));
+        // A service without versions: the same request as before.
+        api.set_access("g1", "shv_eng", &access, None).unwrap();
+        api.set_access("g1", "shv_eng", &access, Some("")).unwrap();
+        let r = fake.requests();
+        assert_eq!(r[1].method, "PUT");
+        assert_eq!(r[1].url, "https://a/v1/orgs/g1/vaults/shv_eng/access");
+        assert_eq!(
+            r[1].json(),
+            json!({ "access": access, "access_version": "qLv0mJ3n2kT8xYcR" })
+        );
+        assert_eq!(r[2].json(), json!({ "access": access }));
+        assert_eq!(r[3].json(), json!({ "access": access }));
     }
 
     #[test]
@@ -2512,7 +2556,7 @@ pub(crate) mod tests {
             api.department_member("g1", "d1", "acc_1", true),
             api.department_member("g1", "d1", "acc_1", false),
             api.delete_vault("g1", "v1"),
-            api.set_access("g1", "v1", &[json!({ "everyone": true, "role": "view" })]),
+            api.set_access("g1", "v1", &[json!({ "everyone": true, "role": "view" })], None),
             api.set_policies("g1", &json!({ "min_password_score": 3 })),
             api.set_member_password_mode("g1", "gm_1", Some("one_password")),
             api.offboard("g1", "gm_1", None, true),
