@@ -213,7 +213,7 @@ impl BrowserHost {
             .ok_or_else(|| rpc(ErrorCode::Locked, "Vault is locked"))
     }
 
-    /// Showing or changing an item's secrets: with "Confirm it's you before each fill" on, only a
+    /// Showing an item's secrets, changing or deleting it: with "Confirm it's you before each fill" on, only a
     /// request with a grant ([`BrowserHost::verify_password`]) may, as for `items.get`.
     pub(crate) fn check_grant(&self, grant: Option<&str>) -> Result<(), RpcError> {
         let verified = grant.is_some_and(|token| self.redeem_grant(token));
@@ -222,7 +222,7 @@ impl BrowserHost {
         }
         Err(rpc(
             ErrorCode::VerificationRequired,
-            "Confirm it's you to see this item",
+            "Confirm it's you for this item",
         ))
     }
 
@@ -321,13 +321,15 @@ impl BrowserHost {
         Ok(json!({ "id": saved.id, "kind": saved.kind.as_str(), "title": saved.title }))
     }
 
-    /// Moves typed item `id` to the trash and saves: `{ "deleted": true }`.
-    pub fn typed_delete(&self, id: &str) -> HostResult {
+    /// Moves typed item `id` to the trash and saves: `{ "deleted": true }`. `verification_required`
+    /// without a grant when each use is confirmed, as for a login.
+    pub fn typed_delete(&self, id: &str, grant: Option<&str>) -> HostResult {
         let vault = self.used_vault()?;
         vault
             .get(id.to_string())
             .filter(|i| TYPED_KINDS.contains(&i.kind))
             .ok_or_else(|| rpc(ErrorCode::NotFound, "no such item"))?;
+        self.check_grant(grant)?;
         vault.delete(id.to_string()).map_err(RpcError::from)?;
         self.edited()?;
         Ok(json!({ "deleted": true }))

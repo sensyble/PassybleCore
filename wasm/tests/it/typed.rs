@@ -103,7 +103,7 @@ fn a_wifi_network_is_made_read_and_changed_through_the_editor() {
     let login = json!({ "kind": "login", "title": "x" }).to_string();
     assert_eq!(code(host.typed_save(&login, None)), "invalid_params");
 
-    assert_eq!(host.typed_delete(&id).unwrap()["deleted"], true);
+    assert_eq!(host.typed_delete(&id, None).unwrap()["deleted"], true);
     assert_eq!(code(host.typed_item(&id, None)), "not_found");
 }
 

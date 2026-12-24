@@ -1341,7 +1341,8 @@ if (key) agent.unlockWithKey(new Uint8Array(key), idleMs);
 | `totpPreview(text)` | a 2FA secret or `otpauth://` link | the code now | `invalid_params`. Nothing is kept |
 | `trash()` | | `{"items": [{"id", "kind", "title", "detail", "trashed_at", "purge_at"}], "retention_ms"}` | Newest first, no secrets. Also on `SharedVault` |
 | `restoreTrashed(id)` | | `{"restored": true, "id", "kind", "title"}` | `not_found` if it isn't in the trash. Also on `SharedVault` (`read_only` for a view or fill member) |
-| `purgeTrashed(id)` | | `{"purged": true}` | Deleted for good, on every device after the next sync. As above |
+| `purgeTrashed(id, grant)` | | `{"purged": true}` | Deleted for good, on every device after the next sync. `not_found`, and `verification_required` as for `deleteLogin`. Also on `SharedVault`, without a grant: there the extension asks for the check itself |
+| `deleteTypedItem(id, grant)`, `deleteQuarantined(id, grant)` | an item of any other kind; an unverified copy | `{"deleted": true}` | Into the trash, `verification_required` as for `deleteLogin` |
 | `tick()` | | | Runs a due save and the auto-lock |
 | `nextTickMs()` | | ms until `tick` has work, or `undefined` | Ask after every call; an alarm or timer then calls `tick` |
 | `idleMs()` | | ms since the last use | Keep it with the key for `unlockWithKey` |
@@ -1353,6 +1354,7 @@ if (key) agent.unlockWithKey(new Uint8Array(key), idleMs);
 | `draftPut(input, shared?)` | `{"id", "vault_id", "item_id", "kind", "title", "base_updated_at", "base", "mine"}`: the form as loaded and as it is now; `id` `""` the first time, `item_id` `""` for a new item | `{"id"}`, `null` if nothing differs | A moment after each change: a lock can't ask for it. `shared` here and below: `sharedVault.ref()` for an item of an open shared vault (a new one for each call), left out for this browser's own vault |
 | `drafts(shared?)` | | `{"drafts": [{"id", "vault_id", "item_id", "kind", "title", "item_title", "changed_at", "base_changed"}]}` | Once per open vault, newest first |
 | `draftsKeepVaults(ids)` | a JSON array of every shared vault id the account has | `{}` | Deletes the drafts of the others. Only with a list the service just answered: never offline, signed out or after a failed request |
+| `draftsDropVaults(ids)` | a JSON array of shared vault ids | `{}` | Deletes the drafts of these: vaults the service listed for this account before and no longer lists. Another account's vaults stay out of it, which `draftsKeepVaults` can't tell |
 | `draftOpen(id, shared?, grant?)` | a grant from `verifyPassword` | `{"summary", "base_updated_at", "base", "mine"}` | The edited parts only, with secrets: `verification_required` without a grant when each fill is confirmed |
 | `draftDiscard(id)` | | `{}` | Discarded, or after the save has answered |
 | `draftMerge(draft, current)` (free function) | what `draftOpen` gave, today's form | `{"item", "conflicts"}` | Parts changed on both sides keep today's value and are named in `conflicts` (`"card.number"`): ask the user |

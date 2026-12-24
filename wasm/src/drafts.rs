@@ -60,6 +60,15 @@ impl BrowserHost {
         Ok(json!({}))
     }
 
+    /// Deletes the drafts of the shared vaults `ids` (a JSON array), which this account had and lost.
+    pub fn drafts_drop_vaults(&self, ids: &str) -> HostResult {
+        let ids: Vec<String> = serde_json::from_str(ids)
+            .map_err(|e| RpcError::new(ErrorCode::InvalidParams, e.to_string()))?;
+        self.quiet_vault()?;
+        self.agent().drafts_drop_vaults(ids);
+        Ok(json!({}))
+    }
+
     /// `{ "summary", "base_updated_at", "base", "mine" }`; `verification_required` without a `grant`
     /// when each use is confirmed: the values are an item's secrets.
     pub fn draft_open(

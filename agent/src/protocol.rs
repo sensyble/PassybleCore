@@ -191,6 +191,8 @@ fn features(hello_in_browser: bool, host: &[&'static str]) -> Vec<&'static str> 
     features.push("generate.email");
     // `generate` with `mode: "pin"`.
     features.push("generate.pin");
+    // `mode: "passphrase"`, the character types and `symbol_set`.
+    features.push("generate.shapes");
     features.push("generate.used");
     features.push("password.check");
     // Also covers `sites.name_for`.

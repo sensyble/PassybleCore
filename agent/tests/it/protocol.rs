@@ -3991,6 +3991,50 @@ fn generate_without_symbols_has_letters_and_digits_only() {
 }
 
 #[test]
+fn generate_makes_every_shape_the_extension_offers() {
+    let ui = Arc::new(FakeUi {
+        copy_supported: true,
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui.clone());
+    let features = call(&agent, "status", json!({}))["result"]["features"].clone();
+    assert!(features.as_array().unwrap().contains(&json!("generate.shapes")));
+    let made = |params: Value| {
+        let r = call(&agent, "generate", params);
+        r["result"]["password"].as_str().unwrap_or_else(|| panic!("{r}")).to_string()
+    };
+    for _ in 0..30 {
+        let p = made(json!({ "length": 16, "uppercase": false, "digits": false, "symbols": false }));
+        assert!(p.len() == 16 && p.chars().all(|c| c.is_ascii_lowercase()), "{p}");
+        // Only what the website takes, and at least one of it.
+        let p = made(json!({ "length": 12, "symbol_set": "!!-" }));
+        assert!(p.contains(['!', '-']), "{p}");
+        assert!(p.chars().all(|c| c.is_ascii_alphanumeric() || "!-".contains(c)), "{p}");
+        let p = made(json!({ "mode": "passphrase", "words": 5, "symbols": false }));
+        assert!(p.chars().all(|c| c.is_ascii_alphanumeric()), "{p}");
+        assert!(p.starts_with(|c: char| c.is_ascii_uppercase()), "{p}");
+        let p = made(json!({ "mode": "passphrase", "words": 6, "max_chars": 30 }));
+        assert!(p.len() <= 30 && p.matches('-').count() >= 3, "{p}");
+        let p = made(json!({ "mode": "passphrase", "words": 4, "min_chars": 40 }));
+        assert!(p.len() >= 40, "{p}");
+    }
+    assert!(made(json!({ "mode": "passphrase" })).matches('-').count() >= 5);
+    for bad in [
+        json!({ "symbol_set": "" }),
+        json!({ "symbol_set": "a" }),
+        json!({ "mode": "passphrase", "max_chars": 5 }),
+        json!({ "uppercase": false, "lowercase": false, "digits": false, "symbols": false }),
+    ] {
+        assert_eq!(code(&call(&agent, "generate", bad.clone())), "invalid_params", "{bad}");
+    }
+    let r = call(&agent, "generate", json!({ "mode": "passphrase", "words": 20, "max_chars": 30 }));
+    assert!(r["result"]["words"].as_u64().unwrap() <= 7, "{r}");
+    // Copied and recorded like any other generated password.
+    let p = made(json!({ "mode": "passphrase" }));
+    assert_eq!(call(&agent, "generate.copy", json!({ "password": p }))["result"]["copied"], true);
+}
+
+#[test]
 fn generate_pin_mode() {
     let ui = Arc::new(FakeUi {
         copy_supported: true,

@@ -797,7 +797,10 @@ fn a_quarantined_copy_is_marked_then_kept_or_deleted() {
     assert_eq!(stale, json!({ "kept": false, "changed": true }));
     assert!(host.take_save().is_none(), "nothing changed");
     assert_eq!(
-        host.delete_quarantined(&real_id).unwrap_err().code.as_str(),
+        host.delete_quarantined(&real_id, None)
+            .unwrap_err()
+            .code
+            .as_str(),
         "not_found",
         "only a copy is deleted here"
     );
@@ -833,8 +836,17 @@ fn a_quarantined_copy_is_deleted_to_the_trash() {
         .as_str()
         .unwrap()
         .to_string();
+    ok(host.set_options(r#"{"verify_each_fill": true}"#));
     assert_eq!(
-        ok(host.delete_quarantined(&copy_id)),
+        host.delete_quarantined(&copy_id, None)
+            .unwrap_err()
+            .code
+            .as_str(),
+        "verification_required"
+    );
+    ok(host.set_options(r#"{"verify_each_fill": false}"#));
+    assert_eq!(
+        ok(host.delete_quarantined(&copy_id, None)),
         json!({ "deleted": true })
     );
     assert!(host.take_save().is_some(), "saved");
