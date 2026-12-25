@@ -1230,7 +1230,7 @@ the Secret Key, the account key (AK) or a vault key.
   an offline cache of the password's salt, parameters and wraps and the recovery wrap
   (`%LOCALAPPDATA%\Pass\accounts\<account id>.json`; nothing in it opens without the password and the
   Secret Key, or the recovery code).
-* **Set up** (Settings → Sync, under the account row, and offered right after a sign-in of an account
+* **Set up** (Settings → Account, under the account row, and offered right after a sign-in of an account
   without one): the master password rule and the breach check through `GET /v1/pwned/<prefix>` (fail
   open), then this PC makes AK, the Secret Key and the recovery code and uploads `POST /v1/account-key`
   signed with the new `ak_sign`. The **Emergency Kit** shows once: e-mail, sign-in address, Secret Key,

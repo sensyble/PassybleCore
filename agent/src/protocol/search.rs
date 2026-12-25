@@ -209,7 +209,7 @@ impl Agent {
             .map(|i| {
                 let mut row = json!({
                     "id": i.id, "title": i.title, "username": i.username,
-                    "domain": i.domain, "has_totp": i.has_totp, "favorite": i.favorite, "attachments": i.attachment_count,
+                    "domain": i.domain, "has_totp": i.has_totp, "has_passkey": !i.passkeys.is_empty(), "favorite": i.favorite, "attachments": i.attachment_count,
                     "vault_id": listed.ref_of(&i.id).map(|r| r.id.clone()),
                 });
                 // A quarantined copy is listed so the user can review it, marked so nothing
@@ -254,7 +254,7 @@ impl Agent {
             .map(|(similar, i)| {
                 json!({
                     "id": i.id, "title": i.title, "username": i.username,
-                    "domain": i.domain, "has_totp": i.has_totp, "favorite": i.favorite, "attachments": i.attachment_count,
+                    "domain": i.domain, "has_totp": i.has_totp, "has_passkey": !i.passkeys.is_empty(), "favorite": i.favorite, "attachments": i.attachment_count,
                     "vault_id": listed.ref_of(&i.id).map(|r| r.id.clone()),
                     "reason": similar.reason.as_str(),
                 })

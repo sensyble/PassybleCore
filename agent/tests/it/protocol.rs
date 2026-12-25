@@ -3857,7 +3857,7 @@ fn search_lists_logins_without_secrets() {
     assert_eq!(found["result"]["truncated"], false);
     assert_eq!(
         plain(found["result"]["items"][1].clone()),
-        json!({ "id": github.id, "title": "GitHub", "username": "octo", "domain": "github.com", "has_totp": true,
+        json!({ "id": github.id, "title": "GitHub", "username": "octo", "domain": "github.com", "has_totp": true, "has_passkey": false,
             "favorite": false, "attachments": 0 })
     );
     assert_eq!(found["result"]["items"][3]["domain"], "gitlab.com");
@@ -4441,6 +4441,56 @@ fn fill_cross_declined_or_without_a_prompt() {
         assert_eq!(ui.cross_requests.lock().unwrap().len(), 1);
         assert!(ui.verifications.lock().unwrap().is_empty());
     }
+}
+
+/// The popup's Passkey filter goes by this field, in a search as for the page's own logins.
+#[test]
+fn found_logins_say_whether_they_have_a_passkey() {
+    let (_dir, agent) = setup(Arc::default());
+    agent.create_vault("master").unwrap();
+    add_github(&agent);
+    agent
+        .vault()
+        .unwrap()
+        .upsert(Item {
+            title: "GitHub work".into(),
+            username: "ann".into(),
+            urls: vec!["https://github.com".into()],
+            passkeys: vec![pass_core::Passkey {
+                credential_id: vec![1, 2, 3],
+                rp_id: "github.com".into(),
+                user_handle: vec![9],
+                user_name: "ann".into(),
+                user_display_name: "Ann".into(),
+                private_key_pkcs8: vec![7; 8],
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let with_passkey = |r: &Value| -> Vec<(String, bool)> {
+        let mut rows: Vec<_> = r["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["title"].as_str().unwrap().to_string(),
+                    i["has_passkey"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    let expected = [("GitHub".to_string(), false), ("GitHub work".to_string(), true)];
+    assert_eq!(with_passkey(&search(&agent, "github")), expected);
+    let similar = call(
+        &agent,
+        "logins.similar",
+        json!({ "url": "https://github.de/" }),
+    );
+    assert_eq!(with_passkey(&similar), expected);
 }
 
 #[test]

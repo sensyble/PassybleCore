@@ -634,8 +634,9 @@ cd ..\Android
     hidden. **More security options** (chevron) opens its own page with a back arrow: Confirm each fill, and After
     confirming only while that is on; Esc or the arrow returns with focus on the row, which then says "Confirm each
     fill". Tab reaches every row, button and (i), each with a visible focus ring; Enter or Space opens a chevron row.
-    (c) Save settings / Close stay at the bottom while scrolling and save everything as before (name, Move… /
-    Locate…, Windows Hello and policy, auto-lock, hotkey, Windows passkeys, extra extension IDs, WebDAV). (d) Sync:
+    (c) Every change applies at once and says "Saved" (Windows Hello and policy, auto-lock, Windows passkeys), the
+    vault's name on Enter or when its field is left; Move… / Locate… ask first; only the extra extension IDs and
+    WebDAV have a Save button, under their fields. A change that fails goes back with the reason. (d) Sync:
     the WebDAV row expands its fields (open by default when WebDAV is set up); the status row shows **Sync now**,
     **Retry** with the error after a failure, or **Sign in…** for Google / a signed-out Passyble Server vault. A Passyble
     Server vault has Change password and **Signed-in devices** (own page, the server's name as its title) in This
