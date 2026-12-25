@@ -1,9 +1,9 @@
 // Settings: sections (This vault, Unlock, Autofill, Sync, Import, Display, Startup, About) are listed in the
 // window sidebar while open (vault.js `hooks.onSections`). Rows mirror Android's Rows.kt (lib.js settingsRow).
-// Edits on the main page apply with "Save settings"; buttons inside a row (update, sync, sign-in, devices,
-// two-factor, recovery code, export) and keyboard shortcuts apply at once.
+// Every change applies at once (`applyNow`), the vault's name when its field is left. Only what has to be complete
+// before it can work, the WebDAV account and the developer extension IDs, has a Save button, right under its fields.
 
-import { agoText, errorText, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, mount, passwordField, sensybleCredit, settingsGroup, settingsRow, t, tn, toast, withoutStop, withShortcut } from "../lib.js";
+import { agoText, clearErrorOnEdit, confirmDialog, errorText, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, mount, passwordField, sensybleCredit, settingsGroup, settingsRow, t, tn, toast, withoutStop, withShortcut } from "../lib.js";
 import { AiToolsPage } from "./aitools.js";
 import { DeveloperPage } from "./developer.js";
 import { GeneratorSettings } from "./aliases.js";
@@ -73,9 +73,9 @@ const bytes = (n) => (n >= 1048576
   : t("common.size_kb", { size: formatNumber(Math.max(1, Math.round(n / 1024))) }));
 const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
 
-/** What "Save settings" sends (this class's fields): kept when the page is drawn again before a save. */
-const SAVED_FIELDS = ["vaultName", "autoLock", "hello", "helloInterval", "helloEachFill", "helloGrace", "davUrl", "davUser", "davPass",
-  "startMin", "startWithWindows", "autoUpdate", "passkeyProvider", "siteIcons", "keepList", "notifications", "extIds", "language"];
+/** The fields with a Save button of their own (this class's fields): kept when the page is drawn again before a save. */
+const DAV_FIELDS = ["davUrl", "davUser", "davPass"];
+const TYPED_FIELDS = [...DAV_FIELDS, "extIds"];
 
 export class SettingsView {
   /** `options.page`: page to open; `options.section`: main-page group to scroll to. */
@@ -126,15 +126,13 @@ export class SettingsView {
   render() {
     if (this.destroyed) return;
     const edits = this.unsavedEdits();
-    const path = this.dirty ? this.pendingVaultPath : null;
-    this.pendingVaultPath = null;
-    this.dirty = false;
     this.touchedFields = new Set();
     this.message = h("div", { class: "col" });
     this.title = h("h2", { class: "grow ellipsis" });
-    this.back = iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.showPage("main"));
+    this.back = iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.goBack());
     this.pages = {
       main: h("div", { class: "settings" },
+        this.sectionOf("account", this.accountSection()),
         this.sectionOf("vault", this.vaultSection()),
         this.sectionOf("server", this.serverSection()),
         this.sectionOf("unlock", this.unlockSection()),
@@ -155,6 +153,7 @@ export class SettingsView {
       developer: h("div", { class: "settings" }, (this.developer = new DeveloperPage()).el),
     };
     const intro = {
+      [t("settings.account")]: t("settings.account_sub"),
       [t("settings.this_vault")]: t("settings.this_vault_sub"),
       [t("settings.unlock")]: t("settings.unlock_sub"),
       [t("settings.autofill")]: t("settings.autofill_sub"),
@@ -165,50 +164,21 @@ export class SettingsView {
       [t("settings.startup")]: t("settings.startup_sub"),
       [t("settings.help_about")]: t("settings.help_about_sub"),
     };
-    // The account row heads the Sync group (or a group of its own without one); the Passyble password
-    // (account-keys.js) follows it for a signed-in account.
-    const passyblePassword = passwordSection({ onChanged: () => this.load() });
-    const account = accountRow({
-      onChanged: () => {
-        passyblePassword.reload();
-        if (this.hooks.onAccount) this.hooks.onAccount();
-      },
-      onSignedIn: () => passyblePassword.reload({ offer: true }),
-    });
-    const syncCard = this.pages.main.querySelector('[data-section="sync"] > .set-card');
-    if (syncCard) syncCard.prepend(account);
-    else this.pages.main.prepend(this.sectionOf("account", settingsGroup(t("account.title"), [account])));
-    account.after(passyblePassword);
     for (const head of this.pages.main.querySelectorAll(":scope > .set-group > .set-head")) {
       const text = intro[head.textContent.trim()];
       if (text && !head.nextElementSibling.classList.contains("set-intro")) head.after(h("p", { class: "set-intro", text }));
     }
-    // Save settings looks quiet until something changed.
-    const saveBtn = this.saveBtn = h("button", { class: "btn primary is-clean", type: "button", title: t("settings.no_changes"), text: t("settings.save"), on: { click: () => this.save() } });
-    const live = () => { saveBtn.classList.remove("is-clean"); saveBtn.removeAttribute("title"); };
-    const touched = (e) => {
-      // Switches that apply at once (breach checks, SSH agent...) leave nothing to save.
-      if (e && !SAVED_FIELDS.some((name) => this[name] === e.target)) return;
-      this.dirty = true;
-      if (e) this.touchedFields.add(e.target);
-      live();
-    };
-    this.touched = touched;
-    this.pages.main.addEventListener("input", touched);
-    this.pages.main.addEventListener("change", touched);
-    for (const ev of ["input", "change"]) this.pages.security.addEventListener(ev, touched);
-    this.closeBtn = h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => this.hooks.onClose() } });
-    this.actions = h("div", { class: "row sticky-actions" }, h("span", { class: "spacer" }), this.closeBtn, saveBtn);
+    this.pages.main.addEventListener("input", (e) => {
+      if (TYPED_FIELDS.some((name) => this[name] === e.target)) this.touchedFields.add(e.target);
+    });
     const inner = h("div", { class: "pane-inner settings-view" },
       h("div", { class: "pane-header" }, this.back, this.title),
       this.message,
-      Object.values(this.pages),
-      this.actions);
+      Object.values(this.pages));
     inner.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".modal-backdrop, .menu")) return;
       e.preventDefault();
-      if (this.page !== "main") this.showPage("main");
-      else this.hooks.onClose();
+      this.goBack();
     });
     mount(this.pane, inner);
     this.renderUpdate();
@@ -216,54 +186,160 @@ export class SettingsView {
       key: group.dataset.section,
       label: group.querySelector(".set-head > span").textContent.trim(),
     }));
-    this.showSection(this.section, { quiet: true });
+    // Drawn again, it stays at the section it showed.
+    this.showSection(this.section || this.sectionKey, { quiet: true });
     // The pages were just made, so none is open yet: a page with content of its own loads it now.
     const page = this.pages[this.page] ? this.page : "main";
     this.page = null;
     this.showPage(page);
-    this.restoreEdits(edits, path);
+    this.restoreEdits(edits);
   }
 
-  /** Whether a page holds something typed and not saved. */
+  /** From a page to the main one, from there out of Settings. */
+  goBack() {
+    if (this.page !== "main") this.showPage("main");
+    else this.hooks.onClose();
+  }
+
+  /** Whether a page holds something typed and not saved. Asked before Settings is left, so a new vault name goes out now. */
   unsaved() {
-    return this.dirty || !!(this.generator && this.generator.typed());
+    if (this.commitName) this.commitName();
+    return !!(this.touchedFields && this.touchedFields.size) || !!(this.generator && this.generator.typed());
   }
 
-  /** The fields changed since the last save: `[name, value]`, the name as in this class. */
+  /** The fields typed in and not saved: `[name, value]`, the name as in this class. */
   unsavedEdits() {
-    if (!this.dirty || !this.touchedFields) return [];
-    return SAVED_FIELDS
+    if (!this.touchedFields) return [];
+    return TYPED_FIELDS
       .filter((name) => this[name] && this.touchedFields.has(this[name]))
-      .map((name) => [name, this[name].type === "checkbox" ? this[name].checked : this[name].value]);
+      .map((name) => [name, this[name].value]);
   }
 
-  restoreEdits(edits, path) {
+  restoreEdits(edits) {
     for (const [name, value] of edits) {
       const field = this[name];
-      if (!field || field.disabled) continue;
-      if (field.type === "checkbox") field.checked = value;
-      else field.value = value;
-      field.dispatchEvent(new Event("change", { bubbles: true }));
+      if (!field) continue;
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      if (DAV_FIELDS.includes(name)) this.davPanel.hidden = false;
     }
-    if (path) this.showPendingPath(path);
   }
 
-  /** A new place for the vault file, applied by "Save settings". */
-  showPendingPath(path) {
-    this.pendingVaultPath = path;
-    this.touched();
-    this.fileValue.textContent = t("settings.after_saving", { path });
-    this.fileValue.title = path;
+  /**
+   * Saves one change now: `update` holds only its fields. One after another, because Rust writes each over the settings
+   * the one before left. Not saved: `undo` puts the control back and a message says why. `redraw` names the control whose
+   * rows show something new after the change (they are drawn again, the focus stays on it). Answers what Rust
+   * answered, or null.
+   */
+  applyNow(update, { undo = null, redraw = null, onError = null } = {}) {
+    const run = async () => {
+      let result;
+      try {
+        result = (await invoke("set_settings", { update })) || {};
+      } catch (e) {
+        if (undo) undo();
+        if (onError) onError(e);
+        else toast(errorText(e), "error");
+        return null;
+      }
+      toast(t("common.saved"), "", 0, { group: "saved" });
+      const notes = result.notes || [];
+      // A new vault location or sync account locks the vault, which swaps this view for the unlock screen.
+      if (result.locked || this.destroyed) {
+        for (const n of notes) toast(n, "", 9000);
+        return result;
+      }
+      const s = await invoke("get_settings").catch(() => null);
+      if (s) this.s = s;
+      if (redraw && !this.destroyed) this.redraw(redraw);
+      if (notes.length) {
+        mount(this.message, notes.map((n) => h("div", { class: "banner", role: "status", text: n })));
+        this.message.scrollIntoView({ block: "nearest" });
+      }
+      return result;
+    };
+    this.applying = (this.applying || Promise.resolve()).then(run);
+    return this.applying;
+  }
+
+  /** Draws the page again where it stands; the focus goes back to field `name` when it was on the page. */
+  redraw(name) {
+    const { scrollTop } = this.pane;
+    const focused = this.pane.contains(document.activeElement);
+    this.render();
+    this.pane.scrollTop = scrollTop;
+    if (focused && this[name]) this[name].focus({ preventScroll: true });
+  }
+
+  /** A switch that applies at once: `update(on)` is what it saves, `after` runs when it was put back. */
+  liveSwitch(box, update, { redraw = null, after = null } = {}) {
+    box.addEventListener("change", () => {
+      const on = box.checked;
+      this.applyNow(update(on), { redraw, undo: () => { box.checked = !on; if (after) after(); } });
+    });
+  }
+
+  /** The same for a choice from a list. */
+  liveSelect(el, update, { after = null } = {}) {
+    let saved = el.value;
+    el.addEventListener("change", () => {
+      const before = saved;
+      saved = el.value;
+      this.applyNow(update(el.value), { undo: () => { saved = el.value = before; if (after) after(); } });
+    });
+  }
+
+  /** The Save row under fields that go out together: `names` are this class's fields, `update()` what they say. */
+  saveRow(names, update) {
+    const error = h("div", { class: "error-text", role: "alert" });
+    const save = h("button", { class: "btn small primary", type: "submit", text: t("common.save") });
+    const form = (...children) => {
+      const el = h("form", { class: "col", novalidate: true, on: { submit: async (e) => {
+        e.preventDefault();
+        if (save.disabled) return;
+        save.disabled = true;
+        error.textContent = "";
+        const sent = names.map((name) => [this[name], this[name].value]);
+        // The rows are drawn again: what is typed while this saves stays unsaved.
+        for (const [field] of sent) this.touchedFields.delete(field);
+        const result = await this.applyNow(update(), { onError: (err) => {
+          for (const [field] of sent) this.touchedFields.add(field);
+          error.textContent = errorText(err);
+        } });
+        save.disabled = false;
+        if (!result || result.locked || this.destroyed) return;
+        if (!sent.some(([field]) => this.touchedFields.has(field))) this.redraw(names[0]);
+      } } }, ...children, h("div", { class: "row" }, error, h("span", { class: "spacer" }), save));
+      clearErrorOnEdit(el, error);
+      return el;
+    };
+    return form;
+  }
+
+  /** The Passyble account, and for a signed-in one its password (account-keys.js). */
+  accountSection() {
+    const passyblePassword = passwordSection({ onChanged: () => this.load() });
+    return settingsGroup(t("settings.account"), [
+      accountRow({
+        onChanged: () => {
+          passyblePassword.reload();
+          if (this.hooks.onAccount) this.hooks.onAccount();
+        },
+        onSignedIn: () => passyblePassword.reload({ offer: true }),
+      }),
+      passyblePassword,
+    ]);
   }
 
   scrollTo(section) {
     this.showSection(section);
   }
 
-  /** Shows one section of the main page (the first when `key` names none) and tells the sidebar. */
+  /** Shows one section of the main page ("This vault" when `key` names none) and tells the sidebar. */
   showSection(key, { quiet = false } = {}) {
     const sections = this.sections || [];
-    const current = sections.some((s) => s.key === key) ? key : sections.length ? sections[0].key : null;
+    const has = (k) => sections.some((s) => s.key === k);
+    const current = has(key) ? key : has("vault") ? "vault" : sections.length ? sections[0].key : null;
     this.section = null;
     this.sectionKey = current;
     for (const group of this.pages.main.querySelectorAll(":scope > .set-group")) group.hidden = group.dataset.section !== current;
@@ -278,23 +354,12 @@ export class SettingsView {
     return group;
   }
 
-  /** The Save / Close bar: visual only (Save works the same); hidden where buttons act at once. */
-  syncActions() {
-    const page = this.page;
-    this.closeBtn.hidden = page !== "main";
-    this.actions.hidden = page === "devices" || page === "activity" || page === "help" || page === "generator" || page === "ai" || page === "developer"
-      || (page === "security" && !(this.hello && this.hello.checked));
-  }
-
   showPage(page) {
     if ((page === "devices" && !this.devices) || (page === "activity" && !this.activity)) page = "main";
     const from = this.page;
     this.page = page;
     for (const [name, el] of Object.entries(this.pages)) el.hidden = name !== page;
     this.title.textContent = { main: t("settings.title"), security: t("settings.more_security"), devices: t("settings.devices"), activity: t("twofactor.activity"), help: t("help.title"), generator: t("settings.generator"), ai: t("aitools.title"), developer: t("developer.title") }[page];
-    this.back.hidden = page === "main";
-    // Devices, activity, help and the generator have no settings to save; their buttons act at once.
-    this.syncActions();
     if (page === "activity" && from !== "activity") this.activity.load();
     if (page === "generator" && from !== "generator") this.generator.load();
     if (page === "ai" && from !== "ai") this.aiTools.load();
@@ -315,9 +380,32 @@ export class SettingsView {
     const s = this.s;
     const ps = s.pass_server;
     this.vaultName = h("input", { class: "input", id: "s-vname", value: s.vault_name, maxlength: "80", spellcheck: "false", autocomplete: "off" });
-    const pick = (cmd) => async () => {
-      const p = await invoke(cmd).catch(() => null);
-      if (p && !this.destroyed) this.showPendingPath(p);
+    this.commitName = () => {
+      const name = this.vaultName.value.trim();
+      if (!name) this.vaultName.value = this.namedAs;
+      if (!name || name === this.namedAs) return;
+      const before = this.namedAs;
+      this.namedAs = name;
+      this.applyNow({ vault_name: name }, { undo: () => { this.namedAs = this.vaultName.value = before; } }).then((r) => {
+        if (r && !r.locked && this.hooks.onRenamed) this.hooks.onRenamed();
+      });
+    };
+    this.namedAs = s.vault_name;
+    this.vaultName.addEventListener("change", () => this.commitName());
+    this.vaultName.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter") this.commitName();
+      // Esc takes back what was typed; with nothing typed it goes on to the page (Back).
+      if (e.key !== "Escape" || this.vaultName.value === this.namedAs) return;
+      e.preventDefault();
+      this.vaultName.value = this.namedAs;
+    });
+    // Both lock the vault, so they ask first and say where it goes.
+    const pick = (cmd, title, text, confirm) => async () => {
+      const path = await invoke(cmd).catch(() => null);
+      if (!path || this.destroyed) return;
+      const ok = await confirmDialog({ title: t(title), text: t(text, { path }), confirm: t(confirm), iconName: "folder", safe: true });
+      if (ok && !this.destroyed) this.applyNow({ vault_path: path }, { redraw: "vaultName" });
     };
     const fileRow = settingsRow("folder", t("settings.file"), {
       value: s.vault_path,
@@ -325,10 +413,9 @@ export class SettingsView {
       info: `${t("settings.file_info")}
 
 ${t("settings.vault_file_info")}`,
-      control: [rowButton("folder", t("settings.move"), pick("pick_vault_save")), rowButton("search", t("settings.locate"), pick("pick_vault_file"))],
+      control: [rowButton("folder", t("settings.move"), pick("pick_vault_save", "settings.file_move_title", "settings.file_move_text", "settings.move")), rowButton("search", t("settings.locate"), pick("pick_vault_file", "settings.file_use_title", "settings.file_use_text", "settings.file_use"))],
     });
     fileRow.valueEl.classList.add("selectable");
-    this.fileValue = fileRow.valueEl;
     // Size on disk and item count on a second line of the File row (count unknown while fully locked).
     const sizeText = s.vault_file_text ? (s.vault_file_text.match(/\(([^()]+)\)\s*$/) || [null, s.vault_file_text])[1] : t("settings.not_found");
     fileRow.querySelector(".set-text").append(h("span", { class: "set-sub set-size", text: sizeText }));
@@ -350,7 +437,6 @@ ${t("settings.vault_file_info")}`,
             info: t("settings.change_password_info"),
             control: rowButton(null, t("settings.change"), () => openChangeMasterPasswordDialog({ onDone: () => this.load() })),
           }),
-      // Recovery code (recovery.js): applies at once, not with "Save settings".
       s.linked_account ? null : recoveryRow(s.recovery_code, { vaultName: s.vault_name, onChanged: () => this.load() }),
       ps
         ? this.pageRow(settingsRow("monitor", t("settings.devices"), {
@@ -485,12 +571,25 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         this.helloLink.hidden = on || this.hello.disabled;
         this.eachFillRow.classList.toggle("set-row-off", !on);
       }
-      if (this.actions) this.syncActions();
       this.moreSecurityRow.valueEl.textContent = on && this.helloEachFill.checked ? t("settings.confirm_each_fill") : t("settings.more_security_value");
     };
     this.syncHello = sync;
     this.hello.addEventListener("change", sync);
     this.helloEachFill.addEventListener("change", sync);
+    this.liveSelect(this.autoLock, autoLockUpdate, { after: lockNote });
+    this.liveSwitch(this.keepList, (on) => ({ keep_list_when_locked: on }));
+    // Turning it on asks Windows Hello; its row then says how the vault is protected.
+    this.liveSwitch(this.hello, (on) => ({ windows_hello: on }), { redraw: "hello", after: sync });
+    const policy = () => ({
+      hello_policy: {
+        password_interval: this.helloInterval.value,
+        verify_each_fill: this.helloEachFill.checked,
+        fill_grace_minutes: Number(this.helloGrace.value),
+      },
+    });
+    this.liveSelect(this.helloInterval, policy);
+    this.liveSelect(this.helloGrace, policy);
+    this.liveSwitch(this.helloEachFill, policy, { after: sync });
 
     // Linux has no Windows Hello (linux-hidden.js): those rows are left out, values saved unchanged.
     return settingsGroup(t("settings.unlock"), [
@@ -522,13 +621,11 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     return [group, this.breachWatchGroup()];
   }
 
-  /** Automatic breach checks (off by default), as in Password health: saved at once, not with Save settings. */
+  /** Automatic breach checks (off by default), as in Password health. */
   breachWatchGroup() {
     const box = h("input", { type: "checkbox", disabled: true });
     const row = settingsRow("shield", t("breach_watch.switch"), { control: box, value: t("breach_watch.text"), info: t("breach_watch.info") });
-    box.addEventListener("input", (e) => e.stopPropagation());
-    box.addEventListener("change", async (e) => {
-      e.stopPropagation();
+    box.addEventListener("change", async () => {
       const enabled = box.checked;
       box.disabled = true;
       try {
@@ -564,6 +661,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     const ppPackaged = pp.packaged || pp.package_registered;
     const ppUsable = pp.supported && (ppPackaged || pp.can_register);
     this.passkeyProvider = h("input", { type: "checkbox", checked: s.passkey_provider, disabled: !s.passkey_provider && !ppUsable });
+    this.liveSwitch(this.passkeyProvider, (on) => ({ passkey_provider: on }), { redraw: "passkeyProvider" });
     const openPage = (page) => invoke("passkey_provider_open", { page }).catch((err) => toast(errorText(err), "error"));
     const ppValue = !pp.supported
       ? t("settings.pp_needs_win11")
@@ -634,7 +732,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       dev
         ? h("details", { class: "more" },
             h("summary", {}, t("settings.developer"), icon("chevronDown")),
-            h("div", { class: "col" },
+            this.saveRow(["extIds"], () => ({ extra_extension_ids: this.extIds.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) }))(
               h("div", { class: "field" }, h("label", { for: "s-ext", text: t("settings.extension_ids") }), this.extIds)))
         : null,
     ]));
@@ -747,7 +845,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     this.backupRow = settingsRow("cloud", t("settings.backup"), {});
     this.backupRow.hidden = this.syncRow.hidden;
     this.syncStatus(s.sync || {});
-    // Set below only where the WebDAV fields are shown (save() leaves the account alone otherwise).
+    // Set below only where the WebDAV fields are shown.
     this.davUrl = this.davUser = this.davPass = null;
 
     if (!s.webdav_supported && !g) {
@@ -789,7 +887,13 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     this.davUser = h("input", { class: "input", id: "s-davuser", value: s.webdav_username, autocomplete: "off" });
     const davPass = passwordField({ id: "s-davpass", autocomplete: "off", placeholder: s.webdav_has_password ? t("settings.saved_placeholder") : "" });
     this.davPass = davPass.input;
-    const panel = h("div", { class: "set-panel col", id: "s-davpanel" },
+    // The three belong together and a new account locks the vault, so they are sent when complete.
+    const davForm = this.saveRow(DAV_FIELDS, () => ({
+      webdav_url: this.davUrl.value,
+      webdav_username: this.davUser.value,
+      webdav_password: this.davPass.value || null,
+    }));
+    const panel = this.davPanel = h("div", { class: "set-panel col", id: "s-davpanel" }, davForm(
       h("div", { class: "field" },
         h("span", { class: "set-label" }, h("label", { for: "s-davurl", text: t("onboarding.webdav_url") }), infoTip(t("settings.webdav_url_info"), t("onboarding.webdav_url"))),
         this.davUrl),
@@ -797,7 +901,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         h("div", { class: "field" }, h("label", { for: "s-davuser", text: t("settings.webdav_user") }), this.davUser),
         h("div", { class: "field" },
           h("span", { class: "set-label" }, h("label", { for: "s-davpass", text: t("settings.app_password") }), infoTip(t("settings.app_password_info"), t("settings.app_password"))),
-          davPass.el)));
+          davPass.el))));
     const davOn = !!s.webdav_url && !ps;
     panel.hidden = !davOn;
     const toggle = h("button", { class: "btn icon ghost small expand", type: "button", "aria-expanded": String(davOn), "aria-controls": "s-davpanel", title: t("settings.webdav_show") }, icon("chevronDown"));
@@ -975,8 +1079,11 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     const s = this.s;
     this.siteIcons = h("input", { type: "checkbox", checked: s.show_site_icons !== false });
     this.notifications = h("input", { type: "checkbox", checked: s.notifications !== false });
+    this.liveSwitch(this.siteIcons, (on) => ({ show_site_icons: on }));
+    this.liveSwitch(this.notifications, (on) => ({ notifications: on }));
     const languages = availableLanguages();
     this.language = select("s-lang", [["", t("settings.language_system")], ...languages.map((l) => [l.code, l.native === l.name ? l.native : `${l.native} (${l.name})`])], s.language || languagePreference() || "");
+    this.liveLanguage(this.language);
     return settingsGroup(t("settings.display"), [
       settingsRow("globe", t("settings.language"), {
         id: "s-lang",
@@ -993,10 +1100,58 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     ]);
   }
 
+  /**
+   * The language reloads every window. Arrow keys on the closed list change it with each press, so then it waits for
+   * Enter or until the list is left; a choice from the open list applies at once.
+   */
+  liveLanguage(el) {
+    let saved = el.value;
+    let stepping = false;
+    const apply = async () => {
+      stepping = false;
+      const language = el.value;
+      if (language === saved) return;
+      // The reload would drop what is typed elsewhere in Settings.
+      let go = false;
+      await this.hooks.leave(() => { go = true; });
+      if (!go) {
+        el.value = saved;
+        return;
+      }
+      // main.js opens Settings again, here.
+      try {
+        sessionStorage.setItem(REOPEN_SETTINGS, "display");
+      } catch {
+        // No session storage: the window shows the vault list after reloading.
+      }
+      const before = saved;
+      saved = language;
+      this.applyNow({ language }, { undo: () => {
+        saved = el.value = before;
+        try {
+          sessionStorage.removeItem(REOPEN_SETTINGS);
+        } catch {
+          // Nothing stored.
+        }
+      } });
+    };
+    el.addEventListener("pointerdown", () => { stepping = false; });
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") apply();
+      // Alt+arrow, Space and F4 open the list.
+      else if (e.altKey || e.key === " " || e.key === "F4") stepping = false;
+      else if (e.key !== "Tab" && e.key !== "Escape") stepping = true;
+    });
+    el.addEventListener("change", () => { if (!stepping) apply(); });
+    el.addEventListener("blur", () => { if (stepping && !this.destroyed) apply(); });
+  }
+
   startupSection() {
     const s = this.s;
     this.startWithWindows = h("input", { type: "checkbox", checked: !!s.start_with_windows });
     this.startMin = h("input", { type: "checkbox", checked: s.start_minimized });
+    this.liveSwitch(this.startWithWindows, (on) => ({ start_with_windows: on }));
+    this.liveSwitch(this.startMin, (on) => ({ start_minimized: on }));
     return settingsGroup(t("settings.startup"), [
       settingsRow("power", t("settings.start_with_windows"), { control: this.startWithWindows, info: t("settings.start_with_windows_info") }),
       settingsRow("monitor", t("settings.start_in_tray"), { control: this.startMin, value: t("settings.start_in_tray_value") }),
@@ -1131,6 +1286,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
   aboutSection() {
     const s = this.s;
     this.autoUpdate = h("input", { type: "checkbox", checked: s.update_auto_check !== false });
+    this.liveSwitch(this.autoUpdate, (on) => ({ update_auto_check: on }));
     this.versionRow = settingsRow("info", "Passyble", {});
     this.versionRow.classList.add("set-version");
     this.updateProgress = h("div", { class: "progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", hidden: true }, h("div", { class: "progress-bar" }));
@@ -1312,84 +1468,6 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       const text = errorText(e);
       // sync_now's error says whether this device is signed out (any language).
       this.syncStatus({ last_error: text, signed_out: !!(e && e.signed_out) });
-    }
-  }
-
-  async save() {
-    if (this.saving) return;
-    this.saving = true;
-    this.saveBtn.disabled = true;
-    try {
-      await this.saveNow();
-    } finally {
-      this.saving = false;
-      this.saveBtn.disabled = false;
-    }
-  }
-
-  async saveNow() {
-    const renamed = this.vaultName.value.trim() !== this.s.vault_name;
-    // A Google Drive vault, or a build without WebDAV, has no WebDAV fields on screen: leave the account alone.
-    const noDav = !!this.s.google_drive || !this.davUrl;
-    const update = {
-      vault_name: renamed ? this.vaultName.value : null,
-      ...autoLockUpdate(this.autoLock.value),
-      windows_hello: this.hello.checked,
-      hello_policy: {
-        password_interval: this.helloInterval.value,
-        verify_each_fill: this.helloEachFill.checked,
-        fill_grace_minutes: Number(this.helloGrace.value),
-      },
-      webdav_url: noDav ? null : this.davUrl.value,
-      webdav_username: noDav ? null : this.davUser.value,
-      webdav_password: noDav ? null : this.davPass.value || null,
-      start_minimized: this.startMin.checked,
-      start_with_windows: this.startWithWindows.checked,
-      update_auto_check: this.autoUpdate.checked,
-      passkey_provider: this.passkeyProvider.checked,
-      show_site_icons: this.s.site_icons_supported ? this.siteIcons.checked : null,
-      keep_list_when_locked: this.keepList.checked,
-      notifications: this.notifications.checked,
-      extra_extension_ids: this.extIds.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
-    };
-    const language = this.language.value;
-    const languageChanged = language !== (this.s.language || "");
-    if (languageChanged) {
-      update.language = language;
-      // Every window reloads in the new language (`locale-changed`); main.js opens Settings again.
-      try {
-        sessionStorage.setItem(REOPEN_SETTINGS, "1");
-      } catch {
-        // No session storage: the window shows the vault list after reloading.
-      }
-    }
-    if (this.pendingVaultPath) update.vault_path = this.pendingVaultPath;
-    // What is changed while this saves stays unsaved.
-    this.dirty = false;
-    this.touchedFields = new Set();
-    try {
-      const result = await invoke("set_settings", { update });
-      if (this.davPass) this.davPass.value = "";
-      this.s = await invoke("get_settings");
-      if (!this.dirty) this.pendingVaultPath = null;
-      this.render();
-      const notes = (result.notes || []).map((n) => h("div", { class: "banner", text: n }));
-      mount(this.message, notes);
-      toast(t("settings.saved"));
-      if (renamed && !result.locked && this.hooks.onRenamed) this.hooks.onRenamed();
-      // A new vault location or sync account locks the vault, which swaps this view for the
-      // unlock screen: show the notes as toasts so they aren't lost.
-      if (result.locked) (result.notes || []).forEach((n) => toast(n, "", 9000));
-    } catch (e) {
-      this.dirty = true;
-      if (languageChanged) {
-        try {
-          sessionStorage.removeItem(REOPEN_SETTINGS);
-        } catch {
-          // Nothing stored.
-        }
-      }
-      mount(this.message, h("div", { class: "banner error", text: errorText(e) }));
     }
   }
 }

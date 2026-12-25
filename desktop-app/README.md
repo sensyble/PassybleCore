@@ -512,7 +512,7 @@ retry. The `lock` command takes `full: true` for a complete lock, plus `forget: 
 completely chosen by the user (the kept copy goes too). The `lock-state` event and the
 extension's `lock_state` notification carry `{ locked, soft }`.
 
-**Settings** (`ui/views/settings.js`) is grouped like the Android app: **This vault** (name, file with
+**Settings** (`ui/views/settings.js`) is grouped like the Android app: **Account** (the Passyble account and its password) · **This vault** (name, file with
 Move… / Locate…, Change password, Signed-in devices for Passyble Server vaults, Password health, Trash, Switch
 vault) · **Passyble Server** (Passyble Server vaults: two-factor sign-in, recovery codes, Recent security
 activity) · **Unlock** (Windows Hello, Ask for master password, Auto-lock, Keep list visible when locked, More
@@ -524,7 +524,9 @@ of Android's `Rows.kt`): an outline icon, a one-line title, one line of state un
 behind (i), and a switch, drop-down or button at the end. Rows with a chevron open a page of their own
 (**More security options**: Confirm each fill, After confirming; **Signed-in devices**; **Recent security
 activity**) with a back arrow
-(Esc). **Save settings** stays at the bottom of the pane while it scrolls.
+(Esc). Every change applies at once (`applyNow`: one after another, put back with a message when it can't be saved), the
+vault's name when its field is left. Move and Locate ask first, because they lock the vault. Only the WebDAV account
+and the developer extension IDs have a **Save** button, right under their fields.
 
 Settings → **This vault** manages the active vault's name and file; its WebDAV account is under Sync and
 its Windows Hello switch under Unlock. Changes to the vault path, WebDAV account and auto-lock time apply
@@ -1389,7 +1391,7 @@ passkey plugin API. Design and details: `src-tauri/src/passkey_provider.rs` and
 
 ### Turning it on
 
-1. **Passyble → Settings → Autofill → Windows passkeys**: turn it on, then **Save settings**.
+1. **Passyble → Settings → Autofill → Windows passkeys**: turn it on.
    Passyble registers its Windows package (see below). If the row says "Needs Developer Mode or a
    signed build", click **Open** next to "Turn on Developer Mode", switch on **Developer Mode** in
    Windows Settings → System → For developers, come back and turn the switch on again.

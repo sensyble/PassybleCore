@@ -1,4 +1,4 @@
-// Settings → Sync → Passyble account: the optional account that Passyble Cloud, Teams and Family
+// Settings → Account: the optional account that Passyble Cloud, Teams and Family
 // use. Signing out asks first (shared vaults close on this device, own vaults stay); when a browser
 // extension signed in with this app recently, the confirmation also offers to sign it out (ticked).
 

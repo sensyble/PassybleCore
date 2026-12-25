@@ -155,7 +155,7 @@ test("a Settings page opened directly loads its content", () => {
   const names = ["main", "security", "devices", "activity", "help", "generator", "ai", "developer"];
   for (const name of ["generator", "activity", "ai", "developer"]) {
     Object.assign(view, {
-      page: null, pages: Object.fromEntries(names.map((n) => [n, el()])), pane: el(), title: {}, back: el(), hooks: {}, syncActions() {},
+      page: null, pages: Object.fromEntries(names.map((n) => [n, el()])), pane: el(), title: {}, back: el(), hooks: {},
       devices: {}, activity: part("activity"), generator: part("generator"), aiTools: part("ai"), developer: part("developer"),
     });
     view.showPage(name);

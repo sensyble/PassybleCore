@@ -176,6 +176,24 @@ export function markInvalid(input) {
   input.setAttribute("aria-invalid", "true");
   input.addEventListener("input", () => input.removeAttribute("aria-invalid"), { once: true });
   input.focus();
+  // Again once the message stands in the action bar: the bar is taller then and may cover the field.
+  requestAnimationFrame(() => input.scrollIntoView({ block: "nearest" }));
+}
+
+/** The error `message` about `input`, which is marked and focused: `throw invalid(input, text)` in a form's checks. */
+export function invalid(input, message) {
+  markInvalid(input);
+  return new Error(message);
+}
+
+/**
+ * Editing anything in `root` clears what the last try said there: an old error next to a fixed field reads as
+ * still wrong. Runs before the fields' own listeners, so an error they set themselves stays.
+ */
+export function clearErrorOnEdit(root, ...lines) {
+  root.addEventListener("input", () => {
+    for (const el of lines.length ? lines : root.querySelectorAll(".row > .error-text")) el.textContent = "";
+  }, true);
 }
 
 /** "Loading…" with the one spinner, for a dialog, a list or a small window. */
@@ -272,6 +290,8 @@ export function withShortcut(label, shortcut) {
 }
 
 let toastHost;
+// The last toast of each `options.group`.
+const grouped = new Map();
 let problemReporter = null;
 /** Error toasts offer the main window's "Report this problem" through this. */
 export function setProblemReporter(fn) {
@@ -281,7 +301,8 @@ export function setProblemReporter(fn) {
 /**
  * A short message at the bottom of the window. `options.action`: `{ label, icon?, onClick }` adds a
  * button (e.g. Undo); such toasts stay longer. An error toast without one offers "Report this
- * problem" (`options.report: false` leaves it out). Returns `{ close() }`.
+ * problem" (`options.report: false` leaves it out). A toast of a `options.group` takes the place of
+ * that group's last one instead of standing under it. Returns `{ close() }`.
  */
 export function toast(message, kind = "", ms = 0, options = {}) {
   if (!toastHost) {
@@ -320,9 +341,18 @@ export function toast(message, kind = "", ms = 0, options = {}) {
       h("button", { class: "btn icon ghost small", type: "button", title: t("common.dismiss"), "aria-label": t("common.dismiss"), on: { click: close } }, icon("close")),
     );
   }
+  if (options.group) {
+    if (grouped.has(options.group)) grouped.get(options.group)();
+    grouped.set(options.group, close);
+  }
   toastHost.append(el);
   timer = setTimeout(close, duration);
   return { close };
+}
+
+/** "Copied": only the last copy is on the clipboard, so its message replaces the one before. */
+export function copyToast(message, ms = 0) {
+  return toast(message, "", ms, { group: "copy" });
 }
 
 /** A password input with a show/hide toggle and a Caps Lock warning. `props` go to the <input>. */
@@ -631,6 +661,7 @@ export function modal({ label, cls = "", onClose = null, escape = true, onEscape
     if (onClose) onClose();
   };
   document.addEventListener("keydown", keys, true);
+  clearErrorOnEdit(box);
   document.body.append(backdrop);
   // The dialog itself, when its content focuses nothing: Enter must not press the button behind it again.
   queueMicrotask(() => {
@@ -714,6 +745,27 @@ export function confirmDiscard() {
     cancel: t("editor.keep_editing"),
     iconName: "trash",
     danger: true,
+  });
+}
+
+/**
+ * Leaving a form with changes that can be saved here: resolves "save", "discard" or "keep" (also for Esc). The focus is
+ * on Keep editing, so Enter and Esc both change nothing.
+ */
+export function askSave() {
+  return new Promise((resolve) => {
+    let answer = "keep";
+    const m = modal({ label: t("editor.unsaved"), onClose: () => resolve(answer) });
+    const button = (cls, text, value) => h("button", { class: `btn ${cls}`.trim(), type: "button", text, on: { click: () => { answer = value; m.close(); } } });
+    const keep = button("", t("editor.keep_editing"), "keep");
+    mount(m.box,
+      h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("edit")), h("h2", { class: "grow", text: t("editor.unsaved") })),
+      h("p", { text: t("editor.unsaved_text") }),
+      h("div", { class: "row modal-actions ask-save" },
+        keep,
+        button("danger", t("editor.dont_save"), "discard"),
+        button("primary", t("common.save"), "save")));
+    keep.focus();
   });
 }
 

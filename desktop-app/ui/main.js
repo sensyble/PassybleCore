@@ -64,7 +64,8 @@ let pendingHealth = null;
 // (with options) after "Set up sync" switched vault.
 let reopenSettings = false;
 try {
-  reopenSettings = sessionStorage.getItem("pass.reopen-settings") === "1";
+  const section = sessionStorage.getItem("pass.reopen-settings");
+  if (section) reopenSettings = { section };
   sessionStorage.removeItem("pass.reopen-settings");
 } catch {
   // No session storage: nothing to reopen.
@@ -150,7 +151,7 @@ async function refresh() {
   flushPendingItem();
   otpauthFlush();
   if (reopenSettings && viewName === "vault" && view.showSettings) {
-    const options = reopenSettings === true ? {} : reopenSettings;
+    const options = reopenSettings;
     reopenSettings = false;
     view.showSettings(options);
   }
@@ -450,8 +451,8 @@ listen("show-teams", (p) => {
 });
 // The extension's Sign out in app mode: Settings at the account row, where the user confirms.
 listen("show-account", () => {
-  if (viewName === "vault" && view && view.showSettings) view.showSettings({ section: "sync" });
-  else pendingSettings = { section: "sync", at: Date.now() };
+  if (viewName === "vault" && view && view.showSettings) view.showSettings({ section: "account" });
+  else pendingSettings = { section: "account", at: Date.now() };
 });
 listen("update-state", (u) => view && view.updateState && view.updateState(u));
 

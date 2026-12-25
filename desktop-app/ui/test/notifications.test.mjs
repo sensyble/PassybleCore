@@ -38,9 +38,8 @@ test("Password health counts as read only while somebody is in front of it", () 
   assert.match(health, /removeEventListener\("focus", this\.onFocus\)/);
 });
 
-test("notifications have a switch, saved with the other settings", () => {
+test("notifications have a switch that applies at once", () => {
   const settings = read("../views/settings.js");
-  assert.match(settings, /SAVED_FIELDS = \[[^\]]*"notifications"/);
-  assert.match(settings, /notifications: this\.notifications\.checked/);
+  assert.match(settings, /this\.liveSwitch\(this\.notifications, \(on\) => \(\{ notifications: on \}\)\);/);
   assert.match(settings, /control: this\.notifications/);
 });

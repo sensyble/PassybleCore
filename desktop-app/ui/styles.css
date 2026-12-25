@@ -273,6 +273,9 @@ textarea.input.mono, .input.mono { font-family: var(--mono); font-size: var(--fs
 .error-text { color: var(--danger); font-size: var(--fs-caption); }
 .error-text:empty { display: none; }
 .error-text.calm { color: var(--text-2); }
+/* The error of a form stands in its row of buttons, on a line of its own: that row is always in sight. */
+.row:has(> .error-text:not(:empty)) { flex-wrap: wrap; }
+.row > .error-text { flex: 1 0 100%; }
 /* "OK" lines: secondary text after a small lime check (lime is never a text colour). */
 .ok-text { color: var(--text-2); font-size: var(--fs-caption); }
 .ok-text::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; background: var(--lime-mark); -webkit-mask: var(--glyph-check) center / contain no-repeat; mask: var(--glyph-check) center / contain no-repeat; }
@@ -408,6 +411,7 @@ input[type="search"]::-webkit-search-cancel-button:hover { background: var(--tex
 .empty-state .empty-icon svg { width: 28px; height: 28px; }
 .empty-state .t { font-size: var(--fs-display); line-height: 1.15; font-weight: 700; letter-spacing: -0.025em; color: var(--text); }
 .empty-state p { text-wrap: balance; }
+.empty-actions { flex-wrap: wrap; justify-content: center; }
 .empty-state .keys { display: grid; grid-template-columns: auto auto; gap: 6px var(--sp-3); margin: var(--sp-1) 0; font-size: var(--fs-secondary); text-align: left; }
 .empty-state .keys dt { justify-self: end; }
 .empty-state .keys dd { margin: 0; }
@@ -547,6 +551,8 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .pane-inner { max-width: 780px; min-height: 100%; margin: 0 auto; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 16px; }
 .pane-header { display: flex; align-items: center; gap: 14px; min-height: var(--h-big); }
 .pane-header h2 { font-size: var(--fs-page); line-height: 1.12; letter-spacing: -0.03em; }
+.pane-header .item-title { overflow-wrap: anywhere; }
+.pane-header .item-title.long { font-size: var(--fs-title); line-height: 1.2; letter-spacing: -0.02em; }
 .pane-header .faint { font-size: var(--fs-secondary); margin-top: 4px; }
 .pane-inner > .pane-header + p.muted { margin-top: -8px; max-width: 600px; }
 .pane-inner > .col:empty { display: none; }
@@ -598,11 +604,14 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 
 .row.wrap { flex-wrap: wrap; }
 .modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: var(--scrim); }
-.modal { width: 580px; max-width: 100%; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 24px 28px; background: var(--surface-raised); border-radius: var(--r-dialog); box-shadow: var(--shadow); }
+.modal { width: 580px; max-width: 100%; max-height: 100%; overflow-y: auto; scroll-padding: 24px 0 128px; display: flex; flex-direction: column; gap: 14px; padding: 24px 28px; background: var(--surface-raised); border-radius: var(--r-dialog); box-shadow: var(--shadow); }
 .modal.narrow { width: 460px; }
 .modal.compare { width: 660px; }
 .modal.compare .modal-actions .btn { padding-left: 12px; padding-right: 12px; }
 .modal:focus { outline: none; }
+/* Keep editing at the start, the two ways out at the end, also when they wrap. */
+.ask-save { justify-content: flex-end; }
+.ask-save > :first-child { margin-right: auto; }
 .modal h2 { font-size: var(--fs-title); line-height: 1.2; letter-spacing: -0.02em; }
 .modal .modal-actions, .modal form > .row:last-child { position: sticky; bottom: -24px; margin-bottom: -24px; padding: var(--sp-3) 0 24px; background: var(--surface-raised); z-index: 1; }
 /* A bar with more under it (a link, a second form) doesn't stick: it would cover that. */
@@ -1019,8 +1028,6 @@ button.tag-chip { padding-right: 12px; }
 .inline-chip { margin-left: 8px; padding: 0 7px; font-size: var(--fs-badge); line-height: 18px; font-family: var(--font); letter-spacing: 0; }
 .link-text { color: var(--accent); }
 .url-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.url-line .btn.icon.small { opacity: 0; }
-.url-line .btn.icon.small:focus-visible { opacity: 1; }
 .pane-header .header-icon { display: none; }
 .header-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--r-control); background: var(--accent-soft); color: var(--accent); flex: none; }
 .header-icon svg { width: 22px; height: 22px; }
@@ -1047,8 +1054,8 @@ button.tag-chip { padding-right: 12px; }
 .health .section-title { font-size: var(--fs-section); letter-spacing: -0.02em; }
 .health-clean { gap: 4px; }
 
-.export-formats { display: flex; flex-direction: column; gap: 6px; }
-.export-format { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px 14px; border: 0; border-radius: var(--r-control); background: transparent; text-align: left; white-space: normal; cursor: default; }
+.export-formats { display: flex; flex-direction: column; gap: 2px; }
+.export-format { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 8px 14px; border: 0; border-radius: var(--r-control); background: transparent; text-align: left; white-space: normal; cursor: default; }
 .export-format:hover { background: var(--fill-hover); }
 .export-format.on { background: var(--fill-selected); }
 .export-format.on > svg { color: var(--text); }
@@ -1195,7 +1202,6 @@ body:has(.app:not(.start)) #toasts { left: calc(var(--side-w) + (100vw - var(--s
 .frow .value.col { gap: 8px; }
 .url-line { min-height: 20px; }
 .url-line .btn.icon.small { min-width: 24px; min-height: 20px; height: 20px; padding: 0; }
-.frow:hover .url-line .btn.icon.small { opacity: 1; }
 .totp-popup .title { font-size: var(--fs-subtitle); font-weight: 600; letter-spacing: -0.01em; }
 .totp-popup .totp { gap: 10px; }
 .totp-popup .totp .ring { width: 22px; height: 22px; }
@@ -1237,11 +1243,9 @@ label.set-row:has(input:disabled):hover { background: transparent; }
 }
 .generator .segmented { background: var(--surface); }
 @media (prefers-color-scheme: dark) { .generator .segmented { background: var(--surface); } }
-/* Disabled primary (Save with nothing to save): an inset look, not a faded fill. "Save settings"
-   with nothing changed (.is-clean) still works, so its text keeps AA contrast (--text-2). */
-.btn.primary:disabled, .btn.primary.is-clean { opacity: 1; background: var(--surface-3); border-color: transparent; color: var(--text-3); cursor: default; pointer-events: auto; }
-.btn.primary.is-clean { color: var(--text-2); }
-.btn.primary:disabled:hover, .btn.primary.is-clean:hover { background: var(--surface-3); border-color: transparent; }
+/* Disabled primary (Save with nothing to save): an inset look, not a faded fill. */
+.btn.primary:disabled { opacity: 1; background: var(--surface-3); border-color: transparent; color: var(--text-3); cursor: default; pointer-events: auto; }
+.btn.primary:disabled:hover { background: var(--surface-3); border-color: transparent; }
 /* Sidebar edges: the footer bar is opaque on the page grey with a hairline; the list fades at both
    ends of its own scroller, so no half row sits against the count or the footer. */
 .sidebar-bottom { background: var(--bg); box-shadow: 0 -1px 0 var(--border); position: relative; z-index: 1; }
@@ -1769,6 +1773,9 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
   .center-stack:has(> .onboard) { gap: 12px; }
   .onboard { padding: 20px 32px; gap: 10px; }
   .onboard form.col { gap: 8px; }
+  /* The button that goes on stays in sight; the fields scroll under it. */
+  .center-screen:has(> .center-stack > .onboard):not(.unlock-modal *) { scroll-padding-bottom: 104px; }
+  .center-screen:not(.unlock-modal *) .onboard form:last-child > .row:last-child { position: sticky; bottom: -16px; z-index: 1; padding: 10px 0; margin: -8px 0 -10px; background: var(--surface); }
 }
 .settings > .col:empty { display: none; }
 
