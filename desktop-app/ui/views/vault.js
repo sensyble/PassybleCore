@@ -11,7 +11,7 @@
 // (`item_secret`) and Copy copies it in Rust (`copy_field`), so the value never needs to pass through
 // the page. What is revealed resets when another item is opened.
 
-import { agoText, avatar, cardExpired, cardLabel, confirmDiscard, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withoutStop, withShortcut } from "../lib.js";
+import { agoText, askSave, avatar, cardExpired, cardLabel, confirmDiscard, copyToast, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withoutStop, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { autoStartFailed, forgetFailedStart, listMayAskHello } from "./unlock-model.js";
 import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS, newerRows, openChangedDialog, theirKeys } from "./editor.js";
@@ -94,12 +94,14 @@ const FILTERS = [
 
 const TAGS_OPEN_KEY = "passyble.tags.open";
 
+/** What the user chose with the Tags row; before that open, but closed in a window so short that few items would be left. */
 function tagsOpen() {
+  let chosen = null;
   try {
-    return localStorage.getItem(TAGS_OPEN_KEY) !== "0";
+    chosen = localStorage.getItem(TAGS_OPEN_KEY);
   } catch {
-    return true;
   }
+  return chosen === null ? !window.matchMedia("(max-height: 640px)").matches : chosen !== "0";
 }
 
 function setTagsOpen(open) {
@@ -316,7 +318,7 @@ export class VaultView {
       this.vaultName,
       icon("chevronUp"),
     );
-    this.accountBtn = h("button", { class: "btn ghost account-who", type: "button", on: { click: () => this.showSettings({ section: "sync" }) } });
+    this.accountBtn = h("button", { class: "btn ghost account-who", type: "button", on: { click: () => this.showSettings({ section: "account" }) } });
     this.accountRow = h("div", { class: "sidebar-account", hidden: true },
       this.accountBtn,
       iconButton("gear", withShortcut(t("rail.settings"), "Mod+,"), () => this.showSettings(), "ghost small account-gear"));
@@ -390,6 +392,9 @@ export class VaultView {
     this.search.addEventListener("keydown", (e) => this.listKeys(e));
     this.list.addEventListener("keydown", (e) => this.listKeys(e));
     this.list.addEventListener("keydown", (e) => this.listMenuKey(e));
+
+    this.onEscape = (e) => this.pageEscape(e);
+    document.addEventListener("keydown", this.onEscape);
 
     this.renderFilters();
     this.syncStatus(status.sync || {});
@@ -976,6 +981,7 @@ export class VaultView {
   destroy() {
     this.setEditAside();
     this.destroyed = true;
+    document.removeEventListener("keydown", this.onEscape);
     this.rail.destroy();
     setTitlebarTools();
     if (this.unlockDialog) this.unlockDialog.done(false);
@@ -1413,10 +1419,17 @@ export class VaultView {
     try {
       items = query ? await invoke("search", { query, quiet }) : await invoke("list_items", { quiet });
     } catch (e) {
-      if (seq === this.searchSeq) mount(this.list, h("li", { class: "empty" }, emptyNote("alert", errorText(e))));
+      if (seq !== this.searchSeq) return;
+      this.loaded = "failed";
+      const refocus = this.list.contains(document.activeElement);
+      const retry = h("button", { class: "btn small", type: "button", on: { click: () => this.reload() } }, icon("sync"), t("settings.retry"));
+      mount(this.list, h("li", { class: "empty", role: "alert" }, emptyNote("alert", errorText(e), null, retry)));
+      if (refocus) retry.focus();
+      if (this.mode === "empty" && this.emptyFor !== this.emptyState()) this.showEmpty();
       return;
     }
     if (seq !== this.searchSeq) return;
+    this.loaded = "yes";
     this.items = items;
     for (const i of items) this.known.set(i.id, i);
     this.itemsQuery = query;
@@ -1502,17 +1515,28 @@ export class VaultView {
     return this.items.length > 0 || (!!this.itemsQuery && this.allItems.length > 0);
   }
 
+  /** What the page beside the list is about: "items" to choose from, an "empty" vault, or "unknown" until the list loaded. */
+  emptyState() {
+    if (this.hasItems()) return "items";
+    return this.loaded === "yes" ? "empty" : "unknown";
+  }
+
   renderList() {
-    if (this.mode === "empty" && this.emptyFor !== this.hasItems()) this.showEmpty();
+    if (this.mode === "empty" && this.emptyFor !== this.emptyState()) this.showEmpty();
     this.renderSelectBar();
     this.renderVaultTitle();
     const items = this.visibleItems();
+    // The rows are made anew: the focus must not fall out of the list with the old ones (arrows and Delete work there).
+    const active = document.activeElement;
+    const focused = active !== this.list && this.list.contains(active) ? active.closest(".list-item") : null;
+    const refocus = focused || (active !== this.list && this.list.contains(active));
     this.countText = items.length ? tn("common.items", items.length) : "";
     this.listHead.textContent = this.countText;
     if (this.tagCount) this.tagCount.textContent = this.countText;
     if (!items.length) {
       mount(this.list, h("li", { class: "empty" },
         this.hasItems() ? this.noMatches() : emptyNote("key", t("vault.empty_title"), t("vault.empty_text"))));
+      if (refocus) this.focusList();
       return;
     }
     const place = listPlace(this.list);
@@ -1557,6 +1581,13 @@ export class VaultView {
     );
     watchIcons(this.list);
     this.keepPlace(place);
+    if (refocus) this.focusList(this.multi.size && focused ? focused.dataset.id : this.selectedId || (focused && focused.dataset.id));
+  }
+
+  /** Puts the focus on the row of item `id`, or on the list when it has none, without scrolling it. */
+  focusList(id = this.selectedId) {
+    const row = id && [...this.list.children].find((li) => li.dataset.id === id);
+    (row || this.list).focus({ preventScroll: true });
   }
 
   /**
@@ -1580,6 +1611,7 @@ export class VaultView {
     const btn = h("button", {
       class: "row-star",
       type: "button",
+      tabindex: "-1", // the keyboard has it in the item's menu (Shift+F10 / the menu key)
       on: {
         click: (e) => { e.stopPropagation(); this.toggleFavorite(item.id, { inPlace: true }); },
         keydown: (e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); },
@@ -1685,6 +1717,28 @@ export class VaultView {
     return true;
   }
 
+  /**
+   * Esc goes back from a page wherever the focus is: opened with the mouse, the focus stays on the rail or on nothing,
+   * so the page's own listener never hears it. What handles Esc itself (a field, menu or dialog) comes first.
+   */
+  pageEscape(e) {
+    if (e.key !== "Escape" || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    if (document.querySelector(".modal-backdrop, .menu")) return;
+    if (!e.defaultPrevented) {
+      if (["empty", "detail", "edit"].includes(this.mode)) return;
+      e.preventDefault();
+      this.goBack();
+    }
+    // The page took the focus with it.
+    if (this.mode === "empty" && document.activeElement === document.body) this.focusList();
+  }
+
+  /** Back from the open page, as its own Esc does. */
+  goBack() {
+    if (this.mode === "import" && this.importView) this.importView.close();
+    else if (!pressEscape(this.pane.firstElementChild)) this.leave(() => this.showEmpty());
+  }
+
   /** Close Window (Cmd+W): closes an open menu or dialog, cancels the editor (asking about changes), goes back from a page, else hides the window. */
   closeCommand() {
     if (this.itemMenu) {
@@ -1700,8 +1754,8 @@ export class VaultView {
       return true;
     }
     if (this.mode !== "empty" && this.mode !== "detail") {
-      const inside = this.pane.contains(document.activeElement) ? document.activeElement : this.pane.firstElementChild;
-      if (!pressEscape(inside)) this.leave(() => this.showEmpty());
+      const inside = this.pane.contains(document.activeElement) ? document.activeElement : null;
+      if (!inside || !pressEscape(inside)) this.goBack();
       return true;
     }
     invoke("hide_window");
@@ -1716,14 +1770,19 @@ export class VaultView {
       || (this.mode === "import" && !!this.importView && this.importView.unsaved());
   }
 
-  /** Runs `go` at once, or, with unsaved changes, only after the user chose to discard them. */
+  /** Runs `go` at once, or, with unsaved changes, only after the user chose to save (an item) or discard them. */
   leave(go) {
     if (this.leaving || !this.unsaved()) return go();
     if (this.askingLeave) return undefined;
     this.askingLeave = true;
-    return confirmDiscard().then((discard) => {
+    const editor = this.mode === "edit" ? this.editor : null;
+    const ask = editor
+      // A Save that fails keeps the form, with its error.
+      ? askSave().then((answer) => (answer === "save" ? editor === this.editor && editor.save() : answer === "discard"))
+      : confirmDiscard();
+    return ask.then((left) => {
       this.askingLeave = false;
-      if (!discard || this.destroyed) return undefined;
+      if (!left || this.destroyed) return undefined;
       if (this.mode === "edit" && this.editor && this.editor.dropDraft) this.editor.dropDraft();
       // `go` may pass through other guarded steps: the user has answered for all of them.
       this.leaving = true;
@@ -1749,8 +1808,8 @@ export class VaultView {
   showEmpty() {
     this.stopLive();
     this.mode = "empty";
-    const any = this.hasItems();
-    this.emptyFor = any;
+    const state = this.emptyState();
+    this.emptyFor = state;
     this.current = null;
     this.settingsView = null;
     if (this.status.get_started && !this.locked) {
@@ -1772,8 +1831,13 @@ export class VaultView {
         this.draftSlot = h("div", { class: "draft-slot" }),
         this.getStarted ? this.getStarted.el : null,
         h("div", { class: "empty-state" },
-          h("span", { class: "empty-icon" }, icon(any ? "key" : "plus")),
-          h("p", { class: "t", text: any ? t("vault.choose_item") : t("vault.add_first") }),
+          state === "empty" ? null : h("span", { class: "empty-icon" }, icon("key")),
+          state === "unknown" ? null : h("p", { class: "t", text: state === "items" ? t("vault.choose_item") : t("vault.add_first") }),
+          state === "empty"
+            ? h("div", { class: "row empty-actions" },
+                h("button", { class: "btn primary", type: "button", on: { click: () => this.newItem("login") } }, icon("plus"), t("vault.add_login")),
+                h("button", { class: "btn", type: "button", on: { click: () => this.showImport() } }, icon("download"), t("import.import")))
+            : null,
           h("dl", { class: "keys" },
             h("dt", {}, h("kbd", { text: keyLabel("Mod+F") })), h("dd", { text: t("common.search") }),
             h("dt", {}, h("kbd", { text: keyLabel("Mod+N") })), h("dd", { text: t("editor.new_item") }),
@@ -1823,7 +1887,7 @@ export class VaultView {
 
   /** Copies in Rust. The username works while soft-locked; the password and 2FA code unlock first. */
   copyFor(id, field, label) {
-    const run = () => invoke("copy_field", { id, field }).then(() => toast(t("vault.copied_label", { label })));
+    const run = () => invoke("copy_field", { id, field }).then(() => copyToast(t("vault.copied_label", { label })));
     Promise.resolve(PUBLIC_FIELDS.has(field) ? run() : this.withUnlock(run))
       .catch((e) => this.failed(e, () => this.copyFor(id, field, label)));
   }
@@ -2561,7 +2625,7 @@ export class VaultView {
           ? iconButton("external", t("vault.open_in_browser"), () => invoke("open_item_url", { id: item.id, field: "url.0" }).catch((e) => this.failed(e)))
           : null;
         return h("div", { class: "frow" }, h("span", { class: "label", text: r.label }), h("span", { class: "value selectable link-text", text: r.value }),
-          h("div", { class: "actions" }, open, iconButton("copy", t("vault.copy_field", { field: inSentence(r.label) }), () => invoke("copy_secret", { text: r.value }).then(() => toast(t("vault.copied_label", { label: r.label }))).catch((e) => this.failed(e)))));
+          h("div", { class: "actions" }, open, iconButton("copy", t("vault.copy_field", { field: inSentence(r.label) }), () => invoke("copy_secret", { text: r.value }).then(() => copyToast(t("vault.copied_label", { label: r.label }))).catch((e) => this.failed(e)))));
       }
       const field = r.key;
       if (r.type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(r.value)) {
@@ -2726,7 +2790,7 @@ export class VaultView {
       const copy = iconButton("copy", t("vault.copy_this_password"), () => {
         const run = () =>
           invoke("copy_history_password", { id: item.id, index, replacedAt: at })
-            .then(() => toast(t("vault.copied_label", { label: t("field.password") })))
+            .then(() => copyToast(t("vault.copied_label", { label: t("field.password") })))
             .catch((e) => this.failed(e, run));
         run();
       });
@@ -2831,7 +2895,8 @@ export class VaultView {
                 itemRuleBadge(item, { url: u }),
                 /^(https?:\/\/|[^:/\s]+\.[^:/\s]+)/i.test(u)
                   ? iconButton("external", t("vault.open_in_browser"), () => invoke("open_item_url", { id: item.id, field: `url.${i}` }).catch((e) => this.failed(e)), "ghost small")
-                  : null)))));
+                  : null,
+                iconButton("copy", t("vault.copy_field", { field: u }), () => invoke("copy_secret", { text: u }).then(() => copyToast(t("vault.copied_label", { label: t("editor.website") }))).catch((e) => this.failed(e)), "ghost small"))))));
       }
       if (item.android_apps && item.android_apps.length) {
         rows.push(row(t("field.android_apps"), h("div", { class: "value col faint" }, item.android_apps.map((a) => h("span", { class: "url-line" }, h("span", { text: a }), itemRuleBadge(item, { app: a }))))));
@@ -2884,7 +2949,7 @@ export class VaultView {
         unverified,
         h("div", { class: "pane-header" },
           itemAvatar(item),
-          h("div", { class: "grow" }, h("h2", { class: "ellipsis selectable", text: item.title, title: item.title }),
+          h("div", { class: "grow" }, h("h2", { class: `selectable item-title${item.title.length > 32 ? " long" : ""}`, text: item.title }),
             updated || kindText ? h("div", { class: "faint ellipsis", text: [kindText !== item.title ? kindText : "", updated].filter(Boolean).join(" · ") }) : null,
             vaultName ? h("div", { class: "faint ellipsis item-vault" }, icon("folder"), t("teams.in_vault", { vault: vaultName })) : null),
           fav,
@@ -3065,9 +3130,11 @@ export class VaultView {
         this.selectedId = saved.id;
         this.editor = null;
         this.showDetail(saved);
+        this.focusList();
         const added = !(item && item.id);
         this.reload().then(() => {
-          if (added) this.revealAdded(saved.id);
+          // Not when Save was the answer to "Save your changes?": the user is somewhere else by now.
+          if (added && this.selectedId === saved.id) this.revealAdded(saved.id);
           const files = this.mode === "detail" ? this.files : null;
           if (addFile && files && files.item.id === saved.id && files.canAdd) files.add();
         });
@@ -3087,6 +3154,8 @@ export class VaultView {
         if (shown && filesChanged) this.refreshAfterFiles(shown.id, shown);
         else if (shown) this.showDetail(shown);
         else this.showEmpty();
+        // The form took the focus with it: back to the list, so the arrow keys go on.
+        this.focusList();
       },
     }, {
       kind,

@@ -41,6 +41,7 @@ function page() {
       if (sel === "button[data-held]") return this.all().filter((n) => n.dataset.held);
       return this.all().filter((n) => ["input", "select", "textarea"].includes(n.tag) && !["checkbox", "radio"].includes(n.props.type));
     }
+    addEventListener() {}
     focus() { if (!this.disabled) doc.activeElement = this; }
     /** Enter on a focused button: its click, or its form's submit. */
     press() {
@@ -68,9 +69,9 @@ function page() {
   };
   const lib = read("lib.js");
   const source = [
-    ...["modal", "keepFocusInside", "holdDialog", "confirmDialog", "confirmDiscard", "trustDialog"].map((name) => fn(lib, name)),
+    ...["modal", "clearErrorOnEdit", "keepFocusInside", "holdDialog", "confirmDialog", "confirmDiscard", "askSave", "trustDialog"].map((name) => fn(lib, name)),
     fn(read("views/teams-dialogs.js"), "formDialog"),
-    "return { modal, confirmDialog, confirmDiscard, trustDialog, formDialog, holdDialog };",
+    "return { modal, confirmDialog, confirmDiscard, askSave, trustDialog, formDialog, holdDialog };",
   ].join("\n");
   const api = new Function(...Object.keys(env), source)(...Object.values(env));
   const escape = () => {
@@ -88,6 +89,23 @@ test("Enter and Esc on \"Discard your changes?\" keep the edits", async () => {
     p[key]();
     assert.equal(await answer, false, key);
     assert.equal(p.open(), 0);
+  }
+});
+
+test("\"Save your changes?\": Enter and Esc keep editing, the buttons save or drop", async () => {
+  for (const key of ["enter", "escape"]) {
+    const p = page();
+    const answer = p.askSave();
+    assert.equal(p.doc.activeElement.textContent, "editor.keep_editing");
+    p[key]();
+    assert.equal(await answer, "keep", key);
+    assert.equal(p.open(), 0);
+  }
+  for (const [text, value] of [["common.save", "save"], ["editor.dont_save", "discard"]]) {
+    const p = page();
+    const answer = p.askSave();
+    p.doc.body.all().find((n) => n.tag === "button" && n.textContent === text).press();
+    assert.equal(await answer, value);
   }
 });
 

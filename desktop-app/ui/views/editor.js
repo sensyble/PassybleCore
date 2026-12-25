@@ -7,7 +7,7 @@
 // Up front only what the item is; the rest sits under "More details" (closed for a new item, see `detailsOpen`).
 // A login's password is checked as typed (`password_check`, on this PC only); it only warns, saving is never blocked.
 
-import { confirmDialog, confirmDiscard, dialogHead, errorText, expiryText, formatCode, formatDate, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, markInvalid, modal, mount, pressEscape, t, toast, tx } from "../lib.js";
+import { askSave, clearErrorOnEdit, confirmDialog, copyToast, dialogHead, errorText, expiryText, formatCode, formatDate, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, markInvalid, modal, mount, pressEscape, t, toast, tx } from "../lib.js";
 import { errorCode } from "./account-keys-model.js";
 import { generatorControls, generatorOptions, saveGeneratorOptions, usernamePanel } from "./generator.js";
 import { siteOf } from "./generator-model.js";
@@ -685,11 +685,11 @@ export class Editor {
       "div",
       { class: "col" },
       h("div", { class: "field" }, h("div", { class: "label", id: "e-url-label", text: t("editor.website") }), this.urlFirst),
-      h("div", { class: "two" },
-        h("div", { class: "field" }, h("label", { for: "e-user", text: t("editor.username") }),
-          h("div", { class: "input-group" }, this.username, userGenBtn)),
-        h("div", { class: "field" }, h("label", { for: "e-pass", text: t("field.password") }),
-          h("div", { class: "input-group" }, this.password, this.reveal, genBtn, genOptions), this.pwUndo, this.pwCheck)),
+      // A row each: side by side, the password's box beside its three buttons is too narrow to read one.
+      h("div", { class: "field" }, h("label", { for: "e-user", text: t("editor.username") }),
+        h("div", { class: "input-group" }, this.username, userGenBtn)),
+      h("div", { class: "field" }, h("label", { for: "e-pass", text: t("field.password") }),
+        h("div", { class: "input-group" }, this.password, this.reveal, genBtn, genOptions), this.pwUndo, this.pwCheck),
       h("div", { class: "field" }, h("label", { for: "e-totp", text: t("editor.totp") }), this.totp, this.totpScan, this.totpStatus),
       userGenSlot,
     );
@@ -788,6 +788,7 @@ export class Editor {
         this.saveBtn = h("button", { class: "btn primary", type: "submit", text: t("common.save") })),
     );
     this.form = form;
+    clearErrorOnEdit(form, this.error);
     // Keys are caught on the whole window: after a click on empty space the focus is on the body.
     this.detachKeys();
     this.keys = (e) => {
@@ -1069,8 +1070,7 @@ export class Editor {
       area.el,
       h("div", { class: "row" }, pick, file),
       passRow,
-      error,
-      h("div", { class: "row" }, h("span", { class: "spacer" }),
+      h("div", { class: "row" }, error, h("span", { class: "spacer" }),
         h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => dialog.close() } }), ok)));
     text.focus();
   }
@@ -1103,8 +1103,7 @@ export class Editor {
       h("div", { class: "field" }, h("label", { for: algorithm.id, text: t("typed.ssh_algorithm") }), algorithm),
       h("div", { class: "field" }, h("label", { for: comment.id, text: t("typed.comment") }), comment,
         h("span", { class: "hint", text: t("typed.ssh_comment_hint") })),
-      error,
-      h("div", { class: "row" }, h("span", { class: "spacer" }),
+      h("div", { class: "row" }, error, h("span", { class: "spacer" }),
         h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => dialog.close() } }), ok)));
     algorithm.focus();
   }
@@ -1112,7 +1111,7 @@ export class Editor {
   copySshPublic() {
     const text = String(this.typedValues["ssh_key.public_key"] || "").trim();
     if (!text) return;
-    invoke("copy_secret", { text }).then(() => toast(t("vault.copied_label", { label: t("typed.public_key") }))).catch((e) => { this.error.textContent = errorText(e); });
+    invoke("copy_secret", { text }).then(() => copyToast(t("vault.copied_label", { label: t("typed.public_key") }))).catch((e) => { this.error.textContent = errorText(e); });
   }
 
   /** "Export private key": an OpenSSH key file, protected by a passphrase if one is typed, saved where the user picks. */
@@ -1140,8 +1139,7 @@ export class Editor {
       dialogHead("upload", t("typed.ssh_export")),
       h("div", { class: "field" }, h("label", { for: pass.input.id, text: t("typed.ssh_export_passphrase") }), pass.el,
         h("span", { class: "hint", text: t("typed.ssh_export_hint") })),
-      error,
-      h("div", { class: "row" }, h("span", { class: "spacer" }),
+      h("div", { class: "row" }, error, h("span", { class: "spacer" }),
         h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => dialog.close() } }), ok)));
     pass.input.focus();
   }
@@ -1604,10 +1602,14 @@ export class Editor {
     }
     if (step === "ask") {
       this.asking = true;
-      const discard = await confirmDiscard();
+      const answer = await askSave();
       this.asking = false;
       // Locked or left meanwhile: nothing to close here.
-      if (!discard || !this.isOpen()) return;
+      if (answer === "keep" || !this.isOpen()) return;
+      if (answer === "save") {
+        this.save();
+        return;
+      }
     }
     this.dirty = false;
     this.detachKeys();
@@ -1687,10 +1689,10 @@ export class Editor {
     }
   }
 
-  /** `addFile`: a new item is saved first, then its page asks for the file. */
+  /** `addFile`: a new item is saved first, then its page asks for the file. Answers whether it was saved. */
   async save({ addFile = false } = {}) {
     // A second Save (click or Mod+S) while the first is on its way would save a new item twice.
-    if (this.saving) return;
+    if (this.saving) return false;
     this.error.textContent = "";
     const it = this.item;
     const kind = it.kind;
@@ -1703,19 +1705,19 @@ export class Editor {
       this.showDetails(true);
       const el = this.fieldList.children[unnamed];
       if (el) markInvalid(el.querySelector(".cf-name"));
-      return;
+      return false;
     }
     if (kind === "card" && year && (year < 2000 || year > 2099) && !(year >= 0 && year < 100)) {
       this.error.textContent = t("editor.year_four_digits");
       markInvalid(this.cardYear);
-      return;
+      return false;
     }
     const titleOptional = (kind === "card" && dto.card.number.trim()) || (kind === "identity" && (identity.first_name || identity.last_name))
       || (isTypedKind(kind) && titleFromFields(kind, this.typedValues));
     if (!dto.title.trim() && !titleOptional) {
       this.error.textContent = t("editor.needs_title");
       markInvalid(this.title);
-      return;
+      return false;
     }
     // "Save in": `save_item` reads a new item's vault from the item itself (`ItemDto.vault_id`).
     if (!it.id && this.vaultSelect && this.saveVault) dto.vault_id = this.saveVault;
@@ -1727,14 +1729,16 @@ export class Editor {
     this.form.setAttribute("aria-busy", "true");
     try {
       const saved = await this.send(dto);
-      if (!saved) return;
+      if (!saved) return false;
       this.dirty = false;
       this.detachKeys();
       this.dropDraft();
       toast(t("common.saved"));
       this.hooks.onSaved(saved, { addFile });
+      return true;
     } catch (e) {
       this.error.textContent = errorText(e);
+      return false;
     } finally {
       this.saving = false;
       this.saveBtn.disabled = false;

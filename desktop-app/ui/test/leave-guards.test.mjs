@@ -41,29 +41,45 @@ function method(source, name) {
 function leaver({ dirty, answer }) {
   const vault = read("views/vault.js");
   const asked = [];
-  const make = new Function("confirmDiscard", `return { ${method(vault, "unsaved")}\n  }, ${method(vault, "leave")}\n  } };`);
-  const view = make(() => { asked.push(1); return answer(); });
-  Object.assign(view, { mode: "edit", editor: { dirty }, settingsView: null });
+  const make = new Function("askSave", "confirmDiscard", `return { ${method(vault, "unsaved")}\n  }, ${method(vault, "leave")}\n  } };`);
+  const ask = (kind) => () => { asked.push(kind); return answer(); };
+  const view = make(ask("save"), ask("discard"));
+  Object.assign(view, { mode: "edit", editor: { dirty, saved: true, saves: 0, async save() { this.saves += 1; return this.saved; } }, settingsView: null });
   return { view, asked };
 }
 
-test("leaving a clean editor happens at once, a changed one only after Discard", async () => {
+test("leaving a clean editor happens at once, a changed one only after Save or Don't save", async () => {
   const clean = leaver({ dirty: false, answer: () => Promise.resolve(false) });
   let left = 0;
   clean.view.leave(() => { left += 1; });
   assert.equal(left, 1);
   assert.equal(clean.asked.length, 0);
 
-  const keep = leaver({ dirty: true, answer: () => Promise.resolve(false) });
+  const keep = leaver({ dirty: true, answer: () => Promise.resolve("keep") });
   left = 0;
   await keep.view.leave(() => { left += 1; });
   assert.equal(left, 0, "Keep editing keeps the editor");
 
-  const discard = leaver({ dirty: true, answer: () => Promise.resolve(true) });
+  const save = leaver({ dirty: true, answer: () => Promise.resolve("save") });
+  left = 0;
+  await save.view.leave(() => { left += 1; });
+  assert.deepEqual([save.view.editor.saves, left], [1, 1]);
+  save.view.editor.saved = false;
+  await save.view.leave(() => assert.fail("a Save that failed keeps the form"));
+  assert.equal(save.view.editor.saves, 2);
+
+  const discard = leaver({ dirty: true, answer: () => Promise.resolve("discard") });
   left = 0;
   await discard.view.leave(() => discard.view.leave(() => { left += 1; }));
   assert.equal(left, 1);
-  assert.equal(discard.asked.length, 1, "one question, also when a step goes through another guarded one");
+  assert.deepEqual(discard.asked, ["save"], "one question, also when a step goes through another guarded one");
+  assert.equal(discard.view.editor.saves, 0);
+
+  const other = leaver({ dirty: false, answer: () => Promise.resolve(true) });
+  Object.assign(other.view, { mode: "teams", editor: null, teamsView: { unsaved: () => true } });
+  left = 0;
+  await other.view.leave(() => { left += 1; });
+  assert.deepEqual([other.asked, left], [["discard"], 1], "elsewhere there is no Save to offer");
 });
 
 test("one question at a time, and Settings' changes count too", async () => {
@@ -72,7 +88,7 @@ test("one question at a time, and Settings' changes count too", async () => {
   const first = view.leave(() => {});
   assert.equal(view.leave(() => assert.fail("a second click must wait")), undefined);
   assert.equal(asked.length, 1);
-  resolve(false);
+  resolve("keep");
   await first;
   Object.assign(view, { mode: "settings", editor: null, settingsView: { dirty: true, unsaved() { return this.dirty; } } });
   assert.equal(view.unsaved(), true);
