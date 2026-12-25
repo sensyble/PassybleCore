@@ -81,6 +81,14 @@ export function stepDone(id, facts = {}) {
   }
 }
 
+/**
+ * The steps still open at the end. A recovery kit just shown (`kitShown`) and "Only on this computer" picked
+ * (`localChosen`) are answers, whatever the facts say.
+ */
+export function stepsLeft(steps, facts = {}, { kitShown = false, localChosen = false } = {}) {
+  return steps.filter((id) => !stepDone(id, facts) && !(id === "recovery" && kitShown) && !(id === "sync" && localChosen));
+}
+
 export function browserRows(browsers = []) {
   const found = browsers.filter((b) => b.installed);
   const rows = found.length ? found : browsers.filter((b) => ["chrome", "edge", "firefox"].includes(b.id));

@@ -9,7 +9,7 @@
 // Invite and reset links skip the form: "Choose your password" sets it with the one-time code. With two-factor on,
 // requests answer `{step: "two_factor"}` and are sent again with the code (each code works once).
 
-import { dialogHead, errorText, h, icon, iconButton, invoke, modal, mount, passwordField, t, toast, trustDialog } from "../lib.js";
+import { clearErrorOnEdit, dialogHead, errorText, h, icon, iconButton, invalid, invoke, markInvalid, modal, mount, passwordField, t, toast, trustDialog } from "../lib.js";
 import { onWindows } from "../platform.js";
 import { masterFeedback, masterIssueText, masterNames } from "./master-password-model.js";
 import { afterPasswordChange } from "./password-change.js";
@@ -111,6 +111,16 @@ export function masterPasswordMeter(input, { names = () => [], activeVault = fal
 
 const MASTER_CHECK_DELAY_MS = 150;
 
+/** `meter.ensure()`, with the password field marked and focused when its password is refused. */
+export async function ensured(meter, input) {
+  try {
+    await meter.ensure();
+  } catch (e) {
+    markInvalid(input);
+    throw e;
+  }
+}
+
 /**
  * New password + repeat; returns {els, first, value(), check(), checkPolicy(), clear()}. A master password gets the
  * live rule (`options.names`, `options.activeVault`) and an async `check()`; `options.master: false` keeps the plain
@@ -155,7 +165,7 @@ export function newPasswordFields(label = t("signin.new_password"), options = {}
   const id = `si-${++uid}`;
   pw.input.id = id;
   const same = () => {
-    if (pw.input.value !== pw2.input.value) throw new Error(t("onboarding.mismatch_again"));
+    if (pw.input.value !== pw2.input.value) throw invalid(pw2.input, t("onboarding.mismatch_again"));
     return pw.input.value;
   };
   return {
@@ -167,18 +177,18 @@ export function newPasswordFields(label = t("signin.new_password"), options = {}
     value: () => pw.input.value,
     check: meter
       ? async () => {
-          await meter.ensure();
+          await ensured(meter, pw.input);
           return same();
         }
       : () => {
-          if (pw.input.value.length < 8) throw new Error(t("signin.password_too_short"));
+          if (pw.input.value.length < 8) throw invalid(pw.input, t("signin.password_too_short"));
           return same();
         },
     /** `check()`, and the organisation's minimum strength for a master password (Rust checks again). */
     async checkPolicy() {
       const value = await this.check();
       const verdict = await policyVerdict(value);
-      if (!verdict.ok) throw new Error(verdict.text);
+      if (!verdict.ok) throw invalid(pw.input, verdict.text);
       return value;
     },
     clear() {
@@ -300,9 +310,9 @@ function form(onSubmit, submitLabel, children, extraButtons = []) {
       },
     },
     ...children,
-    error,
-    h("div", { class: "row" }, ...extraButtons.filter(isBack), h("span", { class: "spacer" }), ...extraButtons.filter((b) => !isBack(b)), submit),
+    h("div", { class: "row" }, error, ...extraButtons.filter(isBack), h("span", { class: "spacer" }), ...extraButtons.filter((b) => !isBack(b)), submit),
   );
+  clearErrorOnEdit(el, error);
   return el;
 }
 

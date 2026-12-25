@@ -20,6 +20,7 @@ import {
   setupExtras,
   setupSteps,
   stepDone,
+  stepsLeft,
   stepLabel,
   stepPosition,
   STEPS,
@@ -120,9 +121,9 @@ test("You're set offers import, Windows passkeys (Windows 11) and the shortcut a
   assert.deepEqual(setupExtras({ ...windows11, passkeys: false }), ["import", "shortcuts"]);
   assert.deepEqual(setupExtras({ platform: "linux", shortcuts: false }), ["import"]);
   const setup = read("../views/setup.js");
-  // A link isn't saved as progress: closing it there resumes at You're set.
+  // A link isn't saved as progress: closing it there ends the setup, as on the last screen.
   assert.match(setup, /this\.step = `extra:\$\{id\}`;/);
-  assert.match(setup, /const step = this\.step\.startsWith\("extra:"\) \? DONE : this\.step;/);
+  assert.match(setup, /if \(this\.step === DONE \|\| this\.step\.startsWith\("extra:"\)\) \{\s+invoke\("setup_progress", \{ done: true \}\)/);
 });
 
 test("what counts as done", () => {
@@ -133,6 +134,16 @@ test("what counts as done", () => {
   assert.ok(stepDone("sync", { sync: "google" }));
   assert.ok(stepDone("recovery", { recovery: true }));
   assert.ok(!stepDone(DONE, none));
+});
+
+test("the last screen says what is left, and has one way out", () => {
+  const steps = ["browser", "sync", "recovery"];
+  assert.deepEqual(stepsLeft(steps, {}), steps);
+  assert.deepEqual(stepsLeft(steps, { browser: true, sync: "google", recovery: true }), []);
+  assert.deepEqual(stepsLeft(steps, { browser: true }, { kitShown: true, localChosen: true }), [], "both were answered");
+  const setup = read("../views/setup.js");
+  assert.match(setup, /open\.length\s+\? this\.head\(t\("setup\.left_title"\), t\("setup\.left_text"/);
+  assert.match(setup, /this\.laterBtn\.hidden = last;/);
 });
 
 test("the browser step lists the browsers here, the default one first", () => {
@@ -235,7 +246,8 @@ test("the start page: create, open, or sign in with the Passyble account", () =>
   // The vault password is part of Create: the core's live rule, blocked until it passes,
   // repeated, a passphrase suggestion and a strength bar.
   assert.match(onboarding, /masterPasswordMeter\(pw\.input, \{ names: \(\) => \[name\.value\(\)\], onResult: showStrength \}\)/);
-  assert.match(onboarding, /await rule\.ensure\(\);\s+if \(pw\.input\.value !== pw2\.input\.value\)/);
+  assert.match(onboarding, /await ensured\(rule, pw\.input\);\s+if \(pw\.input\.value !== pw2\.input\.value\)/);
+  assert.match(read("../views/signin.js"), /async function ensured\(meter, input\) \{\s+try \{\s+await meter\.ensure\(\);\s+\} catch \(e\) \{\s+markInvalid\(input\);\s+throw e;/);
   assert.match(onboarding, /passphrase: true, words: 6, separator: " "/);
   // The first vault gets its recovery code in the setup, not right after creating it.
   assert.match(onboarding, /if \(this\.firstRun\) return;\s+\/\/ Skippable[^\n]*\n[^\n]*\n\s+offerRecoveryCode/);
@@ -264,7 +276,7 @@ test("the setup is wired in: opening, pausing, resuming", () => {
   const setup = read("../views/setup.js");
   // Every step saves where it is; Finish later pauses; the last button forgets it.
   assert.match(setup, /invoke\("setup_progress", \{ step \}\)/);
-  assert.match(setup, /invoke\("setup_progress", \{ step, paused: true \}\)/);
+  assert.match(setup, /invoke\("setup_progress", \{ step: this\.step, paused: true \}\)/);
   assert.match(setup, /invoke\("setup_progress", \{ done: true \}\)/);
   assert.match(setup, /if \(!progress \|\| progress\.paused \|\| status\.locked \|\| open\) return;/);
   // Continued from the Get started card and Settings → Help.

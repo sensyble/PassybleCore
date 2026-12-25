@@ -29,6 +29,7 @@ import {
   stepDone,
   stepLabel,
   stepPosition,
+  stepsLeft,
   syncAction,
   syncChoices,
 } from "./setup-model.js";
@@ -141,6 +142,8 @@ class SetupWizard {
     // The main button does what it says: `{ text, run }` set by the step, or null for Continue.
     this.action = null;
     this.kitShown = false;
+    // "Only on this computer" was picked: a choice made, not a step left open.
+    this.localChosen = false;
     this.facts = {};
     this.s = {};
     this.cleanup = null;
@@ -187,6 +190,8 @@ class SetupWizard {
     this.backBtn.hidden = !previousStep(this.steps, step);
     this.skipBtn.hidden = last;
     this.nextBtn.hidden = false;
+    // On the last screen "Go to my vault" is the one way out.
+    this.laterBtn.hidden = last;
     this.nextBtn.textContent = last ? t("setup.done_button") : this.action ? this.action.text : t("common.continue");
   }
 
@@ -252,8 +257,12 @@ class SetupWizard {
     open = null;
     setupChanged();
     if (this.done || !this.pause) return;
-    const step = this.step.startsWith("extra:") ? DONE : this.step;
-    invoke("setup_progress", { step, paused: true }).catch(() => {});
+    // Esc on the last screen, or in one of its links: there is nothing to finish later.
+    if (this.step === DONE || this.step.startsWith("extra:")) {
+      invoke("setup_progress", { done: true }).catch(() => {});
+      return;
+    }
+    invoke("setup_progress", { step: this.step, paused: true }).catch(() => {});
     toast(t("setup.later_toast", { path: helpPath() }), "", 7000);
   }
 
@@ -362,7 +371,7 @@ class SetupWizard {
     };
     const ways = {
       google: { icon: "cloudUpload", title: "Google Drive", run: google },
-      local: { icon: "monitor", title: t("setup.sync_local"), hint: t("setup.sync_local_hint"), run: () => this.next() },
+      local: { icon: "monitor", title: t("setup.sync_local"), hint: t("setup.sync_local_hint"), run: () => { this.localChosen = true; this.next(); } },
       account: { icon: "user", title: t("account.title"), hint: t("setup.sync_account_hint"), run: account },
       server: { icon: "server", title: "Passyble Server", hint: t("setup.sync_server_hint"), run: server },
       webdav: { icon: "cloud", title: "WebDAV", hint: t("onboarding.webdav_text"), run: webdav },
@@ -440,13 +449,16 @@ class SetupWizard {
       passkeys: () => extra("passkeys", "key", t("setup.passkeys_title"), t("setup.passkeys_link_text")),
       shortcuts: () => extra("shortcuts", "keyboard", t("setup.shortcuts_title"), this.quickKeys ? keyLabel(this.quickKeys) : t("setup.shortcuts_link_text")),
     };
+    const open = stepsLeft(this.steps, f, this);
     const row = (id) => {
       const done = stepDone(id, f) || (id === "recovery" && this.kitShown);
       return h("li", {}, h("span", { class: "grow", text: stepLabel(id) }), stateChip(done, value[id]),
         done ? null : h("button", { class: "btn small", type: "button", text: t("setup.set_up"), on: { click: () => this.go(id) } }));
     };
     return [
-      this.head(t("setup.done_title"), t("setup.done_text")),
+      open.length
+        ? this.head(t("setup.left_title"), t("setup.left_text", { steps: open.map(stepLabel).join(", ") }))
+        : this.head(t("setup.done_title"), t("setup.done_text")),
       this.steps.length ? h("ul", { class: "setup-summary" }, this.steps.map(row)) : null,
       this.extras.length ? h("h3", { class: "setup-more", text: t("setup.more_title") }) : null,
       this.extras.length ? h("div", { class: "col setup-options" }, this.extras.map((id) => links[id]())) : null,

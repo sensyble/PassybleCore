@@ -3,14 +3,14 @@
 // The first vault on this PC starts the guided setup (setup.js), so it is not offered a recovery
 // code here. The "Only on this device" notice on the create form never blocks creating a vault.
 
-import { errorText, h, icon, invoke, mount, passwordField, sensybleCredit, t, toast, whyNote, wordmark } from "../lib.js";
+import { clearErrorOnEdit, errorText, h, icon, invalid, invoke, mount, passwordField, sensybleCredit, t, toast, whyNote, wordmark } from "../lib.js";
 import { driveVaultDetails, googleNote, googleSignIn } from "./google.js";
 import { createNoticeShown } from "./local-reminder-model.js";
 import { setupChanged } from "./extension.js";
 import { openNewDeviceDialog } from "./account-keys.js";
 import { offerRecoveryCode } from "./recovery.js";
 import { linkField, serverInfo } from "./server.js";
-import { masterPasswordMeter, SignInFlow } from "./signin.js";
+import { ensured, masterPasswordMeter, SignInFlow } from "./signin.js";
 
 /** Not a pairing link (no device token): a sign-in / invite link or a plain server address. */
 function isSignInLink(link) {
@@ -218,10 +218,10 @@ export class Onboarding {
       this.form(
         async () => {
           const name = nameInput.value.trim();
-          if (!name) throw new Error(t("errors.vault_needs_name"));
-          if (!pw.input.value) throw new Error(t("unlock.enter_password"));
-          if (rule) await rule.ensure();
-          if (pw2 && pw.input.value !== pw2.input.value) throw new Error(t("onboarding.mismatch_again"));
+          if (!name) throw invalid(nameInput, t("errors.vault_needs_name"));
+          if (!pw.input.value) throw invalid(pw.input, t("unlock.enter_password"));
+          if (rule) await ensured(rule, pw.input);
+          if (pw2 && pw.input.value !== pw2.input.value) throw invalid(pw2.input, t("onboarding.mismatch_again"));
           const result = await invoke("account_vault_create", { name, password: pw.input.value, linked });
           pw.pw.reset();
           if (pw2) pw2.pw.reset();
@@ -259,8 +259,7 @@ export class Onboarding {
       h("h2", { text: t("onboarding.account_vault") }),
       h("p", { class: "muted", text: t("onboarding.account_vault_sign_in") }),
       status,
-      error,
-      h("div", { class: "row" }, this.back(), h("span", { class: "spacer" }), go),
+      h("div", { class: "row" }, error, this.back(), h("span", { class: "spacer" }), go),
     );
     go.focus();
   }
@@ -399,9 +398,9 @@ export class Onboarding {
         },
       },
       ...children.filter((c) => c !== submit),
-      error,
-      h("div", { class: "row" }, this.back(), h("span", { class: "spacer" }), submit),
+      h("div", { class: "row" }, error, this.back(), h("span", { class: "spacer" }), submit),
     );
+    clearErrorOnEdit(form, error);
     return form;
   }
 
@@ -483,14 +482,14 @@ export class Onboarding {
       this.form(
         async () => {
           if (linked.checked) {
-            if (!pw.input.value) throw new Error(t("unlock.enter_password"));
+            if (!pw.input.value) throw invalid(pw.input, t("unlock.enter_password"));
             const result = await invoke("setup_create_linked", { path: loc.value(), name: name.value(), password: pw.input.value });
             pw.pw.reset();
             this.finish(result);
             return;
           }
-          await rule.ensure();
-          if (pw.input.value !== pw2.input.value) throw new Error(t("onboarding.mismatch_again"));
+          await ensured(rule, pw.input);
+          if (pw.input.value !== pw2.input.value) throw invalid(pw2.input, t("onboarding.mismatch_again"));
           let googleEmail = null;
           if (google && backup.checked) {
             const account = await googleSignIn({ host: wait });
@@ -648,7 +647,7 @@ export class Onboarding {
     const render = () => {
       if (!account) {
         const start = h("button", { class: "btn primary", type: "button", on: { click: () => signIn(start) } }, t("onboarding.google_sign_in"));
-        mount(box, wait, error, h("div", { class: "row" }, this.back(), h("span", { class: "spacer" }), start));
+        mount(box, wait, h("div", { class: "row" }, error, this.back(), h("span", { class: "spacer" }), start));
         start.focus();
         return;
       }
@@ -662,8 +661,7 @@ export class Onboarding {
           vaults
             ? h("div", { class: "banner" }, icon("info"), h("span", { class: "grow", text: t("onboarding.google_no_vault") }))
             : error.textContent ? null : h("p", { class: "muted", text: t("onboarding.google_looking") }),
-          error,
-          h("div", { class: "row" }, this.back()),
+          h("div", { class: "row" }, error, this.back()),
         );
         return;
       }
@@ -729,6 +727,7 @@ export class Onboarding {
       if (info) beforeCheck();
     });
     const checkError = h("div", { class: "error-text", role: "alert" });
+    clearErrorOnEdit(link.el, checkError);
     const checkBtn = h("button", { class: "btn primary", type: "submit" }, t("server.check"));
 
     const runCheck = async () => {
@@ -753,8 +752,7 @@ export class Onboarding {
         h(
           "form",
           { class: "col", on: { submit: (e) => { e.preventDefault(); runCheck(); } } },
-          checkError,
-          h("div", { class: "row" }, this.back(), h("span", { class: "spacer" }), checkBtn),
+          h("div", { class: "row" }, checkError, this.back(), h("span", { class: "spacer" }), checkBtn),
         ),
       );
     };
@@ -790,8 +788,8 @@ export class Onboarding {
         this.form(
           async () => {
             if (create) {
-              await rule.ensure();
-              if (pw.value !== pw2.value) throw new Error(t("onboarding.mismatch"));
+              await ensured(rule, pw);
+              if (pw.value !== pw2.value) throw invalid(pw2, t("onboarding.mismatch"));
             }
             const result = await invoke("setup_server_connect", {
               link: link.value(),
