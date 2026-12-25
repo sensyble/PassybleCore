@@ -43,7 +43,7 @@ import-pgp = ["dep:ocb3", "dep:eax"]
 # Encrypted exports of other apps: Bitwarden, Aegis and 2FAS. Same RustCrypto generation as the rest.
 aes = "=0.8.4"
 aes-gcm = { version = "=0.10.3", default-features = false, features = ["aes", "alloc"] }
-argon2 = "0.5"
+argon2 = "0.6"
 base64 = "0.22"
 cbc = { version = "=0.1.2", features = ["alloc"] }
 # OpenPGP v2 SEIPD with EAX (feature `import-pgp`). Same RustCrypto generation as aes-gcm.
