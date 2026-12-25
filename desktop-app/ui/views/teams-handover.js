@@ -89,8 +89,7 @@ export function choicePage(org, view, hooks) {
     h("div", { class: "col setup-choices", role: "radiogroup", "aria-label": t("handover.page_title", { team: org.name }) },
       option("allow", t("handover.allow_title", { owner }), t("handover.allow_text", { owner, team: org.name })),
       option("refuse", t("handover.refuse_title"), t("handover.refuse_text"))),
-    error,
-    h("div", { class: "row" }, h("span", { class: "spacer" }), save));
+    h("div", { class: "row" }, error, h("span", { class: "spacer" }), save));
     const rows = (now.vaults || []).map((v) => {
       const s = vaultState(now, v);
       return settingsRow("folder", v.label, { value: s.text, valueClass: s.cls, control: s.compare ? button(t("teams.compare"), () => compare(now), "tonal") : null });
@@ -171,8 +170,7 @@ export function openLeaveDialog(org, first) {
         h("p", { text: t("handover.leave_text") }),
         rows.length ? h("div", { class: "section-title", text: t("handover.vaults_heading") }) : null,
         rows.length ? handoverRows(rows, view.owner, t("handover.stays_note")) : null,
-        message ? h("div", { class: "error-text", role: "alert", text: message }) : null,
-        h("div", { class: "row wrap modal-actions" }, h("span", { class: "spacer" }), cancel,
+        h("div", { class: "row wrap modal-actions" }, message ? h("div", { class: "error-text", role: "alert", text: message }) : null, h("span", { class: "spacer" }), cancel,
           rows.length ? h("button", { class: "btn", type: "button", text: t("handover.change_choice"), on: { click: () => close("choose") } }) : null,
           h("button", { class: "btn primary danger-fill", type: "button", on: { click: () => leave(rows) } }, t("teams.leave_org"))));
       cancel.focus();
@@ -233,8 +231,7 @@ export function openTakeOverDialog(q, { team = "", nameOfTeam = () => team } = {
           row.setAttribute("role", "listitem");
           return row;
         })),
-        message ? h("div", { class: "error-text", role: "alert", text: message }) : null,
-        h("div", { class: "row wrap modal-actions" }, h("span", { class: "spacer" }), later, take));
+        h("div", { class: "row wrap modal-actions" }, message ? h("div", { class: "error-text", role: "alert", text: message }) : null, h("span", { class: "spacer" }), later, take));
       later.focus();
     };
     paint(q);

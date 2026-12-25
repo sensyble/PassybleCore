@@ -31,8 +31,7 @@ export function openRenameDialog(vault, onDone = null) {
   },
   dialogHead("edit", t("vaults.rename_title")),
   h("div", { class: "field" }, h("label", { for: "v-rename", text: t("vaults.name") }), input),
-  error,
-  h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
+  h("div", { class: "row modal-actions" }, error, h("span", { class: "spacer" }),
     h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }), save)));
   input.focus();
   input.select();
@@ -113,9 +112,8 @@ export function openDeleteFromAccountDialog({ vault, locked = false, onDeleted =
   h("div", { class: "banner" }, icon("alert"), h("span", { class: "grow", text: t("vaults.delete_account_devices") })),
   exportRow,
   h("div", { class: "field" }, h("label", { for: "v-delete-name", text: t("google.remove_type_name", { vault: vault.name }) }), input),
-  error,
   status,
-  h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancel, go)));
+  h("div", { class: "row modal-actions" }, error, h("span", { class: "spacer" }), cancel, go)));
   input.focus();
 }
 

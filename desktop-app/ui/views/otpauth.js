@@ -112,10 +112,9 @@ export async function openOtpauthDialog(link, { onAdded }) {
       row(NEW_LOGIN, t("otpauth.new_login"), newLoginTitle(link), false),
     ),
     warning,
-    error,
     h(
       "div",
-      { class: "row modal-actions" },
+      { class: "row modal-actions" }, error,
       h("span", { class: "spacer" }),
       h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => dialog.close() } }),
       addBtn,

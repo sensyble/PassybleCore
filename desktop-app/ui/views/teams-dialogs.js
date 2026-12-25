@@ -7,7 +7,7 @@
 // `openNeedsCompareDialog` show the comparison (a loud warning when their keys changed) and run the command again
 // with the compared fingerprint, which pins them.
 
-import { confirmDialog, errorText, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, tn, toast, tx } from "../lib.js";
+import { confirmDialog, copyToast, errorText, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, tn, toast, tx } from "../lib.js";
 import { withAccountKey } from "./account-keys.js";
 import {
   compareFingerprints,
@@ -83,8 +83,7 @@ export function formDialog({ title, iconName = "users", body = [], submit = t("c
       },
     },
     body,
-    error,
-    h("div", { class: "row modal-actions" },
+    h("div", { class: "row modal-actions" }, error,
       h("span", { class: "spacer" }),
       back,
       go));
@@ -547,7 +546,7 @@ export function openSendLinkDialog(send) {
           // The link holds the send's key: copied as a secret (cleared after 45 s, kept out of clipboard
           // history and the cloud clipboard), as every other secret is.
           await invoke("copy_secret", { text: send.link });
-          toast(t("common.copied_clears"));
+          copyToast(t("common.copied_clears"));
         } catch {
           toast(t("send.copy_failed"), "error");
         }

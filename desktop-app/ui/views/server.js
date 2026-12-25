@@ -115,10 +115,9 @@ export class ServerDialog {
       this.link.el,
       h("div", { class: "row" }, this.checkBtn),
       this.details,
-      this.error,
       h(
         "div",
-        { class: "row modal-actions" },
+        { class: "row modal-actions" }, this.error,
         this.separateBtn,
         h("span", { class: "spacer" }),
         h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => this.close() } }),

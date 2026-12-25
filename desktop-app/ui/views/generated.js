@@ -1,7 +1,7 @@
 // "Recently generated" on the Generator page: passwords that were copied or filled and maybe never saved. The list
 // itself never has a password; one is fetched when it is shown, copied (in Rust) or saved as a login.
 
-import { agoText, confirmDialog, errorText, formatDateTime, h, iconButton, invoke, mount, t, toast } from "../lib.js";
+import { agoText, confirmDialog, copyToast, errorText, formatDateTime, h, iconButton, invoke, mount, t, toast } from "../lib.js";
 import { generatedFrom } from "./generator-model.js";
 
 const DOTS = "\u2022".repeat(12);
@@ -74,7 +74,7 @@ export function recentlyGenerated({ onSave, onOpen }) {
           on: { click: () => invoke("generated_password", { id: entry.id }).then((password) => onSave(password, entry.site || "")).catch(failed) },
         }),
         eye,
-        iconButton("copy", t("generated.copy", { from }), () => invoke("generated_copy", { id: entry.id }).then(() => toast(t("common.copied_clears"))).catch(failed), "ghost"),
+        iconButton("copy", t("generated.copy", { from }), () => invoke("generated_copy", { id: entry.id }).then(() => copyToast(t("common.copied_clears"))).catch(failed), "ghost"),
         iconButton("trash", t("generated.delete", { from }), () => invoke("generated_delete", { id: entry.id }).then(load).catch(failed), "ghost")));
   }
 

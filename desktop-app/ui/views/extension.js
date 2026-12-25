@@ -3,7 +3,7 @@
 // a live check that watches for the extension to connect. Firefox loads it only as a temporary
 // add-on, and the guide says so.
 
-import { errorText, h, icon, invoke, keyLabel, modal, mount, t, toast } from "../lib.js";
+import { copyToast, errorText, h, icon, invoke, keyLabel, modal, mount, t, toast } from "../lib.js";
 
 const POLL_MS = 2000;
 /** Paste, as the keyboard of the user's language names it ("Strg+V"). */
@@ -53,7 +53,7 @@ export async function openExtensionGuide({ onClose = null } = {}) {
   const copy = async (what, label) => {
     try {
       await invoke("extension_copy", { what, browser: current.id });
-      toast(t("extsetup.copied", { what: label }));
+      copyToast(t("extsetup.copied", { what: label }));
     } catch (e) {
       fail(e);
     }
@@ -65,7 +65,7 @@ export async function openExtensionGuide({ onClose = null } = {}) {
       await invoke("extension_copy", { what: "page", browser: current.id });
       await invoke("extension_open_browser", { browser: current.id });
       // Firefox opens the page itself, so there is nothing to paste.
-      if (current.id !== "firefox") toast(t("extsetup.address_copied", { page: current.page }), "", 6000);
+      if (current.id !== "firefox") copyToast(t("extsetup.address_copied", { page: current.page }), 6000);
     } catch (e) {
       fail(e);
     }

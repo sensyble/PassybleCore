@@ -49,7 +49,6 @@ export function openAdminRecoveryDialog(status, { onUnlocked = () => {} } = {}) 
       h("p", { text: t("recoveryadmin.request_text") }),
       teams.length > 1 ? h("div", { class: "field" }, h("label", { for: "ar-org", text: t("recoveryadmin.which_team") }), org) : null,
       h("p", { class: "muted", text: t("recoveryadmin.request_note") }),
-      error,
       h("form", {
         class: "row modal-actions",
         on: {
@@ -72,7 +71,7 @@ export function openAdminRecoveryDialog(status, { onUnlocked = () => {} } = {}) 
             }
           },
         },
-      }, h("span", { class: "spacer" }), pending
+      }, error, h("span", { class: "spacer" }), pending
         ? h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => finishStep() } })
         : h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }), send));
     send.focus();
@@ -116,8 +115,7 @@ export function openAdminRecoveryDialog(status, { onUnlocked = () => {} } = {}) 
         },
       },
       fields.els,
-      error,
-      h("div", { class: "row modal-actions" },
+      h("div", { class: "row modal-actions" }, error,
         h("button", { class: "link", type: "button", text: t("recoveryadmin.new_request"), on: { click: () => { error.textContent = ""; requestStep(); } } }),
         h("span", { class: "spacer" }),
         h("button", { class: "btn", type: "button", text: t("common.later"), on: { click: () => m.close() } }),

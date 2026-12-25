@@ -81,9 +81,8 @@ export function openRemoveDialog({ vaultName, onRemoved = null } = {}) {
       h("span", { class: "grow hint", text: t("google.remove_export_hint") }),
       h("button", { class: "btn small", type: "button", on: { click: () => openExportDialog() } }, icon("upload"), t("google.remove_export"))),
     h("div", { class: "field" }, h("label", { for: "g-remove-name", text: t("google.remove_type_name", { vault: vaultName }) }), input),
-    error,
     status,
-    h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancel, go),
+    h("div", { class: "row modal-actions" }, error, h("span", { class: "spacer" }), cancel, go),
   );
   mount(m.box, form);
   input.focus();

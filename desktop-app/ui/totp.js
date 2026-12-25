@@ -3,7 +3,7 @@
 // The code shows as dots until revealed (eye button, hover, or press and hold); Copy and "Type it"
 // work without revealing it. Each new popup starts hidden again.
 
-import { escapeHides, h, icon, invoke, listen, liveTotp, maskedCode, mount, ring, toast, errorText, t } from "./lib.js";
+import { copyToast, errorText, escapeHides, h, icon, invoke, listen, liveTotp, maskedCode, mount, ring, t, toast } from "./lib.js";
 
 const AUTO_HIDE_MS = 3 * 60 * 1000;
 const root = document.getElementById("root");
@@ -53,7 +53,7 @@ async function show() {
       on: {
         click: () =>
           invoke("totp_popup_copy")
-            .then(() => toast(t("common.copied_clears")))
+            .then(() => copyToast(t("common.copied_clears")))
             .catch((e) => toast(errorText(e), "error")),
       },
     },

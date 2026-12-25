@@ -2,7 +2,7 @@
 // with them, the standing permissions ("Allow until the vault locks") with Revoke, and the log of
 // recent requests (memory only, never a secret).
 
-import { agoText, errorText, formatDateTime, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, toast } from "../lib.js";
+import { agoText, copyToast, errorText, formatDateTime, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, toast } from "../lib.js";
 
 const rowButton = (iconName, label, onClick, cls = "") =>
   h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: onClick } }, iconName ? icon(iconName) : null, label);
@@ -57,7 +57,7 @@ export class AiToolsPage {
   }
 
   setupGroup(s) {
-    const copy = (what) => invoke("ai_tools_copy", { what }).then(() => toast(t("aitools.copied"))).catch((e) => toast(errorText(e), "error"));
+    const copy = (what) => invoke("ai_tools_copy", { what }).then(() => copyToast(t("aitools.copied"))).catch((e) => toast(errorText(e), "error"));
     const snippet = (title, what, text, note) => h("div", { class: "col ai-snippet" },
       h("div", { class: "row" }, h("span", { class: "label grow", text: title }), rowButton("copy", t("common.copy"), () => copy(what))),
       h("pre", { class: "mono selectable ai-code", text }),

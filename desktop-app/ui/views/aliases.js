@@ -205,8 +205,7 @@ export class GeneratorSettings {
         service.id === "addy_io" ? t("settings.alias_domain_addy_hint") : null)
       : null,
     status,
-    error,
-    h("div", { class: "row modal-actions" }, remove, test, h("span", { class: "spacer" }),
+    h("div", { class: "row modal-actions" }, error, remove, test, h("span", { class: "spacer" }),
       h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }),
       save));
     mount(m.box,

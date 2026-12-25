@@ -5,7 +5,7 @@
 // reviewed as groups with a "Merge" switch and, when passwords differ, which one to keep. Settings → Import →
 // Find duplicates shows the same review for logins saved twice and for authenticator codes that belong to a login.
 
-import { agoText, avatar, confirmDiscard, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, passwordField, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { agoText, avatar, confirmDiscard, copyToast, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, passwordField, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 
 const HOW_TO = [
   ["Google Authenticator", t("import.howto.google_authenticator")],
@@ -367,6 +367,7 @@ export class ImportView {
   askPassword({ source, kind, passyble = true, key_file: keyFile = false }) {
     const pw = passwordField({ autocomplete: "off", id: "imp-export-pw" });
     const error = h("div", { class: "error-text", role: "alert" });
+    pw.input.addEventListener("input", () => { error.textContent = ""; });
     const submit = h("button", { class: "btn primary", type: "submit", text: t("common.open") });
     const back = () => { invoke("import_cancel").catch(() => {}); this.renderStart(); };
     // KeePass: a key file as well as (or instead of) the password. Only its name comes here.
@@ -421,8 +422,7 @@ export class ImportView {
           },
           h("div", { class: "field" }, h("label", { for: "imp-export-pw", text: keyFile ? t("import.database_password") : t("import.export_password") }), pw.el),
           keyRow,
-          error,
-          h("div", { class: "row" },
+          h("div", { class: "row" }, error,
             h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: back } }),
             h("span", { class: "spacer" }),
             submit)))),
@@ -565,7 +565,7 @@ export class ImportView {
   /** After an import that left entries out: which ones and why, until the user goes on. */
   renderResult(text, leftOut) {
     const copy = () => invoke("copy_secret", { text: leftOut.map((s) => `${s.entry}: ${s.reason}`).join("\n") })
-      .then(() => toast(t("import.left_out_copied")))
+      .then(() => copyToast(t("import.left_out_copied")))
       .catch((e) => toast(errorText(e), "error"));
     const save = () => this.run(async () => {
       if (await invoke("import_left_out_save")) toast(t("import.left_out_saved"));

@@ -2,7 +2,7 @@
 // account's recent security activity. The QR code of the authenticator secret is drawn from Rust's module grid,
 // never by a web service. The 10 recovery codes are shown once; Done only after "I saved them".
 
-import { agoText, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, loadingRow, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, copyToast, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, loadingRow, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
 import { eventText } from "./items-model.js";
 import { twoFactorField } from "./signin.js";
 
@@ -128,7 +128,7 @@ export function openEnableDialog({ onDone } = {}) {
           }
         },
       },
-    }, children, error, h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), buttons, submit));
+    }, children, h("div", { class: "row modal-actions" }, error, h("span", { class: "spacer" }), buttons, submit));
   };
   const cancel = () => h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } });
 
@@ -152,7 +152,7 @@ export function openEnableDialog({ onDone } = {}) {
     const code = twoFactorField();
     // Only the app's code here, not a recovery code (there are none yet).
     code.el.querySelector(".hint").remove();
-    const copyKey = rowButton("copy", t("twofactor.copy_key"), () => invoke("copy_secret", { text: setup.secret }).then(() => toast(t("twofactor.key_copied"))).catch((e) => toast(errorText(e), "error")));
+    const copyKey = rowButton("copy", t("twofactor.copy_key"), () => invoke("copy_secret", { text: setup.secret }).then(() => copyToast(t("twofactor.key_copied"))).catch((e) => toast(errorText(e), "error")));
     mount(body,
       h("div", { class: "tf-scan" },
         h("div", { class: "qr-box" }, qrCode(setup.qr, t("twofactor.qr_label"))),
@@ -183,7 +183,7 @@ export function openEnableDialog({ onDone } = {}) {
       h("p", { text: t("twofactor.codes_text") }),
       h("div", { class: "recovery-codes selectable mono" }, codes.map((c) => h("span", { text: c }))),
       h("div", { class: "row" },
-        rowButton("copy", t("common.copy"), () => invoke("copy_secret", { text: codes.join("\n") }).then(() => toast(t("twofactor.codes_copied"))).catch((e) => toast(errorText(e), "error"))),
+        rowButton("copy", t("common.copy"), () => invoke("copy_secret", { text: codes.join("\n") }).then(() => copyToast(t("twofactor.codes_copied"))).catch((e) => toast(errorText(e), "error"))),
         rowButton("download", t("common.save_to_file"), async () => {
           try {
             const path = await invoke("server_2fa_save_codes", { codes });
@@ -232,8 +232,7 @@ export function openDisableDialog({ onDone } = {}) {
     },
     field(t("twofactor.server_password"), pw),
     code.el,
-    error,
-    h("div", { class: "row modal-actions" },
+    h("div", { class: "row modal-actions" }, error,
       h("span", { class: "spacer" }),
       h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }),
       submit)));

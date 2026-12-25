@@ -3,7 +3,7 @@
 // form uses for a linked vault. Rust answers a few codes instead of errors (account-keys-model.js);
 // the dialogs ask for what is missing and try again.
 
-import { confirmDialog, dialogHead, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, loadingLine, modal, mount, once, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, copyToast, dialogHead, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, loadingLine, modal, mount, once, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
 import {
   codeText,
   confirmsCode,
@@ -73,7 +73,7 @@ export function formOf(onSubmit, submitLabel, children, buttons = []) {
         }
       },
     },
-  }, children, error, h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), buttons, submit));
+  }, children, h("div", { class: "row modal-actions" }, error, h("span", { class: "spacer" }), buttons, submit));
   return form;
 }
 
@@ -189,7 +189,7 @@ export function openKitDialog(kit, { intro = null, onDone = null } = {}) {
     kitCard(kit),
     h("div", { class: "row wrap" },
       button(t("account_keys.kit_print"), () => printKit(kit), "tonal"),
-      button(t("account_keys.copy_secret_key"), () => invoke("copy_secret", { text: kit.secret_key }).then(() => toast(t("account_keys.secret_key_copied"))).catch((e) => toast(errorText(e), "error")))),
+      button(t("account_keys.copy_secret_key"), () => invoke("copy_secret", { text: kit.secret_key }).then(() => copyToast(t("account_keys.secret_key_copied"))).catch((e) => toast(errorText(e), "error")))),
     h("p", { class: "muted", text: t("account_keys.kit_keep") }),
     confirm,
     h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), done));

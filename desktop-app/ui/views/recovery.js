@@ -3,7 +3,7 @@
 // and Unlock → "Forgot password?". A Passyble Server vault shares its password with the server account,
 // so its new password comes from the server's password reset, not from here.
 
-import { errorText, formatDate, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, toast } from "../lib.js";
+import { copyToast, errorText, formatDate, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, toast } from "../lib.js";
 import { newPasswordFields, openLinkDialog } from "./signin.js";
 import { afterPasswordChange } from "./password-change.js";
 import { adminRecoveryLink } from "./teams-recovery.js";
@@ -50,7 +50,7 @@ function formOf(onSubmit, submitLabel, children, buttons = []) {
         }
       },
     },
-  }, children, error, h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), buttons, submit));
+  }, children, h("div", { class: "row modal-actions" }, error, h("span", { class: "spacer" }), buttons, submit));
   return form;
 }
 
@@ -88,7 +88,7 @@ function codeStep({ code, vaultName, doneLabel = t("common.done"), onDone }) {
     h("p", { text: t("recovery.shown_once") }),
     h("div", { class: "fingerprint recovery-code" }, h("div", { class: "fp selectable mono", text: code })),
     h("div", { class: "row wrap" },
-      rowButton("copy", t("common.copy"), () => invoke("copy_secret", { text: code }).then(() => toast(t("recovery.copied"))).catch((e) => toast(errorText(e), "error"))),
+      rowButton("copy", t("common.copy"), () => invoke("copy_secret", { text: code }).then(() => copyToast(t("recovery.copied"))).catch((e) => toast(errorText(e), "error"))),
       rowButton("download", t("recovery.save_text"), async () => {
         try {
           const path = await invoke("recovery_code_save", { code });

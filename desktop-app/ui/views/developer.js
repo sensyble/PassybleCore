@@ -4,7 +4,7 @@
 // Also the `passyble` command-line tool (cli_tool.rs): whether terminals find it (on macOS, Install
 // links it into /usr/local/bin), how to use it, and the terminals allowed until Passyble locks.
 
-import { agoText, asMessage, errorText, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, asMessage, copyToast, errorText, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
 import { agentNotices, agentStatus, cliActions, cliStatus, keysLine, setupSnippets } from "./developer-model.js";
 
 const rowButton = (iconName, label, onClick, cls = "") =>
@@ -99,7 +99,7 @@ export class DeveloperPage {
   }
 
   copy(what) {
-    invoke("ssh_agent_copy", { what }).then(() => toast(t("developer.copied"))).catch((e) => toast(errorText(e), "error"));
+    invoke("ssh_agent_copy", { what }).then(() => copyToast(t("developer.copied"))).catch((e) => toast(errorText(e), "error"));
   }
 
   setupGroup(s) {
@@ -176,7 +176,7 @@ export class DeveloperPage {
   }
 
   copyCli(what) {
-    invoke("cli_tool_copy", { what }).then(() => toast(t("developer.copied"))).catch((e) => toast(errorText(e), "error"));
+    invoke("cli_tool_copy", { what }).then(() => copyToast(t("developer.copied"))).catch((e) => toast(errorText(e), "error"));
   }
 
   installCli() {

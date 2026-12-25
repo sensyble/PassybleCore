@@ -4,7 +4,7 @@
 // three unencrypted, which need the master password again and an explicit "I understand". Rust writes
 // the file after the save dialog; nothing passes through the window. export-model.js holds the pure part.
 
-import { errorText, h, icon, invoke, isLockedError, listen, modal, mount, passwordField, t, toast } from "../lib.js";
+import { errorText, h, icon, invalid, invoke, isLockedError, listen, markInvalid, modal, mount, passwordField, t, toast } from "../lib.js";
 import { newPasswordFields } from "./signin.js";
 import { exportAllowed } from "./teams-model.js";
 import { exportFormats, exportMessages, exportNeeds } from "./export-model.js";
@@ -67,17 +67,28 @@ export function openExportDialog(options = {}) {
       type: "button",
       role: "radio",
       "aria-checked": String(on),
-      on: { click: () => { format = key; renderChoices(); renderDetail(); } },
+      title: on ? null : text,
+      on: { click: () => { format = key; renderChoices(); renderDetail(); focusChoice(); } },
     }, h("span", { class: "merge-radio", "aria-hidden": "true" }, on ? icon("check") : null),
-      h("span", { class: "col grow" }, h("span", { class: "t", text: label }), h("span", { class: "faint", text })));
+      // Only the picked format is explained: five explanations pushed the fields below out of a small window.
+      h("span", { class: "col grow" }, h("span", { class: "t", text: label }), on ? h("span", { class: "faint", text }) : null));
   }));
+  const focusChoice = () => {
+    const on = choices.querySelector(".export-format.on");
+    if (on) on.focus();
+  };
 
   const renderDetail = () => {
     error.textContent = "";
     let protectBox = null;
     if (format === "archive") {
       const box = h("input", { type: "checkbox", checked: protect });
-      box.addEventListener("change", () => { protect = box.checked; renderDetail(); });
+      box.addEventListener("change", () => {
+        protect = box.checked;
+        renderDetail();
+        const again = detail.querySelector("input[type=checkbox]");
+        if (again) again.focus();
+      });
       protectBox = [
         h("p", { class: "note-line" }, icon("info"), h("span", { class: "grow", text: t("export.archive_note") })),
         h("label", { class: "check" }, box, t("export.archive_protect")),
@@ -116,8 +127,8 @@ export function openExportDialog(options = {}) {
           if (fields.kind === "encrypted") {
             args.password = fields.pw.check();
           } else {
-            if (!fields.master.input.value) throw new Error(t("export.need_master"));
-            if (!fields.agree.checked) throw new Error(t("export.need_agree"));
+            if (!fields.master.input.value) throw invalid(fields.master.input, t("export.need_master"));
+            if (!fields.agree.checked) throw invalid(fields.agree, t("export.need_agree"));
             args.masterPassword = fields.master.input.value;
           }
         } catch (err) {
@@ -132,6 +143,7 @@ export function openExportDialog(options = {}) {
           for (const note of exportMessages(format, r)) toast(note.text, "", note.kind === "warn" ? 12000 : 9000);
         } catch (err) {
           error.textContent = errorText(err);
+          if (fields.kind === "plain" && errorText(err) === t("errors.wrong_master_password")) markInvalid(fields.master.input);
           if (options.onError && isLockedError(err)) {
             m.close();
             options.onError(err, () => openExportDialog(options));
@@ -147,8 +159,7 @@ export function openExportDialog(options = {}) {
   vaultPick,
   choices,
   detail,
-  error,
-  h("div", { class: "row modal-actions" },
+  h("div", { class: "row modal-actions" }, error,
     h("span", { class: "spacer" }),
     h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }),
     submit));
@@ -156,6 +167,5 @@ export function openExportDialog(options = {}) {
   mount(m.box, h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("upload")), h("h2", { class: "grow", text: t("export.title") })), form);
   renderChoices();
   renderDetail();
-  const first = choices.querySelector(".export-format.on");
-  if (first) first.focus();
+  focusChoice();
 }

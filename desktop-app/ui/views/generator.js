@@ -3,7 +3,7 @@
 // made locally; an alias is made at the user's service only on "Create alias", and the website goes along
 // only with "Mention the website".
 
-import { errorText, h, icon, invoke, mount, t, toast } from "../lib.js";
+import { copyToast, errorText, h, icon, invoke, mount, t, toast } from "../lib.js";
 import { copyCommand, emailSources, PIN_MAX, PIN_MIN, pinLength } from "./generator-model.js";
 
 const STORE_KEY = "pass.generator";
@@ -177,7 +177,7 @@ export function generatorPanel({ onCopied = null } = {}) {
         type: "button",
         on: {
           click: () => current && invoke(copyCommand(options), { text: current })
-            .then(() => { toast(t("common.copied_clears")); if (onCopied) onCopied(); })
+            .then(() => { copyToast(t("common.copied_clears")); if (onCopied) onCopied(); })
             .catch((e) => toast(errorText(e), "error")),
         },
       }, icon("copy"), t("common.copy")),
@@ -267,7 +267,7 @@ export function usernamePanel(onUse, { website = "" } = {}) {
     type: "button",
     on: {
       click: () => preview.textContent && invoke("copy_secret", { text: preview.textContent })
-        .then(() => toast(t("common.copied_clears")))
+        .then(() => copyToast(t("common.copied_clears")))
         .catch((e) => toast(errorText(e), "error")),
     },
   }, icon("copy"), t("common.copy"));
@@ -380,8 +380,7 @@ export function usernamePanel(onUse, { website = "" } = {}) {
     userOpts,
     emailOpts,
     hint,
-    error,
-    h("div", { class: "row" }, create, h("span", { class: "spacer" }), copy, use),
+    h("div", { class: "row" }, error, create, h("span", { class: "spacer" }), copy, use),
   );
   show("");
   generate();
