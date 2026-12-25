@@ -1447,8 +1447,8 @@ location* (sparse package):
   name, user, credential id; never keys). Requests must carry a valid signature from Windows'
   operation-signing key, otherwise they're refused. Create shows Passyble's usual "Save a passkey?"
   prompt, sign-in shows the picker only when several passkeys match, and both end with Windows Hello
-  (`WebAuthNPluginPerformUserVerification`). When the setting is off, Passyble never calls the
-  plugin API.
+  over Windows' dialog (`AppUi::passkey_verify`; not `WebAuthNPluginPerformUserVerification`, see
+  `win.rs`). When the setting is off, Passyble never calls the plugin API.
 * **Uninstall**: the NSIS hook (`Windows/installer/installer-hooks.nsh`) and the MSI custom action
   (`Windows/installer/passkey-cleanup.wxs`) run `Pass.exe --passkey-setup remove` (not on updates).
 

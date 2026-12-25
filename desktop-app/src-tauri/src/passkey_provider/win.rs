@@ -18,10 +18,9 @@ use std::time::{Duration, Instant};
 use pass_agent::{ErrorCode, PasskeyMetadata, RpcError};
 use windows::core::{implement, interface, s, w, Interface, Ref, BOOL, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
-    APPMODEL_ERROR_NO_PACKAGE, CLASS_E_NOAGGREGATION, ERROR_BUSY, ERROR_CANCELLED,
-    ERROR_INSUFFICIENT_BUFFER, E_FAIL, E_INVALIDARG, E_OUTOFMEMORY, E_POINTER, E_UNEXPECTED,
-    NTE_BAD_SIGNATURE, NTE_EXISTS, NTE_INVALID_PARAMETER, NTE_NOT_FOUND, NTE_NOT_SUPPORTED,
-    NTE_USER_CANCELLED, S_OK,
+    APPMODEL_ERROR_NO_PACKAGE, CLASS_E_NOAGGREGATION, ERROR_BUSY, ERROR_INSUFFICIENT_BUFFER,
+    E_FAIL, E_INVALIDARG, E_OUTOFMEMORY, E_POINTER, E_UNEXPECTED, NTE_BAD_SIGNATURE, NTE_EXISTS,
+    NTE_INVALID_PARAMETER, NTE_NOT_FOUND, NTE_NOT_SUPPORTED, NTE_USER_CANCELLED, S_OK,
 };
 use windows::Win32::Security::Cryptography::{
     NCryptFreeObject, NCryptImportKey, NCryptOpenStorageProvider, NCryptVerifySignature,
@@ -118,14 +117,6 @@ struct WEBAUTHN_PLUGIN_CREDENTIAL_DETAILS {
     pwszUserDisplayName: PCWSTR,
 }
 
-#[repr(C)]
-struct WEBAUTHN_PLUGIN_USER_VERIFICATION_REQUEST {
-    hwnd: *mut c_void,
-    rguidTransactionId: *const GUID,
-    pwszUsername: PCWSTR,
-    pwszDisplayHint: PCWSTR,
-}
-
 const WEBAUTHN_PLUGIN_REQUEST_TYPE_CTAP2_CBOR: i32 = 1;
 const PLUGIN_LOCKED: i32 = 0;
 const PLUGIN_UNLOCKED: i32 = 1;
@@ -174,7 +165,6 @@ const _: () = {
     );
     assert!(size_of::<WEBAUTHN_PLUGIN_ADD_AUTHENTICATOR_RESPONSE>() == 16);
     assert!(size_of::<WEBAUTHN_PLUGIN_CREDENTIAL_DETAILS>() == 64);
-    assert!(size_of::<WEBAUTHN_PLUGIN_USER_VERIFICATION_REQUEST>() == 32);
     assert!(size_of::<WEBAUTHN_PLUGIN_OPERATION_REQUEST>() == 56);
     assert!(std::mem::offset_of!(WEBAUTHN_PLUGIN_OPERATION_REQUEST, requestType) == 40);
     assert!(std::mem::offset_of!(WEBAUTHN_PLUGIN_OPERATION_REQUEST, pbEncodedRequest) == 48);
@@ -217,11 +207,6 @@ type FnCredentials = unsafe extern "system" fn(
 ) -> HRESULT;
 type FnGetKey = unsafe extern "system" fn(*const GUID, *mut u32, *mut *mut u8) -> HRESULT;
 type FnFreeBytes = unsafe extern "system" fn(*mut u8);
-type FnPerformUv = unsafe extern "system" fn(
-    *const WEBAUTHN_PLUGIN_USER_VERIFICATION_REQUEST,
-    *mut u32,
-    *mut *mut u8,
-) -> HRESULT;
 
 struct Api {
     add_authenticator: FnAddAuthenticator,
@@ -234,8 +219,6 @@ struct Api {
     remove_all_credentials: FnClsid,
     get_operation_signing_key: FnGetKey,
     free_public_key: FnFreeBytes,
-    perform_uv: FnPerformUv,
-    free_uv_response: FnFreeBytes,
 }
 
 fn api() -> Option<&'static Api> {
@@ -272,8 +255,6 @@ fn api() -> Option<&'static Api> {
                 "WebAuthNPluginGetOperationSigningPublicKey"
             ),
             free_public_key: load!(FnFreeBytes, "WebAuthNPluginFreePublicKeyResponse"),
-            perform_uv: load!(FnPerformUv, "WebAuthNPluginPerformUserVerification"),
-            free_uv_response: load!(FnFreeBytes, "WebAuthNPluginFreeUserVerificationResponse"),
         })
     })
     .as_ref()
@@ -595,39 +576,18 @@ fn verify_request(data: &[u8], signature: &[u8]) -> Result<(), String> {
     verify_signature(&operation_signing_key()?, data, signature)
 }
 
-/// Windows Hello through the plugin API, falling back to the plain Hello prompt. `false` means cancelled or failed.
+/// Windows Hello over Windows' passkey dialog, or Passyble's own prompt when it can't show there. `false` means
+/// cancelled or failed. Not `WebAuthNPluginPerformUserVerification`: creating a passkey ended Passyble without a trace
+/// (build 26300, 2026-12-26), and with an open vault that call was the only step nothing else had ever used.
 fn verify_user(hwnd: *mut c_void, transaction: &GUID, user_name: &str) -> bool {
-    if let Some(api) = api() {
-        let user = wide(user_name);
-        let hint = wide("Passyble");
-        let request = WEBAUTHN_PLUGIN_USER_VERIFICATION_REQUEST {
-            hwnd,
-            rguidTransactionId: transaction,
-            pwszUsername: PCWSTR(user.as_ptr()),
-            pwszDisplayHint: PCWSTR(hint.as_ptr()),
-        };
-        let mut len = 0u32;
-        let mut ptr = std::ptr::null_mut();
-        let hr = unsafe { (api.perform_uv)(&request, &mut len, &mut ptr) };
-        if !ptr.is_null() {
-            unsafe { (api.free_uv_response)(ptr) };
-        }
-        if hr.is_ok() {
-            return true;
-        }
-        if hr == NTE_USER_CANCELLED || hr == ERROR_CANCELLED.to_hresult() {
-            return false;
-        }
-        crate::applog::plog!(
-            "WebAuthNPluginPerformUserVerification failed ({}), using Windows Hello directly",
-            hr_text(hr)
-        );
-    }
-    crate::platform::hello_verify(
-        (!hwnd.is_null()).then_some(hwnd as isize),
-        &crate::i18n::tr!("hello.passkey_prompt", user = user_name),
-    )
-    .unwrap_or(false)
+    let id = short_id(transaction);
+    crate::applog::plog!("passkey provider: {id}: checking the user");
+    let verified = super::verify_user((!hwnd.is_null()).then_some(hwnd as isize), user_name);
+    crate::applog::plog!(
+        "passkey provider: {id}: user {}",
+        if verified { "verified" } else { "not verified" }
+    );
+    verified
 }
 
 /// How long a new operation waits for the one before it to end. Windows shows one passkey dialog at a time,
@@ -975,6 +935,12 @@ unsafe fn serve(
     };
     let locked = agent.is_locked();
     note.locked = Some(locked);
+    // Said before it starts: the line at the end is missing when Passyble doesn't get there.
+    crate::applog::plog!(
+        "passkey provider: {kind:?} {}: started, vault {}",
+        short_id(&id),
+        if locked { "locked" } else { "unlocked" }
+    );
     // The user just chose Passyble in Windows' dialog: a Cancel in an earlier unlock prompt doesn't count.
     super::forget_hello_cancel();
     let hwnd = request.hWnd;

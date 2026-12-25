@@ -25,12 +25,12 @@
 //!      checked the RP ID against the caller.
 //!    * A locked vault is unlocked with Windows Hello shown over Windows' passkey dialog
 //!      (`AppUi::passkey_unlock`), which also counts as the request's user verification. Otherwise
-//!      user verification is `WebAuthNPluginPerformUserVerification`, falling back to
-//!      `UserConsentVerifier` (`platform::hello_verify`).
+//!      user verification is Windows Hello over that dialog too (`AppUi::passkey_verify`,
+//!      `UserConsentVerifier`), or Passyble's own prompt when Hello can't show there.
 //!    * `CancelOperation` cancels the pending prompt (a cancel that arrives before its operation is
 //!      kept for it). One operation runs at a time: a new request cancels one still winding down and
 //!      waits a few seconds for it (Windows shows one passkey dialog at a time).
-//!    * Each operation logs one line (which, HRESULT, duration, lock state, list lengths, ending
+//!    * Each operation logs its start, its user check and one line at the end (which, HRESULT, duration, lock state, list lengths, ending
 //!      step), never the site, the user or key data.
 //! 4. **Credential metadata** (`WebAuthNPluginAuthenticatorAddCredentials`): Windows keeps an autofill
 //!    cache of rp id, rp name, user handle, user name and credential id (never keys). A background
@@ -117,6 +117,17 @@ fn agent() -> Option<Arc<Agent>> {
 fn take_unlock_credit() -> bool {
     APP.get()
         .is_some_and(|app| app.state::<Arc<AppState>>().ui.take_unlock_credit())
+}
+
+/// The user check of a Windows passkey request, over `window` (Windows' dialog).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn verify_user(window: Option<isize>, user_name: &str) -> bool {
+    APP.get().is_some_and(|app| {
+        app.state::<Arc<AppState>>().ui.passkey_verify(
+            window,
+            &crate::i18n::tr!("hello.passkey_prompt", user = user_name),
+        )
+    })
 }
 
 pub struct Request {

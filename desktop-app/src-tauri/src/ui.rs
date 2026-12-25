@@ -803,6 +803,39 @@ impl AppUi {
         still_locked_after(end)
     }
 
+    /// The user check of a Windows passkey request with an open vault, which Windows may cancel: Hello over
+    /// Windows' passkey dialog, and the "verify" prompt (Hello, or the master password) when Hello isn't set up
+    /// or can't show there.
+    pub fn passkey_verify(&self, window: Option<isize>, reason: &str) -> bool {
+        let state = self.state();
+        let asked = Instant::now();
+        let cancelled = crate::passkey_provider::request_cancelled;
+        let turn = hello_turn(&self.hello_flow, PROMPT_TIMEOUT, &|| {
+            cancelled() || ui_watchdog::stuck()
+        });
+        if turn.is_none() || cancelled() {
+            return false;
+        }
+        if self.hello_ready(&state) {
+            let run = {
+                let reason = reason.to_string();
+                move |owner| platform::hello_verify(owner, &reason).ok()
+            };
+            let given_up = || cancelled() || asked.elapsed() >= PROMPT_TIMEOUT;
+            match self.over_window(window, false, &given_up, run) {
+                HelloOver::Done(Some(verified)) => return verified,
+                HelloOver::Cancelled => return false,
+                HelloOver::Done(None) | HelloOver::NoDialog => {}
+            }
+        }
+        let vault_name = state
+            .settings()
+            .active()
+            .map(|e| e.name.clone())
+            .unwrap_or_default();
+        !cancelled() && self.hello_prompt(&state, &vault_name, reason)
+    }
+
     /// [`Ui::verify_user`] with the prompt's line as text (`reason`); also for the app's own fills.
     pub fn verify(&self, reason: &str) -> Verification {
         self.verify_gated(reason, Gated::Other)

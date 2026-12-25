@@ -39,6 +39,8 @@ pub fn init() {
             ""
         }
     ));
+    #[cfg(windows)]
+    crate::crash_note::install(&dir().join("pass.log"));
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let location = info

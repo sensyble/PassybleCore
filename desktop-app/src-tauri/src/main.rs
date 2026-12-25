@@ -29,6 +29,8 @@ mod clipboard;
 mod command_threads;
 mod commands;
 mod contact_pins;
+#[cfg(windows)]
+mod crash_note;
 mod devices;
 mod drafts;
 mod errors;
