@@ -1764,7 +1764,7 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
   .pane-header { flex-wrap: wrap; row-gap: var(--sp-2); }
   .pane-header > h2.grow:not(.ellipsis) { min-width: min-content; }
   .set-row, .trash-row { flex-wrap: wrap; row-gap: var(--sp-2); }
-  .set-row > .set-text, .trash-row > .value { flex: 1 1 130px; }
+  .set-row > .set-text, .trash-row > .value { flex: 1 1 180px; }
   .set-row > .set-control { max-width: 100%; margin-left: auto; }
   .trash-row > .actions { margin-left: auto; }
 }

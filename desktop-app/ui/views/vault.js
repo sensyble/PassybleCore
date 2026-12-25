@@ -1650,12 +1650,14 @@ export class VaultView {
     const items = this.visibleItems();
     if (!items.length) return;
     const index = items.findIndex((i) => i.id === this.selectedId);
+    // Nothing selected after a deletion: the arrows go on from where the deleted item was.
+    const gone = index < 0 ? this.goneAt : null;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      this.select(items[Math.min(items.length - 1, index + 1)].id);
+      this.select(items[Math.min(items.length - 1, gone ?? index + 1)].id);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      this.select(items[Math.max(0, index - 1)].id);
+      this.select(items[Math.min(items.length - 1, Math.max(0, (gone ?? index) - 1))].id);
     } else if (e.key === "Enter" && e.target === this.search) {
       e.preventDefault();
       this.select((items[index] || items[0]).id);
@@ -1869,6 +1871,7 @@ export class VaultView {
   }
 
   async openItem(id) {
+    this.goneAt = null;
     this.selectedId = id;
     this.renderList();
     const { editor } = this;
@@ -3059,6 +3062,8 @@ export class VaultView {
     try {
       await invoke("delete_item", { id: item.id });
       if (this.selectedId === item.id) {
+        const at = this.visibleItems().findIndex((i) => i.id === item.id);
+        this.goneAt = at < 0 ? null : at;
         this.selectedId = null;
         this.showEmpty();
       }

@@ -84,3 +84,19 @@ test("the tags are closed in a short window until the user says otherwise", () =
 test("the account under the list opens Settings at Account", () => {
   assert.match(source, /account-who[^\n]*showSettings\(\{ section: "account" \}\)/);
 });
+
+test("after a deletion the arrows go on from where the item was", () => {
+  const press = (key, { selectedId = null, goneAt = null } = {}) => {
+    const v = new Function(`return { ${method("listKeys")} };`)();
+    const picked = [];
+    Object.assign(v, { selectedId, goneAt, multi: new Set(), visibleItems: () => ["a", "b", "c"].map((id) => ({ id })), select: (id) => picked.push(id) });
+    v.listKeys({ key, preventDefault() {} });
+    return picked[0];
+  };
+  assert.equal(press("ArrowDown", { goneAt: 1 }), "b", "the one that took its place");
+  assert.equal(press("ArrowUp", { goneAt: 1 }), "a");
+  assert.equal(press("ArrowDown", { goneAt: 3 }), "c", "the last one was deleted");
+  assert.equal(press("ArrowUp", { goneAt: 0 }), "a");
+  assert.equal(press("ArrowDown"), "a", "nothing deleted: from the top");
+  assert.equal(press("ArrowDown", { selectedId: "a", goneAt: 2 }), "b", "a selected item counts first");
+});
