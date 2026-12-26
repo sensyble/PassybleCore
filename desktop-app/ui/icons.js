@@ -10,6 +10,14 @@ export const ICONS = {
     ["path", { d: "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" }],
     ["circle", { cx: "16.5", cy: "7.5", r: ".5", fill: "currentColor" }],
   ],
+  // user-round-key; passkeys only, so that it says one thing
+  passkey: [
+    ["path", { d: "M19 11v6" }],
+    ["path", { d: "M19 13h2" }],
+    ["path", { d: "M2 21a8 8 0 0 1 12.868-6.349" }],
+    ["circle", { cx: "10", cy: "8", r: "5" }],
+    ["circle", { cx: "19", cy: "19", r: "2" }],
+  ],
   // copy
   copy: [
     ["rect", { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" }],

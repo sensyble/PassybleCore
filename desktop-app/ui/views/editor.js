@@ -1513,7 +1513,7 @@ export class Editor {
       this.passkeyList,
       list.map((pk) =>
         h("div", { class: "frow" },
-          icon("key"),
+          icon("passkey"),
           h("div", { class: "value" },
             h("div", { text: pk.user_name || pk.user_display_name || t("editor.no_user_name") }),
             h("div", { class: "faint", text: pk.created_at ? t("editor.passkey_created", { site: pk.rp_id, date: formatDate(pk.created_at, { dateStyle: "short" }) }) : pk.rp_id })),

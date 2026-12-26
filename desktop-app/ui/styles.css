@@ -360,11 +360,19 @@ input[type="search"]::-webkit-search-cancel-button:hover { background: var(--tex
 /* Rows that touch the next one or a scroller's edge keep the ring inside. */
 .list-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; box-shadow: none; }
 .list-item.selected, .list-item.selected:focus-visible { background: var(--fill-selected); }
+/* The list itself has the focus: the ring is on the row the arrows start from. */
+.list:has(> .list-item):focus-visible { outline: none; }
+.list:focus-visible { outline-offset: -2px; }
+:root:not(.mouse) .list:focus-visible > .list-item.selected,
+:root:not(.mouse) .list:focus-visible > .list-item.from { outline: 2px solid var(--focus); outline-offset: -2px; }
 .list-item .title { font-weight: 600; }
 .list-item .sub { font-size: var(--fs-caption); color: var(--text-2); }
 .list-item.ctx { background: var(--fill-hover); }
 .list > .list-item:not(.vault-row) > .more { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); opacity: 0; background: transparent; }
 .list > .list-item:not(.vault-row):is(:hover, .ctx) > .more, .list > .list-item:not(.vault-row) > .more:focus-visible { opacity: 1; }
+/* An item's "..." comes in left of the star and takes its room from the title: the star never moves. */
+.list > .list-item.has-star > .more { right: 38px; }
+.list-item.has-star:is(:hover, .ctx) > .grow { margin-right: 30px; }
 .avatar {
   width: 34px; height: 34px; flex: none;
   border-radius: var(--r-avatar);
@@ -376,6 +384,7 @@ input[type="search"]::-webkit-search-cancel-button:hover { background: var(--tex
 .badges { display: flex; align-items: center; gap: 5px; flex: none; color: var(--text-3); }
 .badges:empty { display: none; }
 .badges svg { width: 13px; height: 13px; stroke-width: 2; }
+.badges .badge-key svg { width: 15px; height: 15px; }
 .title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 /* The title keeps at least 60% of the row: the vault tag shrinks (and ellipsizes) first, then the
    markers clip, before the title truncates. */
@@ -414,6 +423,7 @@ input[type="search"]::-webkit-search-cancel-button:hover { background: var(--tex
 .empty-state .t { font-size: var(--fs-display); line-height: 1.15; font-weight: 700; letter-spacing: -0.025em; color: var(--text); }
 .empty-state p { text-wrap: balance; }
 .empty-actions { flex-wrap: wrap; justify-content: center; }
+:is(.empty-note, .empty-state) .btn:not(.primary, .danger) { color: var(--text); }
 .empty-state .keys { display: grid; grid-template-columns: auto auto; gap: 6px var(--sp-3); margin: var(--sp-1) 0; font-size: var(--fs-secondary); text-align: left; }
 .empty-state .keys dt { justify-self: end; }
 .empty-state .keys dd { margin: 0; }
@@ -575,6 +585,15 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .notes { white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
 .section-title, .set-head { font-size: var(--fs-subtitle); font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
 .section-title { margin-top: var(--sp-2); padding: 0; }
+.header-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.passkey-value { display: flex; gap: 8px; }
+.passkey-value > svg { margin-top: 1px; color: var(--text-2); }
+/* What removes the item stands apart from what adds to it. */
+.item-end { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+.attachments-add { margin-left: -12px; }
+.empty-state.several { width: 100%; max-width: 360px; }
+.several-names { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.several-actions { display: flex; flex-direction: column; gap: var(--sp-2); width: 100%; margin-top: var(--sp-2); }
 
 .editor { flex: 1; display: flex; flex-direction: column; gap: 16px; container-type: inline-size; }
 /* The type switch keeps its words: it goes under the heading, then does without its icons. */
@@ -932,8 +951,6 @@ button.pill.locked:hover { border-color: var(--accent); }
    second box with other corners shows inside the dialog. */
 .unlock-modal .unlock { width: 100%; padding: 16px 12px 4px; border-radius: 0; background: none; }
 
-.list-item.has-star { padding-right: 10px; }
-.list-item.has-star:is(:hover, .ctx, :focus-within) { padding-right: 44px; }
 .row-star { display: inline-flex; opacity: 0; align-items: center; justify-content: center; flex: none; width: 26px; height: 26px; padding: 0; margin: 0 0 0 -2px; border: 0; border-radius: 50%; background: transparent; color: var(--text-3); cursor: default; }
 .row-star.on, .list-item:is(:hover, .ctx) .row-star, .row-star:focus-visible { opacity: 1; }
 .row-star svg { width: 15px; height: 15px; stroke-width: 2; }
@@ -1126,6 +1143,7 @@ svg.qr { display: block; width: 184px; height: 184px; }
 .start-step.done .start-mark { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .start-mark svg { width: 14px; height: 14px; stroke-width: 2.5; }
 .start-step > .btn, .start-done { flex: none; }
+.start-add { align-self: flex-start; }
 .choice-tag { padding: 2px 10px; border-radius: var(--r-pill); white-space: nowrap; font-size: var(--fs-badge); font-weight: 600; }
 .guide-steps { list-style: none; margin: 0; padding: 0; counter-reset: step; display: flex; flex-direction: column; gap: var(--sp-4); }
 .guide-steps > li { counter-increment: step; position: relative; min-height: 24px; padding-left: 36px; display: flex; flex-direction: column; gap: 6px; }
@@ -1352,6 +1370,9 @@ textarea.input.note-body { min-height: 240px; max-height: none; }
 .set-row-off .set-control .btn.small { margin-right: 4px; }
 .onboard h1, .onboard h2, .unlock > h1 { text-wrap: balance; }
 p, .hint, .set-sub, .set-intro, .choice-text, .faint { text-wrap: pretty; }
+/* One line, whatever the kind: the page under it doesn't jump from item to item. */
+.pane-header .faint.ellipsis { white-space: nowrap; }
+.totp .code { white-space: nowrap; }
 .btn.choice.big.recommended { background: var(--surface-3); }
 .onboard.welcome .onboard-foot { align-items: flex-start; text-align: left; }
 .onboard.welcome details.more { border-top: 1px solid var(--border); padding-top: 10px; }
@@ -1755,7 +1776,8 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 @media (max-width: 860px) { .sticky-actions > .key-hints { display: none; } }
 
 .missing-file { width: 100%; margin-top: 12px; gap: 10px; }
-.missing-file > .banner { text-align: start; }
+.missing-file > .banner { text-align: start; align-items: flex-start; }
+.missing-path { margin-top: 6px; font-size: var(--fs-caption); color: var(--text); overflow-wrap: anywhere; }
 .missing-file > .btn { width: 100%; min-height: var(--h-big); }
 .center-links .link { display: inline-flex; align-items: center; gap: 6px; }
 .center-links .link > svg { width: 14px; height: 14px; flex: none; }
@@ -1764,11 +1786,14 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 .filter-menu .menu-item { min-height: var(--h-small); padding-top: 5px; padding-bottom: 5px; }
 .frow .value.masked, .frow .totp .code.masked { white-space: nowrap; overflow: hidden; }
 @media (max-width: 860px) {
-  /* The title keeps the width; the star and Edit go under it when both don't fit. */
+  /* A label over its value, which gets the width: a card's last digits, a code and an email address stay whole. */
+  .pane .frow:has(> .label) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-2); row-gap: 0; padding: 10px 0 8px; }
+  .pane .frow:has(> .label) > .label, .pane details.history .frow > .label { grid-column: 1 / -1; width: auto; padding: 0; }
+  .pane .frow:has(> .label) > .value { align-self: center; padding: 4px 0; }
+  /* The title keeps the width; the star, Edit and "..." go under it together when they don't fit. */
   .pane-header:has(> .avatar) { flex-wrap: wrap; row-gap: var(--sp-2); }
   .pane-header:has(> .avatar) > .grow { flex: 1 1 200px; }
   .pane-header > .avatar { width: 44px; height: 44px; font-size: var(--fs-section); }
-  :root:not(:lang(en)) .frow .label { width: 108px; }
   .frow .value.masked, .frow .totp .code.masked { letter-spacing: 0.08em; }
   /* A long title or label keeps readable: what stands beside it goes to the next line first. */
   .pane-header { flex-wrap: wrap; row-gap: var(--sp-2); }

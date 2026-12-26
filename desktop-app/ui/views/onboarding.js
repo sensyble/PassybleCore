@@ -1,7 +1,8 @@
 // First run and "Add vault": the start page (create, open, or sign in to a Passyble account) and the
 // add chooser (`start: "choose"`). A link from the browser extension opens `start: "server"`.
 // The first vault on this PC starts the guided setup (setup.js), so it is not offered a recovery
-// code here. The "Only on this device" notice on the create form never blocks creating a vault.
+// code here, nor asked about backup next to its master password. A further vault's form has the Google Drive switch and
+// the "Only on this device" notice, which never blocks creating a vault.
 
 import { clearErrorOnEdit, errorText, h, icon, invalid, invoke, mount, passwordField, sensybleCredit, t, toast, whyNote, wordmark } from "../lib.js";
 import { driveVaultDetails, googleNote, googleSignIn } from "./google.js";
@@ -412,7 +413,8 @@ export class Onboarding {
   create() {
     const hasVaults = (this.status.vaults || []).length > 0;
     const name = this.nameField();
-    const google = !!this.status.google_available;
+    // The first vault: the setup that follows asks about backup, once (setup.js). A further one has only this page.
+    const google = hasVaults && !!this.status.google_available;
     const backup = h("input", { type: "checkbox", id: "gbackup" });
     const notice = h("div", { class: "banner warn local-notice", role: "status" }, icon("shieldAlert"),
       h("span", { class: "grow", text: t("local_reminder.create_notice") }));
@@ -511,7 +513,7 @@ export class Onboarding {
         pw.el,
         pw2.el,
         backupRow,
-        notice,
+        hasVaults ? notice : null,
         more(t("onboarding.more_options"), hasVaults ? null : name.el, location),
         submit,
       ),

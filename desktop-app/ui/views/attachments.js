@@ -112,14 +112,16 @@ export class AttachmentsSection {
     const add = addState({ caps: this.caps, locked: this.locked, saved: this.saved, count: this.list.length, maxItemFiles: limits.maxItemFiles });
     const addBtn = add.show
       ? h("button", {
-          class: "btn small",
+          class: this.editor || this.locked || count ? "btn small" : "btn small ghost",
           type: "button",
           disabled: add.disabled || this.adding,
           title: add.hint === "full" ? tn("attachments.full", limits.maxItemFiles) : t("attachments.add_title"),
           on: { click: () => this.add() },
         }, icon("plus"), t("attachments.add"))
       : null;
-    const head = h("div", { class: "row attachments-head" },
+    // Nothing attached: a quiet way to, not a section with an empty heading.
+    const bare = !this.editor && !this.locked && this.saved && !count;
+    const head = bare ? null : h("div", { class: "row attachments-head" },
       h("div", { class: "section-title grow", text: count ? t("attachments.title_count", { count: formatNumber(count) }) : t("attachments.title") }),
       addBtn);
 
@@ -138,8 +140,8 @@ export class AttachmentsSection {
         ? h("div", { class: "row" }, h("button", { class: "btn small", type: "button", title: t("attachments.save_first"), on: { click: () => this.options.onSaveFirst() } }, icon("plus"), t("attachments.save_and_add")))
         : h("p", { class: "note-line" }, icon("info"), h("span", { text: t("attachments.save_first") }));
     } else if (!this.list.length) {
-      // The item page keeps it to the heading and Add file; the editor says what fits.
-      content = !this.editor ? null : h("p", { class: "faint attachments-empty", text: t("attachments.none", { size: sizeLimit(limits.maxFileBytes), count: formatNumber(limits.maxItemFiles) }) });
+      // The item page keeps it to Add file; the editor says what fits.
+      content = !this.editor ? addBtn && h("div", { class: "row attachments-add" }, addBtn) : h("p", { class: "faint attachments-empty", text: t("attachments.none", { size: sizeLimit(limits.maxFileBytes), count: formatNumber(limits.maxItemFiles) }) });
     } else {
       content = h("div", { class: "fields attachment-list" }, this.list.map((a) => this.row(a)));
     }

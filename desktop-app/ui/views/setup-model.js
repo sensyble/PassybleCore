@@ -89,6 +89,24 @@ export function stepsLeft(steps, facts = {}, { kitShown = false, localChosen = f
   return steps.filter((id) => !stepDone(id, facts) && !(id === "recovery" && kitShown) && !(id === "sync" && localChosen));
 }
 
+const LOCAL_KEY = "passyble.setup.local";
+
+/** The setup was told to keep vault `id` on this device only: Get started doesn't ask about sync again. */
+export function keepsLocal(id) {
+  try {
+    return Boolean(id) && localStorage.getItem(LOCAL_KEY) === id;
+  } catch {
+    return false;
+  }
+}
+
+export function keepLocal(id) {
+  try {
+    if (id) localStorage.setItem(LOCAL_KEY, id);
+  } catch {
+  }
+}
+
 export function browserRows(browsers = []) {
   const found = browsers.filter((b) => b.installed);
   const rows = found.length ? found : browsers.filter((b) => ["chrome", "edge", "firefox"].includes(b.id));

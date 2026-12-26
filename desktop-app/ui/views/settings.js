@@ -716,7 +716,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       banner(s.ipc_error),
       // Linux has no passkey provider or auto-type, macOS no passkey provider (linux-hidden.js): rows left out, values saved unchanged.
       ...(hidden("settings.windows_passkeys") ? [] : [
-        settingsRow("key", t("settings.windows_passkeys"), { control: this.passkeyProvider, value: ppValue, info: ppTip }),
+        settingsRow("passkey", t("settings.windows_passkeys"), { control: this.passkeyProvider, value: ppValue, info: ppTip }),
         ppStep,
         banner(pp.error || (s.passkey_provider || ppUsable || !dev ? null : pp.package_error)),
       ]),

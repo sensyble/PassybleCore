@@ -194,7 +194,7 @@ function rowBadges(item, vaultName = null) {
     { class: "badges" },
     item.quarantined ? h("span", { class: "badge-unverified", role: "img", title: t("vault.unverified_copy"), "aria-label": t("vault.unverified_copy") }, icon("alert")) : null,
     item.has_totp ? h("span", { class: "badge-2fa", title: t("vault.has_totp"), text: t("import.has_totp") }) : null,
-    item.has_passkey ? h("span", { class: "badge-key", title: t("vault.has_passkey") }, icon("key")) : null,
+    item.has_passkey ? h("span", { class: "badge-key", role: "img", title: t("vault.has_passkey"), "aria-label": t("vault.has_passkey") }, icon("passkey")) : null,
     vaultName
       ? h("span", { class: "badge-vault", title: t("teams.in_vault", { vault: vaultName }) }, caps.readOnly ? icon("lock") : null, h("span", { class: "ellipsis", text: vaultName }))
       : null,
@@ -232,7 +232,7 @@ export class VaultView {
     // Items whose star is being changed.
     this.starring = new Set();
     this.selectedId = null;
-    this.mode = "empty"; // empty | detail | edit | settings | import | trash | health | teams | generator
+    this.mode = "empty"; // empty | detail | several | edit | settings | import | trash | health | teams | generator
     this.editor = null;
     this.live = null;
     this.searchSeq = 0;
@@ -1488,6 +1488,7 @@ export class VaultView {
 
   /** What an empty list says while the vault has items: the filter that hides matches, or the vaults a search leaves out. */
   noMatches() {
+    if (!this.itemsQuery && this.filter === "favorites" && !this.tagFilter && !this.vaultFilter) return emptyNote("star", t("favorites.empty_title"), t("favorites.empty_text"));
     const outside = this.outsideFilter();
     const closed = this.itemsQuery && !this.locked ? closedVaults(this.status && this.status.vaults, this.openVaults) : [];
     let action = null;
@@ -1497,7 +1498,9 @@ export class VaultView {
       action = h("button", { class: "btn small", type: "button", "aria-haspopup": "menu", on: { click: () => this.openVaultMenu(action) } }, t("vault.switch_title"));
     }
     const text = outside ? tn("vault.filter_outside", outside) : closed.length ? tn("vault.not_searched", closed.length) : null;
-    return emptyNote("search", t("quickpick.no_matches"), text, action);
+    if (!this.itemsQuery) return emptyNote("search", t("quickpick.no_matches"), text, action);
+    if (!action) action = h("button", { class: "btn small", type: "button", on: { click: () => this.newItem("login") } }, icon("plus"), t("vault.add_login"));
+    return emptyNote("search", t("vault.nothing_found", { query: this.itemsQuery }), text || t("vault.nothing_found_text"), action);
   }
 
   /** Shows a login that was just added in the list: a search or filter that hides it goes. An edited one can leave its filter. */
@@ -1515,9 +1518,9 @@ export class VaultView {
     return this.items.length > 0 || (!!this.itemsQuery && this.allItems.length > 0);
   }
 
-  /** What the page beside the list is about: "items" to choose from, an "empty" vault, or "unknown" until the list loaded. */
+  /** What the page beside the list is about: "items" to choose from, "none" in sight, an "empty" vault, or "unknown" until the list loaded. */
   emptyState() {
-    if (this.hasItems()) return "items";
+    if (this.hasItems()) return this.visibleItems().length ? "items" : "none";
     return this.loaded === "yes" ? "empty" : "unknown";
   }
 
@@ -1535,14 +1538,16 @@ export class VaultView {
     if (this.tagCount) this.tagCount.textContent = this.countText;
     if (!items.length) {
       mount(this.list, h("li", { class: "empty" },
-        this.hasItems() ? this.noMatches() : emptyNote("key", t("vault.empty_title"), t("vault.empty_text"))));
+        this.hasItems() ? this.noMatches() : emptyNote("key", t("vault.empty_title"))));
       if (refocus) this.focusList();
       return;
     }
+    // The row the arrows go to first while none is chosen (`listKeys`): it has the list's focus ring.
+    const from = items.some((i) => i.id === this.selectedId) ? -1 : Math.min(this.goneAt ?? 0, items.length - 1);
     const place = listPlace(this.list);
     mount(
       this.list,
-      items.map((item) => {
+      items.map((item, index) => {
         const more = iconButton("more", t("vaults.options_for", { vault: item.title }), (e) => {
           e.stopPropagation();
           const r = more.getBoundingClientRect();
@@ -1553,7 +1558,7 @@ export class VaultView {
         return h(
           "li",
           {
-            class: `list-item has-star${item.id === this.selectedId ? " selected" : ""}${item.id === this.menuFor ? " ctx" : ""}${this.multi.has(item.id) ? " multi" : ""}`,
+            class: `list-item has-star${item.id === this.selectedId ? " selected" : ""}${item.id === this.menuFor ? " ctx" : ""}${this.multi.has(item.id) ? " multi" : ""}${index === from ? " from" : ""}`,
             role: "option",
             "aria-selected": String(item.id === this.selectedId || this.multi.has(item.id)),
             tabindex: "-1",
@@ -1573,8 +1578,8 @@ export class VaultView {
             h("div", { class: "title-line" }, h("span", { class: "title ellipsis", text: item.title || t("common.untitled") }), rowBadges(item, this.vaultNameOf(item))),
             h("div", { class: "sub ellipsis", text: rowSubtitle(item) }),
           ),
-          star,
           more,
+          star,
         );
       }),
       this.outsideRow(),
@@ -1737,7 +1742,8 @@ export class VaultView {
 
   /** Back from the open page, as its own Esc does. */
   goBack() {
-    if (this.mode === "import" && this.importView) this.importView.close();
+    if (this.mode === "several") this.clearSelection();
+    else if (this.mode === "import" && this.importView) this.importView.close();
     else if (!pressEscape(this.pane.firstElementChild)) this.leave(() => this.showEmpty());
   }
 
@@ -1755,7 +1761,7 @@ export class VaultView {
       this.editor.cancel();
       return true;
     }
-    if (this.mode !== "empty" && this.mode !== "detail") {
+    if (!["empty", "detail", "several"].includes(this.mode)) {
       const inside = this.pane.contains(document.activeElement) ? document.activeElement : null;
       if (!inside || !pressEscape(inside)) this.goBack();
       return true;
@@ -1808,6 +1814,10 @@ export class VaultView {
   }
 
   showEmpty() {
+    if (this.multi.size > 1) {
+      this.showSeveral();
+      return;
+    }
     this.stopLive();
     this.mode = "empty";
     const state = this.emptyState();
@@ -1817,8 +1827,15 @@ export class VaultView {
     if (this.status.get_started && !this.locked) {
       this.getStarted = new GetStarted({
         vaultName: () => this.status.active_vault_name || "",
+        vaultId: () => this.status.active_vault || "",
         onImport: () => this.showImport(),
+        onAdd: () => this.newItem("login"),
         tutorial: () => this.tutorialContext(),
+        // Hidden or finished: an empty vault's page takes its place.
+        onGone: () => {
+          this.status = { ...this.status, get_started: false };
+          if (this.mode === "empty" && state === "empty") this.showEmpty();
+        },
       });
       this.getStarted.load();
     }
@@ -1832,23 +1849,24 @@ export class VaultView {
         h("div", { class: "empty-wrap" },
         this.draftSlot = h("div", { class: "draft-slot" }),
         this.getStarted ? this.getStarted.el : null,
-        h("div", { class: "empty-state" },
-          state === "empty" ? null : h("span", { class: "empty-icon" }, icon("key")),
-          state === "unknown" ? null : h("p", { class: "t", text: state === "items" ? t("vault.choose_item") : t("vault.add_first") }),
+        this.getStarted && state === "empty" ? null : h("div", { class: "empty-state" },
+          state === "items" ? h("span", { class: "empty-icon" }, icon("fileText")) : null,
+          state === "items" ? h("p", { class: "t", text: t("vault.choose_item") }) : null,
+          // A new vault: its first login. The shortcuts come with the first items.
           state === "empty"
-            ? h("div", { class: "row empty-actions" },
-                h("button", { class: "btn primary", type: "button", on: { click: () => this.newItem("login") } }, icon("plus"), t("vault.add_login")),
-                h("button", { class: "btn", type: "button", on: { click: () => this.showImport() } }, icon("download"), t("import.import")))
-            : null,
-          h("dl", { class: "keys" },
-            h("dt", {}, h("kbd", { text: keyLabel("Mod+F") })), h("dd", { text: t("common.search") }),
-            h("dt", {}, h("kbd", { text: keyLabel("Mod+N") })), h("dd", { text: t("editor.new_item") }),
-            h("dt", {}, h("kbd", { text: keyLabel("Mod+E") })), h("dd", { text: t("common.edit") }),
-            h("dt", {}, h("kbd", { text: keyLabel("Mod+L") })), h("dd", { text: t("tray.lock") }),
-            h("dt", {}, h("kbd", { text: keyLabel("Mod+Shift+L") })), h("dd", { text: t("tray.lock_completely") }),
-            quickKeys ? [h("dt", {}, h("kbd", { text: keyLabel(quickKeys) })), h("dd", { text: t("shortcuts.quick_access") })] : null,
-            autoTypeKeys ? [h("dt", {}, h("kbd", { text: keyLabel(autoTypeKeys) })), h("dd", { text: t("vault.auto_type_any") })] : null),
-          h("p", { class: "faint", text: t("vault.drop_hint") })))),
+            ? [h("p", { class: "t", text: t("vault.add_first") }),
+                h("div", { class: "row empty-actions" },
+                  h("button", { class: "btn primary", type: "button", on: { click: () => this.newItem("login") } }, icon("plus"), t("vault.add_login")),
+                  h("button", { class: "btn", type: "button", on: { click: () => this.showImport() } }, icon("download"), t("import.import"))),
+                h("p", { class: "faint", text: t("vault.drop_hint") })]
+            : h("dl", { class: "keys" },
+                h("dt", {}, h("kbd", { text: keyLabel("Mod+F") })), h("dd", { text: t("common.search") }),
+                h("dt", {}, h("kbd", { text: keyLabel("Mod+N") })), h("dd", { text: t("editor.new_item") }),
+                h("dt", {}, h("kbd", { text: keyLabel("Mod+E") })), h("dd", { text: t("common.edit") }),
+                h("dt", {}, h("kbd", { text: keyLabel("Mod+L") })), h("dd", { text: t("tray.lock") }),
+                h("dt", {}, h("kbd", { text: keyLabel("Mod+Shift+L") })), h("dd", { text: t("tray.lock_completely") }),
+                quickKeys ? [h("dt", {}, h("kbd", { text: keyLabel(quickKeys) })), h("dd", { text: t("shortcuts.quick_access") })] : null,
+                autoTypeKeys ? [h("dt", {}, h("kbd", { text: keyLabel(autoTypeKeys) })), h("dd", { text: t("vault.auto_type_any") })] : null)))),
     );
     this.paintDrafts();
   }
@@ -1873,6 +1891,13 @@ export class VaultView {
   async openItem(id) {
     this.goneAt = null;
     this.selectedId = id;
+    // One item is opened now: a selection of several, and its page, go.
+    if (this.multi.size > 1) this.multi = new Set();
+    const several = this.mode === "several";
+    if (several) {
+      this.mode = "empty";
+      this.emptyFor = this.emptyState();
+    }
     this.renderList();
     const { editor } = this;
     try {
@@ -1880,6 +1905,7 @@ export class VaultView {
       // Not over an editor opened (or an item chosen) meanwhile.
       if (this.selectedId === id && this.editor === editor) this.showDetail(item);
     } catch (e) {
+      if (several && this.mode === "empty") this.showEmpty();
       toast(errorText(e), "error");
     }
   }
@@ -2186,12 +2212,49 @@ export class VaultView {
     this.select(id);
   }
 
+  /**
+   * With two or more items selected the page is about all of them: one item's page beside "4 selected" had an Edit and
+   * a Delete for that one only. An open editor stays, its changes aren't saved yet.
+   */
+  paintSeveral() {
+    const several = this.multi.size > 1;
+    if (several && ["empty", "detail", "several"].includes(this.mode)) this.showSeveral();
+    else if (!several && this.mode === "several") {
+      const open = this.selectedId && this.items.some((i) => i.id === this.selectedId);
+      if (open) this.openItem(this.selectedId);
+      else this.showEmpty();
+    }
+  }
+
+  showSeveral() {
+    const at = this.pane.contains(document.activeElement) ? document.activeElement.dataset.act : null;
+    this.stopLive();
+    this.mode = "several";
+    this.current = null;
+    this.settingsView = null;
+    this.editor = null;
+    const titles = [...this.multi].map((id) => this.known.get(id)).filter(Boolean).map((i) => i.title || t("common.untitled"));
+    const actions = this.selectionMenuActions().filter((a) => a !== "sep");
+    mount(this.pane,
+      h("div", { class: "center-screen" },
+        h("div", { class: "empty-wrap" },
+          h("div", { class: "empty-state several" },
+            h("p", { class: "t", role: "status", text: tn("vault.items_selected", this.multi.size) }),
+            h("p", { class: "several-names", text: titles.join(", ") }),
+            h("div", { class: "several-actions" },
+              actions.map(([iconName, label, run, cls = ""], i) => h("button", { class: `btn ${cls}`.trim(), type: "button", dataset: { act: String(i) }, on: { click: run } }, icon(iconName), label)),
+              h("button", { class: "btn ghost", type: "button", dataset: { act: "clear" }, on: { click: () => { this.clearSelection(); this.focusList(); } } }, t("vault.clear_selection")))))));
+    const again = at && this.pane.querySelector(`[data-act="${at}"]`);
+    if (again) again.focus({ preventScroll: true });
+  }
+
   clearSelection(render = true) {
     this.multi = new Set();
     if (render) this.renderList();
   }
 
   renderSelectBar() {
+    this.paintSeveral();
     const n = this.multi.size;
     this.selectBar.hidden = n < 1;
     if (n < 1) {
@@ -2239,7 +2302,7 @@ export class VaultView {
     if (this.locked) return this.withUnlock(() => this.deleteSelected());
     const ids = [...this.multi];
     if (!ids.length) return;
-    const open = (this.mode === "detail" || this.mode === "edit") && ids.includes(this.selectedId);
+    const open = this.mode === "several" || ((this.mode === "detail" || this.mode === "edit") && ids.includes(this.selectedId));
     if (open) return this.leave(() => this.deleteItems(ids, true));
     return this.deleteItems(ids, false);
   }
@@ -2248,11 +2311,14 @@ export class VaultView {
     try {
       const { deleted } = await invoke("delete_items", { ids });
       this.multi = new Set();
+      const onPage = this.pane.contains(document.activeElement);
       if (open) {
         this.selectedId = null;
         this.showEmpty();
       }
       await this.reload();
+      // Deleted from the page about them, which is gone: the keyboard goes on in the list.
+      if (open && onPage) this.focusList();
       toast(deletedText(deleted), "", 0, {
         action: { label: t("common.undo"), icon: "undo", onClick: () => this.restoreDeleted(ids) },
       });
@@ -2808,6 +2874,8 @@ export class VaultView {
   /** The item pane; `item.locked` means no secrets in it (dots with "Unlock to view"). */
   showDetail(item) {
     this.stopLive();
+    // Another item starts at its top; the same one, drawn again, stays where it was read.
+    if (!this.current || this.current.id !== item.id) this.pane.scrollTop = 0;
     this.mode = "detail";
     this.current = item;
     this.settingsView = null;
@@ -2906,6 +2974,14 @@ export class VaultView {
       }
     }
 
+    // A way to sign in, like the password: with it, not after the notes and files.
+    for (const pk of item.passkeys || []) {
+      rows.push(row(t("merge.passkey"), h("div", { class: "value passkey-value" }, icon("passkey"),
+        h("div", { class: "grow" },
+          h("div", { class: "selectable", text: pk.user_name || pk.user_display_name || t("editor.no_user_name") }),
+          h("div", { class: "faint", text: pk.created_at ? t("editor.passkey_created", { site: pk.rp_id, date: formatDate(pk.created_at, { dateStyle: "short" }) }) : pk.rp_id })))));
+    }
+
     if (item.kind === "card") rows.push(...this.cardRows(item));
     if (isTypedKind(item.kind)) rows.push(...this.typedRows(item));
     const identity = item.kind === "identity" ? this.identitySections(item) : null;
@@ -2939,11 +3015,14 @@ export class VaultView {
     });
     const files = this.files.el;
 
-    const del = caps.edit ? h("button", { class: "btn danger", type: "button", title: t("vault.delete_title"), on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.delete")) : null;
+    const del = caps.edit ? h("button", { class: "btn danger", type: "button", title: t("vault.delete_title"), on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.move_to_trash")) : null;
     const unverified = this.unverifiedBanner(item, caps);
     const vaultName = this.vaultNameOf(item);
     const roleNote = itemRoleNote(item);
-    const updated = item.updated_at ? t("vault.updated_on", { date: formatDateTime(item.updated_at, { dateStyle: "medium", timeStyle: "short" }) }) : "";
+    // The day is enough on the line, which stays one line for every kind; the exact time is its tooltip.
+    const thisYear = item.updated_at && new Date(item.updated_at).getFullYear() === new Date().getFullYear();
+    const updated = item.updated_at ? t("vault.updated_on", { date: formatDate(item.updated_at, thisYear ? { month: "short", day: "numeric" } : { dateStyle: "medium" }) }) : "";
+    const updatedAt = item.updated_at ? t("vault.updated_on", { date: formatDateTime(item.updated_at, { dateStyle: "medium", timeStyle: "short" }) }) : "";
     const kindText = item.kind === "card" ? cardLabel(item.card) : item.kind === "identity" ? t("kind.identity") : item.kind === "note" ? t("kind.note") : isTypedKind(item.kind) ? kindLabel(item.kind) : "";
 
     mount(
@@ -2953,11 +3032,12 @@ export class VaultView {
         h("div", { class: "pane-header" },
           itemAvatar(item),
           h("div", { class: "grow" }, h("h2", { class: `selectable item-title${item.title.length > 32 ? " long" : ""}`, text: item.title }),
-            updated || kindText ? h("div", { class: "faint ellipsis", text: [kindText !== item.title ? kindText : "", updated].filter(Boolean).join(" · ") }) : null,
+            updated || kindText ? h("div", { class: "faint ellipsis", title: updatedAt, text: [kindText !== item.title ? kindText : "", updated].filter(Boolean).join(" · ") }) : null,
             vaultName ? h("div", { class: "faint ellipsis item-vault" }, icon("folder"), t("teams.in_vault", { vault: vaultName })) : null),
-          fav,
-          caps.edit ? h("button", { class: "btn", type: "button", title: withShortcut(t("common.edit"), "Mod+E"), on: { click: () => this.edit(item) } }, icon("edit"), t("common.edit")) : null,
-          this.pageActions = h("span", { class: "page-actions" })),
+          h("div", { class: "header-actions" },
+            fav,
+            caps.edit ? h("button", { class: "btn", type: "button", title: withShortcut(t("common.edit"), "Mod+E"), on: { click: () => this.edit(item) } }, icon("edit"), t("common.edit")) : null,
+            this.pageActions = h("span", { class: "page-actions" }))),
         this.draftSlot = h("div", { class: "draft-slot" }),
         lockedNote,
         roleNote ? h("div", { class: "locked-note role-note", role: "note" }, icon(caps.fillOnly ? "fill" : "eye"), h("span", { class: "grow", text: roleNote })) : null,
@@ -2969,16 +3049,7 @@ export class VaultView {
         notes,
         files,
         !locked && caps.reveal && item.password_history_at && item.password_history_at.length ? this.passwordHistory(item) : null,
-        item.passkeys && item.passkeys.length
-          ? h("div", { class: "col" },
-              h("div", { class: "section-title", text: t("field.passkeys") }),
-              h("div", { class: "fields" }, item.passkeys.map((pk) =>
-                h("div", { class: "frow" }, icon("key"),
-                  h("div", { class: "value" },
-                    h("div", { text: pk.user_name || pk.user_display_name }),
-                    h("div", { class: "faint", text: pk.created_at ? t("editor.passkey_created", { site: pk.rp_id, date: formatDate(pk.created_at, { dateStyle: "short" }) }) : pk.rp_id }))))))
-          : null,
-        del ? h("div", { class: "row" }, h("span", { class: "spacer" }), del) : null,
+        del ? h("div", { class: "row item-end" }, h("span", { class: "spacer" }), del) : null,
       ),
     );
     this.paintPageActions();
@@ -2991,7 +3062,7 @@ export class VaultView {
     const view = unverifiedCopy(item, caps.edit, this.locked || !!item.locked);
     if (!view) return null;
     const keep = view.keep ? h("button", { class: "btn primary", type: "button", on: { click: () => this.keepCopy(item) } }, t("vault.keep_copy")) : null;
-    const remove = view.remove ? h("button", { class: "btn", type: "button", on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.delete")) : null;
+    const remove = view.remove ? h("button", { class: "btn", type: "button", on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.move_to_trash")) : null;
     return h("div", { class: "banner warn unverified-banner", role: "note" },
       icon("alert"),
       h("div", { class: "col grow" },
@@ -3230,7 +3301,7 @@ export class VaultView {
   }
 
   goHome(filter = "all") {
-    if (!["empty", "detail", "edit"].includes(this.mode)) {
+    if (!["empty", "detail", "edit", "several"].includes(this.mode)) {
       this.leave(() => {
         this.showEmpty();
         this.showHome(filter);

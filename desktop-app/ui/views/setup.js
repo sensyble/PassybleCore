@@ -20,13 +20,13 @@ import {
   browserToAdd,
   connectedHere,
   DONE,
+  keepLocal,
   nextStep,
   previousStep,
   recoveryAction,
   resumeStep,
   setupExtras,
   setupSteps,
-  stepDone,
   stepLabel,
   stepPosition,
   stepsLeft,
@@ -371,7 +371,7 @@ class SetupWizard {
     };
     const ways = {
       google: { icon: "cloudUpload", title: "Google Drive", run: google },
-      local: { icon: "monitor", title: t("setup.sync_local"), hint: t("setup.sync_local_hint"), run: () => { this.localChosen = true; this.next(); } },
+      local: { icon: "monitor", title: t("setup.sync_local"), hint: t("setup.sync_local_hint"), run: () => { this.localChosen = true; keepLocal(s.vault_id); this.next(); } },
       account: { icon: "user", title: t("account.title"), hint: t("setup.sync_account_hint"), run: account },
       server: { icon: "server", title: "Passyble Server", hint: t("setup.sync_server_hint"), run: server },
       webdav: { icon: "cloud", title: "WebDAV", hint: t("onboarding.webdav_text"), run: webdav },
@@ -436,30 +436,19 @@ class SetupWizard {
     ];
   }
 
+  /** One way on, "Go to my vault": what was skipped waits in Get started, which is on the page behind this. */
   render_done() {
-    const f = this.facts;
-    const value = {
-      browser: f.browser ? t("setup.browser_connected") : t("setup.state_not_yet"),
-      sync: f.sync ? t("setup.state_on") : t("setup.sync_local"),
-      recovery: this.s.linked_account ? t("account_keys.kit_title") : f.recovery ? t("common.saved") : t("setup.state_not_yet"),
-    };
     const extra = (id, iconName, title, text) => option(iconName, title, text, () => this.extra(id));
     const links = {
       import: () => extra("import", "download", t("setup.import_action"), t("setup.import_hint")),
-      passkeys: () => extra("passkeys", "key", t("setup.passkeys_title"), t("setup.passkeys_link_text")),
+      passkeys: () => extra("passkeys", "passkey", t("setup.passkeys_title"), t("setup.passkeys_link_text")),
       shortcuts: () => extra("shortcuts", "keyboard", t("setup.shortcuts_title"), this.quickKeys ? keyLabel(this.quickKeys) : t("setup.shortcuts_link_text")),
     };
-    const open = stepsLeft(this.steps, f, this);
-    const row = (id) => {
-      const done = stepDone(id, f) || (id === "recovery" && this.kitShown);
-      return h("li", {}, h("span", { class: "grow", text: stepLabel(id) }), stateChip(done, value[id]),
-        done ? null : h("button", { class: "btn small", type: "button", text: t("setup.set_up"), on: { click: () => this.go(id) } }));
-    };
+    const open = stepsLeft(this.steps, this.facts, this);
     return [
       open.length
-        ? this.head(t("setup.left_title"), t("setup.left_text", { steps: open.map(stepLabel).join(", ") }))
+        ? this.head(t("setup.left_title"), t("setup.left_text"))
         : this.head(t("setup.done_title"), t("setup.done_text")),
-      this.steps.length ? h("ul", { class: "setup-summary" }, this.steps.map(row)) : null,
       this.extras.length ? h("h3", { class: "setup-more", text: t("setup.more_title") }) : null,
       this.extras.length ? h("div", { class: "col setup-options" }, this.extras.map((id) => links[id]())) : null,
     ];

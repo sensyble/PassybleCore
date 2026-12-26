@@ -64,8 +64,9 @@ test("Tab doesn't stop at every star: the item's menu has it for the keyboard", 
 });
 
 test("a list that didn't load offers Try again and says nothing about an empty vault", () => {
-  const state = (has, loaded) => Object.assign(new Function(`return { ${method("emptyState")} };`)(), { hasItems: () => has, loaded }).emptyState();
+  const state = (has, loaded, shown = 1) => Object.assign(new Function(`return { ${method("emptyState")} };`)(), { hasItems: () => has, loaded, visibleItems: () => Array(shown) }).emptyState();
   assert.equal(state(true, "yes"), "items");
+  assert.equal(state(true, "yes", 0), "none", "a search or filter without matches: nothing to choose from");
   assert.equal(state(false, "yes"), "empty");
   assert.equal(state(false, "failed"), "unknown");
   assert.equal(state(false, undefined), "unknown");

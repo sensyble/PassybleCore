@@ -15,7 +15,7 @@ const ALL_TUTORIALS = [
   ["fill", "globe", t("help.fill_title")],
   ["autotype", "keyboard", t("help.autotype_title")],
   ["totp", "clock", t("help.totp_title")],
-  ["passkeys", "key", t("help.passkeys_title")],
+  ["passkeys", "passkey", t("help.passkeys_title")],
   ["sync", "sync", t("help.sync_title")],
   ["import", "download", t("help.import_title")],
   ["recovery", "shield", t("help.recovery_title")],

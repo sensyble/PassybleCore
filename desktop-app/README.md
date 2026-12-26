@@ -409,16 +409,17 @@ plan's vault limit ("Your plan hosts up to N vaults…") shows under the form.
 
 Each vault's own menu (right-click or ⋯ on its row in the vault switcher and on **Your vaults**; the same
 rows in **Settings → This vault** for the open vault) has **Rename**, **Show in folder**, **Remove from
-this computer** and, for a vault of the signed-in account's own on Passyble Cloud (never its home vault,
+the list** and, for a vault of the signed-in account's own on Passyble Cloud (never its home vault,
 never a Team or Family vault), **Delete vault from your account**: the vault's name typed to confirm,
 **Export first** for the open vault, then `DELETE /api/v1/vaults/<u>/<vault>` (owner only) and the vault
 and its local copy go from this computer. Another device whose sync is then refused (`no_vault_access`)
 checks `whoami`; when the vault is gone from the account it takes it off its list (the file stays) and says
-so. Removing from this computer happens at once with an **Undo** toast
+so. Removing from the list happens at once with an **Undo** toast
 (the entry, its WebDAV password and its Windows Hello unlock come back in place; `src/undo.rs`), never
 deletes the file, and after the undo window deletes only that vault's Windows Hello blob and key on this
 PC (its WebDAV password right away; a copy stays in memory for Undo). With no vaults, onboarding shows
-instead.
+instead. A vault whose file isn't where it was shows the path, **Check again** and, for the active vault, **Find the
+file** (`pick_vault_file`, then `set_settings` with the new path; it works while locked).
 
 **Undo instead of "Are you sure?".** Deleting an item moves it to the [Trash](#trash) at once; the toast's
 **Undo** takes it out again (it then returns on every device after sync). Questions remain only for what
@@ -546,16 +547,19 @@ A second launch only brings up the existing window.
 `ui/views/getstarted.js`, `src/setup_guide.rs` (`get_started`, `get_started_show`). A card above the vault view's
 empty pane (where the shortcuts are) for a vault **added on this PC**: a new one (**Create a vault**), or one
 opened, restored or signed in to. Right after Create vault it is there behind the "Create a recovery
-code?" offer and ticks that step once the offer closes. "Get started", "2 of 5 done" with a progress bar, and the
+code?" offer and ticks that step once the offer closes. "Get started", "1 of 4 done" with a progress bar, and the
 steps, each with its button (the first open step's is the primary one) and a done state Passyble can see:
 
 | step | button | done when |
 |---|---|---|
+| Bring your passwords over | **Import** (an empty vault also gets the link **Add a login by hand** under the steps) | the vault has items |
 | Connect your browser | **Set up**: the [extension setup guide](#browser-extension-setup-guide) | an extension has connected on this PC (`extension_connected`, or one is connected now), or **Mark as done** in the guide |
-| Bring your passwords over | **Import** | the vault has items |
 | Save a recovery code | **Create**: the [recovery code](#recovery-code) dialog | the vault has a recovery code |
 | Use on your phone and other PCs | **Show me how**: the sync tutorial, whose **Sync settings** opens Settings at Sync | the vault syncs: Passyble Server, WebDAV, Google Drive, or its file is in a OneDrive / Dropbox (or Google Drive, iCloud, Syncthing) folder |
-| Unlock with Windows Hello (only where Windows Hello is set up) | **Turn on** (`enable_hello`, one Windows Hello prompt) | Windows Hello is on for the vault |
+
+An empty vault shows this card alone: no shortcuts and no second "Add login" (both come once it is hidden or the vault
+has items). The sync step is left out once the setup's **Only on this device** was picked for this vault
+(`keepsLocal` in `ui/views/setup-model.js`): the first run asks about backup once.
 
 While the checklist is on, the sidebar's "Unlock with Windows Hello next time?" stays away (`status.offer_hello`), so
 two cards never ask the same thing. **Hide** hides it for this vault ("Show it again in Settings → Help"); once every
@@ -780,7 +784,8 @@ can't read it: your master password stays the key."
   in Testing, too many tokens), the credential is deleted and the account's vaults are marked "Sign in to
   Google again": background sync skips them and the vault view shows a quiet **Sign in to Google again**
   pill instead of retrying.
-* **Create a vault → Back up to Google Drive**: sign in, then the vault is created and uploaded (a failed
+* **Create a vault → Back up to Google Drive** (a further vault; the first one is asked in the guided setup, not
+  beside its master password): sign in, then the vault is created and uploaded (a failed
   upload is a warning; background sync retries).
 * **Restore from Drive** (under **Open a vault** on the welcome screen; **Google Drive** under **Add vault**): sign
   in → the vaults on that account → master password (checked before anything is written) → a local copy at

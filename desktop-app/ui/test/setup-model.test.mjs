@@ -20,6 +20,8 @@ import {
   setupExtras,
   setupSteps,
   stepDone,
+  keepLocal,
+  keepsLocal,
   stepsLeft,
   stepLabel,
   stepPosition,
@@ -144,6 +146,39 @@ test("the last screen says what is left, and has one way out", () => {
   const setup = read("../views/setup.js");
   assert.match(setup, /open\.length\s+\? this\.head\(t\("setup\.left_title"\), t\("setup\.left_text"/);
   assert.match(setup, /this\.laterBtn\.hidden = last;/);
+  // What was skipped waits in Get started: no list of it here, no second round of buttons.
+  assert.doesNotMatch(setup, /setup-summary|setup\.set_up/);
+});
+
+test("the first run asks about backup once: not beside the master password, and not again after \"Only on this device\"", () => {
+  const onboarding = read("../views/onboarding.js");
+  const create = onboarding.slice(onboarding.indexOf("\n  create() {"), onboarding.indexOf("\n  async suggestPassphrase("));
+  assert.match(create, /const google = hasVaults && !!this\.status\.google_available;/);
+  assert.match(create, /\n\s+hasVaults \? notice : null,/);
+  assert.match(read("../views/setup.js"), /this\.localChosen = true; keepLocal\(s\.vault_id\);/);
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  try {
+    assert.equal(keepsLocal("v1"), false);
+    keepLocal("");
+    assert.equal(keepsLocal(""), false, "no vault, no answer");
+    keepLocal("v1");
+    assert.deepEqual([keepsLocal("v1"), keepsLocal("v2")], [true, false], "the answer is about one vault");
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test("an empty vault has one next step: the passwords first, one filled button, and nothing beside the card", () => {
+  const card = read("../views/getstarted.js");
+  const order = ["start.import", "start.browser", "start.recovery", "start.sync"].map((k) => card.indexOf(`title: t("${k}")`));
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), String(order));
+  assert.match(card, /btn small\$\{next \? " primary" : ""\}/);
+  assert.match(card, /class: "link small start-add"[^\n]*t\("start\.by_hand"\)/);
+  assert.match(card, /step\.icon !== "sync" \|\| !keepsLocal\(this\.hooks\.vaultId\(\)\)/);
+  const vault = read("../views/vault.js");
+  assert.match(vault, /this\.getStarted && state === "empty" \? null : h\("div", \{ class: "empty-state" \}/);
+  assert.match(vault, /onGone: \(\) => \{/, "hidden, the page has something else to offer");
 });
 
 test("the browser step lists the browsers here, the default one first", () => {

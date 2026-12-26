@@ -1,9 +1,10 @@
 // The "Get started" checklist above the vault view's empty pane, for a vault added on this PC (setup_guide.rs
 // `get_started`). Each step opens the flow that does it and is ticked once Passyble can see it done:
+//   * Bring your passwords over: Import; done when the vault has items. An empty vault also gets "Add a login by hand".
 //   * Connect your browser: the extension setup guide; done once an extension connected, or "Mark as done".
-//   * Bring your passwords over: Import; done when the vault has items.
 //   * Save a recovery code: recovery.js; done when the vault has one.
-//   * Use on your phone and other PCs: the sync tutorial (help.js); done when the vault syncs.
+//   * Use on your phone and other PCs: the sync tutorial (help.js); done when the vault syncs. Left out once the setup
+//     was told to keep the vault on this device only: that question is asked once.
 // Windows Hello / Touch ID isn't a step: the sidebar offers it right after the vault is unlocked with its password.
 // Hide hides it for this vault (Settings → Help shows it again). Once every step is done it hides itself, with
 // a toast if that happened while it was on screen. "Continue setup" reopens setup.js where it stopped.
@@ -13,11 +14,12 @@ import { openExtensionGuide } from "./extension.js";
 import { openTutorial } from "./help.js";
 import { openCreateRecoveryDialog } from "./recovery.js";
 import { openSetup } from "./setup.js";
+import { keepsLocal } from "./setup-model.js";
 
 const helpPath = () => [t("settings.title"), t("help.title")].join(" → ");
 
 export class GetStarted {
-  /** `hooks`: `vaultName()`, `onImport()`, `tutorial()` (the context for help.js). */
+  /** `hooks`: `vaultName()`, `vaultId()`, `onImport()`, `onAdd()`, `tutorial()` (the context for help.js), `onGone()` once it is hidden. */
   constructor(hooks) {
     this.hooks = hooks;
     this.shown = false;
@@ -35,33 +37,34 @@ export class GetStarted {
     const seq = (this.seq = (this.seq || 0) + 1);
     const s = await invoke("get_started").catch(() => null);
     if (this.destroyed || seq !== this.seq) return;
-    if (!s || !s.show) {
+    if (!s) {
       this.el.hidden = true;
+      return;
+    }
+    if (!s.show) {
+      this.gone();
       return;
     }
     this.setup = s.setup || null;
     const steps = this.steps(s);
     const done = steps.filter((step) => step.done).length;
     if (done === steps.length) {
-      this.el.hidden = true;
       invoke("get_started_show", { show: false }).catch(() => {});
       if (this.shown) toast(t("start.all_done", { path: helpPath() }), "", 6000);
-      this.shown = false;
+      this.gone();
       return;
     }
-    this.render(steps, done);
+    this.render(steps, done, { empty: !(s.items > 0) });
+  }
+
+  gone() {
+    this.el.hidden = true;
+    this.shown = false;
+    if (this.hooks.onGone) this.hooks.onGone();
   }
 
   steps(s) {
     return [
-      {
-        icon: "globe",
-        title: t("start.browser"),
-        text: t("start.browser_text"),
-        done: !!s.browser,
-        action: t("start.browser_action"),
-        run: () => openExtensionGuide(),
-      },
       {
         icon: "download",
         title: t("start.import"),
@@ -69,6 +72,14 @@ export class GetStarted {
         done: (s.items || 0) > 0,
         action: t("start.import_action"),
         run: () => this.hooks.onImport(),
+      },
+      {
+        icon: "globe",
+        title: t("start.browser"),
+        text: t("start.browser_text"),
+        done: !!s.browser,
+        action: t("start.browser_action"),
+        run: () => openExtensionGuide(),
       },
       {
         icon: "key",
@@ -86,10 +97,10 @@ export class GetStarted {
         action: t("start.sync_action"),
         run: () => openTutorial("sync", this.hooks.tutorial()),
       },
-    ];
+    ].filter((step) => step.done || step.icon !== "sync" || !keepsLocal(this.hooks.vaultId()));
   }
 
-  render(steps, done) {
+  render(steps, done, { empty = false } = {}) {
     const total = steps.length;
     const bar = h("div", {
       class: "progress",
@@ -109,7 +120,8 @@ export class GetStarted {
         this.setup ? h("button", { class: "btn small tonal", type: "button", text: t("setup.continue_setup"), on: { click: () => openSetup() } }) : null,
         h("button", { class: "btn ghost small", type: "button", title: t("start.hide_title", { path: helpPath() }), on: { click: () => this.hide() } }, t("common.hide"))),
       bar,
-      h("ol", { class: "start-steps" }, steps.map((step, i) => this.stepRow(step, i, i === next))));
+      h("ol", { class: "start-steps" }, steps.map((step, i) => this.stepRow(step, i, i === next))),
+      empty ? h("button", { class: "link small start-add", type: "button", text: t("start.by_hand"), on: { click: () => this.hooks.onAdd() } }) : null);
     this.el.hidden = false;
     this.shown = true;
   }
@@ -134,8 +146,7 @@ export class GetStarted {
   }
 
   async hide() {
-    this.el.hidden = true;
-    this.shown = false;
+    this.gone();
     try {
       await invoke("get_started_show", { show: false });
       toast(t("start.hidden", { path: helpPath() }), "", 6000);

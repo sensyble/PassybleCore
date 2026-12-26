@@ -97,9 +97,12 @@ export class UnlockPanel {
       }),
     );
     this.missingText = h("span");
+    this.missingPath = h("div", { class: "missing-path mono selectable" });
+    this.findBtn = h("button", { class: "btn big", type: "button", on: { click: () => this.findFile() } }, icon("folder"), t("unlock.find_file"));
     this.missing = h("div", { class: "col missing-file" },
-      h("div", { class: "banner warn", role: "status" }, this.missingText),
+      h("div", { class: "banner warn", role: "status" }, icon("alert"), h("div", { class: "grow" }, this.missingText, this.missingPath)),
       h("button", { class: "btn primary big", type: "button", on: { click: () => this.checkFile() } }, icon("retry"), t("health.check_again")),
+      this.findBtn,
       h("button", { class: "btn big", type: "button", on: { click: () => removeVault(this.vault, (undone) => options.onRemoved && options.onRemoved(undone)) } },
         icon("close"), t("vaults.remove_here")),
       h("div", { class: "center-links" }, h("button", { class: "link", type: "button", on: { click: () => openSupport() } }, t("support.title"))));
@@ -159,6 +162,18 @@ export class UnlockPanel {
     panels.add(this);
     this.maybeAutoHello();
     this.loadAccess();
+  }
+
+  /** "Find the file": the vault's file was moved, the list points to the one the user picks. */
+  async findFile() {
+    const path = await invoke("pick_vault_file").catch(() => null);
+    if (!path || this.destroyed) return;
+    try {
+      await invoke("set_settings", { update: { vault_path: path } });
+      if (!this.destroyed) await this.checkFile();
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
   }
 
   /** "Check again" on a missing file: it may have synced meanwhile. */
@@ -242,12 +257,16 @@ export class UnlockPanel {
     this.title.textContent = vault.name;
     this.title.title = vault.name;
     this.password.setAttribute("aria-label", t("unlock.master_password_for", { vault: vault.name }));
-    // Plain words, never the file path (a vault's file name is its id): the path is the tooltip.
+    // Plain words, not the file path (a vault's file name is its id): the path is the tooltip, and shown when it's missing.
     this.location.textContent = whereText(vault, t);
     this.location.title = vault.path || "";
     this.banner.hidden = !status.unlock_requested;
     this.missing.hidden = vault.exists;
     this.missingText.textContent = vault.exists ? "" : t("unlock.missing_file");
+    // Only here: which drive or cloud folder to look at.
+    this.missingPath.textContent = vault.exists ? "" : vault.path || "";
+    // Settings changes the open vault's file only (`set_settings`).
+    this.findBtn.hidden = !vault.active;
     // No file, nothing to unlock: the ways on instead of a password field that can't work.
     this.form.hidden = !vault.exists;
     this.render();
