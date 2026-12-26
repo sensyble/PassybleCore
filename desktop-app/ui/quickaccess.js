@@ -1,9 +1,10 @@
-// Quick access: opened by a global shortcut, searches every unlocked vault. Enter copies the
+// Quick access: opened by a global shortcut, searches every vault, also while Passyble is locked (the kept
+// list, without secrets): only using an item then asks to unlock. Enter copies the
 // password, Ctrl+C the username, Ctrl+Shift+C the one-time code (`copy_field`: the value never
 // passes through this window), Ctrl+O opens the item in the main window (Cmd on a Mac). Other kinds
 // open in the main window on Enter. Closes when it loses focus, like a launcher.
 
-import { emptyNote, errorText, escapeHides, h, icon, invoke, keyLabel, listen, mount, t, tn, tx } from "./lib.js";
+import { emptyNote, errorText, escapeHides, h, icon, invoke, isLockedError, keyLabel, listen, mount, t, tn, tx } from "./lib.js";
 import { isMac } from "./platform.js";
 import { itemAvatar, watchIcons } from "./siteicons.js";
 import { quickAccessKey, quickAccessRows } from "./views/quickaccess-model.js";
@@ -17,6 +18,7 @@ let searching = null;
 let closing = null;
 // How many of this PC's vaults aren't open: no search looks into them.
 let closedVaults = 0;
+const COPIED = { password: "quickaccess.copied_password", username: "quickaccess.copied_username", totp: "quickaccess.copied_code" };
 
 const input = h("input", {
   class: "input",
@@ -30,6 +32,7 @@ const list = h("ul", { class: "list", role: "listbox", "aria-label": t("quickacc
 const status = h("div", { class: "qa-status", role: "status", "aria-live": "polite" });
 const hint = (key, text) => h("span", {}, tx(text, { key: h("kbd", { text: keyLabel(key) }) }));
 const foot = h("div", { class: "foot" });
+const lockedPill = h("span", { class: "pill locked", hidden: true, text: t("vault.locked") });
 
 /** The keys that do something for the selected item: Enter copies a login's password and opens anything else. */
 function renderFoot() {
@@ -50,6 +53,7 @@ mount(
     { class: "drag", "data-tauri-drag-region": true },
     icon("search"),
     h("span", { class: "ellipsis grow small muted", "data-tauri-drag-region": true, text: t("shortcuts.quick_access") }),
+    lockedPill,
     h("button", { class: "btn icon ghost", type: "button", title: t("common.close"), "aria-label": t("common.close"), on: { click: () => close() } }, icon("close")),
   ),
   h("div", { class: "search" }, input),
@@ -129,24 +133,38 @@ async function search({ again = false } = {}) {
   if (seq !== searchSeq) return;
   const at = again && items[selected] ? items[selected].id : null;
   items = quickAccessRows(result, query);
+  if (result.length) lockedPill.hidden = !result.some((i) => i.locked);
   selected = at ? Math.max(0, items.findIndex((i) => i.id === at)) : 0;
   renderList();
 }
 
-async function copy(item, field, done) {
+/** Locked: Rust hides this window, asks to unlock and then does it; `load` hears how a copy went. */
+function unlockFor(item, what) {
+  return invoke("quick_access_unlock", { id: item.id, what }).catch((e) => say(errorText(e), "error"));
+}
+
+async function copy(item, field) {
+  if (item.locked) return unlockFor(item, field);
   try {
     await invoke("copy_field", { id: item.id, field });
   } catch (e) {
+    // Locked since the list was read.
+    if (isLockedError(e)) return unlockFor(item, field);
     say(errorText(e), "error");
     return;
   }
-  say(done, "ok");
+  copied(field);
+}
+
+function copied(field) {
+  say(t(COPIED[field]), "ok");
   // Long enough to read, short enough not to be in the way.
   clearTimeout(closing);
   closing = setTimeout(close, 700);
 }
 
 function open(item) {
+  if (item.locked) return unlockFor(item, "open");
   invoke("quick_access_open", { id: item.id }).catch((e) => say(errorText(e), "error"));
 }
 
@@ -156,19 +174,26 @@ function act(i, what) {
   if (what === "open") return open(item);
   if (what === "username") {
     if (!item.username) return say(t("quickaccess.no_username"), "error");
-    return copy(item, "username", t("quickaccess.copied_username"));
+    return copy(item, "username");
   }
   if (what === "code") {
     if (!item.has_totp) return say(t("quickaccess.no_code"), "error");
-    return copy(item, "totp", t("quickaccess.copied_code"));
+    return copy(item, "totp");
   }
   // Enter: a login's password; anything else opens.
   if (item.kind !== "login") return open(item);
   if (!item.has_password) return say(t("quickaccess.no_password"), "error");
-  return copy(item, "password", t("quickaccess.copied_password"));
+  return copy(item, "password");
 }
 
 async function load(p) {
+  // Back after the unlock a locked item asked for: the list and the search stay as they were.
+  if (p && (p.copied || p.error)) {
+    runSearch({ again: true });
+    if (p.copied) copied(p.copied);
+    else say(errorText(p.error), "error");
+    return;
+  }
   closedVaults = (p && p.closed_vaults) || 0;
   clearTimeout(closing);
   closing = null;

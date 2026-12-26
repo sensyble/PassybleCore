@@ -1497,7 +1497,7 @@
   "settings.shortcuts": "Tastenkürzel",
   "settings.shortcuts_sub": "Sie funktionieren in jeder App, auch wenn Passyble im Hintergrund läuft. Klicke in ein Feld und drücke dann die Tasten.",
   "shortcuts.quick_access": "Schnellzugriff",
-  "shortcuts.quick_access_info": "Durchsuche alle entsperrten Tresore aus jeder App und kopiere ein Passwort, einen Benutzernamen oder einen 2FA-Code, ohne Passyble zu öffnen.",
+  "shortcuts.quick_access_info": "Durchsuche alle Tresore aus jeder App und kopiere ein Passwort, einen Benutzernamen oder einen 2FA-Code, ohne Passyble zu öffnen.",
   "shortcuts.scan_qr": "QR-Code auf dem Bildschirm scannen",
   "shortcuts.scan_qr_info": "Liest den QR-Code, den eine Website beim Einschalten der Zwei-Faktor-Anmeldung zeigt, und fügt seinen Code zu einem Login hinzu. Die eigenen Fenster von Passyble werden beim Scannen ausgelassen, zeige den QR-Code also in einem anderen Fenster. Der Bildschirm wird nur im Arbeitsspeicher gelesen und nie gespeichert.",
   "shortcuts.auto_type": "Auto-Type",

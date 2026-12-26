@@ -47,6 +47,7 @@ pub const PROMPTS: &[&str] = &[
     "qrscan_review",
     "qrscan_state",
     "quick_access_open",
+    "quick_access_unlock",
     "quickpick_choose",
     "quickpick_generate",
     "quickpick_state",

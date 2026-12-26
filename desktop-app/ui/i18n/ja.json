@@ -1439,7 +1439,7 @@
   "settings.shortcuts": "キーボードショートカット",
   "settings.shortcuts_sub": "どのアプリでも使え、Passyble がバックグラウンドにあっても動作します。ボックスをクリックして、キーを押してください。",
   "shortcuts.quick_access": "クイックアクセス",
-  "shortcuts.quick_access_info": "Passyble を開かずに、どのアプリからでもロック解除中のすべての保管庫を検索し、パスワード、ユーザー名、2FA コードをコピーできます。",
+  "shortcuts.quick_access_info": "Passyble を開かずに、どのアプリからでもすべての保管庫を検索し、パスワード、ユーザー名、2FA コードをコピーできます。",
   "shortcuts.scan_qr": "画面上の QR コードをスキャン",
   "shortcuts.scan_qr_info": "2 段階認証をオンにするときにウェブサイトが表示する QR コードを読み取り、そのコードをログイン情報に追加します。Passyble 自身のウィンドウはスキャンの対象外なので、QR コードは別のウィンドウに表示してください。画面はメモリ内でのみ読み取られ、保存されません。",
   "shortcuts.auto_type": "自動キー入力",

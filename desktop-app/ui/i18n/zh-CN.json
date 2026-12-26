@@ -1439,7 +1439,7 @@
   "settings.shortcuts": "键盘快捷键",
   "settings.shortcuts_sub": "它们在任何应用中都有效，即使 Passyble 在后台运行。点击输入框，然后按下按键。",
   "shortcuts.quick_access": "快速访问",
-  "shortcuts.quick_access_info": "无需打开 Passyble，即可在任何应用中搜索所有已解锁的密码库，并复制密码、用户名或 2FA 验证码。",
+  "shortcuts.quick_access_info": "无需打开 Passyble，即可在任何应用中搜索所有密码库，并复制密码、用户名或 2FA 验证码。",
   "shortcuts.scan_qr": "扫描屏幕上的二维码",
   "shortcuts.scan_qr_info": "读取网站在你开启两步验证时显示的二维码，并将其验证码添加到某个登录信息中。扫描时会排除 Passyble 自己的窗口，所以请在其他窗口中显示二维码。屏幕仅在内存中读取，绝不会保存。",
   "shortcuts.auto_type": "自动输入",

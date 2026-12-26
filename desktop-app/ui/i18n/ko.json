@@ -1439,7 +1439,7 @@
   "settings.shortcuts": "키보드 단축키",
   "settings.shortcuts_sub": "어떤 앱에서든 작동하고, Passyble이 백그라운드에 있어도 돼요. 상자를 클릭한 다음 키를 누르세요.",
   "shortcuts.quick_access": "빠른 접근",
-  "shortcuts.quick_access_info": "Passyble을 열지 않고도 어떤 앱에서든 잠금 해제된 모든 보관함을 검색해 비밀번호, 사용자 이름, 2FA 코드를 복사할 수 있어요.",
+  "shortcuts.quick_access_info": "Passyble을 열지 않고도 어떤 앱에서든 모든 보관함을 검색해 비밀번호, 사용자 이름, 2FA 코드를 복사할 수 있어요.",
   "shortcuts.scan_qr": "화면의 QR 코드 스캔",
   "shortcuts.scan_qr_info": "2단계 인증을 켤 때 웹사이트에 표시되는 QR 코드를 읽어 그 코드를 로그인 정보에 추가해요. Passyble 자체 창은 스캔에서 제외되니 QR 코드를 다른 창에 표시하세요. 화면은 메모리에서만 읽고 저장하지 않아요.",
   "shortcuts.auto_type": "자동 입력",

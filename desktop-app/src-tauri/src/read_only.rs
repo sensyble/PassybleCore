@@ -253,6 +253,7 @@ pub const ALLOWED: &[&str] = &[
     "set_shortcut",
     "shortcuts_recording",
     "quick_access_open",
+    "quick_access_unlock",
     // Unsaved edits and recently generated passwords (a file of this PC): nothing of the vault changes.
     "drafts_list",
     "draft_open",

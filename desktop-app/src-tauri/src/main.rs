@@ -737,6 +737,7 @@ fn main() {
             shortcuts::set_shortcut,
             shortcuts::shortcuts_recording,
             quick_access::quick_access_open,
+            quick_access::quick_access_unlock,
             screen_qr::qrscan_state,
             screen_qr::qrscan_review,
             screen_qr::qrscan_commit,

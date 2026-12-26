@@ -1500,7 +1500,7 @@
   "settings.shortcuts": "Keyboard shortcuts",
   "settings.shortcuts_sub": "They work in any app, even while Passyble is in the background. Click a box, then press the keys.",
   "shortcuts.quick_access": "Quick access",
-  "shortcuts.quick_access_info": "Search all your unlocked vaults from any app, then copy a password, username or 2FA code without opening Passyble.",
+  "shortcuts.quick_access_info": "Search all your vaults from any app, then copy a password, username or 2FA code without opening Passyble.",
   "shortcuts.scan_qr": "Scan QR code on screen",
   "shortcuts.scan_qr_info": "Reads the QR code a website shows when you turn on two-factor sign-in and adds its code to a login. Passyble's own windows are left out of the scan, so show the QR code in another window. The screen is read in memory only, never saved.",
   "shortcuts.auto_type": "Auto-type",

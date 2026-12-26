@@ -1555,7 +1555,7 @@
   "settings.shortcuts": "Raccourcis clavier",
   "settings.shortcuts_sub": "Ils fonctionnent dans n’importe quelle application, même quand Passyble est en arrière-plan. Cliquez dans une case, puis appuyez sur les touches.",
   "shortcuts.quick_access": "Accès rapide",
-  "shortcuts.quick_access_info": "Recherchez dans tous vos coffres déverrouillés depuis n’importe quelle application, puis copiez un mot de passe, un utilisateur ou un code 2FA sans ouvrir Passyble.",
+  "shortcuts.quick_access_info": "Recherchez dans tous vos coffres depuis n’importe quelle application, puis copiez un mot de passe, un utilisateur ou un code 2FA sans ouvrir Passyble.",
   "shortcuts.scan_qr": "Scanner le code QR à l’écran",
   "shortcuts.scan_qr_info": "Lit le code QR qu’un site web affiche quand vous activez la validation en deux étapes et ajoute son code à un identifiant. Les fenêtres de Passyble sont exclues du scan, affichez donc le code QR dans une autre fenêtre. L’écran est lu en mémoire uniquement, jamais enregistré.",
   "shortcuts.auto_type": "Frappe automatique",

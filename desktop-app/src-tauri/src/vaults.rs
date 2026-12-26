@@ -138,7 +138,13 @@ pub fn mark_opened(state: &AppState, id: &str) {
 
 /// How many of this PC's vaults aren't open now, so no search looks into them.
 pub fn closed_count(settings: &Settings, agent: &pass_agent::Agent) -> usize {
-    let open: Vec<String> = agent.open_vaults().into_iter().map(|(r, _)| r.id).collect();
+    // Locked with the list kept, the lists are what a search looks into.
+    let open: Vec<String> = if agent.is_locked() {
+        let lists = agent.all_summaries().unwrap_or_default();
+        lists.into_iter().map(|(r, _)| r.id).collect()
+    } else {
+        agent.open_vaults().into_iter().map(|(r, _)| r.id).collect()
+    };
     closed_of(settings, &open)
 }
 

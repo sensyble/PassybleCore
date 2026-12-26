@@ -427,7 +427,7 @@
     },
     {
       "identifier": "quickaccess",
-      "description": "Quick Access: search item summaries (no secrets) in every unlocked vault, copy a field without it passing through the webview, open an item in the main window.",
+      "description": "Quick Access: search item summaries (no secrets) in every vault, copy a field without it passing through the webview, open an item in the main window; locked, both unlock first.",
       "windows": [
         "quickaccess"
       ],
@@ -440,6 +440,7 @@
         "allow-search",
         "allow-copy-field",
         "allow-quick-access-open",
+        "allow-quick-access-unlock",
         "allow-site-icons",
         "allow-hide-window"
       ]

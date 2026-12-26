@@ -360,6 +360,7 @@ const COMMANDS: &[&str] = &[
     "set_shortcut",
     "shortcuts_recording",
     "quick_access_open",
+    "quick_access_unlock",
     "qrscan_state",
     "qrscan_review",
     "qrscan_commit",

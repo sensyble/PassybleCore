@@ -54,7 +54,7 @@ Core/desktop-app/
     src/gdrive.rs       Google Drive backup: sign-in, restore, turn on / off, background sync
     src/autotype.rs     hotkey → foreground window → match → SendInput / quick-pick
     src/shortcuts.rs    the global keyboard shortcuts: settings, validation, one registration per action
-    src/quick_access.rs Quick access (search every unlocked vault, copy)
+    src/quick_access.rs Quick access (search every vault, copy)
     src/screen_qr.rs    Scan QR code on screen: monitors in memory (GDI), QR decode, the "Add two-factor
                         code" session, the editor's scan
     src/platform/       OS integration: win32.rs maps it onto pass-windows (Windows/platform, the
@@ -885,9 +885,12 @@ or clearing one never touches the others, and a change applies at once (no "Save
   (`shortcuts_recording`; back when the focus goes, or after 60 s), so pressing one reaches the box. When
   Windows refuses a shortcut (another app registered it first), the old one stays and the row says why; at
   start-up such an action has no shortcut and its row shows the error, the others still work.
-* **Quick access**: a small, always-on-top window high on the monitor under the cursor. Locked (also
-  soft-locked), it asks to unlock first, like auto-type (Windows Hello when it is on). It searches every
-  unlocked vault by title, username and website (`search`; the most used items while the box is empty).
+* **Quick access**: a small, always-on-top window high on the monitor under the cursor. It opens without
+  an unlock: while soft-locked it shows the kept list, with a **Locked** mark, and asks to unlock (Windows Hello
+  when it is on) only when an item is used, whatever for: any copy or opening it (`quick_access_unlock`, which then
+  finishes that action). Only when no list is kept (**Lock completely**, or **Keep list visible when locked** off)
+  does it ask first. It searches every
+  vault by title, username and website (`search`; the most used items while the box is empty).
   Up, Down and Enter copy the password; Ctrl+C the username; Ctrl+Shift+C the 2FA code; Ctrl+O (or
   Shift+Enter) opens the item in the main window; Enter on a note, card or identity opens it; Esc closes, and
   so does clicking elsewhere. Copies go through `copy_field` (the value never passes through the window, and
@@ -912,7 +915,7 @@ or clearing one never touches the others, and a change applies at once (no "Save
   the main window (after an unlock); **Lock now** is the tray's Lock.
 
 Window commands: `shortcuts_state`, `set_shortcut`, `shortcuts_recording` (Settings),
-`quick_access_open` (Quick access), `qrscan_state`, `qrscan_review`, `qrscan_commit`, `qrscan_again`,
+`quick_access_open`, `quick_access_unlock` (Quick access), `qrscan_state`, `qrscan_review`, `qrscan_commit`, `qrscan_again`,
 `qrscan_import` (the QR scan window), `qr_scan_screen` (the editor). In read-only mode
 (`read_only.rs`) adding a scanned code and importing it are refused.
 

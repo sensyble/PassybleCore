@@ -70,12 +70,12 @@ test("quick access: the open list follows a change, the same item stays selected
   const calls = [];
   let answer = [{ id: "a" }, { id: "b" }, { id: "c" }];
   const document = { focused: true, hasFocus() { return this.focused; } };
-  const qa = new Function("invoke", "quickAccessRows", "input", "document", "renderList", "say", "errorText", `
+  const qa = new Function("invoke", "quickAccessRows", "input", "document", "renderList", "say", "errorText", "lockedPill", `
     let items = []; let selected = 0; let searchSeq = 0; let searching = null;
     ${code}
     return { runSearch, vaultChanged, select: (i) => { selected = i; }, get item() { return items[selected]; }, get searching() { return searching; } };`)(
     async (name, args) => { calls.push([name, args]); if (answer instanceof Error) throw answer; return answer; },
-    (rows) => rows, { value: "" }, document, () => {}, () => { throw new Error("nothing to say"); }, String);
+    (rows) => rows, { value: "" }, document, () => {}, () => { throw new Error("nothing to say"); }, String, {});
   await qa.runSearch();
   assert.deepEqual(calls, [["list_items", { quiet: false }]]);
   qa.select(1);
