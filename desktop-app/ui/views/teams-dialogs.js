@@ -7,7 +7,7 @@
 // `openNeedsCompareDialog` show the comparison (a loud warning when their keys changed) and run the command again
 // with the compared fingerprint, which pins them.
 
-import { confirmDialog, copyToast, errorText, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, tn, toast, tx } from "../lib.js";
+import { confirmDialog, copyToast, errorText, h, holdDialog, icon, invalid, invoke, modal, mount, passwordField, settingsRow, t, tn, toast, tx } from "../lib.js";
 import { withAccountKey } from "./account-keys.js";
 import {
   compareFingerprints,
@@ -433,8 +433,7 @@ function directShareForm({ items, itemTitle, policy }) {
     onSubmit: async () => {
       const who = person.value.trim();
       if (!who) {
-        person.focus();
-        throw new Error(t("share.person_needed"));
+        throw invalid(person, t("share.person_needed"));
       }
       const r = (await invoke("direct_share_start", { person: who, role: role.value, itemIds: items })) || {};
       if (!r.needs_compare) toast(directShareToast(r, who));
@@ -514,8 +513,7 @@ export function openSendCreateDialog(options = {}) {
     ],
     onSubmit: async () => {
       if (kind === "text" && !text.value.trim()) {
-        text.focus();
-        throw new Error(t("send.need_text"));
+        throw invalid(text, t("send.need_text"));
       }
       if (kind === "file" && !filePath && !attachment) throw new Error(t("send.need_file"));
       const r = await invoke("send_create", {
@@ -585,8 +583,7 @@ export function openEmergencyAddDialog() {
     onSubmit: async () => {
       const who = contact.value.trim();
       if (!who) {
-        contact.focus();
-        throw new Error(t("share.person_needed"));
+        throw invalid(contact, t("share.person_needed"));
       }
       const r = await invoke("emergency_add", { contact: who, access: access.value, waitHours: Number(wait.value) });
       toast(t("emergency.added", { contact: who }));
@@ -606,8 +603,7 @@ export function openEmergencyAcceptDialog() {
     onSubmit: async () => {
       const token = emergencyToken(link.value);
       if (!token) {
-        link.focus();
-        throw new Error(t("emergency.accept_needed"));
+        throw invalid(link, t("emergency.accept_needed"));
       }
       const r = await invoke("emergency_accept", { token });
       toast(t("emergency.accepted"));

@@ -8,7 +8,7 @@
 // Every action is a Tauri command; a failure shows as a toast (a "locked" answer unlocks first
 // through `hooks.onError`). `teams-changed` (main.js → vault.js `teamsChanged`) reloads the page.
 
-import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, icon, iconButton, invoke, loadingRow, mount, once, settingsGroup, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, icon, iconButton, invalid, invoke, loadingRow, mount, once, settingsGroup, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 import { accountRow } from "./account.js";
 import { openLinkDialog, openUnlinkDialog, withAccountKey, withFreshSignIn } from "./account-keys.js";
 import { adminKeyRows, openKeyNotice } from "./account-reset.js";
@@ -647,8 +647,7 @@ export class TeamsView {
       onSubmit: async () => {
         const label = name.value.trim();
         if (!label) {
-          name.focus();
-          throw new Error(t("teams.server_new_name_needed"));
+          throw invalid(name, t("teams.server_new_name_needed"));
         }
         const members = people.value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean).map((user) => ({ user, role: role.value }));
         return { label, members, answer: await invoke("server_vault_create", { label, members }) };

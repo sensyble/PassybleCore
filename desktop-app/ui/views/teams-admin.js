@@ -4,7 +4,7 @@
 // approvals (Teams) and the activity log. One section at a time, listed in the sidebar as in Settings; the first one has
 // who waits for a manager. Logic in admin-model.js.
 
-import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, invoke, loadingRow, modal, mount, once, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, invalid, invoke, loadingRow, modal, mount, once, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
 import {
   accessSummary,
   activityActor,
@@ -666,8 +666,7 @@ export class OrgAdminView {
       onSubmit: async () => {
         const to = email.value.trim();
         if (!validEmail(to)) {
-          email.focus();
-          throw new Error(t("admin.email_invalid"));
+          throw invalid(email, t("admin.email_invalid"));
         }
         await this.send("org_invite", { email: to, role: this.family ? "member" : role.value, departments: boxes.filter((b) => b.box.checked).map((b) => b.d.id) });
         toast(t("admin.invited", { email: to }));
@@ -801,7 +800,7 @@ export class OrgAdminView {
       submit: t("admin.create"),
       body: [labelled(t("admin.dept_name"), name)],
       onSubmit: async () => {
-        if (!name.value.trim()) throw new Error(t("admin.name_needed"));
+        if (!name.value.trim()) throw invalid(name, t("admin.name_needed"));
         await this.send("org_department_create", { name: name.value.trim() });
         this.changed();
       },
@@ -815,7 +814,7 @@ export class OrgAdminView {
       iconName: "edit",
       body: [labelled(t("admin.dept_name"), name)],
       onSubmit: async () => {
-        if (!name.value.trim()) throw new Error(t("admin.name_needed"));
+        if (!name.value.trim()) throw invalid(name, t("admin.name_needed"));
         await this.send("org_department_rename", { id: dep.id, name: name.value.trim() });
         this.changed();
       },
@@ -986,8 +985,7 @@ export class OrgAdminView {
       onSubmit: async () => {
         const name = label.value.trim();
         if (!name) {
-          label.focus();
-          throw new Error(t("admin.name_needed"));
+          throw invalid(label, t("admin.name_needed"));
         }
         const r = await this.send("org_vault_create", { label: name, access: matrix.read().new });
         this.vaultCreated(name, r);
@@ -1174,8 +1172,7 @@ export class OrgAdminView {
       ],
       onSubmit: async () => {
         if (!code.value.trim()) {
-          code.focus();
-          throw new Error(t("errors.admin_recovery_code_needed"));
+          throw invalid(code, t("errors.admin_recovery_code_needed"));
         }
         await this.send("org_admin_recovery_approve", { requestId: r.request_id || r.id, code: code.value });
         toast(t("admin.recovery_approved"));

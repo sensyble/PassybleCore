@@ -1,6 +1,6 @@
 // The dialogs for a shared vault of which only an older copy was offered: what is known about it, opening it to read
 // only, and, for somebody who manages it, a decision about every member before a new key is made.
-import { h, icon, invoke, settingsRow, t, toast } from "../lib.js";
+import { h, icon, invalid, invoke, settingsRow, t, toast } from "../lib.js";
 import { canConfirm, hasOldCopy, itemsMayBeChanged, managerUnknown, mustCompare, oldCopyFacts, oldCopyMember, oldCopyWarnings, removedOnes } from "./old-copy-model.js";
 import { fingerprintBox, formDialog, selectOf } from "./teams-dialogs.js";
 import { namedChange } from "./teams-model.js";
@@ -102,8 +102,8 @@ async function confirmMembers(vault, copy, signer, nameOf) {
     onSubmit: async () => {
       const remove = removedOnes(copy, chosen);
       if (!remove) throw new Error(t("oldcopy.undecided"));
-      if (compare && !compared.checked) throw new Error(t("oldcopy.compare_first", { person: signer }));
-      if (items && !agreed.checked) throw new Error(t("oldcopy.items_first"));
+      if (compare && !compared.checked) throw invalid(compared, t("oldcopy.compare_first", { person: signer }));
+      if (items && !agreed.checked) throw invalid(agreed, t("oldcopy.items_first"));
       await invoke("shared_old_copy_confirm", { key: vault.key, confirm: copy.confirm, itemsMayBeChanged: agreed.checked, remove });
       toast(t("admin.act_rotated", { target: vault.name }));
       return true;

@@ -142,8 +142,9 @@ export function openExportDialog(options = {}) {
           m.close();
           for (const note of exportMessages(format, r)) toast(note.text, "", note.kind === "warn" ? 12000 : 9000);
         } catch (err) {
-          error.textContent = errorText(err);
-          if (fields.kind === "plain" && errorText(err) === t("errors.wrong_master_password")) markInvalid(fields.master.input);
+          const wrong = fields.kind === "plain" && errorText(err) === t("errors.wrong_master_password");
+          if (wrong) markInvalid(fields.master.input, errorText(err));
+          else error.textContent = errorText(err);
           if (options.onError && isLockedError(err)) {
             m.close();
             options.onError(err, () => openExportDialog(options));

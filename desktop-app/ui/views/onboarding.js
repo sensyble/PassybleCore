@@ -561,7 +561,7 @@ export class Onboarding {
       h("h2", { text: t("onboarding.open_title") }),
       this.form(
         async () => {
-          if (!path.value.trim()) throw new Error(t("onboarding.choose_file_first"));
+          if (!path.value.trim()) throw invalid(path, t("onboarding.choose_file_first"));
           const result = await invoke("setup_open", { path: path.value.trim().replace(/^"(.*)"$/, "$1"), password: pw.value, name: name.value() });
           row.pw.reset();
           // A vault linked to a Passyble account joins the list locked (unlock.js).

@@ -100,21 +100,21 @@ export function validEmail(email) {
   return e.length <= 254 && /^[^\s@<>,]+@[^\s@<>,.][^\s@<>,]*\.[^\s@<>,]*[^\s@<>,.]$/.test(e);
 }
 
-/** The new-ticket form's problems: `{ field: reason }` (`missing`, `long`, `invalid`). */
+/** The new-ticket form's problems, in the order of its fields: `{ field: reason }` (`missing`, `long`, `invalid`). */
 export function ticketProblems({ subject = "", body = "", topic = "", email = "", name = "" } = {}, { guest = false } = {}) {
   const out = {};
   const s = String(subject).trim();
   const b = String(body).trim();
+  if (!String(topic).trim()) out.topic = "missing";
   if (!s) out.subject = "missing";
   else if (s.length > SUBJECT_MAX) out.subject = "long";
   if (!b) out.body = "missing";
   else if (b.length > BODY_MAX) out.body = "long";
-  if (!String(topic).trim()) out.topic = "missing";
-  if (String(name).trim().length > NAME_MAX) out.name = "long";
   if (guest) {
     if (!String(email).trim()) out.email = "missing";
     else if (!validEmail(email)) out.email = "invalid";
   }
+  if (String(name).trim().length > NAME_MAX) out.name = "long";
   return out;
 }
 

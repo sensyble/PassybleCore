@@ -247,7 +247,7 @@ test("the start page: create, open, or sign in with the Passyble account", () =>
   // repeated, a passphrase suggestion and a strength bar.
   assert.match(onboarding, /masterPasswordMeter\(pw\.input, \{ names: \(\) => \[name\.value\(\)\], onResult: showStrength \}\)/);
   assert.match(onboarding, /await ensured\(rule, pw\.input\);\s+if \(pw\.input\.value !== pw2\.input\.value\)/);
-  assert.match(read("../views/signin.js"), /async function ensured\(meter, input\) \{\s+try \{\s+await meter\.ensure\(\);\s+\} catch \(e\) \{\s+markInvalid\(input\);\s+throw e;/);
+  assert.match(read("../views/signin.js"), /async function ensured\(meter, input\) \{\s+try \{\s+await meter\.ensure\(\);\s+\} catch \(e\) \{\s+throw invalid\(input, meter\.el\.textContent \? "" : e\.message\);/);
   assert.match(onboarding, /passphrase: true, words: 6, separator: " "/);
   // The first vault gets its recovery code in the setup, not right after creating it.
   assert.match(onboarding, /if \(this\.firstRun\) return;\s+\/\/ Skippable[^\n]*\n[^\n]*\n\s+offerRecoveryCode/);

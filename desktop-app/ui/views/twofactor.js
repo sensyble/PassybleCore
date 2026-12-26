@@ -2,7 +2,7 @@
 // account's recent security activity. The QR code of the authenticator secret is drawn from Rust's module grid,
 // never by a web service. The 10 recovery codes are shown once; Done only after "I saved them".
 
-import { agoText, copyToast, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, loadingRow, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, copyToast, errorText, formatDate, formatDateTime, h, holdDialog, icon, invalid, invoke, loadingRow, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
 import { eventText } from "./items-model.js";
 import { twoFactorField } from "./signin.js";
 
@@ -165,7 +165,7 @@ export function openEnableDialog({ onDone } = {}) {
           h("div", { class: "row" }, copyKey))),
       formOf(async () => {
         const otp = code.value();
-        if (!otp) throw new Error(t("twofactor.enter_code"));
+        if (!otp) throw invalid(code.input, t("twofactor.enter_code"));
         const r = await invoke("server_2fa_confirm", { code: otp });
         codesStep(r.recovery_codes || []);
       }, t("common.turn_on"), [h("p", { text: t("twofactor.code_step") }), code.el], [cancel()]));
@@ -217,7 +217,7 @@ export function openDisableDialog({ onDone } = {}) {
           error.textContent = "";
           submit.disabled = true;
           try {
-            if (!code.value()) throw new Error(t("twofactor.enter_code_or_recovery"));
+            if (!code.value()) throw invalid(code.input, t("twofactor.enter_code_or_recovery"));
             await invoke("server_2fa_disable", { password: pw.input.value, code: code.value() });
             m.close();
             toast(t("twofactor.is_off"));

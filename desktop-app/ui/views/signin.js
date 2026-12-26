@@ -9,7 +9,7 @@
 // Invite and reset links skip the form: "Choose your password" sets it with the one-time code. With two-factor on,
 // requests answer `{step: "two_factor"}` and are sent again with the code (each code works once).
 
-import { clearErrorOnEdit, dialogHead, errorText, h, icon, iconButton, invalid, invoke, markInvalid, modal, mount, passwordField, t, toast, trustDialog } from "../lib.js";
+import { clearErrorOnEdit, dialogHead, errorText, h, icon, iconButton, invalid, invoke, modal, mount, passwordField, t, toast, trustDialog } from "../lib.js";
 import { onWindows } from "../platform.js";
 import { masterFeedback, masterIssueText, masterNames } from "./master-password-model.js";
 import { afterPasswordChange } from "./password-change.js";
@@ -111,13 +111,12 @@ export function masterPasswordMeter(input, { names = () => [], activeVault = fal
 
 const MASTER_CHECK_DELAY_MS = 150;
 
-/** `meter.ensure()`, with the password field marked and focused when its password is refused. */
+/** `meter.ensure()`, with the password field marked and focused when its password is refused. The meter under it says why. */
 export async function ensured(meter, input) {
   try {
     await meter.ensure();
   } catch (e) {
-    markInvalid(input);
-    throw e;
+    throw invalid(input, meter.el.textContent ? "" : e.message);
   }
 }
 
@@ -188,7 +187,7 @@ export function newPasswordFields(label = t("signin.new_password"), options = {}
     async checkPolicy() {
       const value = await this.check();
       const verdict = await policyVerdict(value);
-      if (!verdict.ok) throw invalid(pw.input, verdict.text);
+      if (!verdict.ok) throw invalid(pw.input, policyHint && policyHint.textContent ? "" : verdict.text);
       return value;
     },
     clear() {
@@ -259,8 +258,7 @@ export function twoFactorStep({ answer, retry, onDone, buttons = [], submitLabel
     async () => {
       const otp = code.value();
       if (!otp) {
-        code.input.focus();
-        throw new Error(t("signin.enter_app_code"));
+        throw invalid(code.input, t("signin.enter_app_code"));
       }
       const r = await retry(otp);
       if (r && r.step === "two_factor") {
@@ -538,8 +536,8 @@ export class SignInFlow {
       form(
         async () => {
           const typed = server.input.value.trim();
-          if (!typed) throw new Error(t("signin.enter_server"));
-          if (!who.value.trim()) throw new Error(t("signin.enter_user"));
+          if (!typed) throw invalid(server.input, t("signin.enter_server"));
+          if (!who.value.trim()) throw invalid(who, t("signin.enter_user"));
           const link = extractLink(typed);
           const serverUrl = link ? (await invoke("server_signin_link", { link })).server_url : plainAddress(typed) || typed;
           await this.withTrust(serverUrl, (pins) => invoke("server_request_reset", { serverUrl, userOrEmail: who.value.trim(), pins }));
@@ -645,7 +643,7 @@ export class SignInFlow {
       }),
       form(
         async () => {
-          if (!agree.checked) throw new Error(t("signin.new_vault_agree_needed"));
+          if (!agree.checked) throw invalid(agree, t("signin.new_vault_agree_needed"));
           const res = await invoke("server_signin_new_vault", { password: this.password });
           this.next(res);
         },
@@ -659,8 +657,7 @@ export class SignInFlow {
   async signIn() {
     const typed = this.server.input.value.trim();
     if (!typed) {
-      this.server.input.focus();
-      throw new Error(t("signin.enter_server_or_link"));
+      throw invalid(this.server.input, t("signin.enter_server_or_link"));
     }
     const link = extractLink(typed);
     if (link && !this.linkInfo) {
@@ -668,12 +665,10 @@ export class SignInFlow {
       return;
     }
     if (!this.user.value.trim()) {
-      this.user.focus();
-      throw new Error(t("signin.enter_user"));
+      throw invalid(this.user, t("signin.enter_user"));
     }
     if (!this.pw.input.value) {
-      this.pw.focus();
-      throw new Error(t("signin.enter_password"));
+      throw invalid(this.pw.input, t("signin.enter_password"));
     }
     this.password = this.pw.input.value;
     this.entered = { ...this.snapshot(), info: this.linkInfo };

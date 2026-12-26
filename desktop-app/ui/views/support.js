@@ -2,7 +2,7 @@
 // without a vault or read-only (people who can't get in need it most). Signed in: the account's tickets.
 // Otherwise guest tickets, confirmed once by e-mail. The pure rules are in support-model.js.
 
-import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, listen, loadingLine, modal, mount, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, listen, loadingLine, markInvalid, modal, mount, settingsRow, t, tn, toast } from "../lib.js";
 import { accountRow } from "./account.js";
 import {
   BODY_MAX, diagnosticsLines, formatCode, NAME_MAX, parseCodeInput, problemMessage, SUBJECT_MAX, sortTickets, ticketProblems,
@@ -160,10 +160,10 @@ class SupportDialog {
 
   showLinkConfirm(reference) {
     this.turn("link");
-    const message = h("div", { class: "col", role: "alert" });
+    const message = h("div", { class: "error-text", role: "alert" });
     const confirm = button(t("support.link_confirm"), async () => {
       confirm.disabled = true;
-      mount(message);
+      message.textContent = "";
       claiming = true;
       try {
         const thread = await invoke("support_link_claim");
@@ -172,7 +172,7 @@ class SupportDialog {
         this.showList();
       } catch (e) {
         confirm.disabled = false;
-        mount(message, h("div", { class: "banner error", text: errorText(e) }));
+        message.textContent = errorText(e);
       } finally {
         claiming = false;
       }
@@ -181,8 +181,7 @@ class SupportDialog {
       this.header(t("support.link_title"), true),
       h("p", { class: "muted", text: t("support.link_intro") }),
       h("p", { class: "mono", text: reference }),
-      message,
-      this.actions(button(t("common.back"), () => this.showList()), confirm));
+      this.actions(message, button(t("common.back"), () => this.showList()), confirm));
   }
 
   loading() {
@@ -199,7 +198,8 @@ class SupportDialog {
 
   actions(...buttons) {
     const all = buttons.filter(Boolean);
-    // The last two are Cancel (or Close, Back) and the main button; what comes before stands apart on the left.
+    // The last two are Cancel (or Close, Back) and the main button; what comes before stands apart on the left, an
+    // error line on top of them.
     return h("div", { class: "row modal-actions wrap" }, all.slice(0, -2), h("span", { class: "spacer" }), all.slice(-2));
   }
 
@@ -310,7 +310,7 @@ class SupportDialog {
         h("p", { class: "hint", text: t("support.diagnostics_note") }),
         h("div", { class: "col", hidden: false }, preview))
       : null;
-    const message = h("div", { class: "col", role: "alert" });
+    const message = h("div", { class: "error-text", role: "alert" });
     const send = button(t("support.send"), () => this.send(), "primary", "send");
     this.form = { topic, subject, body, email, name, attach, diagnostics, message, send, guest };
     const [firstSubject, firstBody] = [subject.value, body.value];
@@ -324,8 +324,7 @@ class SupportDialog {
       guest ? field(t("support.email"), email, t("support.email_hint")) : null,
       guest ? field(t("support.name"), name, t("support.name_hint")) : null,
       diagBlock,
-      message,
-      this.actions(button(t("common.cancel"), () => this.leave(() => this.showList())), send));
+      this.actions(message, button(t("common.cancel"), () => this.leave(() => this.showList())), send));
     (problem ? body : topic).focus();
   }
 
@@ -348,13 +347,13 @@ class SupportDialog {
         email: t("support.err_email"),
         name: t("support.err_name"),
       }[first];
-      mount(f.message, h("div", { class: "banner error", text }));
-      ({ topic: f.topic, subject: f.subject, body: f.body, email: f.email, name: f.name })[first].focus();
+      f.message.textContent = "";
+      markInvalid(f[first], text);
       return;
     }
     // Held until the answer is there: sending it twice would make two requests.
     holdDialog(this.m.box, true);
-    mount(f.message);
+    f.message.textContent = "";
     try {
       const out = await invoke("support_create", {
         ticket: {
@@ -377,7 +376,7 @@ class SupportDialog {
       }
     } catch (e) {
       holdDialog(this.m.box, false);
-      mount(f.message, h("div", { class: "banner error", text: errorText(e) }));
+      f.message.textContent = errorText(e);
     }
   }
 
@@ -386,23 +385,22 @@ class SupportDialog {
     const expired = ticketStage(ticket) === "expired";
     const state = h("p", { class: "muted", role: "status", "aria-live": "polite", text: expired ? t("support.code_expired") : t("support.waiting_confirm") });
     const code = h("input", { class: "input mono", type: "text", autocomplete: "one-time-code", spellcheck: "false", placeholder: "ABCD-EFGH", maxlength: "300" });
-    const message = h("div", { class: "col", role: "alert" });
+    const message = h("div", { class: "error-text", role: "alert" });
     const go = button(t("support.code_continue"), async () => {
       const parsed = parseCodeInput(code.value);
       if (!parsed) {
-        mount(message, h("div", { class: "banner error", text: t("support.err_code_shape") }));
-        code.focus();
+        markInvalid(code, t("support.err_code_shape"));
         return;
       }
       go.disabled = true;
-      mount(message);
+      message.textContent = "";
       try {
         const thread = await invoke("support_guest_claim", { reference: ticket.reference, code: code.value });
         this.status = await invoke("support_status").catch(() => this.status);
         if (this.shows(view)) this.showThread(thread);
       } catch (e) {
         go.disabled = false;
-        mount(message, h("div", { class: "banner error", text: errorText(e) }));
+        message.textContent = errorText(e);
       }
     }, "primary");
     code.addEventListener("keydown", (e) => {
@@ -424,8 +422,7 @@ class SupportDialog {
         h("li", { text: t("support.check_email_3") })),
       state,
       field(t("support.code"), code, ticket.confirm_by && !expired ? t("support.code_until", { date: formatDateTime(ticket.confirm_by) }) : t("support.code_hint")),
-      message,
-      this.actions(this.removeButton(ticket), go));
+      this.actions(message, this.removeButton(ticket), go));
     code.focus();
     if (!expired) this.startChecking(ticket.reference, state);
   }
@@ -514,15 +511,14 @@ class SupportDialog {
     const reply = h("textarea", { class: "input", rows: "4", maxlength: String(BODY_MAX) });
     reply.value = draft;
     this.written = () => !!reply.value.trim();
-    const message = h("div", { class: "col", role: "alert" });
+    const message = h("div", { class: "error-text", role: "alert" });
     const sendReply = button(t("support.send_reply"), async () => {
       if (!reply.value.trim()) {
-        mount(message, h("div", { class: "banner error", text: t("support.err_body") }));
-        reply.focus();
+        markInvalid(reply, t("support.err_body"));
         return;
       }
       holdDialog(this.m.box, true);
-      mount(message);
+      message.textContent = "";
       try {
         const next = await invoke("support_reply", { reference: ticket.reference, body: reply.value });
         holdDialog(this.m.box, false);
@@ -530,7 +526,7 @@ class SupportDialog {
         if (this.shows(view)) this.showThread(next);
       } catch (e) {
         holdDialog(this.m.box, false);
-        mount(message, h("div", { class: "banner error", text: errorText(e) }));
+        message.textContent = errorText(e);
       }
     }, "primary", "send");
     const closeTicket = closed ? null : button(t("support.close_ticket"), async () => {
@@ -551,8 +547,7 @@ class SupportDialog {
         : null,
       list,
       field(closed ? t("support.reply_reopens") : t("support.reply"), reply),
-      message,
-      this.actions(ticket.guest ? this.removeButton({ ...ticket, guest: true }) : null, closeTicket, sendReply));
+      this.actions(message, ticket.guest ? this.removeButton({ ...ticket, guest: true }) : null, closeTicket, sendReply));
     const last = list.lastElementChild;
     if (last) last.scrollIntoView({ block: "nearest" });
     reply.focus();

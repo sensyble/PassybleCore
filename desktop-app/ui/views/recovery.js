@@ -3,7 +3,7 @@
 // and Unlock → "Forgot password?". A Passyble Server vault shares its password with the server account,
 // so its new password comes from the server's password reset, not from here.
 
-import { copyToast, errorText, formatDate, h, holdDialog, icon, invoke, modal, mount, passwordField, settingsRow, t, toast } from "../lib.js";
+import { copyToast, errorText, formatDate, h, holdDialog, icon, invalid, invoke, modal, mount, passwordField, settingsRow, t, toast } from "../lib.js";
 import { newPasswordFields, openLinkDialog } from "./signin.js";
 import { afterPasswordChange } from "./password-change.js";
 import { adminRecoveryLink } from "./teams-recovery.js";
@@ -234,8 +234,7 @@ export function openRecoveryUnlockDialog(vault, { onUnlocked = () => {} } = {}) 
       formOf(async () => {
         const code = input.value.trim();
         if (!code) {
-          input.focus();
-          throw new Error(t("recovery.enter_code"));
+          throw invalid(input, t("recovery.enter_code"));
         }
         const r = await invoke("recovery_unlock", { code, vaultId: vault.id });
         input.value = "";
@@ -316,8 +315,7 @@ export function openRecoveryUnlockDialog(vault, { onUnlocked = () => {} } = {}) 
       formOf(async () => {
         const link = linkInput.value.trim();
         if (!link) {
-          linkInput.focus();
-          throw new Error(t("recovery.paste_link"));
+          throw invalid(linkInput, t("recovery.paste_link"));
         }
         m.close();
         openLinkDialog(link, () => {

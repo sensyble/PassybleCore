@@ -42,7 +42,8 @@ if (tauri && typeof document !== "undefined") {
 
 export { asMessage, friendlyError, isHelloCancelled, isLockedError, LOCKED_ERROR, looksTechnical, withoutStop } from "./errors.js";
 
-export const errorText = friendlyError;
+/** What a form's line for errors says about `e`: nothing for one that stands under its field already ([`invalid`]). */
+export const errorText = (e) => (e && e.atField ? "" : friendlyError(e));
 
 /** Creates an element. `props`: attributes, `class`, `text`, `on: {event: fn}`, `dataset`, `value`. */
 export function h(tag, props = {}, ...children) {
@@ -171,19 +172,43 @@ export function settingsRow(iconName, title, { value = null, valueClass = "", in
   return row;
 }
 
-/** Marks a field as the one with the error (a red edge) and focuses it; typing in it clears the mark. */
-export function markInvalid(input) {
-  input.setAttribute("aria-invalid", "true");
-  input.addEventListener("input", () => input.removeAttribute("aria-invalid"), { once: true });
-  input.focus();
-  // Again once the message stands in the action bar: the bar is taller then and may cover the field.
-  requestAnimationFrame(() => input.scrollIntoView({ block: "nearest" }));
+let fieldErrors = 0;
+
+/** Takes the field errors in `form` away: the red edges and the texts under the fields. */
+export function clearInvalid(form) {
+  for (const line of form.querySelectorAll(".field-error")) line.remove();
+  for (const input of form.querySelectorAll('[aria-invalid="true"]')) {
+    input.removeAttribute("aria-invalid");
+    if ((input.getAttribute("aria-describedby") || "").startsWith("field-error-")) input.removeAttribute("aria-describedby");
+  }
 }
 
-/** The error `message` about `input`, which is marked and focused: `throw invalid(input, text)` in a form's checks. */
-export function invalid(input, message) {
-  markInvalid(input);
-  return new Error(message);
+/**
+ * Marks a field as the one with the error: a red edge, `message` right under it (left out, the caller says it), the
+ * focus on it, and all of it in sight. One field at a time; any edit in the form takes it away again.
+ */
+export function markInvalid(input, message = "") {
+  const form = input.closest("form, .modal, .pane-inner") || input.parentElement;
+  clearInvalid(form);
+  input.setAttribute("aria-invalid", "true");
+  if (message) {
+    const line = h("div", { class: "error-text field-error", id: `field-error-${++fieldErrors}`, role: "alert", text: asMessage(message) });
+    (input.closest(".field > *, .check, .cf-row") || input).after(line);
+    if (!input.hasAttribute("aria-describedby")) input.setAttribute("aria-describedby", line.id);
+  }
+  form.addEventListener("input", () => clearInvalid(form), { once: true });
+  input.focus();
+  // A frame later: a message in the action bar makes the bar taller, which may cover the field.
+  requestAnimationFrame(() => (input.closest(".field") || input).scrollIntoView({ block: "nearest" }));
+}
+
+/**
+ * A form's check that failed: `throw invalid(input, text)`. The text stands under the field (`markInvalid`), so the
+ * form's own error line, which is for what the app or the service answered, stays empty (`errorText`).
+ */
+export function invalid(input, message = "") {
+  markInvalid(input, message);
+  return Object.assign(new Error(message), { atField: true });
 }
 
 /**

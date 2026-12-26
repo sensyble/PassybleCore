@@ -779,7 +779,7 @@ export class Editor {
           this.aiModeRow)),
       this.files.el ? h("div", { class: "card editor-card editor-files" }, this.files.el) : null,
       it.passkeys && it.passkeys.length ? (this.passkeySection = h("div", { class: "col" }, h("div", { class: "section-title", text: t("field.passkeys") }), this.passkeyList)) : null),
-      // In the footer, so a failed Save is seen wherever the form is scrolled to.
+      // In the footer, so a failed Save is seen wherever the form is scrolled to. A field's own error stands under it.
       h("div", { class: "row sticky-actions" },
         this.error,
         h("span", { class: "faint key-hints" }, tx("editor.shortcuts", { save: h("kbd", { text: keyLabel("Mod+S") }), cancel: h("kbd", { text: t("keys.esc") }) })),
@@ -1050,8 +1050,7 @@ export class Editor {
         const found = await invoke("ssh_key_read", { text: text.value, passphrase: passRow.hidden ? null : pass.input.value });
         if (found && found.needs_passphrase) {
           passRow.hidden = false;
-          error.textContent = t("errors.ssh_needs_passphrase");
-          markInvalid(pass.input);
+          markInvalid(pass.input, t("errors.ssh_needs_passphrase"));
           return;
         }
         dialog.close();
@@ -1701,22 +1700,18 @@ export class Editor {
     const year = kind === "card" ? dto.card.expiry_year : 0;
     const unnamed = this.fieldRows.findIndex((f) => !f.name.trim() && f.value);
     if (unnamed >= 0) {
-      this.error.textContent = t("editor.field_needs_name");
       this.showDetails(true);
-      const el = this.fieldList.children[unnamed];
-      if (el) markInvalid(el.querySelector(".cf-name"));
+      markInvalid(this.fieldList.querySelectorAll(".cf-name")[unnamed], t("editor.field_needs_name"));
       return false;
     }
     if (kind === "card" && year && (year < 2000 || year > 2099) && !(year >= 0 && year < 100)) {
-      this.error.textContent = t("editor.year_four_digits");
-      markInvalid(this.cardYear);
+      markInvalid(this.cardYear, t("editor.year_four_digits"));
       return false;
     }
     const titleOptional = (kind === "card" && dto.card.number.trim()) || (kind === "identity" && (identity.first_name || identity.last_name))
       || (isTypedKind(kind) && titleFromFields(kind, this.typedValues));
     if (!dto.title.trim() && !titleOptional) {
-      this.error.textContent = t("editor.needs_title");
-      markInvalid(this.title);
+      markInvalid(this.title, t("editor.needs_title"));
       return false;
     }
     // "Save in": `save_item` reads a new item's vault from the item itself (`ItemDto.vault_id`).

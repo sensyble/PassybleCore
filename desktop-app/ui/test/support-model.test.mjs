@@ -83,6 +83,8 @@ test("a new ticket needs a topic, a subject, a message and, for guests, an addre
   assert.deepEqual(ticketProblems({ ...ok, subject: " ", body: "", topic: "" }), { subject: "missing", body: "missing", topic: "missing" });
   assert.deepEqual(ticketProblems({ ...ok, subject: "x".repeat(151), body: "y".repeat(5001), name: "z".repeat(101) }),
     { subject: "long", body: "long", name: "long" });
+  assert.deepEqual(Object.keys(ticketProblems({ name: "z".repeat(101) }, { guest: true })), ["topic", "subject", "body", "email", "name"],
+    "top to bottom, as the form shows them: the first one is the one to go to");
   assert.equal(validEmail("bob@example.co.uk"), true);
   for (const bad of ["bob", "bob@example", "@example.com", "b ob@example.com", "bob@.example.com", "a@b@c.com"]) assert.equal(validEmail(bad), false, bad);
 });

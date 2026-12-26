@@ -2,7 +2,7 @@
 // (account_keys/reset.rs and admin.rs). "Start fresh" is the last way back in: a 72-hour wait, then
 // new keys and a new Emergency Kit. Old vaults stay locked, not deleted.
 
-import { confirmDialog, dialogHead, errorText, formatDate, formatDateTime, h, icon, invoke, loadingLine, modal, mount, passwordField, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, dialogHead, errorText, formatDate, formatDateTime, h, icon, invalid, invoke, loadingLine, modal, mount, passwordField, settingsRow, t, tn, toast } from "../lib.js";
 import { adminKeyRow, errorCode, lockedWays, namesKey, resetStep, SECRET_KEY_NEEDED } from "./account-keys-model.js";
 import { askFingerprintMatch, button, cancelButton, choice, codeInput, field, formOf, openKitDialog, showKeysDropped, withAccountKey, withFreshSignIn } from "./account-keys.js";
 import { newPasswordFields } from "./signin.js";
@@ -100,7 +100,7 @@ export function openCancelResetDialog({ onDone = null } = {}) {
     mount(body,
       h("p", { text: t("account_reset.cancel_code_intro") }),
       formOf(async () => {
-        if (!code.value.trim()) throw new Error(t("account_keys.enter_recovery_code"));
+        if (!code.value.trim()) throw invalid(code, t("account_keys.enter_recovery_code"));
         await invoke("account_reset_cancel", { code: code.value.trim() });
         finish();
       }, t("account_reset.cancel_button"), [field(t("account_keys.recovery_code"), code)], [cancelButton(m)]));
@@ -195,13 +195,12 @@ export async function openLockedUnlockDialog({ set = null, akId = "", vaultName 
     mount(body,
       h("p", { text: t("account_reset.by_password_intro") }),
       formOf(async () => {
-        if (!pw.input.value) throw new Error(t("unlock.enter_password"));
+        if (!pw.input.value) throw invalid(pw.input, t("account_keys.enter_password"));
         try {
           await run({ by: "password", oldPassword: pw.input.value, oldSecretKey: sk.value.trim() || null });
         } catch (e) {
           if (errorCode(e) === SECRET_KEY_NEEDED) {
-            sk.focus();
-            throw new Error(t("account_reset.old_secret_key_needed"));
+            throw invalid(sk, t("account_reset.old_secret_key_needed"));
           }
           throw e;
         }
@@ -213,7 +212,7 @@ export async function openLockedUnlockDialog({ set = null, akId = "", vaultName 
     mount(body,
       h("p", { text: t("account_reset.by_code_intro") }),
       formOf(async () => {
-        if (!code.value.trim()) throw new Error(t("account_keys.enter_recovery_code"));
+        if (!code.value.trim()) throw invalid(code, t("account_keys.enter_recovery_code"));
         await run({ by: "recovery", code: code.value.trim() });
       }, t("account_reset.unlock_button"), [field(t("account_reset.old_code"), code)], [cancelButton(m)]));
     code.focus();

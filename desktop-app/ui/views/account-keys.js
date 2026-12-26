@@ -3,7 +3,7 @@
 // form uses for a linked vault. Rust answers a few codes instead of errors (account-keys-model.js);
 // the dialogs ask for what is missing and try again.
 
-import { confirmDialog, copyToast, dialogHead, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, loadingLine, modal, mount, once, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, copyToast, dialogHead, errorText, formatDate, formatDateTime, h, holdDialog, icon, invalid, invoke, loadingLine, modal, mount, once, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
 import {
   codeText,
   confirmsCode,
@@ -121,7 +121,7 @@ function askPassword() {
     mount(m.box,
       dialogHead("lock", t("account_keys.enter_password")),
       formOf(async () => {
-        if (!pw.input.value) throw new Error(t("unlock.enter_password"));
+        if (!pw.input.value) throw invalid(pw.input, t("account_keys.enter_password"));
         answer = pw.input.value;
         m.close();
       }, t("common.continue"), [field(t("account_keys.password"), pw)], [cancelButton(m)]));
@@ -222,7 +222,7 @@ function openChangeDialog({ email = "", onDone = null } = {}) {
     dialogHead("lock", t("account_keys.change_title")),
     h("p", { class: "muted", text: t("account_keys.change_intro") }),
     formOf(async () => {
-      if (!old.input.value) throw new Error(t("unlock.enter_password"));
+      if (!old.input.value) throw invalid(old.input, t("account_keys.enter_password"));
       const password = await fields.check();
       await invoke("account_password_change", { oldPassword: old.input.value, newPassword: password, signOutOthers: others.checked });
       m.close();
@@ -243,7 +243,7 @@ function openSecretKeyDialog({ onDone = null } = {}) {
     dialogHead("key", t("account_keys.new_secret_key_title")),
     h("p", { text: t("account_keys.new_secret_key_intro") }),
     formOf(async () => {
-      if (!pw.input.value) throw new Error(t("unlock.enter_password"));
+      if (!pw.input.value) throw invalid(pw.input, t("account_keys.enter_password"));
       const kit = await invoke("account_secret_key_replace", { password: pw.input.value });
       m.close();
       openKitDialog(kit, { intro: t("account_keys.kit_intro_new_secret_key"), onDone });
@@ -294,7 +294,7 @@ export function openForgotDialog({ email = "", kept = false, onUnlocked = null }
     mount(body,
       h("p", { text: t("account_keys.forgot_code_intro") }),
       formOf(async () => {
-        if (!code.value.trim()) throw new Error(t("account_keys.enter_recovery_code"));
+        if (!code.value.trim()) throw invalid(code, t("account_keys.enter_recovery_code"));
         const password = await fields.check();
         const r = await withFreshSignIn(() => invoke("account_recovery_reset", { code: code.value.trim(), newPassword: password }));
         finish(r);
@@ -341,7 +341,7 @@ export function openLinkDialog({ vaultName = "", onDone = null } = {}) {
     h("p", { text: t("account_keys.link_intro", { vault: vaultName }) }),
     h("p", { class: "muted", text: t("account_keys.link_copies") }),
     formOf(async () => {
-      if (!master.input.value) throw new Error(t("unlock.enter_password"));
+      if (!master.input.value) throw invalid(master.input, t("unlock.enter_password"));
       const r = await withAccountKey((password) => invoke("vault_link", { masterPassword: master.input.value, password }));
       if (r === null) return;
       m.close();
@@ -456,8 +456,7 @@ function openTypeCodeDialog(r, name) {
       h("p", { text: t("account_keys.type_code_text", { device: name }) }),
       formOf(async () => {
         if (!/\d/.test(code.value)) {
-          code.focus();
-          throw new Error(t("account_keys.approval_code_needed"));
+          throw invalid(code, t("account_keys.approval_code_needed"));
         }
         const done = await withAccountKey((password) => invoke("account_device_approve", { id: r.id, password, code: code.value }));
         if (done === null) return;
