@@ -434,7 +434,12 @@ export function tagEditor(initial, onChange) {
     }, icon("tag"), tag)));
     menu.hidden = false;
   };
-  input.addEventListener("input", () => { active = -1; openMenu(); });
+  input.addEventListener("input", () => {
+    active = -1;
+    openMenu();
+    // A tag being typed counts already: Save must be ready for a click on it.
+    if (onChange && input.value.trim()) onChange();
+  });
   input.addEventListener("focus", openMenu);
   input.addEventListener("blur", () => { if (input.value.trim()) add(input.value); else closeMenu(); });
   input.addEventListener("keydown", (e) => {
@@ -505,7 +510,16 @@ export class Editor {
 
   set dirty(on) {
     this.edited = on;
+    this.paintSave();
     if (on && this.keeper) this.keeper.changed();
+  }
+
+  /** An item's Save is quiet until something changed; a new one's is ready, and says what is missing. */
+  paintSave() {
+    if (!this.saveBtn) return;
+    const nothing = !!this.item.id && !this.edited;
+    this.saveBtn.disabled = nothing || !!this.saving;
+    this.saveBtn.title = nothing ? t("settings.no_changes") : "";
   }
 
   /** Writes what is typed as a draft (drafts-model.js), so that a lock doesn't lose it. */
@@ -551,8 +565,10 @@ export class Editor {
         h("button", { class: "btn small", type: "button", text: t("editor.discard_confirm"), on: { click: () => this.cancel() } }));
       this.back.hidden = false;
     }
-    if (draftId) this.edited = true;
-    else this.dirty = true;
+    if (draftId) {
+      this.edited = true;
+      this.paintSave();
+    } else this.dirty = true;
   }
 
   /** The form was left without saving, by the user's choice. */
@@ -593,7 +609,10 @@ export class Editor {
     this.pwCheck = h("div", { class: "pw-check", role: "status", "aria-live": "polite", "aria-label": t("editor.pw_check") });
     this.password.addEventListener("input", () => this.schedulePasswordCheck());
     for (const el of [this.username, this.title]) el.addEventListener("input", () => this.schedulePasswordCheck());
-    this.totp = input("e-totp", it.totp || "", { class: "input mono", placeholder: t("editor.totp_placeholder"), autocomplete: "off" });
+    // The secret makes every future code: dots like the password, and the current code only with it.
+    const totp = secretInput({ id: "e-totp", value: it.totp || "", placeholder: t("editor.totp_placeholder") }, mark);
+    this.totp = totp.input;
+    totp.el.querySelector("button").addEventListener("click", () => this.checkTotp());
     this.totpStatus = h("div", { class: "hint" });
     // Reading the screen is Windows only.
     // Windows reads the screen itself; elsewhere a screenshot does, from a file or the clipboard.
@@ -690,7 +709,7 @@ export class Editor {
         h("div", { class: "input-group" }, this.username, userGenBtn)),
       h("div", { class: "field" }, h("label", { for: "e-pass", text: t("field.password") }),
         h("div", { class: "input-group" }, this.password, this.reveal, genBtn, genOptions), this.pwUndo, this.pwCheck),
-      h("div", { class: "field" }, h("label", { for: "e-totp", text: t("editor.totp") }), this.totp, this.totpScan, this.totpStatus),
+      h("div", { class: "field" }, h("label", { for: "e-totp", text: t("editor.totp") }), totp.el, this.totpScan, this.totpStatus),
       userGenSlot,
     );
     this.loginMore = h(
@@ -803,7 +822,8 @@ export class Editor {
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
-      if (action === "cancel") this.cancel();
+      // Nothing changed: Save only closes the form.
+      if (action === "cancel" || (this.item.id && !this.dirty)) this.cancel();
       else this.save();
     };
     document.addEventListener("keydown", this.keys);
@@ -814,6 +834,7 @@ export class Editor {
     window.addEventListener("blur", this.away);
     document.addEventListener("visibilitychange", this.away);
 
+    this.paintSave();
     mount(this.pane, h("div", { class: "pane-inner" }, form));
     this.showDetails(this.detailsShown);
     this.showKind();
@@ -930,13 +951,13 @@ export class Editor {
     return el;
   }
 
-  /** An SSH key's buttons: Import key, Generate key, Copy public key, Export private key. */
+  /** An SSH key's buttons: Generate key and Import key; Copy public key and Export private key once there is one. */
   sshActions() {
     this.sshCopy = h("button", { class: "btn small", type: "button", on: { click: () => this.copySshPublic() } }, icon("copy"), t("typed.ssh_copy_public"));
     this.sshExport = h("button", { class: "btn small", type: "button", on: { click: () => this.exportSshKey() } }, icon("download"), t("typed.ssh_export"));
     return h("div", { class: "row ssh-actions" },
-      h("button", { class: "btn small", type: "button", on: { click: () => this.importSshKey() } }, icon("upload"), t("typed.ssh_import")),
       h("button", { class: "btn small", type: "button", on: { click: () => this.generateSshKey() } }, icon("dice"), t("typed.ssh_generate")),
+      h("button", { class: "btn small", type: "button", on: { click: () => this.importSshKey() } }, icon("upload"), t("typed.ssh_import")),
       this.sshCopy,
       this.sshExport);
   }
@@ -946,8 +967,8 @@ export class Editor {
     const v = this.typedValues;
     const key = this.item.ssh_key || {};
     const has = !!String(v["ssh_key.private_key"] || "").trim();
-    if (this.sshCopy) this.sshCopy.disabled = !String(v["ssh_key.public_key"] || "").trim();
-    if (this.sshExport) this.sshExport.disabled = !has;
+    if (this.sshCopy) this.sshCopy.hidden = !String(v["ssh_key.public_key"] || "").trim();
+    if (this.sshExport) this.sshExport.hidden = !has;
     const known = this.sshSigns !== undefined ? this.sshSigns : this.item.ssh_can_sign === true || sshCanSign(key.key_type || "");
     const canSign = has && known;
     if (this.agentRow) this.agentRow.hidden = !canSign;
@@ -1153,6 +1174,8 @@ export class Editor {
     if (this.passkeySection) this.passkeySection.hidden = kind !== "login";
     const notesAt = kind === "note" || kind === "login" ? this.notesMain : this.notesMore;
     if (this.notesField.parentElement !== notesAt) notesAt.append(this.notesField);
+    // The text is all a note is: room for it, and no scroller inside the page's.
+    this.notes.classList.toggle("note-body", kind === "note");
     for (const b of this.kindButtons) {
       const on = b.dataset.kind === kind;
       b.classList.toggle("active", on);
@@ -1512,10 +1535,12 @@ export class Editor {
       return;
     }
     const r = await invoke("totp_check", { input: value }).catch((e) => ({ valid: false, error: errorText(e) }));
+    if (this.totp.value.trim() !== value) return;
     if (r.valid) {
       const who = [r.issuer, r.account].filter(Boolean).join(" · ");
       this.totpStatus.className = "ok-text";
-      this.totpStatus.textContent = who ? t("editor.totp_valid_who", { who, code: formatCode(r.code || "") }) : t("editor.totp_valid", { code: formatCode(r.code || "") });
+      if (this.totp.type === "password") this.totpStatus.textContent = who ? t("editor.totp_works_who", { who }) : t("editor.totp_works");
+      else this.totpStatus.textContent = who ? t("editor.totp_valid_who", { who, code: formatCode(r.code || "") }) : t("editor.totp_valid", { code: formatCode(r.code || "") });
     } else {
       this.totpStatus.className = "error-text";
       this.totpStatus.textContent = r.error || t("editor.totp_invalid");
@@ -1719,7 +1744,7 @@ export class Editor {
     this.saving = true;
     // What is typed after Save would be lost: the form waits for the answer.
     const focused = document.activeElement;
-    this.saveBtn.disabled = true;
+    this.paintSave();
     this.form.inert = true;
     this.form.setAttribute("aria-busy", "true");
     try {
@@ -1736,7 +1761,7 @@ export class Editor {
       return false;
     } finally {
       this.saving = false;
-      this.saveBtn.disabled = false;
+      this.paintSave();
       this.form.inert = false;
       this.form.removeAttribute("aria-busy");
       if (this.error.textContent && focused && focused.isConnected) focused.focus({ preventScroll: true });
