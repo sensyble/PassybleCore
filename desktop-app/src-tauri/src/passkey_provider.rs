@@ -560,21 +560,28 @@ fn start_sync_thread() {
 }
 
 fn sync_once() {
-    if !ENABLED.load(Ordering::SeqCst) || !windows_uses_list() {
+    if !ENABLED.load(Ordering::SeqCst) {
         return;
     }
     // Locked: keep whatever Windows has cached (it only holds metadata), unless it belongs to a
     // vault that is no longer the active one.
+    // Taken before the list is read: a switch to another vault meanwhile sets it again and isn't lost.
+    let clear = CLEAR_PENDING.swap(false, Ordering::SeqCst);
     let list = match agent().and_then(|a| a.passkey_metadata()) {
-        Some(list) => {
-            CLEAR_PENDING.store(false, Ordering::SeqCst);
-            list
-        }
-        None if CLEAR_PENDING.swap(false, Ordering::SeqCst) => Vec::new(),
+        Some(list) => list,
+        None if clear => Vec::new(),
         None => return,
     };
     let print = fingerprint(&list);
     if lock(&SYNCED).as_ref().is_some_and(|(p, _)| *p == print) {
+        return;
+    }
+    // Last, so Windows is asked only when there is something to tell it: this runs every few seconds, and the Windows
+    // service behind it (Cryptographic Services) also serves the passkey dialog.
+    if !windows_uses_list() {
+        if clear {
+            CLEAR_PENDING.store(true, Ordering::SeqCst);
+        }
         return;
     }
     match push(&list) {
