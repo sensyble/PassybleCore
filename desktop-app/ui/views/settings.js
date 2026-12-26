@@ -9,7 +9,7 @@ import { DeveloperPage } from "./developer.js";
 import { GeneratorSettings } from "./aliases.js";
 import { DevicesList } from "./devices.js";
 import { openExtensionGuide } from "./extension.js";
-import { googleSignIn, stopBackupDialog, ZERO_KNOWLEDGE_NOTE } from "./google.js";
+import { googleSignIn, ZERO_KNOWLEDGE_NOTE } from "./google.js";
 import { driveCleanupRows } from "./google-cleanup.js";
 import { openDownloads, openTutorial, tutorials } from "./help.js";
 import { openSupport, reportProblem } from "./support.js";
@@ -863,7 +863,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
           valueClass: "warn",
           info: t("settings.google_unavailable_info"),
         }),
-        settingsRow("cloudOff", t("settings.turn_off_backup"), { control: rowButton(null, t("twofactor.turn_off_ellipsis"), (e) => this.googleTurnOff(e.currentTarget)) }),
+        settingsRow("cloudOff", t("settings.turn_off_backup"), { value: t("settings.turn_off_backup_value"), control: rowButton(null, t("twofactor.turn_off_ellipsis"), (e) => this.googleTurnOff(e.currentTarget)) }),
       ]));
     }
 
@@ -878,8 +878,8 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         this.syncRow,
         this.filesRow,
         this.backupRow,
+        settingsRow("cloudOff", t("settings.turn_off_backup"), { value: t("settings.turn_off_backup_value"), control: rowButton(null, t("twofactor.turn_off_ellipsis"), (e) => this.googleTurnOff(e.currentTarget)) }),
         ...driveCleanupRows({ vaultName: s.vault_name, onRemoved: () => this.load(), onError: (text) => mount(this.message, h("div", { class: "banner error", text })) }),
-        settingsRow("cloudOff", t("settings.turn_off_backup"), { control: rowButton(null, t("twofactor.turn_off_ellipsis"), (e) => this.googleTurnOff(e.currentTarget)) }),
       ]));
     }
 
@@ -1431,13 +1431,14 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
   }
 
   async googleTurnOff(button) {
-    const choice = await stopBackupDialog({ canDelete: !!this.s.google_available });
-    if (!choice) return;
+    // The copy on Drive stays: deleting it is a row of its own, which asks for the vault's name (google-cleanup.js).
+    const ok = await confirmDialog({ title: t("google.stop_title"), text: t("google.stop_body"), confirm: t("common.turn_off"), iconName: "cloudOff", safe: true });
+    if (!ok || this.destroyed) return;
     mount(this.message);
     button.disabled = true;
     try {
-      await invoke("google_drive_disable", { deleteCopy: choice.deleteCopy });
-      toast(choice.deleteCopy ? t("settings.google_off_deleted") : t("settings.google_off"));
+      await invoke("google_drive_disable");
+      toast(t("settings.google_off"));
       this.s = await invoke("get_settings");
       this.render();
     } catch (e) {

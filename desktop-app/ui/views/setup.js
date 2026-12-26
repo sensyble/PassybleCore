@@ -406,7 +406,7 @@ class SetupWizard {
         try {
           const kit = await withAccountKey((password) => invoke("account_kit", { password }));
           if (!kit) return;
-          openKitDialog(kit, { intro: t("account_keys.kit_intro_again") });
+          openKitDialog(kit, { intro: t("account_keys.kit_intro_again"), again: true });
           this.kitShown = true;
           this.setAction(null);
         } catch (e) {

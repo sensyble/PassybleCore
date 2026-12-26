@@ -182,3 +182,61 @@ test("every question that deletes, removes, discards, leaves or refuses is asked
   assert.deepEqual(loose, []);
   assert.ok(asked >= 15, `only ${asked} found`);
 });
+
+/** `openKitDialog` (account-keys.js) on the stand-in: what holds it open, and its buttons. */
+function kitDialog(kit, options) {
+  const { doc, h } = page();
+  let escape;
+  let open = true;
+  const box = h("div");
+  doc.body.append(box);
+  const names = ["modal", "mount", "h", "icon", "t", "invoke", "toast", "copyToast", "errorText", "kitCard", "printKit", "button", "confirmCodeField"];
+  const run = new Function(...names, `${fn(read("views/account-keys.js"), "openKitDialog")}\nreturn openKitDialog;`);
+  const values = {
+    h,
+    t: (key) => key,
+    icon: () => null,
+    mount: (el, ...children) => el.append(...children),
+    modal: (o) => { escape = o.escape; return { box, close: () => { open = false; } }; },
+    kitCard: () => h("div"),
+    button: (text) => h("button", { text }),
+    confirmCodeField: () => h("div", { class: "field" }, h("input")),
+    invoke: async () => {},
+  };
+  run(...names.map((n) => values[n]))(kit, options);
+  const bar = box.all().find((n) => n.has("modal-actions"));
+  return { doc, bar, buttons: bar.all().filter((n) => n.tag === "button"), inputs: bar.all().filter((n) => n.tag === "input"), escapes: () => escape(), isOpen: () => open };
+}
+
+test("looking at the Emergency Kit again closes at once; a new one asks for the tick beside Done", () => {
+  const again = kitDialog({ secret_key: "A1" }, { again: true });
+  assert.equal(again.escapes(), true);
+  assert.deepEqual(again.buttons.map((b) => [b.textContent, b.disabled]), [["common.close", false]]);
+  assert.equal(again.inputs.length, 0, "nothing to confirm");
+  assert.equal(again.doc.activeElement, again.buttons[0]);
+  again.buttons[0].press();
+  assert.equal(again.isOpen(), false);
+
+  for (const kit of [{ secret_key: "A1" }, { secret_key: "A1", recovery_code: "AAAAA-BBBBB" }]) {
+    const fresh = kitDialog(kit, {});
+    assert.equal(fresh.escapes(), false, "Esc waits too");
+    assert.deepEqual(fresh.buttons.map((b) => [b.textContent, b.disabled]), [["common.done", true]]);
+    assert.equal(fresh.inputs.length, 1, "in the bar that is always in sight");
+  }
+  for (const file of ["views/account-keys.js", "views/setup.js"]) {
+    for (const [call] of read(file).matchAll(/openKitDialog\(kit, \{[^}]*\}\)/g)) assert.equal(call.includes("again: true"), call.includes("kit_intro_again"), `${file}: ${call}`);
+  }
+});
+
+test("turning the backup off keeps the copy on Drive; only the dialog that asks for the vault's name deletes it", () => {
+  const settings = read("views/settings.js");
+  assert.match(settings, /invoke\("google_drive_disable"\);/);
+  assert.match(settings, /confirmDialog\(\{ title: t\("google\.stop_title"\)[^\n]*safe: true \}\)/);
+  const js = readdirSync(join(UI, "views")).filter((f) => f.endsWith(".js")).map((f) => read(`views/${f}`)).join("\n");
+  assert.doesNotMatch(js, /deleteCopy|stop_delete/);
+  assert.equal([...js.matchAll(/invoke\("google_drive_remove"/g)].length, 1);
+  assert.match(js, /invoke\("google_drive_remove", \{ confirmName: input\.value \}\)/);
+  const rust = readFileSync(join(UI, "..", "src-tauri", "src", "gdrive.rs"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(rust, /pub async fn google_drive_disable\(app: AppHandle\) -> Res<Value> \{\n    crate::commands::blocking\(move \|\| imp::disable\(&app, false\)\)/);
+  assert.match(rust, /if !super::name_confirmed\(confirm_name, &entry\.name\) \{[^}]*\}\n        disable\(app, true\)/);
+});

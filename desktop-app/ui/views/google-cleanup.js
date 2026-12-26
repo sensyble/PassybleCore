@@ -1,6 +1,6 @@
 // Settings → Sync for a vault backed up to Google Drive (src-tauri/src/gdrive.rs): "Delete old versions"
 // (earlier copies still open with the old password after a password change; also offered right after one) and
-// "Remove vault from Google Drive" (deletes this vault's copy and turns the backup off here; other devices
+// "Delete the copy on Google Drive" (deletes this vault's copy and turns the backup off here; other devices
 // that sync through Drive keep their own copy).
 
 import { confirmDialog, errorText, h, icon, invoke, modal, mount, settingsRow, t, toast } from "../lib.js";
@@ -38,13 +38,13 @@ export async function offerOldVersionsCleanup() {
   if (yes) await deleteOldVersions();
 }
 
-/** "Remove vault from Google Drive?": what goes and what stays, Export first, the vault's name typed to confirm. `onRemoved()` once the copy is gone. */
+/** "Delete the copy on Google Drive?": what goes and what stays, Export first, the vault's name typed to confirm. `onRemoved()` once the copy is gone. */
 export function openRemoveDialog({ vaultName, onRemoved = null } = {}) {
   const m = modal({ label: t("google.remove_title"), cls: "narrow" });
   const input = h("input", { class: "input", id: "g-remove-name", autocomplete: "off", spellcheck: "false" });
   const error = h("div", { class: "error-text", role: "alert" });
   const status = h("div", { class: "hint", role: "status" });
-  const go = h("button", { class: "btn primary danger-fill", type: "submit", disabled: true }, icon("cloudOff"), t("google.remove_confirm"));
+  const go = h("button", { class: "btn primary danger-fill", type: "submit", disabled: true }, icon("trash"), t("google.remove_confirm"));
   const cancel = h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } });
   input.addEventListener("input", () => {
     go.disabled = !nameConfirmed(input.value, vaultName);
@@ -74,7 +74,7 @@ export function openRemoveDialog({ vaultName, onRemoved = null } = {}) {
         },
       },
     },
-    h("div", { class: "row" }, h("span", { class: "modal-icon danger" }, icon("cloudOff")), h("h2", { class: "grow", text: t("google.remove_title") })),
+    h("div", { class: "row" }, h("span", { class: "modal-icon danger" }, icon("trash")), h("h2", { class: "grow", text: t("google.remove_title") })),
     h("p", { text: t("google.remove_body", { vault: vaultName }) }),
     h("div", { class: "banner" }, icon("alert"), h("span", { class: "grow", text: t("google.remove_other_devices") })),
     h("div", { class: "row" },
@@ -106,7 +106,7 @@ export function driveCleanupRows({ vaultName, onRemoved = null, onError = null }
       info: t("settings.google_old_versions_info"),
       control: oldButton,
     }),
-    settingsRow("cloudOff", t("settings.google_remove"), {
+    settingsRow("trash", t("settings.google_remove"), {
       value: t("settings.google_remove_value"),
       info: t("settings.google_remove_info"),
       control: removeButton,

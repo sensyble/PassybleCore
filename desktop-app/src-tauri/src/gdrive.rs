@@ -87,9 +87,10 @@ pub async fn google_drive_enable(app: AppHandle, email: String) -> Res<Value> {
     crate::commands::blocking(move || imp::enable(&app, &email)).await
 }
 
+/// "Turn off backup": the copy on Drive stays. Only [`google_drive_remove`], which asks for the vault's name, deletes it.
 #[tauri::command]
-pub async fn google_drive_disable(app: AppHandle, delete_copy: bool) -> Res<Value> {
-    crate::commands::blocking(move || imp::disable(&app, delete_copy)).await
+pub async fn google_drive_disable(app: AppHandle) -> Res<Value> {
+    crate::commands::blocking(move || imp::disable(&app, false)).await
 }
 
 /// "Delete old versions" for the unlocked active vault: `{removed, kept, unfinished}`.
@@ -98,7 +99,7 @@ pub async fn google_drive_delete_old_versions(app: AppHandle) -> Res<Value> {
     crate::commands::blocking(move || imp::delete_old_versions(&app)).await
 }
 
-/// "Remove vault from Google Drive": deletes the vault's copy from the app's Drive folder and turns
+/// "Delete the copy on Google Drive": deletes the vault's copy from the app's Drive folder and turns
 /// the backup off here. `confirm_name` is checked by [`name_confirmed`].
 #[tauri::command]
 pub async fn google_drive_remove(app: AppHandle, confirm_name: String) -> Res<Value> {

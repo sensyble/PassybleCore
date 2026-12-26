@@ -166,11 +166,15 @@ function printKit(kit) {
   }
 }
 
-export function openKitDialog(kit, { intro = null, onDone = null } = {}) {
-  let confirmed = false;
+/**
+ * The Emergency Kit. A new one (a new Secret Key or recovery code) closes only once the user says it is saved, which
+ * stands beside Done, always in sight. `again`: looking at the one they have, which closes at once.
+ */
+export function openKitDialog(kit, { intro = null, onDone = null, again = false } = {}) {
+  let confirmed = again;
   const m = modal({ label: t("account_keys.kit_title"), escape: () => confirmed, onClose: () => onDone && onDone() });
-  const done = h("button", { class: "btn primary", type: "button", disabled: true, text: t("common.done"), on: { click: () => m.close() } });
-  const confirm = kit.recovery_code
+  const done = h("button", { class: again ? "btn" : "btn primary", type: "button", disabled: !again, text: again ? t("common.close") : t("common.done"), on: { click: () => m.close() } });
+  const confirm = again ? null : kit.recovery_code
     ? confirmCodeField(kit.recovery_code, (ok) => {
         confirmed = ok;
         done.disabled = !confirmed;
@@ -191,8 +195,8 @@ export function openKitDialog(kit, { intro = null, onDone = null } = {}) {
       button(t("account_keys.kit_print"), () => printKit(kit), "tonal"),
       button(t("account_keys.copy_secret_key"), () => invoke("copy_secret", { text: kit.secret_key }).then(() => copyToast(t("account_keys.secret_key_copied"))).catch((e) => toast(errorText(e), "error")))),
     h("p", { class: "muted", text: t("account_keys.kit_keep") }),
-    confirm,
-    h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), done));
+    h("div", { class: "row modal-actions kit-actions" }, confirm, h("span", { class: "spacer" }), done));
+  if (again) done.focus({ preventScroll: true });
 }
 
 function openSetupDialog({ email = "", onDone = null } = {}) {
@@ -696,7 +700,7 @@ export function passwordSection({ onChanged = () => {} } = {}) {
       kit: () => settingsRow("fileText", t("account_keys.kit_title"), {
         info: t("account_keys.kit_info"),
         control: [button(t("account_keys.show"), () => withAccountKey((password) => invoke("account_kit", { password }))
-          .then((kit) => kit && openKitDialog(kit, { intro: t("account_keys.kit_intro_again") }))
+          .then((kit) => kit && openKitDialog(kit, { intro: t("account_keys.kit_intro_again"), again: true }))
           .catch((e) => toast(errorText(e), "error"))),
         button(t("account_keys.new_secret_key"), () => openSecretKeyDialog({ onDone: again }))],
       }),

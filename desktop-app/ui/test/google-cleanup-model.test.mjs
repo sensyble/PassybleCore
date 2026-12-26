@@ -1,5 +1,5 @@
 // node --test Core/desktop-app/ui/test/*.test.mjs (Node 22 or later)
-// What "Delete old versions from Google Drive" and "Remove vault from Google Drive" tell the user.
+// What "Delete old versions from Google Drive" and "Delete the copy on Google Drive" tell the user.
 // Demo data only.
 import assert from "node:assert/strict";
 import test from "node:test";

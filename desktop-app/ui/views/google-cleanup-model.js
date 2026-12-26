@@ -1,4 +1,4 @@
-// What "Delete old versions from Google Drive" and "Remove vault from Google Drive" tell the user
+// What "Delete old versions from Google Drive" and "Delete the copy on Google Drive" tell the user
 // (google-cleanup.js, src-tauri/src/gdrive.rs). Pure: tested in test/google-cleanup-model.test.mjs.
 
 import { t, tn } from "../i18n.js";

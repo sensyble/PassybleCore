@@ -788,8 +788,9 @@ can't read it: your master password stays the key."
 * **Settings → Sync → Back up to Google Drive → Back up…**: syncs the open vault with the account
   (uploads it, or merges a copy already there) and only then saves the account; it replaces a plain
   WebDAV account (not offered for Passyble Server vaults). Then: the account, the status row with **Sync now**
-  / **Sign in**, and **Turn off backup** (optionally deleting the copy on Drive; Passyble's access is revoked when
-  no other vault uses the account).
+  / **Sign in**, and **Turn off backup** (the copy on Drive stays; Passyble's access is revoked when no other vault uses the
+  account). **Delete the copy on Google Drive** is a row of its own: it asks for the vault's name, deletes the copy
+  with its old versions and turns the backup off here. Nothing else deletes it.
 * **Sync** follows the same schedule as WebDAV (above); an unchanged vault costs one small metadata
   request (`Agent::sync_gdrive` → `pass_core::gdrive_sync`).
 

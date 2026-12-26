@@ -1096,6 +1096,8 @@ svg.qr { display: block; width: 184px; height: 184px; }
 .kit-blank { height: 26px; border-bottom: 1px solid currentColor; opacity: 0.6; }
 .kit-qr { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .kit-box { padding: 12px 14px; border: 1px dashed currentColor; border-radius: var(--r-control); }
+.kit-actions > .field { flex: 1 1 260px; min-width: 0; }
+.kit-actions:has(> .field) { align-items: flex-end; }
 .kit-code { font-size: var(--fs-section); font-weight: 600; letter-spacing: 0.06em; }
 .account-keys:empty { display: none; }
 .print-sheet { display: none; }
