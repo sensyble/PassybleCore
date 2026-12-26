@@ -12,6 +12,7 @@
 #![recursion_limit = "256"]
 
 mod account;
+mod account_devices;
 mod account_keys;
 mod account_vaults;
 mod ai_tools;
@@ -583,6 +584,8 @@ fn main() {
             account::account_sign_in,
             account::account_sign_in_cancel,
             account::account_sign_out,
+            account_devices::account_devices,
+            account_devices::account_device_sign_out,
             account_keys::vault_access,
             account_keys::unlock_account,
             account_keys::unlock_account_hello,

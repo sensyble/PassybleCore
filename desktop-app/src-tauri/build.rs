@@ -221,6 +221,8 @@ const COMMANDS: &[&str] = &[
     "account_sign_in",
     "account_sign_in_cancel",
     "account_sign_out",
+    "account_devices",
+    "account_device_sign_out",
     "vault_access",
     "unlock_account",
     "unlock_account_hello",

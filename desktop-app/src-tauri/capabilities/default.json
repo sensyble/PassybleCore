@@ -219,6 +219,8 @@
         "allow-account-sign-in",
         "allow-account-sign-in-cancel",
         "allow-account-sign-out",
+        "allow-account-devices",
+        "allow-account-device-sign-out",
         "allow-vault-access",
         "allow-unlock-account",
         "allow-unlock-account-hello",

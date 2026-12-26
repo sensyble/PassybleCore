@@ -205,6 +205,9 @@ pub const ALLOWED: &[&str] = &[
     "account_sign_in",
     "account_sign_in_cancel",
     "account_sign_out",
+    // A lost device can be signed out also while this app has to be updated first.
+    "account_devices",
+    "account_device_sign_out",
     // Help and support: no vault involved, and read-only is when people need it.
     "support_status",
     "support_meta",
