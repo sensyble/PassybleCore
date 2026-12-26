@@ -1847,7 +1847,8 @@ p > .block, .set-sub > .block { display: block; }
 .health-reasons > .worst { color: var(--text); font-weight: 600; }
 .health-reasons > .worst > svg { width: 14px; height: 14px; margin-inline-end: 6px; vertical-align: -2px; }
 .health-reasons .link { margin-inline-start: 6px; font-size: inherit; }
-@container (max-width: 480px) {
+/* The website's name is in the button: beside it a login's own name would be cut at the default window size. */
+@container (max-width: 640px) {
   .health-row .actions { grid-area: 3 / 2 / auto / -1; justify-content: flex-start; flex-wrap: wrap; margin-top: 10px; }
 }
 .health-summary { margin: 0; font-size: var(--fs-secondary); color: var(--text-2); }

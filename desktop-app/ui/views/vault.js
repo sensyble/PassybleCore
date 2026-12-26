@@ -3065,12 +3065,12 @@ export class VaultView {
     watchIcons(this.pane);
   }
 
-  /** "Unverified copy" (a quarantined copy): what it is, Keep this copy and Delete. */
+  /** "Unverified copy" (a quarantined copy): what it is, Keep this copy and Move to trash. Keeping it is the choice to think about, so neither is filled. */
   unverifiedBanner(item, caps) {
     const view = unverifiedCopy(item, caps.edit, this.locked || !!item.locked);
     if (!view) return null;
-    const keep = view.keep ? h("button", { class: "btn primary", type: "button", on: { click: () => this.keepCopy(item) } }, t("vault.keep_copy")) : null;
-    const remove = view.remove ? h("button", { class: "btn", type: "button", on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.move_to_trash")) : null;
+    const keep = view.keep ? h("button", { class: "btn", type: "button", on: { click: () => this.keepCopy(item) } }, t("vault.keep_copy")) : null;
+    const remove = view.remove ? h("button", { class: "btn danger", type: "button", on: { click: () => this.deleteItem(item) } }, icon("trash"), t("vault.move_to_trash")) : null;
     return h("div", { class: "banner warn unverified-banner", role: "note" },
       icon("alert"),
       h("div", { class: "col grow" },
