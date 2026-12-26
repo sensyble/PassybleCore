@@ -90,7 +90,7 @@ Core/desktop-app/
     totp.html/js        TOTP popup
     quickpick.html/js   auto-type quick-pick
     quickaccess.html/js Quick access (views/quickaccess-model.js)
-    qrscan.html/js      "Add 2FA code" after a screen scan (views/qrscan-model.js)
+    qrscan.html/js      "Add 2FA code" after a screen scan (views/qrscan-model.js); as high as its content (lib.js fitHeight)
     styles.css + fonts/ the look of every window (docs/BRAND.md tokens) and the bundled Space Grotesk
   scripts/              stage-extension.mjs (the bundled browser extension), make-icons.mjs,
                         brand/ (logo sources)
@@ -1262,7 +1262,7 @@ the Secret Key, the account key (AK) or a vault key.
 * **Settings**: change the password (the old one signs, other devices signed out by default), show the
   kit again (Windows Hello or the password; without the recovery code), a new Secret Key (a new kit), a
   new recovery code (the headers of the linked vaults on this PC updated; others at their next open),
-  "Forgot" (this PC's kept AK with Windows Hello plus a fresh sign-in, or the recovery code plus a fresh
+  "Forgot password?" (this PC's kept AK with Windows Hello plus a fresh sign-in, or the recovery code plus a fresh
   sign-in), how AK is kept here, the key's fingerprint.
 * **Changing a vault's password** (`src/password_change.rs`, `ui/views/password-change.js`; audit H4, design D5):
   every change (Settings, Change password; a recovery code or admin recovery; a Passyble Server sign-in that
@@ -1283,7 +1283,7 @@ the Secret Key, the account key (AK) or a vault key.
   the other device's Settings (`state: "check"`, then `account_device_request_confirm`; "doesn't match" drops
   them). Admin recovery of the account key checks the fingerprint the same way (`account_admin_recovery_finish`
   `fingerprint`, `matches`).
-* **E-mail reset** (`account_keys/reset.rs`, `ui/views/account-reset.js`; design 5.6): "Forgot" lists
+* **E-mail reset** (`account_keys/reset.rs`, `ui/views/account-reset.js`; design 5.6): "Forgot password?" lists
   this PC, the recovery code and an admin first, then "Start fresh": a fresh sign-in starts the 72-hour
   wait (`POST /v1/account-key/reset`), a waiting screen shows the release time, and when it is over
   this PC makes a whole new key set as a setup does (`/reset/complete`, signed with the new `ak_sign`)

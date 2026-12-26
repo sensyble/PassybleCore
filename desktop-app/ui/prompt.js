@@ -7,7 +7,7 @@
 // front within 2 s the state turns "stalled" / "unfocused" and the buttons here cancel it. The
 // agent blocks on these until answered; closing the window or Esc counts as "no".
 
-import { asMessage, h, icon, invoke, listen, mount, onShown, errorText, passwordField, t, tx } from "./lib.js";
+import { asMessage, h, icon, invoke, listen, mount, onShown, errorText, fitHeight, passwordField, t, tx } from "./lib.js";
 import { itemAvatar, watchIcons } from "./siteicons.js";
 
 const root = document.getElementById("root");
@@ -88,22 +88,8 @@ function renderCounter() {
   if (el) el.textContent = prompts.length > 1 ? t("prompt.counter", { total: prompts.length }) : "";
 }
 
-/** Fits the window's height to the prompt (480 at most, 600 for what a program asks; longer ones scroll). Needs core:window:allow-set-size and allow-center. */
-function fitWindow() {
-  const win = window.__TAURI__ && window.__TAURI__.window;
-  if (!win || !win.getCurrentWindow || !win.LogicalSize) return;
-  requestAnimationFrame(() => {
-    const was = root.style.height;
-    root.style.height = "auto";
-    const natural = Math.ceil(root.getBoundingClientRect().height);
-    root.style.height = was;
-    const height = Math.max(180, Math.min(root.querySelector(".decisions") ? 600 : 480, natural));
-    if (Math.abs(height - window.innerHeight) < 2) return;
-    // 440 is the window's configured width.
-    const current = win.getCurrentWindow();
-    current.setSize(new win.LogicalSize(440, height)).then(() => current.center()).catch(() => {});
-  });
-}
+/** The window's height goes by the prompt: 480 at most, 600 for what a program asks. 440 is its configured width. */
+const fitWindow = () => fitHeight(root, { width: 440, max: root.querySelector(".decisions") ? 600 : 480 });
 
 function render(prompt) {
   root.onkeydown = null;
@@ -161,7 +147,7 @@ function renderCreate(data) {
     h(
       "div",
       { class: "head" },
-      icon("key"),
+      icon("passkey"),
       h(
         "div",
         { class: "col" },
@@ -204,7 +190,7 @@ function renderChoose(data) {
           dblclick: () => answer({ index: i }),
         },
       },
-      data.site ? itemAvatar({ title: o.title, kind: "login", site: data.site }) : icon("key"),
+      data.site ? itemAvatar({ title: o.title, kind: "login", site: data.site }) : icon("passkey"),
       h(
         "div",
         { class: "grow" },
@@ -238,7 +224,7 @@ function renderChoose(data) {
     h(
       "div",
       { class: "head" },
-      icon("key"),
+      icon("passkey"),
       h(
         "div",
         { class: "col" },

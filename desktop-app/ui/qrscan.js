@@ -4,7 +4,7 @@
 // out of the capture, so "Scan again" can run with it open. A Google Authenticator export opens the
 // import preview in the main window.
 
-import { asMessage, errorText, escapeHides, h, icon, invoke, listen, loadingLine, mount, t, tn } from "./lib.js";
+import { asMessage, errorText, escapeHides, fitHeight, h, icon, invoke, listen, loadingLine, mount, t, tn } from "./lib.js";
 import { NEW_LOGIN, addLabel, detailRows, initialChoice, matchDetail, newLoginTitle, replaces } from "./views/otpauth-model.js";
 import { codeRows, firstStep, pickableLogins, qrscanTitle } from "./views/qrscan-model.js";
 
@@ -37,6 +37,14 @@ const button = (text, onClick, cls = "") => h("button", { class: `btn ${cls}`.tr
 
 const actions = (...buttons) => h("div", { class: "row qr-actions" }, h("span", { class: "spacer" }), buttons);
 
+/** Shows `content`; the window is as high as it needs, 540 at most (it keeps its size while something loads). 480 is its configured width. */
+function draw(content) {
+  mount(body, content);
+  fit();
+}
+
+const fit = () => fitHeight(root, { width: 480, max: 540 });
+
 async function scanAgain(btn) {
   if (btn) btn.disabled = true;
   mount(body, loadingLine(t("qrscan.scanning")));
@@ -63,15 +71,16 @@ function migrationRow() {
       await invoke("qrscan_import", { id: state.id });
     } catch (e) {
       btn.disabled = false;
-      mount(body, message(errorText(e), "error"));
+      draw(message(errorText(e), "error"));
     }
   }, "tonal");
   return h("div", { class: "banner qr-migration" }, h("span", { class: "grow", text: t("qrscan.migration_found") }), btn);
 }
 
-function message(text, kind = "") {
+function message(text, kind = "", hint = null) {
   return h("div", { class: "col" },
-    h("div", { class: `qr-message ${kind}`.trim() }, h("span", { class: "modal-icon" }, icon(kind === "error" ? "alert" : "qr")), h("p", { text })),
+    h("div", { class: `qr-message ${kind}`.trim() }, h("span", { class: "modal-icon" }, icon(kind === "error" ? "alert" : "qr")),
+      hint ? h("div", { class: "col" }, h("p", { class: "qr-strong", text }), h("p", { class: "muted", text: hint })) : h("p", { text })),
     actions(button(t("common.close"), close), button(t("qrscan.scan_again"), (e) => scanAgain(e.currentTarget), "primary")));
 }
 
@@ -81,19 +90,19 @@ function show() {
   heading.textContent = t("qrscan.title");
   const step = firstStep(state);
   if (step === "error") {
-    mount(body, message(asMessage(state.error), "error"));
+    draw(message(asMessage(state.error), "error", t("qrscan.error_hint")));
   } else if (step === "no_vault") {
-    mount(body, h("div", { class: "col" },
+    draw(h("div", { class: "col" },
       h("p", { text: t("qrscan.no_vault") }),
       actions(button(t("common.close"), close))));
   } else if (step === "none") {
-    mount(body, h("div", { class: "col" },
+    draw(h("div", { class: "col" },
       h("div", { class: "qr-message" }, h("span", { class: "modal-icon" }, icon("qr")),
         h("div", { class: "col" }, h("p", { class: "qr-strong", text: t("qrscan.none_found") }), h("p", { class: "muted", text: t("qrscan.none_hint") }))),
       extras(),
       actions(button(t("common.close"), close), button(t("qrscan.scan_again"), (e) => scanAgain(e.currentTarget), "primary"))));
   } else if (step === "migration") {
-    mount(body, h("div", { class: "col" }, migrationRow(), extras(), actions(button(t("common.close"), close))));
+    draw(h("div", { class: "col" }, migrationRow(), extras(), actions(button(t("common.close"), close))));
   } else if (step === "pick") {
     pick();
   } else {
@@ -105,7 +114,7 @@ function show() {
 
 function pick() {
   const rows = codeRows(state.codes);
-  mount(body, h("div", { class: "col" },
+  draw(h("div", { class: "col" },
     h("p", { class: "muted", text: tn("qrscan.found_several", rows.length) }),
     h("div", { class: "col qr-codes" }, rows.map((r) =>
       h("button", { class: "qr-pick", type: "button", on: { click: () => review(state.codes.find((c) => c.index === r.index), true) } },
@@ -124,7 +133,7 @@ async function review(code, back) {
   try {
     found = await invoke("qrscan_review", { id: state.id, index: code.index });
   } catch (e) {
-    mount(body, message(errorText(e), "error"));
+    draw(message(errorText(e), "error"));
     return;
   }
   const matches = (found.matches || []).slice();
@@ -180,9 +189,13 @@ async function review(code, back) {
         } } },
         h("span", { class: "otpauth-choice-text" }, h("span", { class: "otpauth-choice-title", text: i.title }), i.username ? h("span", { class: "faint", text: i.username }) : null)))
       : h("p", { class: "faint", text: t("quickpick.no_matches") }));
+    fit();
   });
   const other = h("details", { class: "more qr-other" }, h("summary", {}, t("qrscan.other_login"), icon("chevronDown")), h("div", { class: "col" }, search, results));
-  other.addEventListener("toggle", () => { if (other.open) search.focus(); });
+  other.addEventListener("toggle", () => {
+    if (other.open) search.focus();
+    fit();
+  });
 
   async function add() {
     addBtn.disabled = true;
@@ -199,10 +212,11 @@ async function review(code, back) {
         state = await invoke("qrscan_state");
         show();
         body.prepend(h("div", { class: "banner ok", text: added }));
+        fit();
         return;
       }
       heading.textContent = t("qrscan.title");
-      mount(body, h("div", { class: "col" },
+      draw(h("div", { class: "col" },
         h("div", { class: "qr-message ok" }, h("span", { class: "modal-icon" }, icon("check")), h("p", { class: "qr-strong", text: added })),
         actions(button(t("common.close"), close))));
       closing = setTimeout(close, 2500);
@@ -213,7 +227,7 @@ async function review(code, back) {
   }
 
   renderChoices();
-  mount(body, h("div", { class: "col" },
+  draw(h("div", { class: "col" },
     h("dl", { class: "otpauth-details" },
       detailRows(code).flatMap((d) => [h("dt", { text: d.label }), h("dd", { text: d.value })]),
       found.vault_name ? [h("dt", { text: t("otpauth.vault") }), h("dd", { text: found.vault_name })] : null),
@@ -226,6 +240,7 @@ async function review(code, back) {
       back ? button(t("common.back"), () => show()) : button(t("common.cancel"), close),
       addBtn)));
   update();
+  fit();
   addBtn.focus();
 }
 
@@ -238,3 +253,5 @@ async function load() {
 escapeHides();
 listen("qrscan", load);
 load();
+// Lines wrap differently once the fonts are here.
+if (document.fonts) document.fonts.addEventListener("loadingdone", fit);

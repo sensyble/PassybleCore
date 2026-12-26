@@ -845,6 +845,25 @@ export function wordmark() {
   return h("div", { class: "wordmark", role: "img", "aria-label": "Passyble" }, "Pass", svg, "ble");
 }
 
+/**
+ * Fits a small window's height to what `root` shows (`max` at most, then it scrolls) and centres it again. The window needs
+ * core:window:allow-set-size and allow-center.
+ */
+export function fitHeight(root, { width, max, min = 180 }) {
+  const win = window.__TAURI__ && window.__TAURI__.window;
+  if (!win || !win.getCurrentWindow || !win.LogicalSize) return;
+  requestAnimationFrame(() => {
+    const was = root.style.height;
+    root.style.height = "auto";
+    const natural = Math.ceil(root.getBoundingClientRect().height);
+    root.style.height = was;
+    const height = Math.max(min, Math.min(max, natural));
+    if (Math.abs(height - window.innerHeight) < 2) return;
+    const current = win.getCurrentWindow();
+    current.setSize(new win.LogicalSize(width, height)).then(() => current.center()).catch(() => {});
+  });
+}
+
 export function escapeHides(extra) {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {

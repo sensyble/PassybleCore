@@ -101,3 +101,51 @@ test("after a deletion the arrows go on from where the item was", () => {
   assert.equal(press("ArrowDown"), "a", "nothing deleted: from the top");
   assert.equal(press("ArrowDown", { selectedId: "a", goneAt: 2 }), "b", "a selected item counts first");
 });
+
+test("Back from a page opened in Settings returns to its row there, with Settings around it meanwhile", () => {
+  const view = (props) => Object.assign(new Function(`return { ${method("viaSettings")}, ${method("closePage")} };`)(), {
+    mode: "settings", settingsView: { sectionKey: "vault" }, fromSettings: null, painted: 0, opened: [], left: 0,
+    leave(go) { go(); }, paintChrome() { this.painted += 1; }, openSettings(o) { this.opened.push(o); }, showEmpty() { this.left += 1; },
+  }, props);
+  const v = view();
+  v.viaSettings(() => { v.mode = "trash"; }, "trash");
+  assert.deepEqual([v.fromSettings, v.painted], [{ section: "vault", row: "trash" }, 1]);
+  v.closePage();
+  assert.deepEqual([v.opened, v.left], [[{ section: "vault", row: "trash" }], 0]);
+  // Opened from the rail: back to the vault.
+  const rail = view({ mode: "trash" });
+  rail.closePage();
+  assert.deepEqual([rail.opened, rail.left], [[], 1]);
+  // Any other page forgets it, and all three pages go back this way.
+  assert.match(source, /set mode\(mode\) \{\n\s+this\.currentMode = mode;\n\s+this\.fromSettings = null;/);
+  assert.equal([...source.matchAll(/this\.closePage\(\)/g)].length, 3);
+  const settings = read("../views/settings.js");
+  for (const row of ["health", "trash", "import", "duplicates"]) {
+    assert.match(settings, new RegExp(`\\}\\), "${row}"\\)`), row);
+    assert.ok(source.includes(`"${row}"`), row);
+  }
+});
+
+test("Settings that don't load keep their title and Back, and Try again comes first", () => {
+  const settings = read("../views/settings.js");
+  const start = settings.indexOf("\n  renderFailed(text) {");
+  const failed = settings.slice(start, settings.indexOf("\n  }\n", start));
+  assert.match(failed, /class: "btn primary"[^\n]*this\.load\(\)[^\n]*t\("common\.try_again"\)/);
+  assert.match(failed, /iconButton\("back"/);
+  assert.match(failed, /class: "btn", type: "button", text: t\("support\.report"\)/);
+});
+
+test("a Team page opens at its top with the focus on its title", () => {
+  const teams = read("../views/teams.js");
+  const part = (name) => { const at = teams.search(new RegExp(`^  ${name}\\(`, "m")); return teams.slice(at, teams.indexOf("\n  }\n", at) + 4); };
+  const v = Object.assign(new Function("t", "withShortcut", `return { ${part("turn")}, ${part("showTitle")} };`)((k) => k, (k) => k), {
+    page: "main", pane: { scrollTop: 195 }, title: {}, back: { setAttribute() {} }, refreshBtn: {}, pageSeq: 0, focused: 0, focus() { this.focused += 1; },
+  });
+  v.turn("emergency");
+  v.showTitle("Emergency access");
+  assert.deepEqual([v.pane.scrollTop, v.focused], [0, 1]);
+  v.pane.scrollTop = 80;
+  v.turn("emergency");
+  v.showTitle("Emergency access");
+  assert.deepEqual([v.pane.scrollTop, v.focused], [80, 1], "the same page drawn again stays");
+});

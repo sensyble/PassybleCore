@@ -695,7 +695,7 @@ export function passwordSection({ onChanged = () => {} } = {}) {
         value: s.offline ? t("account_keys.offline") : t("account_keys.set"),
         info: t("account_keys.info"),
         control: [button(t("settings.change"), () => openChangeDialog({ email, onDone: again })),
-          button(t("account_keys.forgot_short"), () => openForgotDialog({ email, kept: !!s.kept, onUnlocked: again }))],
+          button(t("signin.forgot"), () => openForgotDialog({ email, kept: !!s.kept, onUnlocked: again }))],
       }),
       kit: () => settingsRow("fileText", t("account_keys.kit_title"), {
         info: t("account_keys.kit_info"),

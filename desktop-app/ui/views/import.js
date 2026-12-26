@@ -555,7 +555,7 @@ export class ImportView {
         }
         toast(text, "", 5000);
         // Left while it was importing: the page open now stays.
-        if (!this.destroyed) this.hooks.onClose();
+        if (!this.destroyed) this.hooks.onClose(true);
       } finally {
         button.disabled = false;
       }
@@ -585,7 +585,7 @@ export class ImportView {
           h("button", { class: "btn", type: "button", on: { click: copy } }, icon("copy"), t("import.left_out_copy")),
           h("button", { class: "btn", type: "button", on: { click: save } }, icon("download"), t("import.left_out_save")),
           h("span", { class: "spacer" }),
-          h("button", { class: "btn primary", type: "button", text: t("common.done"), on: { click: () => this.close() } }))),
+          h("button", { class: "btn primary", type: "button", text: t("common.done"), on: { click: () => this.hooks.onClose(true) } }))),
     );
     title.focus({ preventScroll: true });
   }

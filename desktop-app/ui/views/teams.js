@@ -165,6 +165,11 @@ export class TeamsView {
       if (this.hooks.onSections) this.hooks.onSections(null);
     }
     this.admin = null;
+    // A page opens at its top with the focus on its title (`showTitle`); the same one drawn again stays as it is.
+    if (this.page !== page) {
+      this.pane.scrollTop = 0;
+      this.turned = true;
+    }
     this.page = page;
     const seq = ++this.pageSeq;
     return () => !this.destroyed && seq === this.pageSeq;
@@ -197,6 +202,8 @@ export class TeamsView {
   showTitle(text = t("teams.title")) {
     this.title.textContent = text;
     this.title.title = text;
+    if (this.turned) this.focus();
+    this.turned = false;
     this.back.title = this.page === "main" ? withShortcut(t("common.close"), t("keys.esc")) : withShortcut(t("common.back"), t("keys.esc"));
     this.back.setAttribute("aria-label", this.page === "main" ? t("common.close") : t("common.back"));
     this.refreshBtn.hidden = this.page !== "main";

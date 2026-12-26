@@ -240,3 +240,20 @@ test("turning the backup off keeps the copy on Drive; only the dialog that asks 
   assert.match(rust, /pub async fn google_drive_disable\(app: AppHandle\) -> Res<Value> \{\n    crate::commands::blocking\(move \|\| imp::disable\(&app, false\)\)/);
   assert.match(rust, /if !super::name_confirmed\(confirm_name, &entry\.name\) \{[^}]*\}\n        disable\(app, true\)/);
 });
+
+test("the small windows are as high as their content, and may be: both have the permissions for it", () => {
+  assert.match(read("prompt.js"), /fitHeight\(root, \{ width: 440,/);
+  assert.match(read("qrscan.js"), /fitHeight\(root, \{ width: 480, max: 540 \}\)/);
+  const caps = JSON.parse(readFileSync(join(UI, "..", "src-tauri", "capabilities", "default.json"), "utf8")).capabilities;
+  for (const label of ["prompt", "qrscan"]) {
+    const cap = caps.find((c) => c.windows.includes(label));
+    for (const p of ["core:window:allow-set-size", "core:window:allow-center"]) assert.ok(cap.permissions.includes(p), `${label} ${p}`);
+  }
+});
+
+test("a dialog dims the title bar with the page, not its window buttons", () => {
+  const css = read("styles.css");
+  assert.match(css, /body:has\(\.modal-backdrop\) \.titlebar::after \{[^}]*background: var\(--scrim\); pointer-events: none;/);
+  assert.match(css, /\.tb-buttons \{ position: relative; z-index: 1;/);
+  assert.doesNotMatch(css, /\.tb-tools \{ pointer-events: none; opacity/);
+});

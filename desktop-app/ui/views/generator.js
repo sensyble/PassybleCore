@@ -5,6 +5,7 @@
 
 import { copyToast, errorText, h, icon, invoke, mount, t, toast } from "../lib.js";
 import { copyCommand, emailSources, PIN_MAX, PIN_MIN, pinLength } from "./generator-model.js";
+import { checkContext, passwordFeedback } from "./password-issues-model.js";
 
 const STORE_KEY = "pass.generator";
 const DEFAULTS = {
@@ -135,7 +136,8 @@ export function generatorControls(options, onChange, { pin = false } = {}) {
 /** `onCopied`: after a password was copied (and kept). */
 export function generatorPanel({ onCopied = null } = {}) {
   const options = loadOptions();
-  const preview = h("div", { class: "preview selectable", "aria-live": "polite" });
+  const preview = h("div", { class: "preview selectable", role: "status", "aria-label": t("generator.password") });
+  const strength = h("div", { class: "gen-strength" });
   const { kindSwitch, charOpts, wordOpts, pinOpts, sync } = generatorControls(options, () => generate(), { pin: true });
 
   let seq = 0;
@@ -150,38 +152,47 @@ export function generatorPanel({ onCopied = null } = {}) {
       if (n === seq) {
         current = password;
         preview.textContent = password;
+        rate(password);
       }
     } catch (e) {
       if (n === seq) {
         current = "";
         preview.textContent = errorText(e);
+        mount(strength);
       }
     }
+  }
+
+  /** What the editor says about this password; a PIN isn't rated as one. */
+  async function rate(password) {
+    const n = seq;
+    const result = options.pin ? null : await invoke("password_check", { password, ...checkContext() }).catch(() => null);
+    if (n !== seq) return;
+    const { strong, issues } = passwordFeedback(result, password);
+    mount(strength, strong ? h("span", { class: "ok-text", text: strong }) : issues.length ? h("span", { class: "hint", text: issues[0].text }) : null);
   }
 
   const panel = h(
     "div",
     { class: "generator" },
-    h("div", { class: "row" }, kindSwitch, h("span", { class: "spacer" }),
-      h("button", { class: "btn small", type: "button", title: t("generator.another"), on: { click: generate } }, icon("retry"), t("generator.again"))),
-    preview,
+    h("div", { class: "gen-out" },
+      preview,
+      h("div", { class: "gen-out-actions" },
+        h("button", { class: "btn", type: "button", title: t("generator.another"), on: { click: generate } }, icon("retry"), t("generator.again")),
+        h("button", {
+          class: "btn primary",
+          type: "button",
+          on: {
+            click: () => current && invoke(copyCommand(options), { text: current })
+              .then(() => { copyToast(t("common.copied_clears")); if (onCopied) onCopied(); })
+              .catch((e) => toast(errorText(e), "error")),
+          },
+        }, icon("copy"), t("common.copy")))),
+    strength,
+    h("div", { class: "row" }, kindSwitch),
     charOpts,
     wordOpts,
     pinOpts,
-    h(
-      "div",
-      { class: "row" },
-      h("span", { class: "spacer" }),
-      h("button", {
-        class: "btn primary",
-        type: "button",
-        on: {
-          click: () => current && invoke(copyCommand(options), { text: current })
-            .then(() => { copyToast(t("common.copied_clears")); if (onCopied) onCopied(); })
-            .catch((e) => toast(errorText(e), "error")),
-        },
-      }, icon("copy"), t("common.copy")),
-    ),
   );
   generate();
   return panel;

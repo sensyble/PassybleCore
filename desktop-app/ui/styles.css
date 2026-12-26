@@ -616,6 +616,11 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .generator > .row > .btn { white-space: nowrap; }
 .generator .preview { font-family: var(--mono); font-size: var(--fs-subtitle); word-break: break-all; padding: 2px 0; }
 .generator input[type="range"] { flex: 1; }
+/* The password is what the page is about: a large field, its two buttons beside it (under it when narrow). */
+.gen-out { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.gen-out > .preview { flex: 1 1 250px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface-2); font-size: var(--fs-section); line-height: 1.4; }
+.gen-out-actions { display: flex; gap: var(--sp-2); margin-left: auto; }
+.gen-strength { min-height: 18px; }
 .generator .opts { display: flex; flex-wrap: wrap; gap: 14px; }
 
 .settings { display: flex; flex-direction: column; }
@@ -819,8 +824,9 @@ button.pill.warn:hover { border-color: var(--warning-text); }
 /* A hairline between rows (and before a panel or "Developer options"), never above the first one
    shown, inset from the card's edges. */
 .set-card > :is(.set-row, .set-panel, details.more) { position: relative; }
+/* The account's password rows sit in a wrapper of their own under the account row. */
 .set-card > :not([hidden]):not(:empty) ~ :is(.set-row, .set-panel, details.more):not([hidden])::before,
-.set-rows > .set-row + .set-row::before, .files-waiting > .set-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; border-top: 1px solid var(--border); pointer-events: none; }
+.set-rows > .set-row + .set-row::before, .account-keys > .set-row::before, .files-waiting > .set-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; border-top: 1px solid var(--border); pointer-events: none; }
 label.set-row, .set-row.set-toggle { cursor: default; }
 .set-row.set-link:hover, label.set-row:hover, .set-row.set-toggle:hover { background: var(--fill-hover); }
 .set-row.set-link:active { background: var(--fill-selected); }
@@ -1522,7 +1528,7 @@ body.has-version-bar #root { height: calc(100% - 44px); }
 .qrscan .banner.ok { background: var(--ok-soft); color: var(--text); }
 
 .shortcut-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.shortcut-controls .hotkey-input { width: 190px; }
+.shortcut-controls .hotkey-input { width: auto; min-width: 190px; max-width: 260px; field-sizing: content; }
 .shortcut-controls .hotkey-input.recording { border-color: var(--accent); }
 .totp-scan { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
 
@@ -1626,7 +1632,9 @@ body:has(#root .center-stack > .wordmark, #root .start-head .wordmark) .tb-brand
 .titlebar .btn.new-item:hover { background: var(--brand-hover); }
 .titlebar .btn.new-item:active { background: var(--brand-press); }
 .titlebar .btn.new-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-body:has(.modal-backdrop) .tb-tools { pointer-events: none; opacity: 0.45; }
+/* A dialog dims the bar as it dims the page; only the window's own buttons stay clear. */
+body:has(.modal-backdrop) .tb-tools { pointer-events: none; }
+body:has(.modal-backdrop) .titlebar::after { content: ""; position: absolute; inset: 0; background: var(--scrim); pointer-events: none; }
 
 /* macOS: the traffic lights sit over the bar's start (main.rs puts them 16 px in, centred in the
    bar); full screen hides them. */
@@ -1636,7 +1644,7 @@ body:has(.modal-backdrop) .tb-tools { pointer-events: none; opacity: 0.45; }
 
 /* Windows: Minimize, Maximize or Restore and Close as Windows 11 draws them (46 px wide, the full
    bar high, Segoe Fluent Icons glyphs; Close turns red). An inactive window greys its glyphs. */
-.tb-buttons { display: flex; height: 100%; }
+.tb-buttons { position: relative; z-index: 1; display: flex; height: 100%; }
 .tb-btn { display: flex; align-items: center; justify-content: center; width: 46px; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); cursor: default; }
 .tb-glyph { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-size: 10px; line-height: 1; }
 .tb-btn:hover { background: var(--caption-hover); }
@@ -1813,6 +1821,7 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
   .center-screen:not(.unlock-modal *) .onboard form:last-child > .row:last-child { position: sticky; bottom: -16px; z-index: 1; padding: 10px 0; margin: -8px 0 -10px; background: var(--surface); }
 }
 .settings > .col:empty { display: none; }
+.load-failed { display: flex; flex-direction: column; align-items: center; gap: var(--sp-4); padding: var(--sp-5); }
 
 .add-choices .btn.choice { padding: 12px 14px; }
 .add-choices .choice-go { width: 16px; height: 16px; flex: none; color: var(--text-3); }

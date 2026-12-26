@@ -3350,9 +3350,9 @@ export class VaultView {
         h("h2", { class: "grow", text: t("rail.generator") })),
       h("p", { class: "muted", text: t("rail.generator_intro") }),
       generatorPanel({ onCopied: () => recent.load() }),
+      recent.el,
       h("div", { class: "row" },
-        h("button", { class: "btn", type: "button", on: { click: () => this.showSettings({ page: "generator" }) } }, icon("mail"), t("settings.generator"))),
-      recent.el);
+        h("button", { class: "btn", type: "button", on: { click: () => this.showSettings({ page: "generator" }) } }, icon("mail"), t("settings.generator"))));
     this.generated = recent;
     recent.load();
     inner.addEventListener("keydown", (e) => {
@@ -3366,6 +3366,7 @@ export class VaultView {
 
   railKey() {
     const mode = this.mode;
+    if (this.fromSettings) return "settings";
     if (mode === "settings") return this.settingsView && this.settingsView.page === "help" ? "help" : "settings";
     if (["generator", "health", "trash", "teams"].includes(mode)) return mode;
     if (mode === "import") return "more";
@@ -3402,8 +3403,15 @@ export class VaultView {
 
   set mode(mode) {
     this.currentMode = mode;
-    if (this.app) this.app.classList.toggle("settings-open", mode === "settings");
-    if (this.settingsNav) this.settingsNav.hidden = mode !== "settings";
+    this.fromSettings = null;
+    this.paintChrome();
+  }
+
+  /** The sidebar and the rail for the page on show: Settings' sections also around a page opened from there. */
+  paintChrome() {
+    const settings = this.mode === "settings" || !!this.fromSettings;
+    if (this.app) this.app.classList.toggle("settings-open", settings);
+    if (this.settingsNav) this.settingsNav.hidden = !settings;
     if (this.settingsNav) this.settingsNav.setAttribute("aria-label", t("settings.sections"));
     this.paintRail();
   }
@@ -3421,6 +3429,7 @@ export class VaultView {
         on: { click: () => {
           const page = this.mode === "teams" ? this.teamsView : this.settingsView;
           if (page) page.showSection(key);
+          else if (this.fromSettings) this.showSettings({ section: key });
         } },
       }, label));
     })));
@@ -3464,7 +3473,7 @@ export class VaultView {
     this.leavePane();
     this.mode = "trash";
     this.trashView = new TrashView(this.pane, {
-      onClose: () => { this.trashView = null; this.showEmpty(); },
+      onClose: () => { this.trashView = null; this.closePage(); },
       onChanged: () => this.reload(),
       onError: (e, retry) => this.failed(e, retry),
     });
@@ -3482,7 +3491,7 @@ export class VaultView {
     this.leavePane();
     this.mode = "health";
     this.healthView = new HealthView(this.pane, {
-      onClose: () => { this.healthView = null; this.showEmpty(); },
+      onClose: () => { this.healthView = null; this.closePage(); },
       onEdit: (id) => this.editById(id),
       onOpen: (id) => this.showItem(id),
       onFindDuplicates: () => this.showImport({ duplicates: true }),
@@ -3549,16 +3558,21 @@ export class VaultView {
         this.onLockChange();
       },
       onSwitchVault: (anchor) => this.openVaultMenu(anchor),
-      onSections: (sections, current) => this.renderSettingsNav(sections, current),
+      onSections: (sections, current) => {
+        // Settings that didn't load have none: the items stay beside the message.
+        this.app.classList.toggle("settings-open", sections.length > 0);
+        this.settingsNav.hidden = !sections.length;
+        this.renderSettingsNav(sections, current);
+      },
       vaultName: (id) => (((this.status && this.status.vaults) || []).find((v) => v.id === id) || {}).name || "",
       activeVault: () => this.activeVault(),
       onVaultChanged: () => this.onLockChange(),
       onRenamed: () => this.onLockChange(),
       onAccount: () => { this.loadTeams(); this.loadAccount(); this.reload({ quiet: true }); },
-      onImport: (options) => this.viaSettings(() => this.showImport(options)),
+      onImport: (options) => this.viaSettings(() => this.showImport(options), options && options.duplicates ? "duplicates" : "import"),
       onExport: () => this.exportVault(),
-      onHealth: () => this.viaSettings(() => this.showHealth()),
-      onTrash: () => this.viaSettings(() => this.showTrash()),
+      onHealth: () => this.viaSettings(() => this.showHealth(), "health"),
+      onTrash: () => this.viaSettings(() => this.showTrash(), "trash"),
       onGetStarted: () => {
         this.status = { ...this.status, get_started: true };
         this.showEmpty();
@@ -3602,12 +3616,21 @@ export class VaultView {
     this.showImport({ dropped: true });
   }
 
-  viaSettings(open) {
+  /** Opens a page from its row in Settings: Settings stays around it, and Back returns to that row. */
+  viaSettings(open, row) {
     this.leave(() => {
+      const section = this.settingsView && this.settingsView.sectionKey;
       open();
-      const inner = this.pane.querySelector(":scope > .pane-inner");
-      if (inner && this.mode !== "settings") inner.classList.add("via-settings");
+      if (this.mode === "settings") return;
+      this.fromSettings = { section, row };
+      this.paintChrome();
     });
+  }
+
+  /** Back from a page: to the Settings section it was opened from, else to the vault. */
+  closePage() {
+    if (this.fromSettings) this.openSettings(this.fromSettings);
+    else this.showEmpty();
   }
 
   showImport(options = {}) {
@@ -3628,7 +3651,12 @@ export class VaultView {
     this.selectedId = null;
     this.renderList();
     this.importView = new ImportView(this.pane, {
-      onClose: () => { this.importView = null; this.showEmpty(); },
+      // Imported: on to the items.
+      onClose: (done) => {
+        this.importView = null;
+        if (done) this.showEmpty();
+        else this.closePage();
+      },
       onImported: () => this.reload(),
       vaultName: () => (this.status && this.status.active_vault_name) || "",
       onReviewMerges: (pairs, done) => this.reviewMerges(pairs, done),

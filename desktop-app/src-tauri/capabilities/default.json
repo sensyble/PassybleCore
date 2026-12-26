@@ -463,7 +463,9 @@
         "allow-qrscan-import",
         "allow-search",
         "allow-site-icons",
-        "allow-hide-window"
+        "allow-hide-window",
+        "core:window:allow-set-size",
+        "core:window:allow-center"
       ]
     }
   ]

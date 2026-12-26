@@ -3,7 +3,7 @@
 // Every change applies at once (`applyNow`), the vault's name when its field is left. Only what has to be complete
 // before it can work, the WebDAV account and the developer extension IDs, has a Save button, right under its fields.
 
-import { agoText, clearErrorOnEdit, confirmDialog, errorText, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, mount, passwordField, sensybleCredit, settingsGroup, settingsRow, t, tn, toast, withoutStop, withShortcut } from "../lib.js";
+import { agoText, clearErrorOnEdit, confirmDialog, emptyNote, errorText, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, mount, passwordField, sensybleCredit, settingsGroup, settingsRow, t, tn, toast, withoutStop, withShortcut } from "../lib.js";
 import { AiToolsPage } from "./aitools.js";
 import { DeveloperPage } from "./developer.js";
 import { GeneratorSettings } from "./aliases.js";
@@ -78,13 +78,14 @@ const DAV_FIELDS = ["davUrl", "davUser", "davPass"];
 const TYPED_FIELDS = [...DAV_FIELDS, "extIds"];
 
 export class SettingsView {
-  /** `options.page`: page to open; `options.section`: main-page group to scroll to. */
+  /** `options.page`: page to open; `options.section`: main-page group to show; `options.row`: the row that gets the focus (Back from its page). */
   constructor(pane, hooks, options = {}) {
     this.pane = pane;
     this.hooks = hooks;
     this.update = null;
     this.page = options.page || "main";
     this.section = options.section || null;
+    this.row = options.row || null;
     this.load();
   }
 
@@ -111,15 +112,29 @@ export class SettingsView {
       ]);
     } catch (e) {
       if (this.destroyed || seq !== this.loadSeq) return;
-      mount(this.pane, h("div", { class: "pane-inner" }, h("div", { class: "banner error row" },
-        h("span", { class: "grow", text: errorText(e) }),
-        h("button", { class: "btn small", type: "button", text: t("support.report"), on: { click: () => reportProblem(errorText(e)) } }))));
+      this.renderFailed(errorText(e));
       return;
     }
     // The user left Settings, or a newer load is on its way.
     if (this.destroyed || seq !== this.loadSeq) return;
     [this.s, this.update, this.policy, this.platform] = loaded;
     this.render();
+  }
+
+  /** Settings that couldn't be read: the page's title and Back, why, and Try again. */
+  renderFailed(text) {
+    const retry = h("button", { class: "btn primary", type: "button", on: { click: () => { retry.disabled = true; this.load(); } } }, icon("retry"), t("common.try_again"));
+    mount(this.pane, h("div", { class: "pane-inner settings-view" },
+      h("div", { class: "pane-header" },
+        iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.hooks.onClose()),
+        h("h2", { class: "grow", text: t("settings.title") })),
+      h("div", { class: "card load-failed", role: "alert" },
+        emptyNote("alert", t("settings.load_failed"), text),
+        h("div", { class: "row" },
+          h("button", { class: "btn", type: "button", text: t("support.report"), on: { click: () => reportProblem(text) } }),
+          retry))));
+    if (this.hooks.onSections) this.hooks.onSections([], null);
+    retry.focus();
   }
 
   /** Draws the page from `this.s`; changes not saved yet are put back into the new fields. */
@@ -192,6 +207,9 @@ export class SettingsView {
     const page = this.pages[this.page] ? this.page : "main";
     this.page = null;
     this.showPage(page);
+    const row = this.row && this.pages.main.querySelector(`[data-page="${this.row}"]`);
+    this.row = null;
+    if (row) row.focus();
     this.restoreEdits(edits);
   }
 
@@ -1059,14 +1077,14 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
 
   importSection() {
     return settingsGroup(t("settings.import_export"), [
-      settingsRow("download", t("settings.import"), {
+      this.pageRow(settingsRow("download", t("settings.import"), {
         value: t("settings.import_value"),
         onClick: () => this.hooks.onImport && this.hooks.onImport(),
-      }),
-      settingsRow("merge", t("import.find_duplicates"), {
+      }), "import"),
+      this.pageRow(settingsRow("merge", t("import.find_duplicates"), {
         value: t("settings.duplicates_value"),
         onClick: () => this.hooks.onImport && this.hooks.onImport({ duplicates: true }),
-      }),
+      }), "duplicates"),
       settingsRow("upload", t("settings.export"), {
         value: t("settings.export_value"),
         info: t("settings.export_info"),
