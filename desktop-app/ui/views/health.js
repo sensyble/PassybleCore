@@ -1,6 +1,7 @@
-// Password health (health.rs): every check of the core's report as a category with a count, an explanation,
-// the items and an action (health-model.js decides which and in what order). The window gets titles,
-// usernames, domains, addresses and scores, never a password. Checks with nothing to show come last.
+// Password health (health.rs): the passwords to change, one row per login with all its reasons, worst first, and one
+// button that leads to the website where it is changed; Edit opens the form at the password. Under the list one line of
+// numbers, the breach check, then the tips and what is checked, both folded. The window gets titles, usernames,
+// domains, addresses and scores, never a password. Which rows and in what order: health-model.js.
 //
 // "Check for breaches" runs only when clicked, after a short notice of what is sent: Rust asks Have I Been
 // Pwned once per distinct 5-character SHA-1 prefix (k-anonymity). The check belongs to the app, not this
@@ -10,17 +11,14 @@
 // The master password tip: a note at the top while the master password typed at the last unlock on this PC
 // is below the master password rule. "Dismiss" hides it for this vault on this PC (`master_password_tip_dismiss`).
 //
-// Automatic breach checks (breach_watch.rs, off by default): a switch under the breach card
-// (`breach_watch_set`) and the items they found (`password_health` → `breach_watch`), next to the results
-// of "Check passwords" (an item both found shows once, there). The tiles count both.
+// Automatic breach checks (breach_watch.rs, off by default): a switch under the breach check (`breach_watch_set`). What
+// they found (`password_health` → `breach_watch`) is a reason like a find of "Check for breaches".
 
-import { confirmDialog, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, listen, mount, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { confirmDialog, emptyNote, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, listen, mount, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
-import { allBreaches, breachCard, breachNoticeNeeded, breachWatch, healthChecks, healthyCount, httpsChanges, masterTipDialog, methodTexts, showMasterTip, toFixCount, watchOnly } from "./health-model.js";
+import { allBreaches, breachCard, breachNoticeNeeded, breachWatch, fineCount, healthChecks, httpsChanges, masterTipDialog, methodTexts, passwordRows, showMasterTip, tipRows, websiteIndex } from "./health-model.js";
 import { ageText, breachText, strengthText } from "./items-model.js";
 import { openChangeMasterPasswordDialog, openChangePasswordDialog } from "./signin.js";
-
-const PRIVACY_NOTE = t("health.privacy_note");
 
 const TEXT = {
   breached: { title: t("health.breached_section"), info: t("health.breached_info"), none: t("health.breached_none") },
@@ -35,8 +33,17 @@ const TEXT = {
   passkeys: { title: t("health.passkeys"), info: t("health.passkeys_info"), none: t("health.passkeys_none") },
 };
 
+/** A website's name for a login the report has no entry of. */
+function siteOf(url) {
+  try {
+    return new URL(/^https?:/i.test(url || "") ? url : "").hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
 export class HealthView {
-  /** `hooks`: `onClose()`, `onEdit(id)`, `onOpen(id)` (the item's page), `onFindDuplicates()`, `onError(e, retry)`. */
+  /** `hooks`: `onClose()`, `onEdit(id)` (the form at its password), `onFindDuplicates()`, `onRead()`, `onError(e, retry)`. */
   constructor(pane, hooks) {
     this.pane = pane;
     this.hooks = hooks;
@@ -49,6 +56,10 @@ export class HealthView {
     this.destroyed = false;
     // "Dismiss" on the master password tip in this view (Rust keeps it too).
     this.masterTipDismissed = false;
+    // Which folded parts are open: kept when the page is drawn again.
+    this.unfolded = new Set();
+    // Logins in a breach that the report doesn't list: item id → its row in the list.
+    this.extra = new Map();
     this.body = h("div", { class: "col health-body" }, h("div", { class: "faint", text: t("health.checking") }));
     this.unlisten = listen("health-breach", (s) => this.onBreach(s));
     // An automatic check found something while this pane is open: its list again.
@@ -88,6 +99,7 @@ export class HealthView {
     }
     const status = await invoke("health_breach_status").catch(() => null);
     if (this.destroyed) return;
+    await this.loadExtra(this.watch.found.map((f) => f.id));
     await this.onBreach(status, { quiet: true });
     if (this.destroyed) return;
     this.render();
@@ -102,14 +114,24 @@ export class HealthView {
     if (this.hooks.onRead) this.hooks.onRead();
   }
 
-  breachedItems() {
-    if (!this.breaches) return null;
-    return this.allItems().filter((i) => (this.breaches.get(i.id) || 0) > 0)
-      .sort((a, b) => (this.breaches.get(b.id) || 0) - (this.breaches.get(a.id) || 0));
+  /** The titles and websites of logins that only a breach check found. */
+  async loadExtra(ids) {
+    const listed = new Set(["weak", "contains_name", "insecure", "old", "no_two_factor", "passkeys"].flatMap((k) => (this.report[k] || []).map((i) => i.id)));
+    const missing = ids.filter((id) => !this.extra.has(id) && !listed.has(id));
+    if (!missing.length) return;
+    const all = await invoke("list_items", { quiet: true }).catch(() => []);
+    for (const it of all) if (missing.includes(it.id)) this.extra.set(it.id, { id: it.id, kind: it.kind, title: it.title, username: it.username, domain: it.site || siteOf(it.url), site: it.site });
+  }
+
+  /** A login as a row knows it, for one the report has no entry of. */
+  known(id) {
+    const find = this.watch.found.find((f) => f.id === id);
+    return this.extra.get(id) || (find ? { id, kind: "login", title: find.title, username: "", domain: "" } : null);
   }
 
   render() {
     const r = this.report;
+    const focused = this.body.contains(document.activeElement) ? document.activeElement.dataset.keep : null;
     // No passwords yet: nothing is "all good", there is nothing to check.
     if (!r.checked) {
       mount(this.body,
@@ -118,129 +140,135 @@ export class HealthView {
           h("span", { class: "empty-icon" }, icon("health")),
           h("p", { class: "t", text: t("health.no_logins") }),
           h("p", { text: t("health.no_logins_text") })),
-        this.report.breach_check === false ? null : this.watchSwitch());
+        r.breach_check === false ? null : h("div", { class: "card set-card" }, this.watchSwitch()));
       return;
     }
-    // The tiles count what "Check passwords" and the automatic checks found.
+    // What "Check for breaches" and the automatic checks found, together.
     const known = allBreaches(this.breaches, this.watch);
-    const healthy = healthyCount(r, known);
-    const toFix = toFixCount(r, known);
-    const checks = healthChecks(r, this.breachedItems());
-    const found = checks.filter((c) => c.count > 0);
-    const clean = checks.filter((c) => c.count === 0);
-    const watchList = watchOnly(this.watch, this.breaches);
-    const breached = known ? (this.breaches ? checks.find((c) => c.id === "breached").count : 0) + watchList.length : null;
-    const tile = (label, n, cls = "") => h("div", { class: `import-stat ${cls}`.trim() }, h("div", { class: "n", text: formatNumber(n) }), h("div", { class: "faint", text: label }));
-
+    const rows = passwordRows(r, known, (id) => this.known(id));
     mount(this.body,
-      h("div", { class: "import-stats health-stats" },
-        tile(t("health.checked"), r.checked),
-        tile(t("health.look_fine"), healthy),
-        tile(t("health.to_fix"), toFix, toFix ? "bad" : ""),
-        breached === null
-          ? tile(t("health.tips"), found.filter((c) => !c.problem).reduce((n, c) => n + c.count, 0))
-          : tile(t("health.breached"), breached, breached ? "bad" : "")),
       this.masterTip(),
-      this.breachCard(),
-      this.watchFound(watchList),
-      found.map((c) => this.section(c)),
-      clean.length
-        ? h("div", { class: "col" },
-            h("div", { class: "section-title", text: t("health.all_good") }),
-            h("div", { class: "col health-clean" }, clean.map((c) => this.allGood(TEXT[c.id].none))))
-        : null);
+      this.passwords(rows, fineCount(r, rows)),
+      this.breachCheck(rows.length === 0),
+      this.tips(tipRows(r, rows), r.duplicates || []),
+      this.checks(healthChecks(r)));
+    const again = focused && [...this.body.querySelectorAll("[data-keep]")].find((el) => el.dataset.keep === focused);
+    if (again) again.focus({ preventScroll: true });
     watchIcons(this.body);
   }
 
-  allItems() {
-    const seen = new Map();
-    const r = this.report;
-    const lists = [r.weak, r.reused.flat(), r.old, r.contains_name || [], r.insecure || [], r.no_two_factor || [], r.passkeys || []];
-    for (const i of lists.flat()) if (!seen.has(i.id)) seen.set(i.id, i);
-    // Breached items that are in none of the lists (strong, unique, recent) come from the check.
-    for (const id of this.breaches ? this.breaches.keys() : []) {
-      if (!seen.has(id) && this.extra && this.extra.has(id)) seen.set(id, this.extra.get(id));
-    }
-    return [...seen.values()];
+  /** The list, or that there is nothing on it, and the numbers in one line. */
+  passwords(rows, fine) {
+    const summary = h("p", { class: "faint health-summary", text: t("health.summary", { checked: formatNumber(this.report.checked), fine: formatNumber(fine) }) });
+    if (!rows.length) return h("div", { class: "card health-fine" }, emptyNote("check", t("health.nothing_to_change"), summary.textContent));
+    return h("section", { class: "col health-section", "data-check": "passwords" },
+      h("h3", { class: "section-title", text: tn("health.to_change", rows.length) }),
+      h("div", { class: "fields" }, rows.map((row, i) => this.passwordRow(row, i === 0))),
+      summary);
   }
 
-  section(check) {
-    const text = TEXT[check.id];
-    let content;
-    let action = null;
-    switch (check.id) {
-      case "breached":
-        content = this.rows(check.items, (i) => h("span", { class: "chip warn", text: breachText(this.breaches.get(i.id)) }));
-        break;
-      case "weak":
-        content = this.rows(check.items, (i) => h("span", { class: `chip${i.score === 0 ? " warn" : ""}`, text: strengthText(i.score) }));
-        break;
-      case "reused":
-        content = this.groups(check.items, (n) => tn("health.reused_group", n));
-        break;
-      case "insecure":
-        content = this.rows(check.items, null, (i) => i.can_use_https
-          ? h("button", { class: "btn small", type: "button", title: t("health.use_https_title"), on: { click: () => this.useHttps(i) } }, icon("lock"), t("health.use_https"))
-          : null, (i) => (i.urls || [])[0]);
-        break;
-      case "old":
-        content = this.rows(check.items, (i) => h("span", { class: "chip", text: t("health.changed_ago", { age: ageText(i.password_changed_at) }) }));
-        break;
-      case "no_two_factor":
-        content = this.rows(check.items, (i) => methodTexts(i.methods, 2).map((m) => h("span", { class: "chip", text: m })),
-          (i) => this.guideButton(i, "two_factor", t("health.two_factor_how")));
-        break;
-      case "passkeys":
-        content = this.rows(check.items, null, (i) => this.guideButton(i, "passkey", t("health.passkeys_how")));
-        break;
-      case "duplicates":
-        content = this.groups(check.items, (n) => tn("health.duplicates_group", n));
-        if (this.hooks.onFindDuplicates) {
-          action = h("button", { class: "btn small", type: "button", on: { click: () => this.hooks.onFindDuplicates() } }, icon("merge"), t("health.duplicates_merge"));
-        }
-        break;
-      default:
-        content = this.rows(check.items, null);
-    }
-    return h("div", { class: "col health-section", "data-check": check.id },
-      h("div", { class: "row health-section-head" },
-        h("div", { class: "section-title grow", text: t("health.section_count", { title: text.title, count: formatNumber(check.count) }) }),
-        action),
-      h("div", { class: "faint", text: text.info }),
-      content);
-  }
-
-  rows(items, chip, extra, subtitle) {
-    return h("div", { class: "fields" }, items.map((i) => this.row(i, chip ? chip(i) : null, extra ? extra(i) : null, subtitle ? subtitle(i) : null)));
-  }
-
-  groups(groups, head) {
-    return h("div", { class: "col" }, groups.map((group) => h("div", { class: "fields reused-group" },
-      h("div", { class: "reused-head faint", text: head(group.length) }),
-      group.map((i) => this.row(i, null)))));
-  }
-
-  allGood(text) {
-    return h("div", { class: "ok-line row" }, icon("check"), text);
-  }
-
-  row(i, chip, extra = null, subtitle = null) {
-    const breach = this.breaches ? this.breaches.get(i.id) : undefined;
-    const sub = subtitle || [i.username, i.domain].filter(Boolean).join(" · ");
-    const chips = [chip].flat().filter(Boolean);
+  /** `first`: the worst one has the page's filled button. */
+  passwordRow(row, first) {
+    const { item, reasons } = row;
+    const title = item.title || t("common.untitled");
+    const main = item.domain
+      ? h("button", {
+          class: `btn small${first ? " primary" : ""} health-main`, type: "button", title: t("vault.open_in_browser"), dataset: { keep: `main-${item.id}` },
+          on: { click: () => this.openSite(item) },
+        }, icon("external"), h("span", { class: "ellipsis", text: t("health.change_on", { site: item.domain }) }))
+      : null;
+    // Without a website the form is the way to go on.
+    const edit = h("button", {
+      class: `btn small${first && !main ? " primary" : ""}`, type: "button", title: t("health.edit_title", { title }), dataset: { keep: `edit-${item.id}` },
+      on: { click: () => this.hooks.onEdit(item.id) },
+    }, t("common.edit"));
     return h("div", { class: "frow health-row" },
-      itemAvatar(i),
+      itemAvatar(item),
       h("div", { class: "value" },
-        h("div", { class: "ellipsis health-title", text: i.title || t("common.untitled") }),
-        sub ? h("div", { class: "faint ellipsis", text: sub }) : null,
-        // The chips go under the subtitle, so it keeps the width and they can wrap.
-        h("div", { class: "health-chips" },
-          chips,
-          breach > 0 && !chips.length ? h("span", { class: "chip warn", text: t("health.breached") }) : null,
-          i.reuse_count > 1 && chips.length ? h("span", { class: "chip", text: t("health.used_times", { count: formatNumber(i.reuse_count) }) }) : null)),
-      h("div", { class: "actions" },
-        extra,
-        h("button", { class: "btn small", type: "button", title: t("health.edit_title", { title: i.title }), on: { click: () => this.hooks.onEdit(i.id) } }, icon("edit"), t("common.edit"))));
+        h("div", { class: "health-name" },
+          h("div", { class: "ellipsis health-title", text: title, title }),
+          item.username ? h("div", { class: "faint ellipsis", text: item.username }) : null),
+        h("ul", { class: "health-reasons" }, reasons.map((reason) => this.reason(reason, item)))),
+      h("div", { class: "actions" }, main, edit));
+  }
+
+  /** Why this password, said with what is known about it; the tooltip explains it. */
+  reason(reason, item) {
+    const others = (reason.others || []).map((o) => o.title || t("common.untitled"));
+    const text = {
+      breached: () => breachText(reason.count),
+      weak: () => strengthText(reason.score),
+      reused: () => (others.length < 3 ? t("health.same_as", { titles: others.join(", ") }) : tn("health.used_in", others.length + 1)),
+      contains_name: () => t("health.contains_name"),
+      insecure: () => t("health.no_https"),
+      old: () => t("health.changed_ago", { age: ageText(reason.changed_at) }),
+    }[reason.id]();
+    const https = reason.id === "insecure" && reason.can_use_https
+      ? h("button", { class: "link", type: "button", title: t("health.use_https_title"), text: t("health.use_https"), on: { click: () => this.useHttps({ ...item, urls: reason.urls }) } })
+      : null;
+    return h("li", { class: reason.id === "breached" ? "worst" : null, title: [others.length > 2 ? others.join(", ") : null, TEXT[reason.id].info].filter(Boolean).join("\n") },
+      reason.id === "breached" ? icon("alert") : null, h("span", { text }), https);
+  }
+
+  /** The login's website in the browser, where its password is changed: the first of its addresses that is one (Rust opens http and https only). */
+  async openSite(item) {
+    try {
+      const { urls } = await invoke("get_item", { id: item.id });
+      const at = websiteIndex(urls);
+      await invoke("open_item_url", { id: item.id, field: `url.${Math.max(0, at)}` });
+    } catch (e) {
+      if (this.hooks.onError) this.hooks.onError(e, () => this.openSite(item));
+      else toast(errorText(e), "error");
+    }
+  }
+
+  /** A part that is folded until asked for, and stays as it was left. */
+  folded(key, title, content) {
+    const el = h("details", { class: "more health-fold", open: this.unfolded.has(key) }, h("summary", { dataset: { keep: key } }, title, icon("chevronDown")), content);
+    el.addEventListener("toggle", () => { if (el.open) this.unfolded.add(key); else this.unfolded.delete(key); });
+    return el;
+  }
+
+  /** What would make sign-ins better, though no password is wrong: one row per login. */
+  tips(rows, duplicates) {
+    const count = rows.length + (duplicates.length ? 1 : 0);
+    if (!count) return null;
+    const row = ({ item, insecure, two_factor: two, passkey, no_password: none }) => {
+      const title = item.title || t("common.untitled");
+      const lines = [
+        insecure ? [t("health.no_https"), TEXT.insecure.info] : null,
+        none ? [t("health.no_password_row"), TEXT.no_password.info] : null,
+        two ? [[t("health.two_factor"), methodTexts(two.methods, 2).join(", ")].filter(Boolean).join(": "), TEXT.no_two_factor.info] : null,
+        passkey ? [t("health.passkey_row"), TEXT.passkeys.info] : null,
+      ].filter(Boolean);
+      return h("div", { class: "frow health-row" },
+        itemAvatar(item),
+        h("div", { class: "value" },
+          h("div", { class: "health-name" }, h("div", { class: "ellipsis health-title", text: title, title })),
+          h("ul", { class: "health-reasons" }, lines.map(([text, info]) => h("li", { title: info }, h("span", { text }))))),
+        h("div", { class: "actions" },
+          insecure && insecure.can_use_https ? h("button", { class: "btn small", type: "button", title: t("health.use_https_title"), text: t("health.use_https"), on: { click: () => this.useHttps(insecure) } }) : null,
+          two ? this.guideButton(two, "two_factor", t("health.two_factor_how")) : null,
+          passkey ? this.guideButton(passkey, "passkey", t("health.passkeys_how")) : null,
+          none ? h("button", { class: "btn small", type: "button", title: t("health.edit_title", { title }), on: { click: () => this.hooks.onEdit(item.id) } }, t("common.edit")) : null));
+    };
+    const twice = duplicates.length && this.hooks.onFindDuplicates
+      ? h("div", { class: "frow health-row" },
+          h("span", { class: "avatar" }, icon("merge")),
+          h("div", { class: "value" },
+            h("div", { class: "health-name health-title", text: tn("health.saved_twice", duplicates.length) }),
+            h("p", { class: "health-reasons", text: TEXT.duplicates.info })),
+          h("div", { class: "actions" }, h("button", { class: "btn small", type: "button", on: { click: () => this.hooks.onFindDuplicates() } }, t("health.duplicates_merge"))))
+      : null;
+    return this.folded("tips", t("health.section_count", { title: t("health.more_tips"), count: formatNumber(count) }), h("div", { class: "fields" }, twice, rows.map(row)));
+  }
+
+  /** Every check with what it looks for, and what it found. */
+  checks(list) {
+    return this.folded("checks", t("health.what_checked"), h("dl", { class: "health-checks" }, list.map((c) => [
+      h("dt", { text: TEXT[c.id].title }),
+      h("dd", {}, h("span", { text: TEXT[c.id].info }), " ", h("span", { class: "faint", text: c.count ? t("health.found_count", { count: formatNumber(c.count) }) : TEXT[c.id].none })),
+    ])));
   }
 
   guideButton(i, kind, label) {
@@ -300,44 +328,48 @@ export class HealthView {
     invoke("master_password_tip_dismiss").catch(() => {});
   }
 
-  breachCard() {
+  /**
+   * "Breach check": how the last one went, the button for the next, and the switch for the automatic ones. What is sent
+   * and what never is: behind "About the breach check", and in the notice before the first check. `lead`: nothing on the
+   * page comes before it, so its button is the filled one.
+   */
+  breachCheck(lead) {
     // A copy of Passyble without the network code can't check for breaches: no card at all.
     if (this.report && this.report.breach_check === false) return null;
     const card = this.card;
     const running = card.mode === "running";
     this.progressBar = h("div", { class: "progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", hidden: !running }, h("div", { class: "progress-bar" }));
-    this.progressText = h("span", { class: "faint" });
-    let stopped = null;
-    if (card.mode === "stopped" || card.mode === "failed") {
-      const reason = card.mode === "failed"
-        ? card.error
-        : card.reason === "locked" ? t("health.breach_stopped_locked") : t("health.breach_stopped_cancelled");
-      stopped = h("div", { class: "col grow" },
-        h("strong", { text: t("health.breach_stopped") }),
-        h("span", { class: card.mode === "failed" ? "error-text" : "faint", text: reason }));
-    }
+    const found = this.breaches ? [...this.breaches.values()].filter((n) => n > 0).length : 0;
+    const value = {
+      idle: () => t("settings.not_checked"),
+      running: () => "",
+      done: () => (found ? tn("health.breach_done_found", found) : t("health.breach_done_none")),
+      stopped: () => `${t("health.breach_stopped")}. ${card.reason === "locked" ? t("health.breach_stopped_locked") : t("health.breach_stopped_cancelled")}`,
+      failed: () => `${t("health.breach_stopped")}. ${card.error}`,
+    }[card.mode]();
     const button = running
-      ? h("button", { class: "btn", type: "button", on: { click: () => invoke("health_breach_cancel").catch(() => {}) } }, icon("close"), t("common.cancel"))
-      : h("button", { class: "btn primary", type: "button", disabled: !this.report.checked, on: { click: () => this.checkBreaches() } }, icon("shield"),
+      ? h("button", { class: "btn small", type: "button", dataset: { keep: "check" }, on: { click: () => invoke("health_breach_cancel").catch(() => {}) } }, t("common.cancel"))
+      : h("button", { class: `btn small${lead ? " primary" : ""}`, type: "button", dataset: { keep: "check" }, disabled: !this.report.checked, on: { click: () => this.checkBreaches() } },
         card.mode === "idle" ? t("health.check") : t("health.check_again"));
-    const about = h("button", { class: "btn ghost small", type: "button", on: { click: () => this.aboutBreachCheck() } }, icon("info"), t("health.notice_title"));
-    const section = h("div", { class: "col health-section breach-section" },
-      h("div", { class: "row health-section-head" }, h("div", { class: "section-title grow", text: t("health.breached_passwords") }), about),
-      h("div", { class: "faint", text: PRIVACY_NOTE }),
-      h("div", { class: "card col breach-card" },
-        h("div", { class: "row" }, stopped || this.progressText, h("span", { class: "spacer" }), button),
-        this.progressBar),
-      this.watchSwitch());
+    const row = settingsRow("shield", t("health.breach_check"), { value, info: t("health.privacy_note"), valueClass: card.mode === "failed" ? "warn" : "", control: button });
+    row.classList.add("breach-row");
+    this.progressText = row.valueEl;
+    row.querySelector(".set-text").append(this.progressBar, h("button", { class: "link", type: "button", text: t("health.notice_title"), on: { click: () => this.aboutBreachCheck() } }));
     if (running) this.showProgress();
-    return section;
+    return h("div", { class: "card set-card" }, row, this.watchSwitch());
   }
 
   /** "Check saved passwords for breaches automatically" (off by default): only the 5-character prefixes leave the PC. */
   watchSwitch() {
     const box = h("input", { type: "checkbox", checked: this.watch.enabled });
     box.addEventListener("change", () => this.setWatch(box));
-    return h("div", { class: "card set-card breach-watch" },
-      settingsRow("shield", t("breach_watch.switch"), { control: box, value: t("breach_watch.text"), info: t("breach_watch.info") }));
+    return settingsRow("sync", t("breach_watch.switch"), { control: box, value: this.watchValue(), info: t("breach_watch.info") });
+  }
+
+  /** What the automatic checks do, or when they last found something. */
+  watchValue() {
+    const last = Math.max(0, ...this.watch.found.map((f) => f.checked_at || 0));
+    return last ? t("breach_watch.found_on", { date: formatDate(last, { dateStyle: "medium" }) }) : t("breach_watch.text");
   }
 
   async setWatch(box) {
@@ -361,36 +393,13 @@ export class HealthView {
       const w = breachWatch(await invoke("breach_watch_status"));
       if (this.destroyed) return;
       this.watch = w;
+      if (this.report) await this.loadExtra(w.found.map((f) => f.id));
+      if (this.destroyed) return;
       if (this.report) this.render();
       this.markRead();
     } catch {
       // Locked meanwhile: the pane goes with the lock.
     }
-  }
-
-  /** "Found by automatic checks": items an automatic check found that the "Check passwords" results don't show. */
-  watchFound(list) {
-    if (!list.length) return null;
-    return h("div", { class: "col health-section", "data-check": "breach_watch" },
-      h("div", { class: "row health-section-head" },
-        h("div", { class: "section-title grow", text: t("health.section_count", { title: t("breach_watch.found_title"), count: formatNumber(list.length) }) })),
-      h("div", { class: "faint", text: t("breach_watch.found_info") }),
-      h("div", { class: "fields" }, list.map((f) => {
-        const title = f.title || t("common.untitled");
-        const when = f.checked_at ? t("breach_watch.found_on", { date: formatDate(f.checked_at, { dateStyle: "medium" }) }) : "";
-        const open = this.hooks.onOpen
-          ? h("button", { class: "btn small", type: "button", title: t("breach_watch.open_title", { title }), on: { click: () => this.hooks.onOpen(f.id) } }, icon("external"), t("common.open"))
-          : null;
-        return h("div", { class: "frow health-row" },
-          itemAvatar({ ...(this.allItems().find((i) => i.id === f.id) || { kind: "login" }), title }),
-          h("div", { class: "value" },
-            h("div", { class: "ellipsis health-title", text: title }),
-            when ? h("div", { class: "faint ellipsis", text: when }) : null,
-            h("div", { class: "health-chips" }, h("span", { class: "chip warn", text: breachText(f.count) }))),
-          h("div", { class: "actions" },
-            open,
-            h("button", { class: "btn small", type: "button", title: t("health.edit_title", { title }), on: { click: () => this.hooks.onEdit(f.id) } }, icon("edit"), t("common.edit"))));
-      })));
   }
 
   showProgress() {
@@ -414,14 +423,9 @@ export class HealthView {
     }
     // A new check, a stop or a lock: the earlier results are gone in the app too.
     this.breaches = null;
-    this.extra = new Map();
     if (card.mode === "done") {
       this.breaches = card.breaches;
-      const missing = [...this.breaches.entries()].filter(([, c]) => c > 0).map(([id]) => id);
-      if (missing.length) {
-        const all = await invoke("list_items").catch(() => []);
-        for (const it of all) if (missing.includes(it.id)) this.extra.set(it.id, { id: it.id, kind: it.kind, title: it.title, username: it.username, domain: it.site || "", site: it.site, score: 4, reuse_count: 1 });
-      }
+      if (this.report) await this.loadExtra([...card.breaches].filter(([, c]) => c > 0).map(([id]) => id));
       if (!quiet && was === "running" && card.failed) toast(tn("health.failed", card.failed), "error");
     }
     if (!this.destroyed && this.report) this.render();

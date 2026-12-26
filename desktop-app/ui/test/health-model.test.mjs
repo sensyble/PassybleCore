@@ -1,10 +1,12 @@
 // node --test Core/desktop-app/ui/test/*.test.mjs (Node 22 or later)
-// The pure part of Password health: the checks in order, their counts, "look fine" after a breach
-// check, what "Change to https" saves, when the master password tip shows.
+// Password health: one row per login with all its reasons, worst first, the tips, the checks in order, what "Change to
+// https" saves, when the master password tip shows.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { allBreaches, breachWatch, CHECKS, healthChecks, healthyCount, httpsChanges, masterTipDialog, methodText, methodTexts, problemIds, showMasterTip, toFixCount, watchOnly } from "../views/health-model.js";
+import { readFileSync } from "node:fs";
+
+import { allBreaches, breachWatch, CHECKS, fineCount, healthChecks, httpsChanges, masterTipDialog, methodText, methodTexts, passwordRows, showMasterTip, tipRows, websiteIndex } from "../views/health-model.js";
 
 const item = (id, extra = {}) => ({ id, title: id, username: "", domain: "", score: 3, reuse_count: 1, ...extra });
 
@@ -49,16 +51,85 @@ test("checks: the order, the counts, password problems first", () => {
   assert.deepEqual(legacy.map((c) => c.count), [0, 0, 0, 0, 0, 0, 0, 0, 0]);
 });
 
-test("look fine: breached items that looked fine no longer do", () => {
+const ids = (rows) => rows.map((r) => r.item.id);
+const reasons = (row) => row.reasons.map((r) => r.id);
+
+test("one row per login with all its reasons, worst first", () => {
+  const shop = item("shop", { title: "Shop", domain: "shop.example", score: 1 });
+  const mail = item("mail", { title: "Mail" });
+  const r = report({
+    checked: 10,
+    weak: [shop, item("weak", { score: 0 })],
+    reused: [[shop, mail]],
+    contains_name: [shop],
+    insecure: [{ ...shop, urls: ["http://shop.example"], can_use_https: true }],
+    old: [{ ...mail, password_changed_at: 5 }],
+  });
+  const rows = passwordRows(r, new Map([["shop", 9], ["strong", 40], ["fine", 0]]), (id) => (id === "strong" ? item("strong") : null));
+  assert.deepEqual(ids(rows), ["shop", "strong", "weak", "mail"], "in a breach, then weak, then reused; more reasons first");
+  assert.deepEqual(reasons(rows[0]), ["breached", "weak", "reused", "contains_name", "insecure"]);
+  assert.equal(rows[0].reasons[0].count, 9);
+  assert.deepEqual(rows[0].reasons[2].others.map((o) => o.id), ["mail"], "which login shares it");
+  assert.deepEqual(reasons(rows[3]), ["reused", "old"]);
+  assert.equal(fineCount(r, rows), 6);
+  assert.equal(fineCount({ checked: 1 }, rows), 0, "never below 0");
+  // Among breached ones the more reasons, then the more often seen.
+  assert.deepEqual(ids(passwordRows(report({ weak: [], reused: [], insecure: [] }), new Map([["a", 1], ["b", 7]]), (id) => item(id))), ["b", "a"]);
+});
+
+test("a find of the automatic checks is a reason like any other, and a login nobody knows makes no row", () => {
+  const watch = breachWatch({ enabled: true, found: [{ id: "weak", title: "Weak one", count: 4, checked_at: 1 }, { id: "gone", title: "", count: 1, checked_at: 1 }] });
+  const rows = passwordRows(report({ insecure: [] }), allBreaches(null, watch));
+  assert.deepEqual(ids(rows), ["weak", "r1", "r2"]);
+  assert.deepEqual(reasons(rows[0]), ["breached", "weak"]);
+  assert.equal(rows[0].item.title, "weak", "the report's entry, with its website and username");
+});
+
+test("a website without https is a tip while the password itself is fine", () => {
   const r = report();
-  assert.deepEqual([...problemIds(r)].sort(), ["http", "r1", "r2", "weak"]);
-  assert.equal(healthyCount(r, null), 2);
-  assert.equal(toFixCount(r, null), 4);
-  // "fine1" lacks 2FA (no problem); its breach makes it one more to fix. "weak" was already one.
-  const breaches = new Map([["fine1", 12], ["weak", 3], ["fine2", 0]]);
-  assert.equal(healthyCount(r, breaches), 1);
-  assert.equal(toFixCount(r, breaches), 5);
-  assert.equal(healthyCount({ ...r, healthy: 0 }, breaches), 0, "never below 0");
+  const rows = passwordRows(r, null);
+  assert.deepEqual(ids(rows), ["weak", "r1", "r2"]);
+  const tips = tipRows(r, rows);
+  assert.deepEqual(ids(tips), ["http", "empty", "fine1"]);
+  assert.ok(tips[0].insecure.can_use_https);
+  // On the list already: its row offers https there.
+  const both = report({ weak: [item("http", { score: 0 })] });
+  assert.ok(!ids(tipRows(both, passwordRows(both, null))).includes("http"));
+  // One row for a login with two tips.
+  const two = tipRows(report({ passkeys: [item("fine1", { docs_url: "https://x" })], insecure: [] }));
+  assert.deepEqual(two.map((x) => [x.item.id, !!x.two_factor, !!x.passkey]), [["empty", false, false], ["fine1", true, true]]);
+});
+
+test("the button leads to the first address that is a website; Rust opens http and https only", () => {
+  assert.equal(websiteIndex(["windows:putty.exe", "androidapp://x", "https://shop.example/login"]), 2);
+  assert.equal(websiteIndex(["shop.example"]), 0);
+  assert.equal(websiteIndex(["windows:a.exe"]), -1);
+  assert.equal(websiteIndex(null), -1);
+  const health = readFileSync(new URL("../views/health.js", import.meta.url), "utf8");
+  assert.match(health, /invoke\("open_item_url", \{ id: item\.id, field: `url\.\$\{/);
+  assert.doesNotMatch(health, /window\.open|href/);
+  const rust = readFileSync(new URL("../../src-tauri/src/commands.rs", import.meta.url), "utf8");
+  assert.match(rust, /pub fn open_item_url[\s\S]*?let url = web_address\(&url\)\.ok_or_else/);
+});
+
+test("Edit starts at the password, and the list comes back after it", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const vault = read("../views/vault.js");
+  assert.match(vault, /onEdit: \(id\) => this\.editById\(id, \{ focus: "password", after: \(\) => this\.openHealth\(\) \}\)/);
+  assert.match(read("../views/editor.js"), /this\.startAt === "password"[^\n]*\n\s+this\.password\.focus\(\);/);
+  // Asked again on the way (a lock, a failed read): the same edit.
+  assert.match(vault, /withUnlock\(\(\) => this\.edit\(item, kind, \{ draft, fill, focus, after \}\)\)/);
+  assert.match(read("../main.js"), /view\.loadHealth\(\)/, "changed in the browser: the row goes too");
+});
+
+test("what the breach check sends and never sends stays one click away, and comes before the first check", () => {
+  const health = readFileSync(new URL("../views/health.js", import.meta.url), "utf8");
+  assert.match(health, /info: t\("health\.privacy_note"\)/);
+  assert.match(health, /t\("health\.notice_title"\), on: \{ click: \(\) => this\.aboutBreachCheck\(\) \}/);
+  assert.match(health, /breachNoticeNeeded\(this\.report\) && !\(await this\.breachNotice\(\)\)\) return;/);
+  const en = JSON.parse(readFileSync(new URL("../i18n/en.json", import.meta.url), "utf8"));
+  assert.match(en["health.privacy_note"], /Only the first 5 characters[^.]*[\s\S]*your passwords never leave this PC\./);
+  assert.match(en["health.notice_text"], /never sends a password, a full hash, an email address, a username or a website/);
 });
 
 test("two-factor methods: names, known ones only, at most three", () => {
@@ -114,18 +185,10 @@ test("automatic breach checks: off unless Rust says on, found items with a count
   assert.deepEqual(w.found[2], { id: "a", title: "Mail", count: 3, checked_at: 10 });
 });
 
-test("automatic finds: shown once (the manual results win), counted with them", () => {
+test("every breach known: both checks together, the higher count wins", () => {
   const w = breachWatch({ enabled: true, found: [{ id: "weak", title: "W", count: 4, checked_at: 1 }, { id: "fine1", title: "F", count: 2, checked_at: 1 }] });
-  assert.deepEqual(watchOnly(w, null).map((f) => f.id), ["weak", "fine1"]);
-  assert.deepEqual(watchOnly(w, new Map([["fine1", 7]])).map((f) => f.id), ["weak"]);
-  assert.deepEqual(watchOnly(w, new Map([["fine1", 0]])).map((f) => f.id), ["weak", "fine1"], "a zero count isn't a find");
-
-  assert.equal(allBreaches(null, breachWatch(null)), null, "nothing known: the tiles stay as before");
+  assert.equal(allBreaches(null, breachWatch(null)), null);
   const known = allBreaches(new Map([["fine1", 7], ["r1", 0]]), w);
   assert.deepEqual([...known.entries()].sort(), [["fine1", 7], ["r1", 0], ["weak", 4]]);
-  const only = allBreaches(null, w);
-  assert.equal(only.get("fine1"), 2);
-  // "fine1" was counted fine by the report: an automatic find takes it off "look fine".
-  assert.equal(healthyCount(report(), only), 1);
-  assert.equal(toFixCount(report(), only), 5);
+  assert.equal(allBreaches(null, w).get("fine1"), 2);
 });

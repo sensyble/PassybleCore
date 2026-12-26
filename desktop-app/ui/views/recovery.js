@@ -245,7 +245,7 @@ export function openForgotVaultDialog(vault, { onUnlocked = () => {}, onHello = 
   };
   const ways = {
     code: () => choice("key", t("forgot.my_code"), t("forgot.my_code_text"), go(() => openRecoveryUnlockDialog(vault, { onUnlocked }))),
-    hello: () => choice("hello", t("forgot.hello"), t("forgot.hello_text"), go(onHello)),
+    hello: () => choice("hello", t("settings.windows_hello"), t("forgot.hello_text"), go(onHello)),
     admin: () => choice("lifeBuoy", t("forgot.team_admin"), t("forgot.team_admin_text"), go(() => openAdminRecoveryDialog(team, { onUnlocked }))),
     none: () => choice("alert", t("forgot.none"), t("forgot.none_text"), lost),
   };

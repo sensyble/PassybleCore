@@ -414,6 +414,7 @@ function vaultChanged() {
   if (view && view.reload) view.reload({ quiet: true });
   if (view && view.loadPins) view.loadPins();
   if (view && view.loadFinds) view.loadFinds();
+  if (view && view.loadHealth) view.loadHealth();
   if (view && view.loadGenerated) view.loadGenerated();
 }
 listen("vault-changed", vaultChanged);

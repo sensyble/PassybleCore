@@ -3167,9 +3167,10 @@ export class VaultView {
     }
   }
 
-  /** `draft`: the draft of a new item to go on with; `fill`: a new item's first values. An item's own draft is always gone on with. */
-  async edit(item, kind = "login", { draft = null, fill = null } = {}) {
-    if (this.locked) return this.withUnlock(() => this.edit(item, kind, { draft, fill }));
+  /** `draft`: the draft of a new item to go on with; `fill`: a new item's first values; `focus`: the field to start in ("password");
+   * `after`: the page that comes back once it is saved or cancelled, instead of the item. An item's own draft is always gone on with. */
+  async edit(item, kind = "login", { draft = null, fill = null, focus = null, after = null } = {}) {
+    if (this.locked) return this.withUnlock(() => this.edit(item, kind, { draft, fill, focus, after }));
     let shown = null;
     if (item && item.id) {
       // Read again: the first write of this edit would replace a draft that isn't known here yet.
@@ -3187,7 +3188,7 @@ export class VaultView {
       try {
         [item, shown] = await Promise.all([invoke("get_item_for_edit", { id: item.id }), invoke("get_item", { id: item.id })]);
       } catch (e) {
-        this.failed(e, () => this.edit(original));
+        this.failed(e, () => this.edit(original, kind, { focus, after }));
         return;
       }
       // Meanwhile the user opened something else, or a second Edit got here first.
@@ -3211,8 +3212,14 @@ export class VaultView {
           this.reload();
           return;
         }
-        this.selectedId = saved.id;
         this.editor = null;
+        if (after) {
+          this.selectedId = null;
+          this.reload();
+          after();
+          return;
+        }
+        this.selectedId = saved.id;
         this.showDetail(saved);
         this.focusList();
         const added = !(item && item.id);
@@ -3234,6 +3241,10 @@ export class VaultView {
       onCancel: () => {
         const filesChanged = !!(this.editor && this.editor.filesChanged);
         this.editor = null;
+        if (after) {
+          after();
+          return;
+        }
         // The detail view's copy, never the editor's (which holds the card number and codes).
         if (shown && filesChanged) this.refreshAfterFiles(shown.id, shown);
         else if (shown) this.showDetail(shown);
@@ -3243,6 +3254,7 @@ export class VaultView {
       },
     }, {
       kind,
+      focus,
       tags: this.tagFilter ? [this.tagFilter] : [],
       vaults: this.openVaults,
       vault: (opened && saveVaultChoices(this.openVaults).some((v) => v.id === opened.summary.vault_id) && opened.summary.vault_id)
@@ -3628,8 +3640,8 @@ export class VaultView {
     this.mode = "health";
     this.healthView = new HealthView(this.pane, {
       onClose: () => { this.healthView = null; this.closePage(); },
-      onEdit: (id) => this.editById(id),
-      onOpen: (id) => this.showItem(id),
+      // The form at its password; saved or not, the list of passwords to change comes back.
+      onEdit: (id) => this.editById(id, { focus: "password", after: () => this.openHealth() }),
       onFindDuplicates: () => this.showImport({ duplicates: true }),
       onRead: () => this.loadFinds(),
       onError: (e, retry) => this.failed(e, retry),
@@ -3644,7 +3656,12 @@ export class VaultView {
     openExportDialog({ onError: (e, retry) => this.failed(e, retry) });
   }
 
-  async editById(id) {
+  /** Password health, after something else changed the vault: a password changed in the browser leaves its list. */
+  loadHealth() {
+    if (this.healthView && !this.locked) this.healthView.load();
+  }
+
+  async editById(id, options = {}) {
     const { mode } = this;
     this.filter = "all";
     this.tagFilter = null;
@@ -3654,7 +3671,7 @@ export class VaultView {
     if (this.destroyed || this.mode !== mode) return;
     this.selectedId = id;
     this.renderList();
-    this.edit({ id });
+    this.edit({ id }, "login", options);
   }
 
   leavePane() {

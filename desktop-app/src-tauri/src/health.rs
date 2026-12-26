@@ -17,6 +17,7 @@
 //! list entry on this PC), and the report says `master_password_tip` until Dismissed.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
@@ -512,6 +513,7 @@ pub async fn health_breach_check(app: AppHandle) -> Res<Value> {
     // Off the UI thread: reading the items and hashing every password.
     let (groups, total) = blocking(move || {
         let vault = app_state(&prep).vault()?;
+        READ_AT.store(crate::vaults::now_ms(), Ordering::Relaxed);
         // The passwords are hashed here and dropped with the items: the job keeps only the hashes.
         let items = vault.items();
         Ok(prefix_groups(
@@ -538,10 +540,28 @@ pub async fn health_breach_check(app: AppHandle) -> Res<Value> {
     Ok(status_json(&now))
 }
 
+/// When the passwords of the last check were read (unix ms).
+static READ_AT: AtomicI64 = AtomicI64::new(0);
+
+/// `results` without the passwords that are no longer the ones checked: changed since `read_at`, or gone (`changed_at`
+/// answers `None`). A login whose breached password was replaced isn't in a breach any more.
+fn still_checked(results: Vec<(String, u64)>, read_at: i64, changed_at: impl Fn(&str) -> Option<i64>) -> Vec<(String, u64)> {
+    results
+        .into_iter()
+        .filter(|(id, _)| changed_at(id).is_some_and(|at| at <= read_at))
+        .collect()
+}
+
 /// The check's state, for Password health when it opens.
 #[tauri::command]
-pub fn health_breach_status() -> Value {
-    status_json(&JOB.state())
+pub fn health_breach_status(state: State<'_, std::sync::Arc<AppState>>) -> Value {
+    let mut job = JOB.state();
+    if let (JobState::Done { results, .. }, Some(vault)) = (&mut job, state.agent().and_then(|a| a.peek_vault())) {
+        *results = still_checked(std::mem::take(results), READ_AT.load(Ordering::Relaxed), |id| {
+            vault.get(id.to_string()).map(|i| i.password_changed_at)
+        });
+    }
+    status_json(&job)
 }
 
 #[tauri::command]
@@ -613,6 +633,18 @@ mod tests {
         pass_core::MasterPasswordContext {
             names: crate::commands::vault_entry_names(entry),
         }
+    }
+
+    #[test]
+    fn a_password_changed_after_the_check_is_no_longer_in_a_breach() {
+        let results = vec![("same".to_string(), 9), ("new".to_string(), 4), ("gone".to_string(), 2), ("old".to_string(), 0)];
+        let changed = |id: &str| match id {
+            "same" => Some(100),
+            "new" => Some(101),
+            "old" => Some(0),
+            _ => None,
+        };
+        assert_eq!(still_checked(results, 100, changed), [("same".to_string(), 9), ("old".to_string(), 0)]);
     }
 
     #[test]

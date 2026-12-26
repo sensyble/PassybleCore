@@ -1,5 +1,5 @@
-// The pure part of Password health (views/health.js): which checks found something, in which order, and the
-// "look fine" count after a breach check. No DOM, no Tauri (test/health-model.test.mjs). Password problems
+// The pure part of Password health (views/health.js): one row per login with everything that is wrong with its password,
+// worst first, the tips, and which checks found something. No DOM, no Tauri (test/health-model.test.mjs). Password problems
 // count against "look fine"; the account checks (two-step sign-in, no password, duplicates, passkeys) are listed but don't.
 
 import { t, tn } from "../i18n.js";
@@ -17,23 +17,6 @@ export const CHECKS = [
   { id: "duplicates", problem: false },
   { id: "passkeys", problem: false },
 ];
-
-export function problemIds(report) {
-  const ids = new Set();
-  for (const list of [report.weak, report.reused.flat(), report.old, report.contains_name || [], report.insecure || []]) {
-    for (const i of list) ids.add(i.id);
-  }
-  return ids;
-}
-
-/** The report's "look fine" count, less items a breach check found that the report counted as fine. `breaches`: item id → count (null before a check). */
-export function healthyCount(report, breaches) {
-  if (!breaches) return report.healthy;
-  const flagged = problemIds(report);
-  let n = report.healthy;
-  for (const [id, count] of breaches) if (count > 0 && !flagged.has(id)) n -= 1;
-  return Math.max(0, n);
-}
 
 /**
  * Each check with what it found: `{ id, problem, count, items }` in [CHECKS] order. `items` are items, or
@@ -61,10 +44,6 @@ export function healthChecks(report, breachedItems = null) {
     out.push({ ...check, count, items });
   }
   return out;
-}
-
-export function toFixCount(report, breaches) {
-  return Math.max(0, report.checked - healthyCount(report, breaches));
 }
 
 const METHOD = {
@@ -152,16 +131,9 @@ export function healthButtonLabel(unread) {
   return unread > 0 ? tn("health.title_new", unread) : t("health.title");
 }
 
-/** The automatic checks' finds that the "Check passwords" results don't list already (`breaches`: item id → count, or null). */
-export function watchOnly(watch, breaches) {
-  const found = (watch && watch.found) || [];
-  if (!breaches) return found;
-  return found.filter((f) => !((breaches.get(f.id) || 0) > 0));
-}
-
 /**
  * Every breach known: the last "Check passwords" results with the automatic checks' finds added (the
- * higher count wins). Null when neither found anything and no check ran, so the tiles stay as before.
+ * higher count wins). Null when neither found anything and no check ran.
  */
 export function allBreaches(breaches, watch) {
   const found = (watch && watch.found) || [];
@@ -169,4 +141,68 @@ export function allBreaches(breaches, watch) {
   const out = new Map(breaches || []);
   for (const f of found) out.set(f.id, Math.max(out.get(f.id) || 0, f.count));
   return out;
+}
+
+// Worst first: a password that is out there, one that is guessed, one that opens several accounts.
+const WORST = ["breached", "weak", "reused", "contains_name", "insecure", "old"];
+
+/**
+ * The passwords to change: one row per login, `{ item, reasons }`, worst first, its reasons too. A reason: `{ id }` with
+ * what it needs to be said: `count` (breached), `score` (weak), `others` (reused: the logins that share it), `changed_at`
+ * (old), `can_use_https` (insecure: a login with nothing else wrong is a tip, its password can stay). `breaches`: item id → count or null (`allBreaches`); `known(id)`: a login the report
+ * doesn't list (strong, unique and recent, but in a breach).
+ */
+export function passwordRows(report, breaches, known = () => null) {
+  const rows = new Map();
+  const add = (item, reason) => {
+    if (!item || !item.id) return;
+    const row = rows.get(item.id) || { item, reasons: [] };
+    if (!row.reasons.some((r) => r.id === reason.id)) row.reasons.push(reason);
+    // The fuller entry: an automatic find knows a title only.
+    if (!row.item.domain && item.domain) row.item = item;
+    rows.set(item.id, row);
+  };
+  for (const i of report.weak || []) add(i, { id: "weak", score: i.score });
+  for (const group of report.reused || []) for (const i of group) add(i, { id: "reused", others: group.filter((o) => o.id !== i.id) });
+  for (const i of report.contains_name || []) add(i, { id: "contains_name" });
+  for (const i of report.insecure || []) add(i, { id: "insecure", can_use_https: !!i.can_use_https, urls: i.urls || [] });
+  for (const i of report.old || []) add(i, { id: "old", changed_at: i.password_changed_at });
+  const other = [...(report.no_two_factor || []), ...(report.passkeys || [])];
+  for (const [id, count] of breaches || []) {
+    if (count > 0) add((rows.get(id) || {}).item || other.find((i) => i.id === id) || known(id), { id: "breached", count });
+  }
+  const rank = (reason) => WORST.indexOf(reason.id);
+  const list = [...rows.values()].filter((row) => row.reasons.some((r) => r.id !== "insecure"));
+  for (const row of list) row.reasons.sort((a, b) => rank(a) - rank(b));
+  const worst = (row) => rank(row.reasons[0]);
+  return list.sort((a, b) => worst(a) - worst(b)
+    || b.reasons.length - a.reasons.length
+    || (b.reasons[0].count || 0) - (a.reasons[0].count || 0)
+    || (a.reasons[0].score || 0) - (b.reasons[0].score || 0)
+    || String(a.item.title || "").localeCompare(String(b.item.title || "")));
+}
+
+/** "Look fine" beside the list: the logins checked that aren't on it. */
+export const fineCount = (report, rows) => Math.max(0, report.checked - rows.length);
+
+/**
+ * The tips, one row per login: `{ item, insecure, no_password, two_factor, passkey }`, each the report's entry or null.
+ * `rows`: the passwords to change, whose rows offer https themselves.
+ */
+export function tipRows(report, rows = []) {
+  const listed = new Set(rows.map((r) => r.item.id));
+  const tips = new Map();
+  const insecure = (report.insecure || []).filter((i) => !listed.has(i.id));
+  for (const [name, list] of [["insecure", insecure], ["no_password", report.no_password], ["two_factor", report.no_two_factor], ["passkey", report.passkeys]]) {
+    for (const i of list || []) {
+      if (!tips.has(i.id)) tips.set(i.id, { item: i, insecure: null, no_password: null, two_factor: null, passkey: null });
+      tips.get(i.id)[name] = i;
+    }
+  }
+  return [...tips.values()];
+}
+
+/** Which of a login's addresses is a website to open (`open_item_url` takes `url.<index>`, http and https only), or -1. */
+export function websiteIndex(urls) {
+  return (urls || []).findIndex((u) => /^\s*(https?:\/\/|[^:/\s]+\.[^:/\s]+)/i.test(String(u)));
 }

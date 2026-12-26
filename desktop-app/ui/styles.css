@@ -1062,7 +1062,7 @@ button.tag-chip { padding-right: 12px; }
 .header-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--r-control); background: var(--accent-soft); color: var(--accent); flex: none; }
 .header-icon svg { width: 22px; height: 22px; }
 
-.trash-row, .health-row { align-items: center; min-height: 64px; gap: 12px; }
+.trash-row { align-items: center; min-height: 64px; gap: 12px; }
 .trash-row .value, .health-row .value { padding: 0; }
 .trash-title, .health-title { font-weight: 600; }
 .trash-tools { display: flex; flex-direction: column; gap: 10px; }
@@ -1074,15 +1074,8 @@ button.tag-chip { padding-right: 12px; }
 .trash-empty { height: auto; padding: var(--sp-6) 0; }
 
 .import-stat.bad .n { color: var(--text); }
-.health-chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
-.health-chips .chip, .reused-group .chip { padding: 0 7px; font-size: var(--fs-badge); line-height: 18px; white-space: nowrap; }
 .reused-head { padding: 8px 0 0; }
-.breach-card .t { font-weight: 600; }
-.breach-card .progress { max-width: 100%; }
-.health-section-head { align-items: center; gap: var(--sp-2); }
-.health-section-head .section-title { margin-top: 0; }
 .health .section-title { font-size: var(--fs-section); letter-spacing: -0.02em; }
-.health-clean { gap: 4px; }
 
 .export-formats { display: flex; flex-direction: column; gap: 2px; }
 .export-format { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 8px 14px; border: 0; border-radius: var(--r-control); background: transparent; text-align: left; white-space: normal; cursor: default; }
@@ -1205,11 +1198,6 @@ svg.qr { display: block; width: 184px; height: 184px; }
 .pointed-out { background: var(--fill-selected); border-radius: var(--r-control); outline: none; }
 .set-row[tabindex="-1"]:focus { outline: none; }
 .set-size { font-family: var(--font); }
-.health-row .health-chips { justify-content: flex-start; margin-top: 6px; }
-.health-row .health-chips:empty { display: none; }
-.health-row { align-items: flex-start; }
-.health-row > .avatar { margin-top: 2px; }
-.health-row .actions { align-self: center; }
 .editor-card > .col { gap: 16px; }
 .hint-row { display: inline-flex; align-items: center; gap: 4px; }
 /* First run: tile titles take two lines so the tiles line up; one left edge for the foot. */
@@ -1250,8 +1238,6 @@ body:has(.app:not(.start)) #toasts { left: calc(var(--side-w) + (100vw - var(--s
 .totp-popup .totp .ring { width: 22px; height: 22px; }
 .set-intro { margin: -4px 0 2px; font-size: var(--fs-body); line-height: 1.45; color: var(--text-2); }
 .health-section { gap: 10px; }
-.health-section > .faint { margin: -4px 0 2px; font-size: var(--fs-body); line-height: 1.45; color: var(--text-2); }
-.health-stats .import-stat.bad .n { color: var(--text); }
 .howto-path { font-size: var(--fs-secondary); line-height: 1.45; }
 .pane-inner > .settings:not([hidden]):has(.gen-save) { flex: 1; }
 .settings > .col:has(> .gen-save) { flex: 1; }
@@ -1300,7 +1286,6 @@ label.set-row:has(input:disabled):hover { background: transparent; }
 .pane-inner:is(.settings-view, .import, .health, .trash) > .pane-header { margin-bottom: calc(var(--page-title-gap) - 16px); }
 .settings { gap: var(--section-gap); }
 :not(.settings, .set-section) > .set-group + .set-group { margin-top: calc(var(--section-gap) - 8px); }
-.health-body { gap: var(--section-gap); }
 .page-lead { margin: 0; }
 .settings > .page-lead + .set-group { margin-top: calc(24px - var(--section-gap)); }
 :is(.onboard, .unlock) .field > label, .onboard .label { color: var(--text); font-weight: 600; }
@@ -1329,10 +1314,6 @@ label.set-row:has(input:disabled):hover { background: transparent; }
 .pane-inner.import > .pane-header { margin-bottom: calc(var(--page-title-gap) - var(--section-gap)); }
 .pane-inner.import > .set-group + .set-group { margin-top: 0; }
 .pane-inner.health > .pane-header { margin-bottom: calc(var(--page-title-gap) - 16px); }
-.health-section-head { margin-top: 0; }
-.health-stats .import-stat .n { color: var(--text); }
-.health-stats .import-stat .faint { color: var(--text-3); font-size: var(--fs-caption); }
-.breach-card .faint { font-size: var(--fs-secondary); line-height: 1.45; color: var(--text-2); }
 .btn.choice.big.recommended:hover { background: color-mix(in srgb, var(--surface-3), var(--text) 5%); }
 .prompt .actions > .btn:not(.primary) { flex: none; }
 /* Three answers that don't fit in a row: one under the other, all as wide as the window. */
@@ -1375,11 +1356,7 @@ label.set-row:has(input:disabled):hover { background: transparent; }
 .mono, code, kbd, .totp .code, .generator .preview { font-weight: 400; font-synthesis: none; }
 textarea.input { resize: none; field-sizing: content; min-height: 72px; max-height: 260px; }
 textarea.input.note-body { min-height: 240px; max-height: none; }
-.health-stats .import-stat .n { font-weight: 700; }
-.health-stats .import-stat.bad .faint { color: var(--text-3); font-weight: 400; }
-.breach-section .breach-card { padding: 14px 20px; }
-.breach-section .breach-card .faint:empty { display: none; }
-.set-intro, .health-section > .faint { max-width: 560px; }
+.set-intro { max-width: 560px; }
 .howto-path { max-width: 600px; }
 .app:has(.pane .pane-inner:is(.import, .health, .trash)) .sidebar-bottom > .nav-settings { background: var(--surface-3); color: var(--text); }
 .app:has(.pane .pane-inner:is(.import, .health, .trash)) .sidebar-bottom > :is(.nav-import, .nav-more) { background: transparent; color: var(--text-2); }
@@ -1401,7 +1378,6 @@ p, .hint, .set-sub, .set-intro, .choice-text, .faint { text-wrap: pretty; }
 .onboard .google-note { justify-content: center; text-align: center; }
 .note-line > :is(span, div) { flex: 1; min-width: 0; }
 .sidebar-bottom.stack { height: auto; padding: 12px 16px 16px; }
-.breach-section .breach-card > .row { flex-direction: row-reverse; justify-content: flex-end; }
 
 .app-version-bar { height: 44px; border-radius: 0; padding: 0 16px; flex-wrap: nowrap; }
 .app-version-bar > .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1859,3 +1835,30 @@ p > .block, .set-sub > .block { display: block; }
 .account-devices > .set-group + .set-group { margin-top: 0; }
 .account-devices .card:has(> .empty-note) { padding: 24px; }
 .lost-device { padding: 8px 16px 14px; }
+
+/* Password health: one login per row. Name and buttons on one line, why under them, all by the pane's own width. */
+.health-body { gap: 32px; container-type: inline-size; }
+.health-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 14px 0; }
+.health-row > .avatar { align-self: start; }
+.health-row > .value { display: contents; }
+.health-row .health-name { min-width: 0; }
+.health-row .actions { grid-area: 1 / 3; gap: var(--sp-2); }
+.health-row .health-main { max-width: 260px; min-width: 0; }
+.health-row .health-name > .faint { white-space: nowrap; }
+.health-reasons { grid-column: 2 / -1; list-style: none; margin: 6px 0 0; padding: 0; font-size: var(--fs-secondary); line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+.health-reasons > li { display: inline; }
+.health-reasons > li:not(:last-child)::after { content: " \00b7  "; font-weight: 400; color: var(--text-2); }
+.health-reasons > .worst { color: var(--text); font-weight: 600; }
+.health-reasons > .worst > svg { width: 14px; height: 14px; margin-inline-end: 6px; vertical-align: -2px; }
+.health-reasons .link { margin-inline-start: 6px; font-size: inherit; }
+@container (max-width: 480px) {
+  .health-row .actions { grid-area: 3 / 2 / auto / -1; justify-content: flex-start; flex-wrap: wrap; margin-top: 10px; }
+}
+.health-summary { margin: 0; font-size: var(--fs-secondary); color: var(--text-2); }
+.health-fine { padding: 24px; }
+.breach-row .set-text > .link { align-self: flex-start; margin-top: 4px; font-size: var(--fs-secondary); }
+.breach-row .progress { margin-top: 6px; }
+.health-fold { margin-top: -12px; }
+.health-checks { margin: 10px 0 0; display: grid; gap: 2px; }
+.health-checks dt { font-weight: 600; }
+.health-checks dd { margin: 0 0 10px; color: var(--text-2); }

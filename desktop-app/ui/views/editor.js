@@ -487,6 +487,7 @@ export class Editor {
     this.saveChoices = item ? [] : saveVaultChoices(options.vaults || []);
     this.saveVault = options.vault || (this.saveChoices[0] && this.saveChoices[0].id) || null;
     this.detailsShown = detailsOpen(this.item);
+    this.startAt = options.focus || null;
     this.dirty = false;
     // Files added, renamed or removed here: they are saved at once (not with Save), so Cancel shows them too.
     this.filesChanged = false;
@@ -841,7 +842,10 @@ export class Editor {
     if (it.totp) this.checkTotp();
     if (it.card && it.card.number) this.checkCard();
     if (it.password) this.checkPassword();
-    this.title.focus();
+    if (this.startAt === "password" && this.password && !this.password.closest("[hidden]")) {
+      this.password.focus();
+      this.password.select();
+    } else this.title.focus();
   }
 
   renderCard(mark) {

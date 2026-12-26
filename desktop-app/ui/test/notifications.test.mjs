@@ -32,7 +32,7 @@ test("a notification's text takes no name, title, vault or website", () => {
 
 test("Password health counts as read only while somebody is in front of it", () => {
   const health = read("../views/health.js");
-  const mark = health.slice(health.indexOf("async markRead()"), health.indexOf("breachedItems()"));
+  const mark = health.slice(health.indexOf("async markRead()"), health.indexOf("async loadExtra("));
   assert.match(mark, /!document\.hasFocus\(\)\) return;[\s\S]*invoke\("breach_watch_read"\)/);
   assert.match(health, /addEventListener\("focus", this\.onFocus\)/);
   assert.match(health, /removeEventListener\("focus", this\.onFocus\)/);

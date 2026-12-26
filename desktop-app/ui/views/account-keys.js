@@ -325,7 +325,7 @@ export function openForgotDialog({ email = "", kept = false, onUnlocked = null }
     fields.first.focus();
   };
   const ways = {
-    this_pc: () => choice("hello", t("forgot.this_pc"), t("account_keys.forgot_device_text"), withDevice),
+    this_pc: () => choice("hello", t("account_keys.forgot_device"), t("account_keys.forgot_device_text"), withDevice),
     code: () => choice("key", t("forgot.kit_or_code"), t("account_keys.forgot_code_text"), withCode),
     // The other device hands over the account key. Kept here, it also lets the user choose a new password at once.
     other_device: () => choice("phoneApp", t("forgot.other_device"), t("forgot.other_device_text"), () => {
