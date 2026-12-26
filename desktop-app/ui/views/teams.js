@@ -920,6 +920,10 @@ export class TeamsView {
       valueTitle: m.added_at ? formatDateTime(m.added_at) : null,
       info: m.fingerprint ? t("teams.member_fingerprint", { fingerprint: fingerprintText(m.fingerprint) }) : null,
     }));
+    // Access is the Team's to give: its owner and admins change it, in the same table as on the Team's page.
+    if (info.can_manage && org && isOrgManager(org.role)) {
+      memberRows.push(h("div", { class: "set-row set-actions-row" }, h("span", { class: "spacer" }), rowButton(t("teams.change_access"), (e) => this.changeAccess(ref, org, e.currentTarget))));
+    }
     const pending = (info.pending || []).map((p) => settingsRow("clock", this.nameOf(p.account), {
       value: [p.reason || "", p.since ? agoText(p.since) : ""].filter(Boolean).join(" · "),
       valueClass: "warn",
@@ -1042,6 +1046,24 @@ export class TeamsView {
       control: h("button", { class: "btn small", type: "button", on: { click: () => this.hooks.onPin(ref.id, !pinned) } },
         icon(pinned ? "pinOff" : "pin"), t(pinned ? "vault.unpin" : "vault.pin")),
     });
+  }
+
+  async changeAccess(ref, org, button) {
+    button.disabled = true;
+    const admin = new OrgAdminView(h("div"), org, {
+      me: this.overview && this.overview.account_id,
+      onChanged: () => this.afterChange(),
+      onError: (e, retry) => this.failed(e, retry),
+    }, { dialogOnly: true });
+    try {
+      await admin.changeAccess(ref.id);
+      if (!this.destroyed && this.page === "vault" && this.vaultRef === ref) this.showVault(ref, { quiet: true });
+    } catch (e) {
+      this.failed(e, () => this.changeAccess(ref, org, button));
+    } finally {
+      admin.destroy();
+      button.disabled = false;
+    }
   }
 
   /** "Upgrade now": quantum-resistant at once, after a confirmation naming the members who lose access. */

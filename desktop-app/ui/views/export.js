@@ -9,7 +9,6 @@ import { newPasswordFields } from "./signin.js";
 import { exportAllowed } from "./teams-model.js";
 import { exportFormats, exportMessages, exportNeeds } from "./export-model.js";
 
-const FORMATS = exportFormats();
 
 let uid = 0;
 
@@ -60,7 +59,7 @@ export function openExportDialog(options = {}) {
     .catch(() => {});
 
   let fields = null;
-  const renderChoices = () => mount(choices, FORMATS.map(([key, label, text]) => {
+  const renderChoices = () => mount(choices, exportFormats(protect).map(([key, label, text]) => {
     const on = key === format;
     return h("button", {
       class: `export-format${on ? " on" : ""}`,
@@ -71,7 +70,9 @@ export function openExportDialog(options = {}) {
       on: { click: () => { format = key; renderChoices(); renderDetail(); focusChoice(); } },
     }, h("span", { class: "merge-radio", "aria-hidden": "true" }, on ? icon("check") : null),
       // Only the picked format is explained: five explanations pushed the fields below out of a small window.
-      h("span", { class: "col grow" }, h("span", { class: "t", text: label }), on ? h("span", { class: "faint", text }) : null));
+      h("span", { class: "col grow" },
+        // Said before anybody picks it.
+        h("span", { class: "t" }, label, exportNeeds(key, protect) === "plain" ? h("span", { class: "chip", text: t("export.not_encrypted") }) : null), on ? h("span", { class: "faint", text }) : null));
   }));
   const focusChoice = () => {
     const on = choices.querySelector(".export-format.on");
@@ -85,6 +86,7 @@ export function openExportDialog(options = {}) {
       const box = h("input", { type: "checkbox", checked: protect });
       box.addEventListener("change", () => {
         protect = box.checked;
+        renderChoices();
         renderDetail();
         const again = detail.querySelector("input[type=checkbox]");
         if (again) again.focus();

@@ -4,11 +4,11 @@
 
 import { t, tn } from "../i18n.js";
 
-/** The formats in the order shown: `[key, label, text]`. */
-export function exportFormats() {
+/** The formats in the order shown: `[key, label, text]`. `protect`: the export with files has a password. */
+export function exportFormats(protect = true) {
   return [
     ["encrypted", t("export.encrypted"), t("export.encrypted_text")],
-    ["archive", t("export.archive"), t("export.archive_text")],
+    ["archive", t(protect ? "export.archive" : "export.archive_plain"), t("export.archive_text")],
     ["json", t("export.json"), t("export.json_text")],
     ["csv", t("export.csv"), t("export.csv_text")],
     ["cxf", t("export.cxf"), t("export.cxf_text")],

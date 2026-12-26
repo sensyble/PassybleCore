@@ -1859,6 +1859,12 @@ p > .block, .set-sub > .block { display: block; }
 .health-checks dt { font-weight: 600; }
 .health-checks dd { margin: 0 0 10px; color: var(--text-2); }
 
+/* A Team's policies: the Save bar stays in sight, on the Team's other pages too while something is unsaved. */
+.policy-bar { margin-top: var(--sp-4); }
+.policy-note { color: var(--text); font-weight: 500; }
+.export-format .t { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.export-format .chip { padding: 0 8px; font-size: var(--fs-badge); line-height: 18px; font-weight: 500; }
+
 /* Import, first page: where the passwords are now, then the steps from there. */
 .import-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: var(--sp-2); }
 .import-app { justify-content: center; min-width: 0; min-height: var(--h-control); padding: 6px 12px; border-radius: var(--r-control); white-space: normal; overflow-wrap: anywhere; }

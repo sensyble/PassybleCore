@@ -62,7 +62,8 @@ export class OrgAdminView {
   /**
    * `org`: `account_status().orgs[]`. `hooks`: `me` (the user's account id), `onChanged()`, `onLeft()`, `onOpenItem(id)`,
    * `onSections(sections, current)` (`[{ key, label }]`, for the sidebar), `onError(e, retry)`. `options.confirm`: an
-   * account to open the confirmation for once loaded; `options.section`: the section shown first.
+   * account to open the confirmation for once loaded; `options.section`: the section shown first. `options.dialogOnly`:
+   * no page, only its dialogs over another one (`changeAccess`).
    */
   constructor(el, org, hooks, options = {}) {
     this.el = el;
@@ -74,8 +75,17 @@ export class OrgAdminView {
     this.events = [];
     this.next = null;
     this.running = new Set();
+    if (options.dialogOnly) return;
     mount(el, loadingRow());
     this.reload();
+  }
+
+  /** Who has access to shared vault `id`, over the page that is open: the same table as under Shared vaults. */
+  async changeAccess(id) {
+    this.data = await this.load();
+    const v = this.data.vaults.find((x) => vaultId(x) === id && x.access);
+    if (!v) throw new Error(t("errors.teams_access_changed"));
+    await this.accessMatrix([v]);
   }
 
   /** Whether the policies were changed and not saved. */
@@ -224,7 +234,7 @@ export class OrgAdminView {
       recovery ? ["recovery", t("admin.recovery"), [this.recoveryGroup()]] : null,
       ["activity", t("admin.activity"), [this.activityGroup()]],
     ].filter(Boolean).map(([key, label, groups]) => ({ key, label, el: h("div", { class: "settings", dataset: { section: key } }, groups) }));
-    mount(this.el, this.sections.map((s) => s.el));
+    mount(this.el, this.sections.map((s) => s.el), this.policyBar());
     this.showSection(this.sectionKey, { quiet: true });
   }
 
@@ -238,6 +248,45 @@ export class OrgAdminView {
     for (const s of list) s.el.hidden = s.key !== current;
     // Drawn again after a change: the page stays where it was scrolled to.
     if (this.hooks.onSections) this.hooks.onSections(list.map(({ key: k, label }) => ({ key: k, label })), current, { stay: quiet && same });
+    this.paintPolicyBar();
+  }
+
+  /**
+   * The policies' Save bar, always in sight: nothing applies before Save. Quiet on their page until something changed;
+   * with unsaved changes it comes along to the Team's other pages and says where they are.
+   */
+  policyBar() {
+    this.policyNote = h("span", { class: "policy-note", role: "status" });
+    this.policyDiscard = h("button", { class: "btn", type: "button", text: t("editor.discard_confirm"), on: { click: () => {
+      this.policyEdit = null;
+      this.render();
+    } } });
+    this.policySave = h("button", { class: "btn primary", type: "button", text: t("admin.policy_save"), on: { click: () => this.savePolicies() } });
+    return this.policyFoot = h("div", { class: "row sticky-actions policy-bar", hidden: true }, this.policyNote, h("span", { class: "spacer" }), this.policyDiscard, this.policySave);
+  }
+
+  paintPolicyBar() {
+    if (!this.policyFoot) return;
+    const here = this.sectionKey === "policies";
+    const unsaved = this.unsaved();
+    this.policyFoot.hidden = !unsaved && !(here && this.policyEdit);
+    this.policyNote.textContent = unsaved ? t(here ? "admin.policy_unsaved" : "admin.policy_unsaved_there") : "";
+    this.policyDiscard.hidden = !unsaved;
+    this.policySave.disabled = !unsaved || !!this.policySaving;
+    this.policySave.title = unsaved ? "" : t("settings.no_changes");
+  }
+
+  async savePolicies() {
+    const change = this.policyEdit ? this.policyEdit() : {};
+    if (!Object.keys(change).length || this.policySaving) return;
+    this.policySaving = true;
+    this.paintPolicyBar();
+    await this.run("org_policies_set", { change }, () => {
+      this.policyEdit = null;
+      toast(t("admin.policy_saved"));
+    });
+    this.policySaving = false;
+    this.paintPolicyBar();
   }
 
   /** The members whose keys a manager compares first: nothing is shared with them until then. */
@@ -1010,6 +1059,7 @@ export class OrgAdminView {
     for (const [key, value] of Object.entries(edited)) values[key] = key === "max_auto_lock_minutes" && !value ? null : value;
     const controls = {};
     const rows = [];
+    const later = [];
     const editable = this.org.role === "owner" || this.org.role === "admin";
     const switches = {
       strong_master_password: ["lock", t("admin.policy_strong_master"), t("admin.policy_strong_master_info")],
@@ -1026,8 +1076,8 @@ export class OrgAdminView {
     const ssoOn = ssoReady(p, this.data && this.data.overview, this.org);
     for (const key of policyFields(kind)) {
       if (key === "sso_required" && !ssoOn) {
-        // No working connection yet: no switch (it is left out of the saved change too).
-        rows.push(settingsRow("key", t("admin.policy_sso_not_ready"), {}));
+        // No working connection yet: no switch (it is left out of the saved change too), and nothing to do here: last.
+        later.push(settingsRow("key", t("admin.policy_sso_not_ready"), {}));
         continue;
       }
       if (key === "min_password_score") {
@@ -1060,23 +1110,10 @@ export class OrgAdminView {
       for (const [key, read] of Object.entries(controls)) form[key] = read();
       return policyChange(settings, form, kind);
     };
-    this.policyEdit = changes;
-    const save = rowButton(t("admin.policy_save"), async () => {
-      const change = changes();
-      if (!Object.keys(change).length) {
-        toast(t("settings.no_changes"));
-        return;
-      }
-      save.disabled = true;
-      await this.run("org_policies_set", { change }, () => {
-        this.policyEdit = null;
-        toast(t("admin.policy_saved"));
-      });
-      save.disabled = false;
-    }, "tonal");
-    return h("div", { class: "col" },
-      settingsGroup(t("admin.policies"), rows, { sub: this.family ? t("admin.policies_family_sub") : t("admin.policies_sub") }),
-      editable ? h("div", { class: "row" }, h("span", { class: "spacer" }), save) : null);
+    if (editable) this.policyEdit = changes;
+    const group = settingsGroup(t("admin.policies"), [...rows, ...later], { sub: this.family ? t("admin.policies_family_sub") : t("admin.policies_sub") });
+    group.addEventListener("change", () => this.paintPolicyBar());
+    return group;
   }
 
   recoveryGroup() {
