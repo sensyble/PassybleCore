@@ -701,10 +701,6 @@ body.popup { background: transparent; }
 .quickpick .empty.small { padding: var(--sp-3) var(--sp-4) var(--sp-1); font-size: var(--fs-secondary); }
 .quickpick .foot { padding: 8px var(--sp-4); border-top: 1px solid var(--border); font-size: var(--fs-caption); color: var(--text-2); display: flex; align-items: center; gap: var(--sp-3); }
 
-.howto-list { display: flex; flex-direction: column; }
-.import .howto { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; }
-.import .howto + .howto { border-top: 1px solid var(--border); }
-.howto-app { font-weight: 600; }
 .howto-path { color: var(--text-2); }
 .note-line { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--fs-secondary); color: var(--text-2); }
 .note-line > svg { width: 15px; height: 15px; margin-top: 1px; color: var(--text-2); }
@@ -1310,8 +1306,8 @@ label.set-row:has(input:disabled):hover { background: transparent; }
 .ring .track { stroke: var(--border-strong); }
 .export-format .merge-radio svg { display: none; }
 .export-format.on .merge-radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-text); }
-.pane-inner.import { gap: var(--section-gap); }
-.pane-inner.import > .pane-header { margin-bottom: calc(var(--page-title-gap) - var(--section-gap)); }
+.pane-inner.import { gap: 32px; }
+.pane-inner.import > .pane-header { margin-bottom: calc(var(--page-title-gap) - 32px); }
 .pane-inner.import > .set-group + .set-group { margin-top: 0; }
 .pane-inner.health > .pane-header { margin-bottom: calc(var(--page-title-gap) - 16px); }
 .btn.choice.big.recommended:hover { background: color-mix(in srgb, var(--surface-3), var(--text) 5%); }
@@ -1862,3 +1858,16 @@ p > .block, .set-sub > .block { display: block; }
 .health-checks { margin: 10px 0 0; display: grid; gap: 2px; }
 .health-checks dt { font-weight: 600; }
 .health-checks dd { margin: 0 0 10px; color: var(--text-2); }
+
+/* Import, first page: where the passwords are now, then the steps from there. */
+.import-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: var(--sp-2); }
+.import-app { justify-content: center; min-width: 0; min-height: var(--h-control); padding: 6px 12px; border-radius: var(--r-control); white-space: normal; overflow-wrap: anywhere; }
+.import-app[aria-pressed="true"] { background: var(--fill-selected); border-color: var(--accent); }
+.import-steps:has(> .card) { margin-top: var(--sp-2); }
+.import-steps .start-step { align-items: flex-start; padding: var(--sp-3) 0; }
+:is(.import-steps, .lost-device) .start-step { flex-wrap: wrap; }
+:is(.import-steps, .lost-device) .start-step > .grow { flex: 1 1 210px; }
+:is(.import-steps, .lost-device) .start-step > .btn { margin-inline-start: auto; }
+.import-steps .start-step > .btn { align-self: center; }
+.import-steps .howto-path { margin-top: 2px; }
+.import-have { align-items: center; }

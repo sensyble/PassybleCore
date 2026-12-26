@@ -1,25 +1,31 @@
-// Import from another password manager or authenticator app: choose a file, drop it on the main window or
-// paste otpauth-migration:// links, check the preview, then import. The parsed export stays in Rust; this view
+// Import from another password manager or authenticator app. It asks first where the passwords are now: most people have
+// no file yet, so each app shows its own steps to one, with Choose file beside them. A file can also be dropped on the
+// main window, and otpauth-migration:// links pasted. Then check the preview, and import. The parsed export stays in Rust; this view
 // only sees titles, usernames, websites and counts.
 // Clashing entries (same site + username as a vault item, or several rows of the file for one account) are
-// reviewed as groups with a "Merge" switch and, when passwords differ, which one to keep. Settings → Import →
-// Find duplicates shows the same review for logins saved twice and for authenticator codes that belong to a login.
+// reviewed as groups with a "Merge" switch and, when passwords differ, which one to keep. Find duplicates (here and in
+// the rail's "..." menu) shows the same review for logins saved twice and for authenticator codes that belong to a login.
 
 import { agoText, avatar, confirmDiscard, copyToast, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, passwordField, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 
-const HOW_TO = [
-  ["Google Authenticator", t("import.howto.google_authenticator")],
-  ["Chrome / Edge / Brave", t("import.howto.chromium")],
-  ["Firefox", t("import.howto.firefox")],
-  ["Apple Passwords / Safari", t("import.howto.apple")],
-  ["Proton Pass", t("import.howto.proton")],
-  ["1Password", t("import.howto.onepassword")],
-  ["Bitwarden", t("import.howto.bitwarden")],
-  ["KeePass / KeePassXC", t("import.howto.keepassxc")],
-  ["LastPass", t("import.howto.lastpass")],
-  ["Dashlane", t("import.howto.dashlane")],
-  ["Aegis", t("import.howto.aegis")],
-  ["2FAS", t("import.howto.twofas")],
+/** Where passwords and codes may be now, most asked first: `[id, name, how to get a file out of it]`. */
+export const SOURCES = [
+  ["chrome", "Chrome", t("import.howto.chromium")],
+  ["edge", "Edge", t("import.howto.chromium")],
+  ["firefox", "Firefox", t("import.howto.firefox")],
+  ["apple", "Apple Passwords", t("import.howto.apple")],
+  ["brave", "Brave", t("import.howto.chromium")],
+  ["onepassword", "1Password", t("import.howto.onepassword")],
+  ["bitwarden", "Bitwarden", t("import.howto.bitwarden")],
+  ["lastpass", "LastPass", t("import.howto.lastpass")],
+  ["dashlane", "Dashlane", t("import.howto.dashlane")],
+  ["proton", "Proton Pass", t("import.howto.proton")],
+  ["keepass", "KeePass", t("import.howto.keepassxc")],
+  ["google", "Google Authenticator", t("import.howto.google_authenticator")],
+  ["aegis", "Aegis", t("import.howto.aegis")],
+  ["twofas", "2FAS", t("import.howto.twofas")],
+  ["passyble", "Passyble", t("import.howto.passyble")],
+  ["other", t("import.other_app"), t("import.howto.other")],
 ];
 
 const ACTION = {
@@ -251,6 +257,9 @@ export class ImportView {
     this.pane = pane;
     this.hooks = hooks;
     this.busy = false;
+    /** The app picked on the first page (`SOURCES`): it is still picked when the user comes back to it. */
+    this.source = null;
+    this.direct = !!options.duplicates;
     this.renderStart();
     if (options.dropped) this.previewDropped();
     else if (options.duplicates) this.findDuplicates();
@@ -280,7 +289,9 @@ export class ImportView {
     if (!this.destroyed) go();
   }
 
+  /** Back and Esc: from duplicates looked for on the first page to that page, else out of Import. */
   close() {
+    if (this.onDuplicates && !this.direct) return this.leave(() => this.renderStart());
     return this.leave(() => {
       this.destroy();
       this.hooks.onClose();
@@ -295,6 +306,7 @@ export class ImportView {
 
   renderStart(error) {
     this.review = null;
+    this.onDuplicates = false;
     this.paste = h("textarea", {
       class: "input mono", rows: "4", spellcheck: "false", autocomplete: "off",
       placeholder: "otpauth-migration://offline?data=…\notpauth://totp/…",
@@ -302,17 +314,20 @@ export class ImportView {
     });
     this.message = h("div", { class: "col" }, error ? h("div", { class: "banner error", text: error }) : null);
     this.leftOut = [];
+    this.steps = h("div", { class: "col import-steps", "aria-live": "polite" });
+    this.tiles = SOURCES.map(([id, name]) => h("button", {
+      class: "btn import-app", type: "button", dataset: { source: id }, text: name,
+      on: { click: () => this.pickSource(this.source === id ? null : id) },
+    }));
     mount(
       this.pane,
       h("div", { class: "pane-inner settings import" },
         this.header(t("import.title")),
-        this.message,
-        group(t("import.from_file"),
-          h("p", { class: "hint", text: t("import.from_file_hint") }),
-          h("p", { class: "hint", text: t("import.from_file_more") }),
-          h("div", { class: "row" },
-            h("button", { class: "btn primary", type: "button", on: { click: () => this.pickFile() } }, icon("folder"), t("import.choose_file"))),
-          h("p", { class: "note-line" }, icon("alert"), t("import.delete_exports"))),
+        h("section", { class: "set-group" },
+          h("h3", { class: "set-head", id: "imp-where", text: t("import.where_now") }),
+          h("div", { class: "import-apps", role: "group", "aria-labelledby": "imp-where" }, this.tiles),
+          this.steps,
+          this.message),
         group(t("import.paste_links"),
           h("p", { class: "hint", text: t("import.paste_links_hint") }),
           this.paste,
@@ -322,11 +337,32 @@ export class ImportView {
           h("p", { class: "hint", text: t("import.duplicates_hint") }),
           h("div", { class: "row" },
             h("button", { class: "btn", type: "button", on: { click: () => this.findDuplicates() } }, icon("merge"), t("import.find_duplicates")))),
-        group(t("import.how_to"),
-          h("div", { class: "howto-list" }, HOW_TO.map(([app, how]) =>
-            h("div", { class: "howto" }, h("span", { class: "howto-app", text: app }), h("span", { class: "howto-path", text: how }))))),
       ),
     );
+    this.pickSource(this.source, { quiet: true });
+  }
+
+  /** Shows the steps of the app the passwords are in; none picked: the way on for who has a file already. */
+  pickSource(id, { quiet = false } = {}) {
+    this.source = id;
+    for (const tile of this.tiles) tile.setAttribute("aria-pressed", String(tile.dataset.source === id));
+    const choose = (cls) => h("button", { class: `btn ${cls}`.trim(), type: "button", on: { click: () => this.pickFile() } }, icon("folder"), t("import.choose_file"));
+    const found = SOURCES.find(([x]) => x === id);
+    if (!found) {
+      mount(this.steps, h("div", { class: "row wrap import-have" }, h("span", { class: "hint", text: t("import.have_file") }), choose("small")));
+      return;
+    }
+    const [, name, how] = found;
+    const step = (n, title, text, control = null) => h("li", { class: "start-step" },
+      h("span", { class: "start-mark", "aria-hidden": "true" }, String(n)),
+      h("div", { class: "grow" }, h("div", { class: "t", text: title }), h("div", { class: "howto-path", text })),
+      control);
+    mount(this.steps, h("div", { class: "card" },
+      h("ol", { class: "start-steps" },
+        step(1, id === "other" ? t("import.step_export_other") : t("import.step_export", { app: name }), how),
+        step(2, t("import.step_choose"), t("import.step_choose_text"), choose("primary"))),
+      h("p", { class: "note-line" }, icon("alert"), t("import.delete_exports"))));
+    if (!quiet) requestAnimationFrame(() => this.steps.scrollIntoView({ block: "nearest" }));
   }
 
   async run(fn) {
@@ -631,6 +667,7 @@ export class ImportView {
 
   renderDuplicates(groups, suggestions = []) {
     if (this.destroyed) return;
+    this.onDuplicates = true;
     const summary = h("span", { class: "import-summary" });
     const mergeBtn = h("button", { class: "btn primary", type: "button", on: { click: () => this.mergeDuplicates(review, mergeBtn) } });
     const review = groups.length ? new ClashReview(groups, { mode: "vault", onChange: () => update() }) : null;
@@ -659,12 +696,11 @@ export class ImportView {
                 mergeBtn),
             ]
           : suggestions.length
-            ? h("div", { class: "row" }, h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => this.renderStart() } }))
+            ? null
             : h("div", { class: "empty-state dup-empty" },
               h("div", { class: "empty-icon" }, icon("check")),
               h("strong", { text: t("import.no_duplicates") }),
-              h("span", { text: t("import.no_duplicates_hint") }),
-              h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => this.renderStart() } })),
+              h("span", { text: t("import.no_duplicates_hint") })),
       ),
     );
     if (review) update();

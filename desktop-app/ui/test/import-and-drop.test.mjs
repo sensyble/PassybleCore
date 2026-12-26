@@ -68,3 +68,27 @@ test("no text sends a Mac to a Windows shortcut for the clipboard", () => {
     }
   }
 });
+
+test("Import asks where the passwords are, and shows that app's steps with Choose file beside them", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const source = read("../views/import.js");
+  const list = source.slice(source.indexOf("export const SOURCES"), source.indexOf("\n];", source.indexOf("export const SOURCES")));
+  const rows = [...list.matchAll(/^ {2}\["([a-z]+)", (?:"([^"]+)"|t\("import\.other_app"\)), t\("(import\.howto\.[a-z_]+)"\)\],$/gm)];
+  assert.equal(rows.length, 16);
+  assert.equal(rows[0][1], "chrome", "most people's first");
+  assert.equal(rows.at(-1)[1], "other", "and a way on for every other app");
+  const langs = ["en", "de", "es", "fr", "hi", "id", "ja", "ko", "zh-CN"].map((l) => JSON.parse(read(`../i18n/${l}.json`)));
+  for (const texts of langs) {
+    for (const [, , , key] of rows) assert.ok(texts[key], key);
+    // The link goes into a box named here, wherever it is on the page.
+    assert.ok(texts["import.howto.google_authenticator"].includes(texts["import.paste_links"]));
+    for (const [, , , key] of rows) assert.doesNotMatch(texts[key], /\bbelow\b|unten ein|ci-dessous/);
+  }
+  const pick = source.slice(source.indexOf("\n  pickSource("), source.indexOf("\n  }\n", source.indexOf("\n  pickSource(")));
+  assert.match(pick, /step\(1, [^\n]*, how\),\n\s+step\(2, [^\n]*choose\("primary"\)\)/);
+  assert.match(pick, /t\("import\.delete_exports"\)/);
+  // The 2FA links and the duplicates come after it.
+  const start = source.slice(source.indexOf("\n  renderStart("), source.indexOf("\n  /** Shows the steps of the app"));
+  const at = ["import.where_now", "import.paste_links\"", "import.duplicates\""].map((k) => start.indexOf(k));
+  assert.ok(at.every((x, i) => x > 0 && (!i || x > at[i - 1])), String(at));
+});
