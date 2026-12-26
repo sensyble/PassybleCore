@@ -19,6 +19,7 @@ import {
 import { openAdminKeyDialog, openCancelResetDialog, openKeyNotice, openLockedListDialog, openStartFreshDialog } from "./account-reset.js";
 import { openCreateRecoveryDialog } from "./recovery.js";
 import { newPasswordFields } from "./signin.js";
+import { forgotWays } from "./unlock-model.js";
 
 let uid = 0;
 export function field(label, input, hint) {
@@ -282,18 +283,23 @@ async function newRecoveryCode({ onDone = null } = {}) {
   }
 }
 
-/** "Forgot your password?": with this PC's kept account key or the recovery code; both set a new password. */
+/**
+ * "Forgot your password?" for the Passyble password: asks what the person still has and leads there. `kept`: this PC
+ * keeps the account key. A vault with its own master password has its own (recovery.js `openForgotVaultDialog`).
+ */
 export function openForgotDialog({ email = "", kept = false, onUnlocked = null } = {}) {
-  const m = modal({ label: t("account_keys.forgot_title") });
+  const m = modal({ label: t("unlock.forgot") });
   const body = h("div", { class: "col" });
-  mount(m.box, dialogHead("lifeBuoy", t("account_keys.forgot_title")), body);
+  mount(m.box, dialogHead("lifeBuoy", t("unlock.forgot")), body);
   const finish = (r) => {
     m.close();
     toast(t("account_keys.reset_done"));
     if (r && r.warning) toast(r.warning, "", 9000);
     if (r && r.unlocked && onUnlocked) onUnlocked();
   };
+  const back = () => h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => ask() } });
   const withCode = () => {
+    asking = false;
     const code = codeInput();
     const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email] });
     mount(body,
@@ -303,10 +309,11 @@ export function openForgotDialog({ email = "", kept = false, onUnlocked = null }
         const password = await fields.check();
         const r = await withFreshSignIn(() => invoke("account_recovery_reset", { code: code.value.trim(), newPassword: password }));
         finish(r);
-      }, t("account_keys.reset_button"), [field(t("account_keys.recovery_code"), code), ...fields.els], [cancelButton(m)]));
+      }, t("account_keys.reset_button"), [field(t("account_keys.recovery_code"), code), ...fields.els], [back()]));
     code.focus();
   };
   const withDevice = () => {
+    asking = false;
     const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email] });
     mount(body,
       h("p", { text: t("account_keys.forgot_device_intro") }),
@@ -314,28 +321,50 @@ export function openForgotDialog({ email = "", kept = false, onUnlocked = null }
         const password = await fields.check();
         const r = await withFreshSignIn(() => invoke("account_reset_from_device", { newPassword: password }));
         finish(r);
-      }, t("account_keys.reset_button"), fields.els, [cancelButton(m)]));
+      }, t("account_keys.reset_button"), fields.els, [back()]));
     fields.first.focus();
   };
-  const admin = choice("lifeBuoy", t("account_admin.forgot_admin"), t("account_admin.forgot_admin_text"), () => {
-    m.close();
-    openAdminKeyDialog({ email, onDone: onUnlocked });
-  });
-  admin.hidden = true;
-  invoke("account_admin_recovery_status")
-    .then((s) => { admin.hidden = !((s && s.orgs) || []).some((o) => o.enrolled); })
-    .catch(() => {});
-  mount(body,
-    h("p", { text: t("account_keys.forgot_intro") }),
-    kept ? choice("hello", t("account_keys.forgot_device"), t("account_keys.forgot_device_text"), withDevice) : null,
-    choice("key", t("account_keys.forgot_code"), t("account_keys.forgot_code_text"), withCode),
-    admin,
+  const ways = {
+    this_pc: () => choice("hello", t("forgot.this_pc"), t("account_keys.forgot_device_text"), withDevice),
+    code: () => choice("key", t("forgot.kit_or_code"), t("account_keys.forgot_code_text"), withCode),
+    // The other device hands over the account key. Kept here, it also lets the user choose a new password at once.
+    other_device: () => choice("phoneApp", t("forgot.other_device"), t("forgot.other_device_text"), () => {
+      m.close();
+      openNewDeviceDialog({
+        email,
+        onDone: async (r) => {
+          const s = await invoke("account_keys_status").catch(() => null);
+          if (r && r.unlocked && onUnlocked) onUnlocked();
+          if (s && s.kept) openForgotDialog({ email: s.email || email, kept: true, onUnlocked });
+        },
+      });
+    }),
+    admin: () => choice("lifeBuoy", t("forgot.org_admin"), t("account_admin.forgot_admin_text"), () => {
+      m.close();
+      openAdminKeyDialog({ email, onDone: onUnlocked });
+    }),
     // The last way, after all the others: new keys after 72 hours, old vaults locked.
-    choice("alert", t("account_reset.forgot_fresh"), t("account_reset.forgot_fresh_text"), () => {
+    fresh: () => choice("alert", t("forgot.none_fresh"), t("account_reset.forgot_fresh_text"), () => {
       m.close();
       openStartFreshDialog({ email });
     }),
-    h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancelButton(m)));
+  };
+  let admin = false;
+  let asking = true;
+  const ask = () => {
+    asking = true;
+    mount(body,
+      h("p", { text: t("forgot.vaults_safe") }),
+      forgotWays({ account: true, kept, admin }).map((w) => ways[w]()),
+      h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancelButton(m)));
+  };
+  invoke("account_admin_recovery_status")
+    .then((s) => {
+      admin = ((s && s.orgs) || []).some((o) => o.enrolled);
+      if (admin && asking && m.isOpen()) ask();
+    })
+    .catch(() => {});
+  ask();
 }
 
 export function openLinkDialog({ vaultName = "", onDone = null } = {}) {
@@ -757,7 +786,7 @@ export function passwordSection({ onChanged = () => {}, onStatus = () => {}, onD
         value: s.offline ? t("account_keys.offline") : t("account_keys.set"),
         info: t("account_keys.info"),
         control: [button(t("settings.change"), () => openChangeDialog({ email, onDone: again })),
-          button(t("signin.forgot"), () => openForgotDialog({ email, kept: !!s.kept, onUnlocked: again }))],
+          button(t("unlock.forgot"), () => openForgotDialog({ email, kept: !!s.kept, onUnlocked: again }))],
       })),
       kit: () => named("kit", settingsRow("fileText", t("account_keys.kit_title"), {
         info: t("account_keys.kit_info"),

@@ -9,11 +9,12 @@
 //
 // A vault linked to a Passyble account (`vault_access`) opens with the Passyble password instead
 // (account_keys.rs): Hello opens the account key kept on this PC, else the password, with the Secret
-// Key typed once when this PC has none. "Forgot" offers this PC's kept key or the account recovery
-// code, and a new PC can ask another device ("Approve from another device").
+// Key typed once when this PC has none, and a new PC can ask another device ("Approve from another device").
+//
+// "Forgot your password?" is one door for both kinds: it asks what the person still has (unlock-model.js `forgotWays`).
 
 import { errorText, h, icon, invoke, isHelloCancelled, listen, markInvalid, mount, passwordField, t, toast, wordmark } from "../lib.js";
-import { openRecoveryUnlockDialog } from "./recovery.js";
+import { openForgotVaultDialog } from "./recovery.js";
 import { openForgotDialog, openNewDeviceDialog } from "./account-keys.js";
 import { EMAIL_NEEDED, errorCode, linkedForm, LOCKED, opensWithAccount, PASSWORD_NEEDED, SECRET_KEY_NEEDED } from "./account-keys-model.js";
 import { openLockedUnlockDialog } from "./account-reset.js";
@@ -310,7 +311,7 @@ export class UnlockPanel {
     this.secretKeyField.hidden = !linked || helloFirst || !(form.secretKey || this.needSecretKey);
     this.emailField.hidden = !linked || helloFirst || !(form.email || this.needEmail);
     this.approveLink.hidden = !linked || !form.secretKey;
-    this.forgotText.textContent = linked ? (linked.locked ? t("account_reset.unlock_link") : t("account_keys.forgot_password")) : t("unlock.forgot");
+    this.forgotText.textContent = linked && linked.locked ? t("account_reset.unlock_link") : t("unlock.forgot");
     mount(this.helloBtn, form && form.remembered ? icon("lockOpen") : icon("hello"), form && form.remembered ? t(this.helloUp ? "unlock.unlocking" : autoStartFailed(this.vault.id) ? "common.try_again" : "unlock.unlock") : t("unlock.with_hello"));
   }
 
@@ -452,7 +453,7 @@ export class UnlockPanel {
       openForgotDialog({ email: this.linked.email || "", kept: !!this.linked.kept, onUnlocked: () => this.onDone() });
       return;
     }
-    openRecoveryUnlockDialog(this.vault, { onUnlocked: () => this.onDone() });
+    openForgotVaultDialog(this.vault, { onUnlocked: () => this.onDone(), onHello: this.helloReady() ? () => this.hello() : null });
   }
 
   async hello() {

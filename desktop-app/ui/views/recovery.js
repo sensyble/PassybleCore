@@ -1,12 +1,13 @@
 // Recovery code for a forgotten master password (recovery.rs). The code is made and checked in Rust; the
-// window shows it once (Copy, Save, Print) and never keeps it. Used from Settings → This vault, onboarding
-// and Unlock → "Forgot password?". A Passyble Server vault shares its password with the server account,
+// window shows it once (Copy, Save, Print) and never keeps it. Used from Settings → Vaults, onboarding
+// and Unlock → "Forgot your password?" (`openForgotVaultDialog`). A Passyble Server vault shares its password with the server account,
 // so its new password comes from the server's password reset, not from here.
 
-import { copyToast, errorText, formatDate, h, holdDialog, icon, invalid, invoke, modal, mount, passwordField, settingsRow, t, toast } from "../lib.js";
+import { copyToast, dialogHead, errorText, formatDate, h, holdDialog, icon, invalid, invoke, modal, mount, passwordField, settingsRow, t, toast } from "../lib.js";
 import { newPasswordFields, openLinkDialog } from "./signin.js";
 import { afterPasswordChange } from "./password-change.js";
-import { adminRecoveryLink } from "./teams-recovery.js";
+import { openAdminRecoveryDialog, teamRecovery } from "./teams-recovery.js";
+import { forgotWays } from "./unlock-model.js";
 
 const dateText = (ms) => formatDate(ms);
 const CODE_PLACEHOLDER = "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX";
@@ -210,7 +211,60 @@ export function offerRecoveryCode({ vaultName = "", onDone = null } = {}) {
   });
 }
 
-/** Unlock → "Forgot password?" for `vault`. `onUnlocked()` once it is open; the dialog stays until a new master password is set. */
+/** One answer in a dialog that asks: an icon, a title and a line under it (as account-keys.js `choice`). */
+function choice(iconName, title, text, onClick) {
+  return h("button", { class: "btn choice", type: "button", on: { click: onClick } },
+    icon(iconName), h("div", { class: "grow" }, h("div", { class: "t", text: title }), h("div", { class: "muted small", text })));
+}
+
+/**
+ * "Forgot your password?" for a `vault` with its own master password: asks what the person still has and leads there.
+ * `onHello()` starts Windows Hello, left out where it can't open the vault now.
+ */
+export function openForgotVaultDialog(vault, { onUnlocked = () => {}, onHello = null } = {}) {
+  const m = modal({ label: t("unlock.forgot") });
+  const body = h("div", { class: "col" });
+  mount(m.box, dialogHead("lifeBuoy", t("unlock.forgot")), body);
+  let team = null;
+  let asking = true;
+  const go = (then) => () => {
+    m.close();
+    then();
+  };
+  // Nothing opens it: said plainly, with the one thing that is left. The file isn't touched.
+  const lost = () => {
+    asking = false;
+    const add = h("button", { class: "btn primary", type: "button", text: t("vault.add_vault"), on: { click: go(() => window.dispatchEvent(new CustomEvent("pass-add-vault"))) } });
+    mount(body,
+      h("h3", { text: t("forgot.lost_title") }),
+      h("p", { text: t("forgot.lost_text", { vault: vault.name }) }),
+      h("p", { class: "muted", text: t("forgot.lost_new") }),
+      h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn", type: "button", text: t("common.back"), on: { click: () => ask() } }), add));
+    add.focus();
+  };
+  const ways = {
+    code: () => choice("key", t("forgot.my_code"), t("forgot.my_code_text"), go(() => openRecoveryUnlockDialog(vault, { onUnlocked }))),
+    hello: () => choice("hello", t("forgot.hello"), t("forgot.hello_text"), go(onHello)),
+    admin: () => choice("lifeBuoy", t("forgot.team_admin"), t("forgot.team_admin_text"), go(() => openAdminRecoveryDialog(team, { onUnlocked }))),
+    none: () => choice("alert", t("forgot.none"), t("forgot.none_text"), lost),
+  };
+  const ask = () => {
+    asking = true;
+    mount(body,
+      h("p", { text: t("forgot.what_left") }),
+      forgotWays({ hello: !!onHello, admin: !!team }).map((w) => ways[w]()),
+      h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } })));
+  };
+  teamRecovery().then((status) => {
+    team = status;
+    if (team && asking && m.isOpen()) ask();
+  });
+  ask();
+}
+
+/** The recovery code opens `vault`. `onUnlocked()` once it is open; the dialog stays until a new master password is set. */
 export function openRecoveryUnlockDialog(vault, { onUnlocked = () => {} } = {}) {
   let step = "code";
   // Once unlocked, the new password must be chosen (or the vault locked again).
@@ -243,9 +297,7 @@ export function openRecoveryUnlockDialog(vault, { onUnlocked = () => {} } = {}) 
         else passwordStep();
       }, t("unlock.unlock"), [field(t("recovery.title"), input)], [
         h("button", { class: "btn", type: "button", text: t("common.cancel"), on: { click: () => m.close() } }),
-      ]),
-      // A Team member enrolled in admin-assisted recovery can ask an admin instead (teams-recovery.js).
-      h("div", { class: "center-links" }, adminRecoveryLink({ onOpen: () => m.close(), onUnlocked })));
+      ]));
     input.focus();
   };
 

@@ -1,5 +1,5 @@
 // Admin-assisted recovery (Teams only, opt-in): a member who enrolled and forgot the master password asks a Team
-// admin from the unlock screen's recovery dialog. The request goes out (`admin_recovery_request`, works locked); once
+// admin from "Forgot your password?" on the unlock screen. The request goes out (`admin_recovery_request`, works locked); once
 // an admin approved it, the member sets a new master password here (`admin_recovery_finish`). The admin never sees the
 // vault's passwords or the new master password. The request's code shows big: the member reads it to the admin on a
 // call, and the admin types it to approve.
@@ -10,24 +10,10 @@ import { afterPasswordChange } from "./password-change.js";
 import { requestCodeBox } from "./teams-dialogs.js";
 import { savedRequest, saveRequest } from "./teams-model.js";
 
-/**
- * The link for the recovery dialog: hidden unless the signed-in account is in a Team.
- * `onUnlocked()` once the new password is set; `onOpen()` before the dialog opens (to close the other).
- */
-export function adminRecoveryLink({ onUnlocked = () => {}, onOpen = () => {} } = {}) {
-  const link = h("button", { class: "link", type: "button", hidden: true, text: t("recoveryadmin.ask_admin") });
-  let status = null;
-  invoke("account_status")
-    .then((s) => {
-      status = s;
-      link.hidden = !(s && s.signed_in && s.account && (s.orgs || []).some((o) => o.kind === "team"));
-    })
-    .catch(() => {});
-  link.addEventListener("click", () => {
-    onOpen();
-    openAdminRecoveryDialog(status, { onUnlocked });
-  });
-  return link;
+/** The account's status when an admin could help (signed in and in a Team), else null: whether "Forgot your password?" offers it. */
+export async function teamRecovery() {
+  const s = await invoke("account_status").catch(() => null);
+  return s && s.signed_in && s.account && (s.orgs || []).some((o) => o.kind === "team") ? s : null;
 }
 
 export function openAdminRecoveryDialog(status, { onUnlocked = () => {} } = {}) {

@@ -56,3 +56,14 @@ export function autoHelloMode({ auto, ready, active, usePassword, typed }) {
   if (auto === true) return "now";
   return "if-opened";
 }
+
+/**
+ * "Forgot your password?": what the person may still have, in the order the dialog asks for it, only ways that exist.
+ * A vault that opens with the Passyble password (`account`): `this_pc` (it keeps the account key), `code`, `other_device`
+ * (with no key here, another device hands it over), `admin` (enrolled with a Team or Family), then `fresh`. One with its
+ * own master password: `code`, `hello` (opens it, no more), `admin` (a Team's), then `none`. The last answer is always last.
+ */
+export function forgotWays({ account = false, kept = false, admin = false, hello = false } = {}) {
+  if (account) return [kept ? "this_pc" : null, "code", kept ? null : "other_device", admin ? "admin" : null, "fresh"].filter(Boolean);
+  return ["code", hello ? "hello" : null, admin ? "admin" : null, "none"].filter(Boolean);
+}
