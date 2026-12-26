@@ -3,8 +3,8 @@
 //! through its webview and a copy is cleared after 45 s like any other (clipboard.rs). Like every Passyble window it
 //! is kept out of screenshots and screen sharing (popups.rs).
 //!
-//! Soft-locked, it opens at once with the kept list (no secrets in it) and asks to unlock only when an item is used:
-//! any copy, or opening it ([`quick_access_unlock`]). Only with no list to show (locked completely, or "Keep list
+//! Soft-locked, it opens at once with the kept list (no secrets in it) and asks to unlock only for a password, a
+//! 2FA code or opening an item ([`quick_access_unlock`]); a username is copied right away. Only with no list to show (locked completely, or "Keep list
 //! visible when locked" off) does it ask first. The unlock is auto-type's: Windows Hello when it is on, else the master
 //! password in the main window. It closes when it loses the focus.
 

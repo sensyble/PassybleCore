@@ -887,8 +887,8 @@ or clearing one never touches the others, and a change applies at once (no "Save
   start-up such an action has no shortcut and its row shows the error, the others still work.
 * **Quick access**: a small, always-on-top window high on the monitor under the cursor. It opens without
   an unlock: while soft-locked it shows the kept list, with a **Locked** mark, and asks to unlock (Windows Hello
-  when it is on) only when an item is used, whatever for: any copy or opening it (`quick_access_unlock`, which then
-  finishes that action). Only when no list is kept (**Lock completely**, or **Keep list visible when locked** off)
+  when it is on) only for a password, a 2FA code or opening an item (`quick_access_unlock`, which then finishes that
+  action); a username is copied right away, as everywhere while locked. Only when no list is kept (**Lock completely**, or **Keep list visible when locked** off)
   does it ask first. It searches every
   vault by title, username and website (`search`; the most used items while the box is empty).
   Up, Down and Enter copy the password; Ctrl+C the username; Ctrl+Shift+C the 2FA code; Ctrl+O (or

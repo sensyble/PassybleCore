@@ -144,7 +144,8 @@ function unlockFor(item, what) {
 }
 
 async function copy(item, field) {
-  if (item.locked) return unlockFor(item, field);
+  // A username is on the screen anyway: the kept list has it, as in the main window.
+  if (item.locked && field !== "username") return unlockFor(item, field);
   try {
     await invoke("copy_field", { id: item.id, field });
   } catch (e) {
