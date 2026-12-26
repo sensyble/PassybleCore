@@ -9,7 +9,7 @@ and service; it is also published at https://www.passyble.com/vulnerability-disc
 ## Supported versions
 
 Passyble is before version 1.0. Security fixes go into the newest release only; there are no
-backports to older versions, so please update (the version is in Settings, About).
+backports to older versions, so please update (the version is in Settings, Help).
 
 | Version | Security fixes |
 |---|---|
@@ -35,7 +35,7 @@ will arrange one.
 
 ### What to include
 
-* What is affected: the app or service, its version (Settings, About), the platform, the operating system
+* What is affected: the app or service, its version (Settings, Help), the platform, the operating system
   and browser versions.
 * What an attacker can do, and what they need first (for example a malicious website, a position on the
   network, a malicious browser extension, malware running as the same user, or physical access to an
