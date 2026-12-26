@@ -103,10 +103,10 @@ impl Agent {
         match vault.attachments_upload(folder_store(path)) {
             Ok(_) => {
                 if let Some(w) = vault.attachments_waiting() {
-                    eprintln!("pass-agent: files not stored beside the vault: {}", w.message);
+                    crate::say!("pass-agent: files not stored beside the vault: {}", w.message);
                 }
             }
-            Err(e) => eprintln!("pass-agent: files not stored beside the vault: {e}"),
+            Err(e) => crate::say!("pass-agent: files not stored beside the vault: {e}"),
         }
     }
 
@@ -145,7 +145,7 @@ impl Agent {
         {
             // The cache is that same folder.
             if let Err(e) = vault.attachments_collect_folder(folder_store(&path), now) {
-                eprintln!("pass-agent: unused files not cleaned up: {e}");
+                crate::say!("pass-agent: unused files not cleaned up: {e}");
             }
             if vault.is_dirty() {
                 self.save_soon();

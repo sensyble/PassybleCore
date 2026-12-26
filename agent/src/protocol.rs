@@ -810,7 +810,7 @@ impl Agent {
     fn rpc_lock(&self) -> RpcResult {
         // The vault is locked even if saving failed. The OS error only goes to stderr.
         self.save_and_lock().map_err(|e| {
-            eprintln!("pass-agent: locked, but the vault could not be saved: {e}");
+            crate::say!("pass-agent: locked, but the vault could not be saved: {e}");
             RpcError::new(
                 ErrorCode::Internal,
                 "Passyble is locked, but your latest changes could not be saved",

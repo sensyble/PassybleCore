@@ -2,6 +2,8 @@
 //! the vault file in sync and answers browser-extension requests over local IPC. The GUI supplies
 //! a [`Ui`]. Without the `native` feature the same handlers build for WebAssembly.
 
+#[macro_use]
+mod say;
 mod agent;
 pub mod app_versions;
 mod ai;

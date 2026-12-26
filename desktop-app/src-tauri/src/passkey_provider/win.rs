@@ -889,6 +889,8 @@ unsafe fn operation(
     response: *mut WEBAUTHN_PLUGIN_OPERATION_RESPONSE,
 ) -> HRESULT {
     let started = Instant::now();
+    // First of all: if Passyble ends during the request, the log at least shows that it got here.
+    crate::applog::plog!("passkey provider: {kind:?} received");
     let mut note = Note::default();
     let hr = serve(kind, request, response, &mut note);
     crate::applog::plog!("{}", outcome_line(kind, hr, &note, started.elapsed()));

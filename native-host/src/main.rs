@@ -68,7 +68,7 @@ fn forward(out: &Mutex<impl Write>, line: &str) -> io::Result<()> {
         .ok()
         .is_some_and(|v| v.get("id").is_some_and(|id| !id.is_null()));
     if !has_id {
-        eprintln!("pass-native-host: dropped a message over the browser's 1 MB limit");
+        pass_agent::say!("pass-native-host: dropped a message over the browser's 1 MB limit");
         return Ok(());
     }
     write_message(
@@ -343,12 +343,12 @@ mod appimage {
             && trusted(meta.mode(), meta.uid(), me)
             && trusted(dir_meta.mode(), dir_meta.uid(), me);
         if !safe {
-            eprintln!("pass-native-host: ignoring {file:?}: not a private file of this user");
+            pass_agent::say!("pass-native-host: ignoring {file:?}: not a private file of this user");
             return None;
         }
         let paths = parse(&std::fs::read_to_string(&file).ok()?);
         if paths.is_none() {
-            eprintln!("pass-native-host: ignoring {file:?}: not two absolute paths");
+            pass_agent::say!("pass-native-host: ignoring {file:?}: not two absolute paths");
         }
         paths
     }

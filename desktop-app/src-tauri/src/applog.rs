@@ -62,7 +62,8 @@ pub fn init() {
 pub fn write(message: &str) {
     // One line per call: a message with line breaks can't fake other entries.
     let message = message.replace(['\r', '\n'], " ");
-    eprintln!("pass: {message}");
+    // Never `eprintln!`: it panics when the program that started Passyble closed that end, and the panic hook logs again.
+    pass_agent::say!("pass: {message}");
     if cfg!(test) {
         return; // unit tests don't write to the user's log
     }
@@ -141,7 +142,41 @@ pub fn open_log_folder() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::{Command, Stdio};
     use std::time::Duration;
+
+    const CHILD: &str = "PASSYBLE_TEST_LOG_CHILD";
+
+    /// The other half of the next test: logs, and panics into the log's hook, once its stderr is closed.
+    #[test]
+    fn log_child() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        let mut go = String::new();
+        std::io::stdin().read_line(&mut go).unwrap();
+        init();
+        plog!("a line");
+        assert!(std::panic::catch_unwind(|| panic!("caught, as in a passkey request")).is_err());
+        plog!("another line");
+    }
+
+    #[test]
+    fn a_closed_stderr_never_ends_the_app() {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "applog::tests::log_child", "--nocapture"])
+            .env(CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stderr.take());
+        std::thread::sleep(Duration::from_millis(50));
+        drop(child.stdin.take());
+        let ended = child.wait().unwrap();
+        assert!(ended.success(), "{ended}");
+    }
 
     #[test]
     fn timestamps_are_utc_iso() {

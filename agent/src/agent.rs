@@ -761,7 +761,7 @@ impl Agent {
                     state.kept_written = Some(revision);
                 }
             }
-            Err(e) => eprintln!("pass-agent: could not keep the list for the next start: {e}"),
+            Err(e) => crate::say!("pass-agent: could not keep the list for the next start: {e}"),
         }
     }
 
@@ -786,7 +786,7 @@ impl Agent {
         }
         let saved_at = self.unix_ms();
         if let Err(e) = crate::kept_list::save(path, sealer.as_ref(), vault_id, items, saved_at) {
-            eprintln!("pass-agent: could not keep the list for the next start: {e}");
+            crate::say!("pass-agent: could not keep the list for the next start: {e}");
         }
         self.write_shared_kept_lists(sealer.as_ref(), shared, saved_at);
     }
@@ -996,7 +996,7 @@ impl Agent {
         };
         // An edit that landed while the vault was being saved and closed.
         if let Err(e) = self.save_retired() {
-            eprintln!("pass-agent: could not save a late change: {e}");
+            crate::say!("pass-agent: could not save a late change: {e}");
         }
         if was_unlocked || had_list {
             self.ui.notify_lock_state(true);
@@ -1225,14 +1225,14 @@ impl Agent {
                     let Some(agent) = me.upgrade() else { return };
                     if let Err(e) = agent.save() {
                         // Kept in memory (dirty): the next save writes it.
-                        eprintln!("pass-agent: could not save a use: {e}");
+                        crate::say!("pass-agent: could not save a use: {e}");
                     }
                 }
             });
         if started.is_ok() && tx.send(()).is_ok() {
             *saver = Some(tx);
         } else if let Err(e) = self.save() {
-            eprintln!("pass-agent: could not save a use: {e}");
+            crate::say!("pass-agent: could not save a use: {e}");
         }
     }
 
@@ -1398,7 +1398,7 @@ impl Agent {
         // The vault is unlocked now whatever the save does: a failed write must not leave the
         // agent unlocked while the windows think it is locked. The next save retries it.
         if let Err(e) = self.save() {
-            eprintln!("pass-agent: could not save the vault after unlocking: {e}");
+            crate::say!("pass-agent: could not save the vault after unlocking: {e}");
         }
         crate::timing::mark("unlock: saved");
         // The shared vaults open with it (their keys are in the home vault), before anyone hears
@@ -1450,7 +1450,7 @@ impl Agent {
             return Err(io_err(e));
         }
         self.prune_old_key_copies(&stash);
-        eprintln!(
+        crate::say!(
             "pass-agent: unsaved edits could not be merged in full ({why}); kept a copy at {}",
             stash.display()
         );
@@ -1614,7 +1614,7 @@ impl Agent {
         };
         if expired {
             if let Err(e) = self.save_and_lock() {
-                eprintln!("pass-agent: auto-lock could not save the vault: {e}");
+                crate::say!("pass-agent: auto-lock could not save the vault: {e}");
             }
             return;
         }
@@ -1635,7 +1635,7 @@ impl Agent {
         if due {
             if let Err(e) = self.save() {
                 // Kept in memory (dirty): the next save writes it.
-                eprintln!("pass-agent: could not save a use: {e}");
+                crate::say!("pass-agent: could not save a use: {e}");
             }
         }
     }
@@ -1799,10 +1799,10 @@ impl Agent {
             self.store.write(&copy, &bytes).map(|()| copy)
         });
         let kept = kept.map_err(|e| {
-            eprintln!("pass-agent: could not save the vault ({error}) nor keep a copy: {e}");
+            crate::say!("pass-agent: could not save the vault ({error}) nor keep a copy: {e}");
             io_err(e)
         })?;
-        eprintln!(
+        crate::say!(
             "pass-agent: could not save the vault ({error}); kept a copy at {}",
             kept.display()
         );

@@ -131,6 +131,6 @@ impl Agent {
 
 /// The vault was removed from this device after it locked: its file must not come back.
 fn forgotten() -> Result<(), PassError> {
-    eprintln!("pass-agent: a late change was dropped: its vault file is gone");
+    crate::say!("pass-agent: a late change was dropped: its vault file is gone");
     Ok(())
 }

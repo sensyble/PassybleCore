@@ -748,7 +748,7 @@ impl Agent {
             if o.vault.is_dirty() {
                 let _one = self.shared_lock();
                 if let Err(e) = self.write_shared(&path, &o.vault) {
-                    eprintln!("pass-agent: could not save a shared vault: {e}");
+                    crate::say!("pass-agent: could not save a shared vault: {e}");
                 }
             }
         }
@@ -921,7 +921,7 @@ impl Agent {
                 items,
                 saved_at,
             ) {
-                eprintln!("pass-agent: could not keep a shared vault's list: {e}");
+                crate::say!("pass-agent: could not keep a shared vault's list: {e}");
             }
         }
     }
@@ -1087,7 +1087,7 @@ impl Agent {
             return false;
         }
         vault.pq_maintain(keys()).unwrap_or_else(|e| {
-            eprintln!("pass-agent: a shared vault's members list could not be brought up to date: {e}");
+            crate::say!("pass-agent: a shared vault's members list could not be brought up to date: {e}");
             false
         })
     }
@@ -1218,7 +1218,7 @@ impl Agent {
         let mut notices = Vec::new();
         for o in &open {
             if let Err(e) = home.remember_trust_of(&o.vault) {
-                eprintln!("pass-agent: could not remember a shared vault's members list: {e}");
+                crate::say!("pass-agent: could not remember a shared vault's members list: {e}");
             }
             if let Some(notice) = o.vault.take_members_notice() {
                 notices.push((o.key.clone(), o.id.clone(), notice));
@@ -1269,7 +1269,7 @@ impl Agent {
             let _one = self.shared_lock();
             for (path, o) in open {
                 if let Err(e) = self.write_shared(&path, &o.vault) {
-                    eprintln!("pass-agent: could not save a shared vault: {e}");
+                    crate::say!("pass-agent: could not save a shared vault: {e}");
                 }
             }
         }
@@ -1320,7 +1320,7 @@ impl Agent {
         self.remember_linked();
         if home.is_dirty() {
             if let Err(e) = self.save() {
-                eprintln!("pass-agent: could not save the vault after opening shared vaults: {e}");
+                crate::say!("pass-agent: could not save the vault after opening shared vaults: {e}");
             }
         }
     }
@@ -1572,7 +1572,7 @@ impl Agent {
                 }
             } else if let Some(o) = gone.first() {
                 if let Err(e) = self.write_shared(&path, &o.vault) {
-                    eprintln!("pass-agent: could not save a shared vault: {e}");
+                    crate::say!("pass-agent: could not save a shared vault: {e}");
                 }
             }
         }
@@ -1903,13 +1903,13 @@ impl Agent {
         {
             let _one = self.shared_lock();
             if let Err(e) = self.write_shared(&config.path, &copy) {
-                eprintln!("pass-agent: could not save a shared vault after leaving it: {e}");
+                crate::say!("pass-agent: could not save a shared vault after leaving it: {e}");
             }
         }
         self.adopt_opened(vec![(key.to_string(), copy)], Vec::new(), true);
         self.remember_linked();
         if let Err(e) = self.save() {
-            eprintln!("pass-agent: could not save the vault after leaving a shared one: {e}");
+            crate::say!("pass-agent: could not save the vault after leaving a shared one: {e}");
         }
         Ok(true)
     }

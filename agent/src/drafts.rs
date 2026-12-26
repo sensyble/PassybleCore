@@ -146,7 +146,7 @@ impl Agent {
                 vault.drafts_load(None);
             }
             Err(e) => {
-                eprintln!("pass-agent: the drafts file could not be read: {e}");
+                crate::say!("pass-agent: the drafts file could not be read: {e}");
                 return;
             }
         }
@@ -167,7 +167,7 @@ impl Agent {
     /// Puts a file that can't be read beside `path`. Another vault's (somebody renamed it) isn't
     /// damaged: it goes where that vault looks for it.
     fn set_aside(&self, dir: &Path, path: &Path, bytes: &[u8]) {
-        eprintln!("pass-agent: the drafts file could not be read and was set aside");
+        crate::say!("pass-agent: the drafts file could not be read and was set aside");
         let its_own = pass_core::drafts_file_vault(bytes)
             .map(|id| aside(&drafts_file(dir, &id)))
             .filter(|to| !self.store.exists(to));
@@ -205,7 +205,7 @@ impl Agent {
                 let _ = self.store.remove(&aside(&path));
             }
             Ok(()) => {}
-            Err(e) => eprintln!("pass-agent: the drafts file could not be written: {e}"),
+            Err(e) => crate::say!("pass-agent: the drafts file could not be written: {e}"),
         }
         written.is_ok()
     }

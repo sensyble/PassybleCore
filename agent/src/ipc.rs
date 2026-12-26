@@ -160,7 +160,7 @@ pub fn server_is_allowed(stream: &Stream, allowed: &[PathBuf]) -> bool {
         .as_deref()
         .is_some_and(|e| is_allowed_client(&canonical(e), &allowed));
     if !ok {
-        eprintln!(
+        crate::say!(
             "pass: the agent pipe is held by pid {pid:?} ({exe:?}), not by Passyble; refusing it"
         );
     }
@@ -177,11 +177,11 @@ pub fn server_is_allowed(stream: &Stream, allowed: &[PathBuf]) -> bool {
         .as_deref()
         .is_some_and(|e| is_allowed_client(e, &allowed));
     if !ok {
-        eprintln!(
+        crate::say!(
             "pass: the agent socket is held by pid {pid:?} ({exe:?}), not by Passyble; refusing it"
         );
         if let Some(hint) = translocation_hint(exe.as_deref(), &allowed) {
-            eprintln!("pass: {hint}");
+            crate::say!("pass: {hint}");
         }
     }
     ok
@@ -195,7 +195,7 @@ pub fn server_is_allowed(stream: &Stream, allowed: &[PathBuf]) -> bool {
     let exe = pid.and_then(linux::process_path);
     let ok = linux_peer_allowed(exe.as_deref(), &allowed, "pass");
     if !ok {
-        eprintln!(
+        crate::say!(
             "pass: the agent socket is held by pid {pid:?} ({exe:?}), not by Passyble; refusing it"
         );
     }
@@ -221,7 +221,7 @@ fn linux_peer_allowed(exe: Option<&Path>, allowed: &[PathBuf], who: &str) -> boo
         return false;
     };
     if exe.as_os_str().to_string_lossy().ends_with(REPLACED_SUFFIX) {
-        eprintln!(
+        crate::say!(
             "{who}: the other end runs a replaced executable ({exe:?}); Passyble was updated, restart it"
         );
         return false;
@@ -337,7 +337,7 @@ impl Events {
         match self.queue.try_send((line.clone(), change)) {
             Ok(()) => true,
             Err(mpsc::TrySendError::Full(_)) => {
-                eprintln!("pass-agent: a host stopped reading its events; it gets no more");
+                crate::say!("pass-agent: a host stopped reading its events; it gets no more");
                 false
             }
             Err(mpsc::TrySendError::Disconnected(_)) => false,
@@ -541,7 +541,7 @@ impl Server {
                 return Some(role);
             }
         }
-        eprintln!("pass-agent: rejected IPC connection from pid {pid:?} ({exe:?})");
+        crate::say!("pass-agent: rejected IPC connection from pid {pid:?} ({exe:?})");
         None
     }
 
@@ -558,10 +558,10 @@ impl Server {
                 return Some(role);
             }
         }
-        eprintln!("pass-agent: rejected IPC connection from pid {pid:?} ({exe:?})");
+        crate::say!("pass-agent: rejected IPC connection from pid {pid:?} ({exe:?})");
         let all: Vec<PathBuf> = allowed.iter().map(|(p, _)| p.clone()).collect();
         if let Some(hint) = translocation_hint(exe.as_deref(), &all) {
-            eprintln!("pass-agent: {hint}");
+            crate::say!("pass-agent: {hint}");
         }
         None
     }
@@ -579,7 +579,7 @@ impl Server {
                 return Some(role);
             }
         }
-        eprintln!("pass-agent: rejected IPC connection from pid {pid:?} ({exe:?})");
+        crate::say!("pass-agent: rejected IPC connection from pid {pid:?} ({exe:?})");
         None
     }
 
@@ -748,7 +748,7 @@ impl Server {
                                 server.serve_as(agent, conn, Role::Browser);
                             } else {
                                 let pid = mac::peer_pid(&conn);
-                                eprintln!(
+                                crate::say!(
                                     "pass-agent: rejected App Group connection from pid {pid:?}: not Passyble's Safari extension"
                                 );
                             }

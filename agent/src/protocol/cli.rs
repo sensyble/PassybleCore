@@ -373,7 +373,7 @@ impl Agent {
             return Ok(json!({ "locked": true }));
         }
         self.save_and_lock().map_err(|e| {
-            eprintln!("pass-agent: locked, but the vault could not be saved: {e}");
+            crate::say!("pass-agent: locked, but the vault could not be saved: {e}");
             CliError::new(
                 ErrorCode::Internal,
                 "Passyble is locked, but your latest changes could not be saved",
