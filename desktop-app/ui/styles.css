@@ -826,7 +826,7 @@ button.pill.warn:hover { border-color: var(--warning-text); }
 .set-card > :is(.set-row, .set-panel, details.more) { position: relative; }
 /* The account's password rows sit in a wrapper of their own under the account row. */
 .set-card > :not([hidden]):not(:empty) ~ :is(.set-row, .set-panel, details.more):not([hidden])::before,
-.set-rows > .set-row + .set-row::before, .account-keys > .set-row::before, .files-waiting > .set-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; border-top: 1px solid var(--border); pointer-events: none; }
+.set-rows > .set-row + .set-row::before, .set-card > .set-row + .set-rows > .set-row:first-child::before, .account-keys > .set-row::before, .files-waiting > .set-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 16px; border-top: 1px solid var(--border); pointer-events: none; }
 label.set-row, .set-row.set-toggle { cursor: default; }
 .set-row.set-link:hover, label.set-row:hover, .set-row.set-toggle:hover { background: var(--fill-hover); }
 .set-row.set-link:active { background: var(--fill-selected); }
@@ -1192,8 +1192,18 @@ svg.qr { display: block; width: 184px; height: 184px; }
 .otpauth-choice-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .otpauth-choice-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; }
 
-.set-row .tip { opacity: 0; transition: opacity 0.1s; }
-.set-row:is(:hover, :focus-within) .tip, .set-row .tip:focus-visible, .set-row .tip.open { opacity: 1; }
+/* Settings: one section at a time, its groups under each other (views/settings.js). */
+.set-section { display: flex; flex-direction: column; gap: 32px; }
+.set-section > .set-intro { margin: 0 0 -16px; }
+.set-section > .set-intro:has(+ .set-group > .set-head) { margin-bottom: -8px; }
+.set-section .set-head > span { min-width: 0; overflow-wrap: anywhere; }
+/* Only rows that wait for the account's state, and none came. */
+.set-group:has(> .set-card > .account-keys:only-child:empty) { display: none; }
+.set-card > .account-keys:first-child > .set-row:first-child::before { content: none; }
+/* The row a link or the search led to. */
+.set-row, details.more { transition: background-color 0.4s; }
+.pointed-out { background: var(--fill-selected); border-radius: var(--r-control); outline: none; }
+.set-row[tabindex="-1"]:focus { outline: none; }
 .set-size { font-family: var(--font); }
 .health-row .health-chips { justify-content: flex-start; margin-top: 6px; }
 .health-row .health-chips:empty { display: none; }
@@ -1289,7 +1299,7 @@ label.set-row:has(input:disabled):hover { background: transparent; }
 .set-control .btn.expand svg { width: 18px; height: 18px; }
 .pane-inner:is(.settings-view, .import, .health, .trash) > .pane-header { margin-bottom: calc(var(--page-title-gap) - 16px); }
 .settings { gap: var(--section-gap); }
-:not(.settings) > .set-group + .set-group { margin-top: calc(var(--section-gap) - 8px); }
+:not(.settings, .set-section) > .set-group + .set-group { margin-top: calc(var(--section-gap) - 8px); }
 .health-body { gap: var(--section-gap); }
 .page-lead { margin: 0; }
 .settings > .page-lead + .set-group { margin-top: calc(24px - var(--section-gap)); }
@@ -1772,6 +1782,10 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 .settings-nav { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 8px 8px; }
 .settings-nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .settings-nav-item { display: flex; align-items: center; width: 100%; min-height: var(--h-control); padding: 6px 12px; border: 0; border-radius: var(--r-control); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-body); text-align: start; cursor: default; }
+.settings-hit { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; padding: 8px 12px; text-align: start; }
+.hit-title { max-width: 100%; color: var(--text); overflow-wrap: anywhere; }
+.hit-place { font-size: var(--fs-caption); font-weight: 400; color: var(--text-3); }
+.settings-none { padding: 24px 12px; text-align: center; }
 .settings-nav-item:hover { background: var(--fill-hover); color: var(--text); }
 .settings-nav-item.current { background: var(--surface-3); color: var(--text); font-weight: 600; }
 .settings-nav-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -1839,3 +1853,9 @@ p > .block, .set-sub > .block { display: block; }
 .import-result .sticky-actions .btn.primary { margin-left: auto; }
 .drop-names { overflow-wrap: anywhere; max-height: 6em; overflow: auto; }
 .share-failures { margin: 0; padding-left: 20px; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; }
+
+/* Settings → Account → Devices. */
+.account-devices { gap: 32px; }
+.account-devices > .set-group + .set-group { margin-top: 0; }
+.account-devices .card:has(> .empty-note) { padding: 24px; }
+.lost-device { padding: 8px 16px 14px; }

@@ -1,5 +1,7 @@
-// Settings: sections (This vault, Unlock, Autofill, Sync, Import, Display, Startup, About) are listed in the
-// window sidebar while open (vault.js `hooks.onSections`). Rows mirror Android's Rows.kt (lib.js settingsRow).
+// Settings: one section at a time, listed in the window's sidebar while open (vault.js `hooks.onSections`). Which
+// sections there are, what is in each and the search over them: settings-map.js. A row carries its id there as
+// `data-row`; whoever sends the user here names the section and the row. Tools (Password health, generator, trash,
+// duplicates) aren't settings: they are in the rail. Rows mirror Android's Rows.kt (lib.js settingsRow).
 // Every change applies at once (`applyNow`), the vault's name when its field is left. Only what has to be complete
 // before it can work, the WebDAV account and the developer extension IDs, has a Save button, right under its fields.
 
@@ -21,14 +23,17 @@ import { SecurityActivity, TwoFactorSettings } from "./twofactor.js";
 import { availableLanguages, languagePreference } from "../i18n.js";
 import { accountRow } from "./account.js";
 import { openDeleteFromAccountDialog, removeVault, revealVault } from "./vault-actions.js";
-import { passwordSection } from "./account-keys.js";
+import { AccountDevices } from "./account-devices.js";
+import { deviceKeyRow, passwordSection, vaultKeyControls } from "./account-keys.js";
+import { keepsAccountKey } from "./account-keys-model.js";
 import { durationText } from "./teams-model.js";
 import { autoLockAllowed, autoLockLabel, autoLockUpdate, autoLockValue, choicesWith, SETTINGS_CHOICES } from "./auto-lock-model.js";
 import { openSetup } from "./setup.js";
 import { hidden, platformReady } from "../platform.js";
+import { SECTIONS, sectionOfRow, wordsOfRow } from "./settings-map.js";
 import { actionInfo, actionLabel, canReset, recordKey, shortcutProblem } from "./shortcuts-model.js";
 
-// Windows Hello policy (Settings → Unlock); values as `hello/policy.rs` stores them.
+// Windows Hello policy (Settings → Security); values as `hello/policy.rs` stores them.
 const HELLO_INTERVALS = [
   ["never", t("settings.hello_never")],
   ["1d", t("settings.hello_every_day")],
@@ -51,7 +56,7 @@ function rowButton(iconName, label, onClick, cls = "") {
   return h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: onClick } }, label);
 }
 
-/** A status line with a coloured dot (Autofill → Browser extension). */
+/** A status line with a coloured dot (Filling → Windows passkeys). */
 function statusChip(ok, label, title) {
   return h("span", { class: "status-chip", title: title || null }, h("span", { class: `status-dot ${ok ? "ok" : "bad"}` }), label);
 }
@@ -77,26 +82,50 @@ const hostOf = (url) => { try { return new URL(url).host; } catch { return url; 
 const DAV_FIELDS = ["davUrl", "davUser", "davPass"];
 const TYPED_FIELDS = [...DAV_FIELDS, "extIds"];
 
+/** The section shown last, until the window reloads: Settings opens there again. */
+let lastSection = null;
+
+/** Where a link leads while its own row has nothing to say: with no sync yet, to what sets one up. */
+const STAND_INS = {
+  sync_status: ["drive_backup", "server_sync", "sync_missing"],
+  files_waiting: ["sync_status"],
+};
+
+/** Gives `row` its id on the map (settings-map.js): what a link and the search find it by. */
+function named(id, row) {
+  if (row) row.dataset.row = id;
+  return row;
+}
+
 export class SettingsView {
-  /** `options.page`: page to open; `options.section`: main-page group to show; `options.row`: the row that gets the focus (Back from its page). */
+  /**
+   * `options.section`: the section to show (left out: the one shown last, else Account); `options.page`: a page in it;
+   * `options.row`: the row to scroll to and point out; `options.back`: the row whose page was just left (it gets the focus).
+   */
   constructor(pane, hooks, options = {}) {
     this.pane = pane;
     this.hooks = hooks;
     this.update = null;
     this.page = options.page || "main";
-    this.section = options.section || null;
+    this.section = options.section || sectionOfRow(options.row) || null;
     this.row = options.row || null;
+    this.backTo = options.back || null;
     this.load();
   }
 
-  /** Settings is open already: shows the page or section asked for. Edits stay. */
-  go({ page = null, section = null } = {}) {
+  /** Settings is open already: shows the page, section or row asked for. Edits stay. */
+  go({ page = null, section = null, row = null } = {}) {
     if (!this.pages) {
       // Still loading: the first drawing opens it.
       this.page = page || "main";
-      this.section = section;
-    } else if (section) this.showSection(section);
-    else this.showPage(page || "main");
+      this.section = section || sectionOfRow(row);
+      this.row = row;
+      return;
+    }
+    if (page) this.showPage(page);
+    else if (section || row) this.showSection(section || sectionOfRow(row));
+    else this.showPage("main");
+    if (row) this.pointOut(row);
   }
 
   async load() {
@@ -145,44 +174,28 @@ export class SettingsView {
     this.message = h("div", { class: "col" });
     this.title = h("h2", { class: "grow ellipsis" });
     this.back = iconButton("back", withShortcut(t("common.back"), t("keys.esc")), () => this.goBack());
+    // Rows that wait for the account's state and stand in other sections than Account.
+    this.deviceKeySlot = h("div", { class: "account-keys" });
+    this.vaultKey = null;
     this.pages = {
       main: h("div", { class: "settings" },
         this.sectionOf("account", this.accountSection()),
-        this.sectionOf("vault", this.vaultSection()),
+        this.sectionOf("vaults", this.vaultSection(), this.syncSection(), this.importSection(), this.vaultListSection()),
+        this.sectionOf("security", this.unlockSection(), this.lockingSection(), this.beforeFillingSection(), this.breachWatchGroup()),
+        this.sectionOf("filling", this.fillingSection()),
+        this.sectionOf("app", this.appSection(), this.shortcutsSection()),
         this.sectionOf("server", this.serverSection()),
-        this.sectionOf("unlock", this.unlockSection()),
-        this.autofillSection(),
-        this.shortcutsSection(),
-        this.syncSection(),
-        this.sectionOf("import", this.importSection()),
-        this.sectionOf("display", this.displaySection()),
-        this.sectionOf("startup", this.startupSection()),
-        this.sectionOf("help", this.helpAboutSection()),
-        this.credit = h("div", { class: "set-credit" }, sensybleCredit())),
-      security: h("div", { class: "settings" }, this.securityPage()),
-      help: h("div", { class: "settings" }, this.helpPage()),
-      devices: h("div", { class: "settings" }, this.devicesPage()),
+        this.sectionOf("developers", this.developersSection()),
+        this.sectionOf("help", this.startSection(), this.guidesSection(), this.supportSection(), this.aboutSection(),
+          h("div", { class: "set-credit" }, sensybleCredit()))),
+      devices: h("div", { class: "settings" }, this.accountDevicesPage()),
+      "server-devices": h("div", { class: "settings" }, this.serverDevicesPage()),
       activity: h("div", { class: "settings" }, this.activityPage()),
       generator: h("div", { class: "settings" }, this.generatorPage()),
+      ssh: h("div", { class: "settings" }, (this.ssh = new DeveloperPage("ssh")).el),
+      cli: h("div", { class: "settings" }, (this.cli = new DeveloperPage("cli")).el),
       ai: h("div", { class: "settings" }, (this.aiTools = new AiToolsPage()).el),
-      developer: h("div", { class: "settings" }, (this.developer = new DeveloperPage()).el),
     };
-    const intro = {
-      [t("settings.account")]: t("settings.account_sub"),
-      [t("settings.this_vault")]: t("settings.this_vault_sub"),
-      [t("settings.unlock")]: t("settings.unlock_sub"),
-      [t("settings.autofill")]: t("settings.autofill_sub"),
-      [t("settings.shortcuts")]: t("settings.shortcuts_sub"),
-      [t("settings.sync")]: t("settings.sync_sub"),
-      [t("settings.import_export")]: t("settings.import_export_sub"),
-      [t("settings.display")]: t("settings.display_sub"),
-      [t("settings.startup")]: t("settings.startup_sub"),
-      [t("settings.help_about")]: t("settings.help_about_sub"),
-    };
-    for (const head of this.pages.main.querySelectorAll(":scope > .set-group > .set-head")) {
-      const text = intro[head.textContent.trim()];
-      if (text && !head.nextElementSibling.classList.contains("set-intro")) head.after(h("p", { class: "set-intro", text }));
-    }
     this.pages.main.addEventListener("input", (e) => {
       if (TYPED_FIELDS.some((name) => this[name] === e.target)) this.touchedFields.add(e.target);
     });
@@ -197,19 +210,21 @@ export class SettingsView {
     });
     mount(this.pane, inner);
     this.renderUpdate();
-    this.sections = [...this.pages.main.querySelectorAll(":scope > .set-group[data-section]")].map((group) => ({
-      key: group.dataset.section,
-      label: group.querySelector(".set-head > span").textContent.trim(),
-    }));
+    const drawn = new Set([...this.pages.main.children].map((el) => el.dataset.section));
+    const teams = !!(this.hooks.hasTeams && this.hooks.hasTeams());
+    this.sections = SECTIONS.filter(([key]) => (key === "teams" ? teams : drawn.has(key))).map(([key, name]) => ({ key, label: name.includes(".") ? t(name) : name }));
     // Drawn again, it stays at the section it showed.
-    this.showSection(this.section || this.sectionKey, { quiet: true });
+    this.showSection(this.section || this.sectionKey || lastSection, { quiet: true });
     // The pages were just made, so none is open yet: a page with content of its own loads it now.
     const page = this.pages[this.page] ? this.page : "main";
     this.page = null;
     this.showPage(page);
-    const row = this.row && this.pages.main.querySelector(`[data-page="${this.row}"]`);
+    const left = this.backTo && this.pages.main.querySelector(`[data-page="${this.backTo}"]`);
+    this.backTo = null;
+    if (left) left.focus();
+    const row = this.row;
     this.row = null;
-    if (row) row.focus();
+    if (row) this.pointOut(row);
     this.restoreEdits(edits);
   }
 
@@ -334,58 +349,147 @@ export class SettingsView {
     return form;
   }
 
-  /** The Passyble account, and for a signed-in one its password (account-keys.js). */
+  /** The Passyble account, and for a signed-in one its password and devices (account-keys.js). */
   accountSection() {
-    const passyblePassword = passwordSection({ onChanged: () => this.load() });
-    return settingsGroup(t("settings.account"), [
-      accountRow({
+    const rows = passwordSection({
+      onChanged: () => this.load(),
+      onStatus: (s, again) => this.accountKeys(s, again),
+      onDevices: () => this.showPage("devices"),
+    });
+    return settingsGroup(null, [
+      named("account", accountRow({
         onChanged: () => {
-          passyblePassword.reload();
+          rows.reload();
           if (this.hooks.onAccount) this.hooks.onAccount();
         },
-        onSignedIn: () => passyblePassword.reload({ offer: true }),
-      }),
-      passyblePassword,
+        onSignedIn: () => {
+          this.signedOutSeen = false;
+          rows.reload({ offer: true });
+        },
+      })),
+      rows,
     ]);
   }
 
-  scrollTo(section) {
-    this.showSection(section);
+  /** The account's state is known (or read again): its rows in Security and Vaults, and the Devices page. */
+  accountKeys(s, again) {
+    if (this.destroyed) return;
+    mount(this.deviceKeySlot, keepsAccountKey(s) ? named("device_key", deviceKeyRow(s, again)) : null);
+    this.vaultKey = s ? vaultKeyControls(s, again) : null;
+    this.drawVaultPassword();
+    if (this.accountDevices) this.accountDevices.account(s);
   }
 
-  /** Shows one section of the main page ("This vault" when `key` names none) and tells the sidebar. */
+  /** Shows one section (Account when there is no `key`) and tells the sidebar. */
   showSection(key, { quiet = false } = {}) {
     const sections = this.sections || [];
-    const has = (k) => sections.some((s) => s.key === k);
-    const current = has(key) ? key : has("vault") ? "vault" : sections.length ? sections[0].key : null;
+    if (key === "teams" && !quiet) {
+      if (this.hooks.onTeams) this.hooks.onTeams();
+      return;
+    }
+    const has = (k) => k !== "teams" && sections.some((s) => s.key === k);
+    const current = has(key) ? key : sections.length ? sections[0].key : null;
     this.section = null;
     this.sectionKey = current;
-    for (const group of this.pages.main.querySelectorAll(":scope > .set-group")) group.hidden = group.dataset.section !== current;
-    this.credit.hidden = current !== "help";
+    lastSection = current;
+    for (const el of this.pages.main.children) el.hidden = el.dataset.section !== current;
     if (!quiet && this.page !== "main") this.showPage("main");
+    else this.drawTitle();
     this.pane.scrollTop = 0;
+    if (this.hooks.onPage) this.hooks.onPage(this.page);
     if (this.hooks.onSections) this.hooks.onSections(sections, current);
   }
 
-  sectionOf(section, group) {
-    if (group) group.dataset.section = section;
-    return group;
+  /** One section: its line under the page's title, then its groups. Null without any (no server, no section). */
+  sectionOf(key, ...groups) {
+    const shown = groups.filter(Boolean);
+    if (!shown.length) return null;
+    const sub = (SECTIONS.find(([k]) => k === key) || [])[2];
+    return h("div", { class: "set-section", dataset: { section: key } }, sub ? h("p", { class: "set-intro", text: t(sub) }) : null, shown);
+  }
+
+  /** The page's title: the section on show, or the page opened from it. */
+  drawTitle() {
+    const own = { devices: "devices.title", "server-devices": "settings.devices", activity: "twofactor.activity", generator: "settings.generator", ssh: "developer.ssh_agent", cli: "developer.cli", ai: "aitools.title" }[this.page];
+    const section = (this.sections || []).find((s) => s.key === this.sectionKey);
+    this.title.textContent = own ? t(own) : section ? section.label : t("settings.title");
+  }
+
+  /**
+   * Every row there is to find now, in the order of the page (settings-map.js `searchSettings`): what this system, vault
+   * or build leaves out isn't among them.
+   */
+  entries() {
+    if (!this.pages) return [];
+    const labels = new Map((this.sections || []).map((s) => [s.key, s.label]));
+    const out = [];
+    for (const section of this.pages.main.children) {
+      for (const row of section.querySelectorAll("[data-row]")) {
+        if (row.closest("[hidden]") && row.closest("[hidden]") !== section) continue;
+        const words = wordsOfRow(row.dataset.row);
+        const title = row.querySelector(".set-title, .set-label > label, summary");
+        if (!title) continue;
+        out.push({
+          id: row.dataset.row,
+          section: section.dataset.section,
+          place: labels.get(section.dataset.section) || "",
+          title: title.textContent.trim(),
+          value: row.valueEl ? row.valueEl.textContent : "",
+          help: row.infoText || "",
+          words: words ? t(words) : "",
+        });
+      }
+    }
+    if (labels.has("teams")) {
+      out.push({ id: "teams", section: "teams", place: "", title: labels.get("teams"), value: "", help: "", words: t(wordsOfRow("teams")) });
+    }
+    return out;
+  }
+
+  /**
+   * Scrolls to row `id`, puts the focus on it and marks it for a moment. A row that comes with an answer from Rust is
+   * waited for, a few seconds at most.
+   */
+  pointOut(id, tries = 30) {
+    clearTimeout(this.pointing);
+    if (this.destroyed || !this.pages) return;
+    const on = (name) => {
+      const el = this.pages.main.querySelector(`[data-row="${name}"]`);
+      return el && !el.closest("[hidden]") ? el : null;
+    };
+    const row = on(id) || (STAND_INS[id] || []).map(on).find(Boolean);
+    if (!row) {
+      if (tries > 0) this.pointing = setTimeout(() => this.pointOut(id, tries - 1), 100);
+      return;
+    }
+    if (row.tagName === "DETAILS") row.open = true;
+    row.scrollIntoView({ block: "center" });
+    // The row, not its control: a key pressed right after shouldn't switch or delete anything.
+    if (!row.hasAttribute("tabindex")) row.tabIndex = -1;
+    row.focus({ preventScroll: true });
+    for (const el of this.pane.querySelectorAll(".pointed-out")) el.classList.remove("pointed-out");
+    row.classList.add("pointed-out");
+    setTimeout(() => row.classList.remove("pointed-out"), 2200);
   }
 
   showPage(page) {
-    if ((page === "devices" && !this.devices) || (page === "activity" && !this.activity)) page = "main";
+    if (!this.pages[page] || (page === "server-devices" && !this.devices) || (page === "activity" && !this.activity)) page = "main";
     const from = this.page;
     this.page = page;
     for (const [name, el] of Object.entries(this.pages)) el.hidden = name !== page;
-    this.title.textContent = { main: t("settings.title"), security: t("settings.more_security"), devices: t("settings.devices"), activity: t("twofactor.activity"), help: t("help.title"), generator: t("settings.generator"), ai: t("aitools.title"), developer: t("developer.title") }[page];
+this.drawTitle();
     if (page === "activity" && from !== "activity") this.activity.load();
     if (page === "generator" && from !== "generator") this.generator.load();
     if (page === "ai" && from !== "ai") this.aiTools.load();
-    if (page === "developer" && from !== "developer") this.developer.load();
-    if (this.hooks.onPage) this.hooks.onPage(page);
+    if (page === "ssh" && from !== "ssh") this.ssh.load();
+    if (page === "cli" && from !== "cli") this.cli.load();
+    if (page === "devices" && from !== "devices") this.accountDevices.load();
+    // A page opened from elsewhere (the generator, a tutorial): Back goes to its row, in its section.
     const opener = page === "main" ? null : this.pages.main.querySelector(`[data-page="${page}"]`);
-    const owner = opener && opener.closest(".set-group[data-section]");
-    if (this.hooks.onSections && this.sections) this.hooks.onSections(this.sections, owner ? owner.dataset.section : this.sectionKey);
+    const owner = opener && opener.closest("[data-section]");
+    if (owner && owner.dataset.section !== this.sectionKey) this.showSection(owner.dataset.section, { quiet: true });
+    if (this.hooks.onPage) this.hooks.onPage(page);
+    if (this.hooks.onSections && this.sections) this.hooks.onSections(this.sections, this.sectionKey);
     this.pane.scrollTop = 0;
     if (page !== "main") this.back.focus();
     else if (from && from !== "main") {
@@ -405,7 +509,9 @@ export class SettingsView {
       const before = this.namedAs;
       this.namedAs = name;
       this.applyNow({ vault_name: name }, { undo: () => { this.namedAs = this.vaultName.value = before; } }).then((r) => {
-        if (r && !r.locked && this.hooks.onRenamed) this.hooks.onRenamed();
+        if (!r || r.locked) return;
+        this.vaultHead.querySelector(".set-head > span").textContent = name;
+        if (this.hooks.onRenamed) this.hooks.onRenamed();
       });
     };
     this.namedAs = s.vault_name;
@@ -425,90 +531,83 @@ export class SettingsView {
       const ok = await confirmDialog({ title: t(title), text: t(text, { path }), confirm: t(confirm), iconName: "folder", safe: true });
       if (ok && !this.destroyed) this.applyNow({ vault_path: path }, { redraw: "vaultName" });
     };
+    const vault = this.hooks.activeVault ? this.hooks.activeVault() : null;
     const fileRow = settingsRow("folder", t("settings.file"), {
       value: s.vault_path,
       cls: "set-path",
       info: `${t("settings.file_info")}
 
 ${t("settings.vault_file_info")}`,
-      control: [rowButton("folder", t("settings.move"), pick("pick_vault_save", "settings.file_move_title", "settings.file_move_text", "settings.move")), rowButton("search", t("settings.locate"), pick("pick_vault_file", "settings.file_use_title", "settings.file_use_text", "settings.file_use"))],
+      control: [
+        rowButton("folder", t("settings.move"), pick("pick_vault_save", "settings.file_move_title", "settings.file_move_text", "settings.move")), rowButton("search", t("settings.locate"), pick("pick_vault_file", "settings.file_use_title", "settings.file_use_text", "settings.file_use"))],
     });
     fileRow.valueEl.classList.add("selectable");
     // Size on disk and item count on a second line of the File row (count unknown while fully locked).
     const sizeText = s.vault_file_text ? (s.vault_file_text.match(/\(([^()]+)\)\s*$/) || [null, s.vault_file_text])[1] : t("settings.not_found");
-    fileRow.querySelector(".set-text").append(h("span", { class: "set-sub set-size", text: sizeText }));
-    const signedOut = !!(s.sync && s.sync.signed_out);
-    return settingsGroup(t("settings.this_vault"), [
-      settingsRow("edit", t("settings.name"), { id: "s-vname", control: this.vaultName }),
-      fileRow,
-      // Linked vaults have no master password or recovery code of their own (see the Passyble password rows).
-      s.linked_account
-        ? settingsRow("lock", t("account_keys.this_vault"), { value: t("account_keys.opens_with_password"), info: t("account_keys.unlink_info") })
-      // Passyble Server vaults: one password for the server account and this vault.
-      : ps
-        ? settingsRow("lock", t("signin.change_password"), {
-            value: ps.host,
-            info: t("settings.change_password_server_info"),
-            control: rowButton(null, t("settings.change"), () => openChangePasswordDialog({ onDone: () => this.load() })),
-          })
-        : settingsRow("lock", t("signin.change_password"), {
-            info: t("settings.change_password_info"),
-            control: rowButton(null, t("settings.change"), () => openChangeMasterPasswordDialog({ onDone: () => this.load() })),
-          }),
-      s.linked_account ? null : recoveryRow(s.recovery_code, { vaultName: s.vault_name, onChanged: () => this.load() }),
-      ps
-        ? this.pageRow(settingsRow("monitor", t("settings.devices"), {
-            value: signedOut ? t("settings.signed_out") : null,
-            valueClass: signedOut ? "warn" : "",
-            onClick: () => this.showPage("devices"),
-          }), "devices")
-        : null,
-      this.generatorRow = this.pageRow(settingsRow("user", t("settings.generator"), {
-        info: t("settings.generator_info"),
-        onClick: () => this.showPage("generator"),
-      }), "generator"),
-      this.pageRow(settingsRow("health", t("health.title"), {
-        value: t("settings.health_value"),
-        onClick: () => this.hooks.onHealth && this.hooks.onHealth(),
-      }), "health"),
-      this.pageRow(settingsRow("trash", t("trash.title"), {
-        value: t("settings.trash_value"),
-        onClick: () => this.hooks.onTrash && this.hooks.onTrash(),
-      }), "trash"),
-      settingsRow("swap", t("settings.switch_vault"), {
+    fileRow.querySelector(".set-text").append(h("span", { class: "set-sub set-size" }, sizeText,
+      vault ? [" · ", h("button", { class: "link", type: "button", text: t("vaults.show_in_folder"), on: { click: () => revealVault(vault) } })] : null));
+    this.vaultPasswordSlot = h("div", { class: "account-keys" });
+    this.drawVaultPassword();
+    // The page is about one vault, named here: the open one.
+    return this.vaultHead = settingsGroup(s.vault_name, [
+      named("vault_name", settingsRow("edit", t("settings.name"), { id: "s-vname", control: this.vaultName })),
+      named("vault_file", fileRow),
+      this.vaultPasswordSlot,
+      // Linked vaults have no recovery code of their own (Account has the account's).
+      s.linked_account ? null : named("vault_recovery", recoveryRow(s.recovery_code, { vaultName: s.vault_name, onChanged: () => this.load() })),
+    ]);
+  }
+
+  /**
+   * What opens the vault: its own master password, the Passyble password (a linked vault) or the Passyble Server
+   * account's. The Passyble password's part (link, separate password, a Team's rule) comes with the account's state.
+   */
+  drawVaultPassword() {
+    const s = this.s;
+    const ps = s.pass_server;
+    const key = this.vaultKey || {};
+    const change = s.linked_account
+      ? null
+      : rowButton(null, t("settings.change"), () => (ps ? openChangePasswordDialog : openChangeMasterPasswordDialog)({ onDone: () => this.load() }));
+    mount(this.vaultPasswordSlot, named("vault_password", settingsRow("lock", key.title || t("settings.vault_password"), {
+      value: key.value || (s.linked_account ? t("account_keys.opens_with_password") : ps ? ps.host : t("settings.own_password")),
+      valueClass: key.valueClass || "",
+      info: s.linked_account
+        ? t("account_keys.unlink_info")
+        : [ps ? t("settings.change_password_server_info") : t("settings.change_password_info"), key.info].filter(Boolean).join("\n\n"),
+      control: [change, key.button || null],
+    })));
+  }
+
+  /** Which vault is open, and taking this one off the list or away for good (vault-actions.js). */
+  vaultListSection() {
+    const s = this.s;
+    const vault = this.hooks.activeVault ? this.hooks.activeVault() : null;
+    const changed = () => this.hooks.onVaultChanged && this.hooks.onVaultChanged();
+    return settingsGroup(t("settings.vault_list"), [
+      named("switch_vault", settingsRow("swap", t("settings.switch_vault"), {
         value: s.vault_count > 1 ? tn("vaults.count", s.vault_count) : null,
         info: t("settings.switch_vault_info"),
         control: h("button", {
           class: "btn small", type: "button", title: t("settings.switch_vault_title"),
           on: { click: (e) => this.hooks.onSwitchVault && this.hooks.onSwitchVault(e.currentTarget) },
         }, t("settings.switch")),
-      }),
-      this.vaultActionRows(),
-    ]);
-  }
-
-  /** The open vault's own actions (vault-actions.js). */
-  vaultActionRows() {
-    const vault = this.hooks.activeVault ? this.hooks.activeVault() : null;
-    if (!vault) return [];
-    const changed = () => this.hooks.onVaultChanged && this.hooks.onVaultChanged();
-    return [
-      settingsRow("folder", t("vaults.show_in_folder"), {
-        control: rowButton(null, t("settings.vault_show"), () => revealVault(vault)),
-      }),
-      settingsRow("close", t("vaults.remove_here"), {
-        value: t("settings.remove_here_value"),
-        info: t("settings.remove_here_info"),
-        control: rowButton(null, t("settings.vault_remove"), () => removeVault(vault, changed)),
-      }),
-      vault.account_deletable
-        ? settingsRow("trash", t("vaults.delete_account"), {
+      })),
+      vault
+        ? named("remove_here", settingsRow("close", t("vaults.remove_here"), {
+            value: t("settings.remove_here_value"),
+            info: t("settings.remove_here_info"),
+            control: rowButton(null, t("settings.vault_remove"), () => removeVault(vault, changed)),
+          }))
+        : null,
+      vault && vault.account_deletable
+        ? named("delete_vault", settingsRow("trash", t("vaults.delete_account"), {
             value: t("settings.delete_account_value"),
             info: t("settings.delete_account_info"),
             control: rowButton(null, t("settings.vault_delete"), () => openDeleteFromAccountDialog({ vault, onDeleted: changed }), "danger"),
-          })
+          }))
         : null,
-    ];
+    ]);
   }
 
   /** Marks a chevron row with the page it opens (focus returns to it on Back). */
@@ -537,7 +636,8 @@ ${t("settings.vault_file_info")}`,
           : hs.bound
             ? { cls: "ok", text: t("settings.hello_bound"), tip: t("settings.hello_bound_tip") }
             : { cls: "warn", text: t("settings.hello_dpapi"), tip: hs.note || t("settings.hello_dpapi_tip") };
-    const helloInfo = [
+    this.helloState = helloState;
+    this.helloInfo = [
       t("settings.hello_info"),
       helloState.tip,
     ].filter(Boolean).join("\n\n");
@@ -555,28 +655,37 @@ ${t("settings.vault_file_info")}`,
       lockLimited = true;
     }
 
-    const lockRow = settingsRow("timer", t("settings.auto_lock"), {
+    this.lockRow = named("auto_lock", settingsRow("timer", t("settings.auto_lock"), {
       id: "s-lock",
       control: this.autoLock,
       info: lockLimited ? `${t("settings.auto_lock_info")}
 
 ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
-    });
+    }));
     const lockNote = () => {
       const text = lockLimited
         ? t("policy.auto_lock_limit", { time: durationText(lockMax) })
         : this.autoLock.value === "restart" ? t("settings.auto_lock_restart_note") : "";
-      lockRow.valueEl.textContent = text;
-      lockRow.valueEl.title = text;
+      this.lockRow.valueEl.textContent = text;
+      this.lockRow.valueEl.title = text;
     };
     lockNote();
     this.autoLock.addEventListener("change", lockNote);
 
-    const intervalRow = settingsRow("key", t("settings.ask_master"), {
+    const intervalRow = named("ask_master", settingsRow("key", t("settings.ask_master"), {
       id: "s-hello-pw", control: this.helloInterval,
       info: t("settings.ask_master_info"),
+    }));
+    this.eachFillRow = named("confirm_each_fill", settingsRow("shield", t("settings.confirm_each_fill"), {
+      control: this.helloEachFill,
+      info: t("settings.confirm_each_fill_info"),
+    }));
+    this.graceRow = named("after_confirming", settingsRow("timer", t("settings.after_confirming"), { id: "s-hello-grace", control: this.helloGrace, info: t("settings.after_confirming_info") }));
+    this.helloLink = h("button", {
+      class: "btn small", type: "button", hidden: true, text: t("settings.turn_on_hello"),
+      on: { click: (e) => { e.preventDefault(); this.pointOut("hello"); } },
     });
-    this.moreSecurityRow = this.pageRow(settingsRow("shield", t("settings.more_security"), { onClick: () => this.showPage("security") }), "security");
+    this.eachFillRow.controlEl.prepend(this.helloLink);
     const sync = () => {
       const on = this.hello.checked;
       intervalRow.hidden = !on;
@@ -584,14 +693,11 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       this.helloGrace.disabled = !on || !this.helloEachFill.checked;
       this.graceRow.hidden = !this.helloEachFill.checked;
       this.eachFillRow.valueEl.textContent = on ? t("settings.asks_hello") : t("settings.needs_hello");
-      if (this.helloLink) {
-        // Windows Hello off: "Turn on Windows Hello" in place of the switch, which shows once it is on.
-        this.helloLink.hidden = on || this.hello.disabled;
-        this.eachFillRow.classList.toggle("set-row-off", !on);
-      }
-      this.moreSecurityRow.valueEl.textContent = on && this.helloEachFill.checked ? t("settings.confirm_each_fill") : t("settings.more_security_value");
+      // Windows Hello off: "Set up Windows Hello" in place of the switch, which shows once it is on.
+      this.helloLink.hidden = on || this.hello.disabled;
+      this.eachFillRow.classList.toggle("set-row-off", !on);
     };
-    this.syncHello = sync;
+    sync();
     this.hello.addEventListener("change", sync);
     this.helloEachFill.addEventListener("change", sync);
     this.liveSelect(this.autoLock, autoLockUpdate, { after: lockNote });
@@ -611,38 +717,32 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
 
     // Linux has no Windows Hello (linux-hidden.js): those rows are left out, values saved unchanged.
     return settingsGroup(t("settings.unlock"), [
-      hidden("settings.windows_hello") ? null : settingsRow("hello", t("settings.windows_hello"), { control: this.hello, value: helloState.text, valueClass: helloState.cls || "", info: helloInfo }),
+      hidden("settings.windows_hello") ? null : named("hello", settingsRow("hello", t("settings.windows_hello"), { control: this.hello, value: this.helloState.text, valueClass: this.helloState.cls || "", info: this.helloInfo })),
+      this.deviceKeySlot,
       hidden("settings.ask_master") ? null : intervalRow,
-      lockRow,
-      settingsRow("lock", t("settings.keep_list"), {
-        control: this.keepList,
-        value: t("settings.keep_list_value"),
-        info: t("settings.keep_list_info"),
-      }),
-      hidden("settings.more_security") ? null : this.moreSecurityRow,
     ]);
   }
 
-  securityPage() {
-    this.eachFillRow = settingsRow("shield", t("settings.confirm_each_fill"), {
-      control: this.helloEachFill,
-      info: t("settings.confirm_each_fill_info"),
-    });
-    this.graceRow = settingsRow("timer", t("settings.after_confirming"), { id: "s-hello-grace", control: this.helloGrace, info: t("settings.after_confirming_info") });
-    this.helloLink = h("button", {
-      class: "btn small", type: "button", hidden: true, text: t("settings.turn_on_hello"),
-      on: { click: (e) => { e.preventDefault(); this.showPage("main"); this.hello.scrollIntoView({ block: "center" }); this.hello.focus(); } },
-    });
-    this.eachFillRow.controlEl.prepend(this.helloLink);
-    const group = settingsGroup(t("settings.filling"), [this.eachFillRow, this.graceRow], { sub: t("settings.more_security_intro") });
-    this.syncHello();
-    return [group, this.breachWatchGroup()];
+  lockingSection() {
+    return settingsGroup(t("settings.locking"), [
+      this.lockRow,
+      named("keep_list", settingsRow("lock", t("settings.keep_list"), {
+        control: this.keepList,
+        value: t("settings.keep_list_value"),
+        info: t("settings.keep_list_info"),
+      })),
+    ]);
+  }
+
+  beforeFillingSection() {
+    if (hidden("settings.confirm_each_fill")) return null;
+    return settingsGroup(t("settings.before_filling"), [this.eachFillRow, this.graceRow], { sub: t("settings.before_filling_sub") });
   }
 
   /** Automatic breach checks (off by default), as in Password health. */
   breachWatchGroup() {
     const box = h("input", { type: "checkbox", disabled: true });
-    const row = settingsRow("shield", t("breach_watch.switch"), { control: box, value: t("breach_watch.text"), info: t("breach_watch.info") });
+    const row = named("breach_watch", settingsRow("shield", t("breach_watch.switch"), { control: box, value: t("breach_watch.text"), info: t("breach_watch.info") }));
     box.addEventListener("change", async () => {
       const enabled = box.checked;
       box.disabled = true;
@@ -663,11 +763,9 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     return settingsGroup(t("breach_watch.group"), [row]);
   }
 
-  autofillSection() {
+  fillingSection() {
     const s = this.s;
     const nh = s.native_host || {};
-    this.extIds = h("textarea", { class: "input mono", id: "s-ext", rows: "2", spellcheck: "false", placeholder: "abcdefghijklmnopabcdefghijklmnop" });
-    this.extIds.value = (s.extra_extension_ids || []).join("\n");
 
     // Windows passkeys: three steps. 1. turning it on registers Passyble's Windows package
     // (Developer mode or a signed build), 2. a restart gives Passyble the package identity and
@@ -714,8 +812,9 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     }
 
     const banner = (text) => (text ? h("div", { class: "banner error", text }) : null);
-    return this.sectionOf("autofill", settingsGroup(t("settings.autofill"), [
-      nh.supported === false
+    this.autoTypeSlot = h("div", { class: "account-keys" });
+    return settingsGroup(null, [
+      named("extension", nh.supported === false
         ? settingsRow("globe", t("settings.extension"), { value: nh.error || t("settings.extension_unsupported") })
         : settingsRow("globe", t("settings.extension"), {
             value: nh.host_exists
@@ -729,38 +828,59 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
               dev && nh.host_path ? t("settings.helper_path", { path: nh.host_path }) : null,
               dev && nh.manifest_path ? t("settings.manifest_path", { path: nh.manifest_path }) : null,
             ].filter(Boolean).join(" "),
-          }),
+          })),
       banner(nh.error),
       banner(s.ipc_error),
       // Linux has no passkey provider or auto-type, macOS no passkey provider (linux-hidden.js): rows left out, values saved unchanged.
       ...(hidden("settings.windows_passkeys") ? [] : [
-        settingsRow("passkey", t("settings.windows_passkeys"), { control: this.passkeyProvider, value: ppValue, info: ppTip }),
-        ppStep,
+        named("windows_passkeys", settingsRow("passkey", t("settings.windows_passkeys"), { control: this.passkeyProvider, value: ppValue, info: ppTip })),
+        named("passkeys_next", ppStep),
         banner(pp.error || (s.passkey_provider || ppUsable || !dev ? null : pp.package_error)),
       ]),
-      this.pageRow(settingsRow("shield", t("aitools.title"), {
+      this.autoTypeSlot,
+      this.generatorRow = named("aliases", this.pageRow(settingsRow("user", t("settings.generator"), {
+        value: t("settings.generator_value"),
+        info: t("settings.generator_info"),
+        onClick: () => this.showPage("generator"),
+      }), "generator")),
+      named("otpauth", this.otpauthHandlerRow()),
+    ]);
+  }
+
+  developersSection() {
+    const s = this.s;
+    this.extIds = h("textarea", { class: "input mono", id: "s-ext", rows: "2", spellcheck: "false", placeholder: "abcdefghijklmnopabcdefghijklmnop" });
+    this.extIds.value = (s.extra_extension_ids || []).join("\n");
+    return settingsGroup(null, [
+      named("ssh", this.pageRow(settingsRow("key", t("developer.ssh_agent"), {
+        value: t("developer.ssh_row_value"),
+        info: t("developer.ssh_agent_info"),
+        onClick: () => this.showPage("ssh"),
+      }), "ssh")),
+      named("cli", this.pageRow(settingsRow("terminal", t("developer.cli"), {
+        value: t("developer.cli_row_value"),
+        info: t("developer.cli_info"),
+        onClick: () => this.showPage("cli"),
+      }), "cli")),
+      named("ai", this.pageRow(settingsRow("shield", t("aitools.title"), {
         value: t("settings.ai_tools_value"),
         info: t("aitools.how_it_works"),
         onClick: () => this.showPage("ai"),
-      }), "ai"),
-      this.pageRow(settingsRow("keyboard", t("developer.title"), {
-        value: t("developer.row_value"),
-        onClick: () => this.showPage("developer"),
-      }), "developer"),
-      dev
-        ? h("details", { class: "more" },
+      }), "ai")),
+      s.developer_options
+        ? named("extension_ids", h("details", { class: "more" },
             h("summary", {}, t("settings.developer"), icon("chevronDown")),
             this.saveRow(["extIds"], () => ({ extra_extension_ids: this.extIds.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) }))(
-              h("div", { class: "field" }, h("label", { for: "s-ext", text: t("settings.extension_ids") }), this.extIds)))
+              h("div", { class: "field" }, h("label", { for: "s-ext", text: t("settings.extension_ids") }), this.extIds))))
         : null,
-    ]));
+    ]);
   }
 
   shortcutsSection() {
-    const group = settingsGroup(t("settings.shortcuts"), [h("div", { class: "set-wait" })]);
+    const group = settingsGroup(t("settings.shortcuts"), [h("div", { class: "set-wait" })], { sub: t("settings.shortcuts_sub") });
     this.shortcutsCard = group.querySelector(".set-card");
     this.loadShortcuts();
-    return this.sectionOf("shortcuts", group);
+    return group;
   }
 
   async loadShortcuts(state) {
@@ -775,7 +895,9 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     this.hotkeyValue = autoType ? autoType.keys || "" : this.s.hotkey;
     // Linux has no auto-type (linux-hidden.js); reading the screen is Windows only for now.
     const shown = actions.filter((a) => a.supported !== false && !(a.id === "auto_type" && hidden("settings.hotkey")));
-    mount(this.shortcutsCard, shown.map((a) => this.shortcutRow(a)));
+    // Auto-type fills: its keys are with the other ways to fill.
+    mount(this.autoTypeSlot, shown.filter((a) => a.id === "auto_type").map((a) => named(a.id, this.shortcutRow(a))));
+    mount(this.shortcutsCard, shown.filter((a) => a.id !== "auto_type").map((a) => named(a.id, this.shortcutRow(a))));
   }
 
   shortcutRow(action) {
@@ -856,49 +978,45 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     const g = s.google_drive;
     const ps = s.pass_server;
     this.googleWait = h("div", { class: "set-wait" });
-    this.syncRow = settingsRow("sync", t("settings.not_synced_yet"), {});
+    // One row says how the sync stands, where to and how big the copy there is.
+    this.syncRow = named("sync_status", settingsRow("sync", t("settings.not_synced_yet"), {
+      info: g ? `${t("settings.google_info", { email: g.email })}\n\n${ZERO_KNOWLEDGE_NOTE}` : null,
+    }));
     this.syncRow.hidden = !(g || ps || s.webdav_url);
-    this.filesRow = h("div", { class: "files-waiting", role: "status" });
+    this.filesRow = named("files_waiting", h("div", { class: "files-waiting", role: "status" }));
     this.filesWaiting(this.waiting);
-    this.backupRow = settingsRow("cloud", t("settings.backup"), {});
-    this.backupRow.hidden = this.syncRow.hidden;
     this.syncStatus(s.sync || {});
     // Set below only where the WebDAV fields are shown.
     this.davUrl = this.davUser = this.davPass = null;
 
     if (!s.webdav_supported && !g) {
-      return this.sectionOf("sync", settingsGroup(t("settings.sync"), [
-        settingsRow("cloudOff", t("settings.sync"), { value: t("common.not_in_this_version") }),
-      ]));
+      return settingsGroup(t("settings.sync"), [
+        named("sync_missing", settingsRow("cloudOff", t("settings.sync"), { value: t("common.not_in_this_version") })),
+      ]);
     }
 
+    const stop = () => named("stop_backup", settingsRow("cloudOff", t("settings.turn_off_backup"), { value: t("settings.turn_off_backup_value"), control: rowButton(null, t("twofactor.turn_off_ellipsis"), (e) => this.googleTurnOff(e.currentTarget)) }));
     // Backed up to Drive but this build has no Google sign-in: Turn off is the only action.
     if (g && !s.google_available) {
-      this.syncRow.hidden = this.filesRow.hidden = this.backupRow.hidden = true;
-      return this.sectionOf("sync", settingsGroup(t("settings.sync"), [
-        settingsRow("cloudOff", "Google Drive", {
+      this.syncRow.hidden = this.filesRow.hidden = true;
+      return settingsGroup(t("settings.sync"), [
+        named("sync_missing", settingsRow("cloudOff", "Google Drive", {
           value: t("common.not_in_this_version"),
           valueClass: "warn",
           info: t("settings.google_unavailable_info"),
-        }),
-        settingsRow("cloudOff", t("settings.turn_off_backup"), { value: t("settings.turn_off_backup_value"), control: rowButton(null, t("twofactor.turn_off_ellipsis"), (e) => this.googleTurnOff(e.currentTarget)) }),
-      ]));
+        })),
+        stop(),
+      ]);
     }
 
     if (g) {
-      return this.sectionOf("sync", settingsGroup(t("settings.sync"), [
-        settingsRow("cloud", "Google Drive", {
-          value: g.sign_in_needed ? t("settings.google_paused") : g.email,
-          valueClass: g.sign_in_needed ? "warn" : "",
-          info: `${t("settings.google_info", { email: g.email })}\n\n${ZERO_KNOWLEDGE_NOTE}`,
-        }),
-        this.googleWait,
+      return settingsGroup(t("settings.sync"), [
         this.syncRow,
+        this.googleWait,
         this.filesRow,
-        this.backupRow,
-        settingsRow("cloudOff", t("settings.turn_off_backup"), { value: t("settings.turn_off_backup_value"), control: rowButton(null, t("twofactor.turn_off_ellipsis"), (e) => this.googleTurnOff(e.currentTarget)) }),
+        stop(),
         ...driveCleanupRows({ vaultName: s.vault_name, onRemoved: () => this.load(), onError: (text) => mount(this.message, h("div", { class: "banner error", text })) }),
-      ]));
+      ]);
     }
 
     this.davUrl = h("input", { class: "input mono", id: "s-davurl", value: s.webdav_url, placeholder: "https://cloud.example.com/…/pass.vault", spellcheck: "false" });
@@ -923,11 +1041,11 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     const davOn = !!s.webdav_url && !ps;
     panel.hidden = !davOn;
     const toggle = h("button", { class: "btn icon ghost small expand", type: "button", "aria-expanded": String(davOn), "aria-controls": "s-davpanel", title: t("settings.webdav_show") }, icon("chevronDown"));
-    const davRow = settingsRow("cloud", "WebDAV", {
+    const davRow = named("webdav", settingsRow("cloud", "WebDAV", {
       value: davOn ? hostOf(s.webdav_url) : ps ? t("settings.webdav_used_by_server") : t("settings.webdav_caption"),
       info: t("settings.webdav_info"),
       control: toggle,
-    });
+    }));
     davRow.classList.add("set-toggle");
     const flip = () => {
       panel.hidden = !panel.hidden;
@@ -941,28 +1059,27 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     const serverBtn = rowButton("qr", ps ? t("settings.pair_again") : t("settings.connect"), () => this.useServer());
     serverBtn.disabled = !s.webdav_supported;
 
-    return this.sectionOf("sync", settingsGroup(t("settings.sync"), [
+    return settingsGroup(t("settings.sync"), [
+      this.syncRow,
+      this.filesRow,
       offerGoogle
-        ? settingsRow("cloudUpload", t("onboarding.google_backup"), {
+        ? named("drive_backup", settingsRow("cloudUpload", t("onboarding.google_backup"), {
             value: s.webdav_url ? t("settings.replaces_webdav") : t("settings.google_encrypted"),
             info: `${t("settings.google_backup_info")}\n\n${ZERO_KNOWLEDGE_NOTE}`,
             control: backupBtn,
-          })
+          }))
         : null,
       offerGoogle ? this.googleWait : null,
-      settingsRow("server", "Passyble Server", {
+      named("server_sync", settingsRow("server", "Passyble Server", {
         value: ps ? [ps.host, ps.device_name].filter(Boolean).join(" · ") : t("settings.server_caption"),
         info: ps
           ? (ps.pinned ? t("settings.server_pinned") : t("settings.server_trusted"))
           : t("settings.server_info"),
         control: serverBtn,
-      }),
+      })),
       davRow,
       panel,
-      this.syncRow,
-      this.filesRow,
-      this.backupRow,
-    ]));
+    ]);
   }
 
   /** Attached files that wait for their upload: a calm row per vault under the sync status. */
@@ -978,13 +1095,12 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
 
   syncStatus(status) {
     if (this.devices) this.devices.syncStatus(status);
-    this.backupSize(status);
     const row = this.syncRow;
     if (!row) return;
     const g = this.s && this.s.google_drive;
     const label = row.querySelector(".set-title");
     let title;
-    let value = "";
+    let value = this.syncPlace(status);
     let warn = false;
     let action = null;
     let problem = null;
@@ -1018,20 +1134,29 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     }
   }
 
-  backupSize(status) {
-    const row = this.backupRow;
-    const s = this.s;
-    if (!row || !s) return;
+  /** Where the vault's copy is, whose it is and how big: the calm line of the sync row. */
+  syncPlace(status) {
+    const s = this.s || {};
     const where = s.google_drive ? "Google Drive" : s.pass_server ? "Passyble Server" : s.webdav_url ? "WebDAV" : null;
-    row.hidden = !where;
-    if (!where) return;
-    row.querySelector(".set-title").textContent = t("settings.backup_on", { where });
-    const size = status && status.remote_size;
-    row.valueEl.textContent = size || t("settings.size_after_sync");
-    row.valueEl.title = size || "";
+    if (!where) return "";
+    const who = s.google_drive ? s.google_drive.email : s.pass_server ? s.pass_server.host : hostOf(s.webdav_url);
+    return [where, who, (status && status.remote_size) || null].filter(Boolean).join(" · ");
   }
 
-  devicesPage() {
+  accountDevicesPage() {
+    this.accountDevices = new AccountDevices({
+      // The service had signed this PC out: the account's rows are old news too. Once, until it is signed in again.
+      onSignedOut: () => {
+        if (this.signedOutSeen) return;
+        this.signedOutSeen = true;
+        this.load();
+      },
+      onAccount: () => this.showSection("account"),
+    });
+    return this.accountDevices.el;
+  }
+
+  serverDevicesPage() {
     this.devices = null;
     if (!this.s.pass_server) return null;
     this.devices = new DevicesList({ onSignedIn: () => { this.load(); this.hooks.onSynced && this.hooks.onSynced(); } });
@@ -1049,20 +1174,26 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     if (!ps) return null;
     const signIn = () => openSignInAgainDialog({ onDone: () => { this.load(); this.hooks.onSynced && this.hooks.onSynced(); } });
     this.twoFactor = new TwoFactorSettings({ onActivity: () => this.showPage("activity"), onSignIn: signIn });
-    return settingsGroup("Passyble Server", this.twoFactor.el, {
-      info: t("settings.server_section_info", { host: ps.host }),
-    });
+    const signedOut = !!(this.s.sync && this.s.sync.signed_out);
+    return settingsGroup(null, [
+      named("server_devices", this.pageRow(settingsRow("monitor", t("settings.devices"), {
+        value: signedOut ? t("settings.signed_out") : ps.host,
+        valueClass: signedOut ? "warn" : "",
+        onClick: () => this.showPage("server-devices"),
+      }), "server-devices")),
+      this.twoFactor.el,
+    ], { sub: t("settings.server_section_info", { host: ps.host }) });
   }
 
   generatorPage() {
     this.generator = new GeneratorSettings({
       typed: this.generator ? this.generator.typed() : null,
-      onClose: () => this.hooks.onClose(),
+      onClose: () => this.goBack(),
       onChanged: (summary) => {
         if (this.generatorRow) this.generatorRow.valueEl.textContent = summary;
       },
     });
-    return this.generator.el;
+    return [h("p", { class: "set-intro", text: t("settings.generator_info") }), this.generator.el];
   }
 
   activityPage() {
@@ -1077,23 +1208,19 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
 
   importSection() {
     return settingsGroup(t("settings.import_export"), [
-      this.pageRow(settingsRow("download", t("settings.import"), {
+      named("import", this.pageRow(settingsRow("download", t("settings.import"), {
         value: t("settings.import_value"),
         onClick: () => this.hooks.onImport && this.hooks.onImport(),
-      }), "import"),
-      this.pageRow(settingsRow("merge", t("import.find_duplicates"), {
-        value: t("settings.duplicates_value"),
-        onClick: () => this.hooks.onImport && this.hooks.onImport({ duplicates: true }),
-      }), "duplicates"),
-      settingsRow("upload", t("settings.export"), {
+      }), "import")),
+      named("export", settingsRow("upload", t("settings.export"), {
         value: t("settings.export_value"),
         info: t("settings.export_info"),
         control: rowButton("upload", t("export.submit"), () => this.hooks.onExport && this.hooks.onExport()),
-      }),
+      })),
     ]);
   }
 
-  displaySection() {
+  appSection() {
     const s = this.s;
     this.siteIcons = h("input", { type: "checkbox", checked: s.show_site_icons !== false });
     this.notifications = h("input", { type: "checkbox", checked: s.notifications !== false });
@@ -1102,19 +1229,25 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     const languages = availableLanguages();
     this.language = select("s-lang", [["", t("settings.language_system")], ...languages.map((l) => [l.code, l.native === l.name ? l.native : `${l.native} (${l.name})`])], s.language || languagePreference() || "");
     this.liveLanguage(this.language);
-    return settingsGroup(t("settings.display"), [
-      settingsRow("globe", t("settings.language"), {
+    this.startWithWindows = h("input", { type: "checkbox", checked: !!s.start_with_windows });
+    this.startMin = h("input", { type: "checkbox", checked: s.start_minimized });
+    this.liveSwitch(this.startWithWindows, (on) => ({ start_with_windows: on }));
+    this.liveSwitch(this.startMin, (on) => ({ start_minimized: on }));
+    return settingsGroup(null, [
+      named("language", settingsRow("globe", t("settings.language"), {
         id: "s-lang",
         control: this.language,
         info: t("settings.language_info"),
-      }),
+      })),
+      named("notifications", settingsRow("bell", t("settings.notifications"), { control: this.notifications, value: t("settings.notifications_value"), info: t("settings.notifications_info") })),
       s.site_icons_supported
-        ? settingsRow("image", t("settings.site_icons"), {
+        ? named("site_icons", settingsRow("image", t("settings.site_icons"), {
             control: this.siteIcons,
             info: t("settings.site_icons_info"),
-          })
+          }))
         : null,
-      settingsRow("bell", t("settings.notifications"), { control: this.notifications, value: t("settings.notifications_value"), info: t("settings.notifications_info") }),
+      named("start_with_windows", settingsRow("power", t("settings.start_with_windows"), { control: this.startWithWindows, info: t("settings.start_with_windows_info") })),
+      named("start_in_tray", settingsRow("monitor", t("settings.start_in_tray"), { control: this.startMin, value: t("settings.start_in_tray_value") })),
     ]);
   }
 
@@ -1138,7 +1271,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       }
       // main.js opens Settings again, here.
       try {
-        sessionStorage.setItem(REOPEN_SETTINGS, "display");
+        sessionStorage.setItem(REOPEN_SETTINGS, "app");
       } catch {
         // No session storage: the window shows the vault list after reloading.
       }
@@ -1164,21 +1297,8 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     el.addEventListener("blur", () => { if (stepping && !this.destroyed) apply(); });
   }
 
-  startupSection() {
-    const s = this.s;
-    this.startWithWindows = h("input", { type: "checkbox", checked: !!s.start_with_windows });
-    this.startMin = h("input", { type: "checkbox", checked: s.start_minimized });
-    this.liveSwitch(this.startWithWindows, (on) => ({ start_with_windows: on }));
-    this.liveSwitch(this.startMin, (on) => ({ start_minimized: on }));
-    return settingsGroup(t("settings.startup"), [
-      settingsRow("power", t("settings.start_with_windows"), { control: this.startWithWindows, info: t("settings.start_with_windows_info") }),
-      settingsRow("monitor", t("settings.start_in_tray"), { control: this.startMin, value: t("settings.start_in_tray_value") }),
-      this.otpauthHandlerRow(),
-    ]);
-  }
-
   otpauthHandlerRow() {
-    const button = h("button", { class: "btn", type: "button", hidden: true });
+    const button = h("button", { class: "btn small", type: "button", hidden: true });
     const row = settingsRow("qr", t("settings.otpauth_title"), { value: "", info: t("settings.otpauth_info"), control: button });
     row.hidden = true;
     let action = null;
@@ -1211,19 +1331,6 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     return row;
   }
 
-  helpSection() {
-    return settingsGroup(t("help.title"), [
-      this.pageRow(settingsRow("play", t("help.row_title"), {
-        value: t("help.row_value"),
-        onClick: () => this.showPage("help"),
-      }), "help"),
-      settingsRow("lifeBuoy", t("support.title"), {
-        value: t("support.row_value"),
-        onClick: () => openSupport(),
-      }),
-    ]);
-  }
-
   tutorialContext() {
     const s = this.s;
     return {
@@ -1231,7 +1338,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       shortcuts: this.shortcuts ? Object.fromEntries((this.shortcuts.actions || []).filter((a) => a.supported !== false).map((a) => [a.id, a.keys])) : null,
       google: !!s.google_available && !s.pass_server,
       webdav: !!s.webdav_supported,
-      openSettings: (section) => this.scrollTo(section),
+      openSettings: (section, row) => this.go({ section, row }),
       openImport: () => this.hooks.onImport && this.hooks.onImport(),
       openGuide: () => openExtensionGuide(),
       openRecovery: () => openCreateRecoveryDialog({
@@ -1242,7 +1349,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     };
   }
 
-  helpPage() {
+  startSection() {
     const s = this.s;
     const showAgain = rowButton(null, t("help.show_again"), async () => {
       try {
@@ -1258,71 +1365,61 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     invoke("get_started").then((g) => {
       if (g && g.setup) setup.textContent = t("setup.continue_setup");
     }).catch(() => {});
-    return [
-      settingsGroup(t("start.title"), [
-        settingsRow("play", t("setup.title"), {
-          value: t("setup.row_value"),
-          control: setup,
-        }),
-        settingsRow("check", t("help.checklist"), {
-          value: s.get_started ? t("help.checklist_on") : t("help.checklist_off"),
-          info: t("help.checklist_info"),
-          control: showAgain,
-        }),
-        settingsRow("globe", t("extsetup.title"), {
-          value: t("help.extension_value"),
-          onClick: () => openExtensionGuide(),
-        }),
-      ], { sub: t("help.get_started_sub") }),
-      settingsGroup(t("help.how_to"), tutorials().map(([id, iconName, title]) =>
-        settingsRow(iconName, title, { onClick: () => openTutorial(id, this.tutorialContext()) })), { sub: t("help.how_to_sub") }),
-      settingsGroup(t("support.title"), [
-        settingsRow("lifeBuoy", t("support.contact"), {
-          value: t("support.row_value"),
-          info: t("support.row_info"),
-          onClick: () => openSupport(),
-        }),
-      ], { sub: t("support.help_sub") }),
-      settingsGroup("Passyble", [
-        settingsRow("download", t("help.downloads"), {
-          value: t("help.downloads_value"),
-          info: t("help.downloads_info"),
-          control: rowButton("external", t("help.downloads_open"), openDownloads),
-        }),
-      ], { sub: t("help.passyble_sub") }),
-    ];
+    return settingsGroup(t("start.title"), [
+      named("setup", settingsRow("play", t("setup.title"), {
+        value: t("setup.row_value"),
+        control: setup,
+      })),
+      named("checklist", settingsRow("check", t("help.checklist"), {
+        value: s.get_started ? t("help.checklist_on") : t("help.checklist_off"),
+        info: t("help.checklist_info"),
+        control: showAgain,
+      })),
+    ]);
   }
 
-  helpAboutSection() {
-    const help = this.helpSection();
-    const about = this.aboutSection();
-    about.querySelector(".set-card").prepend(...help.querySelector(".set-card").children);
-    about.querySelector(".set-head > span").textContent = t("settings.help_about");
-    return about;
+  guidesSection() {
+    return settingsGroup(t("help.how_to"), tutorials().map(([id, iconName, title]) =>
+      named(`guide_${id}`, settingsRow(iconName, title, { onClick: () => openTutorial(id, this.tutorialContext()) }))));
+  }
+
+  supportSection() {
+    return settingsGroup(t("support.title"), [
+      named("support", settingsRow("lifeBuoy", t("support.contact"), {
+        value: t("support.row_value"),
+        info: t("support.row_info"),
+        onClick: () => openSupport(),
+      })),
+      named("downloads", settingsRow("download", t("help.downloads"), {
+        value: t("help.downloads_value"),
+        info: t("help.downloads_info"),
+        control: rowButton("external", t("help.downloads_open"), openDownloads),
+      })),
+    ]);
   }
 
   aboutSection() {
     const s = this.s;
     this.autoUpdate = h("input", { type: "checkbox", checked: s.update_auto_check !== false });
     this.liveSwitch(this.autoUpdate, (on) => ({ update_auto_check: on }));
-    this.versionRow = settingsRow("info", "Passyble", {});
+    this.versionRow = named("version", settingsRow("info", "Passyble", {}));
     this.versionRow.classList.add("set-version");
     this.updateProgress = h("div", { class: "progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", hidden: true }, h("div", { class: "progress-bar" }));
     this.versionRow.querySelector(".set-text").append(this.updateProgress);
-    const device = settingsRow("idCard", t("settings.device_id"), { value: s.device_id, cls: "selectable" });
+    const device = named("device_id", settingsRow("idCard", t("settings.device_id"), { value: s.device_id, cls: "selectable" }));
     device.valueEl.classList.add("mono");
     // A managed (MSI, per-machine) install is updated by deploying a newer MSI (updates.rs).
     const managed = !!(this.update && this.update.managed);
     return settingsGroup(t("settings.about"), [
       this.versionRow,
-      (this.autoUpdateRow = managed ? null : settingsRow("update", t("settings.auto_update"), {
+      (this.autoUpdateRow = managed ? null : named("auto_update", settingsRow("update", t("settings.auto_update"), {
         control: this.autoUpdate,
         info: t("settings.auto_update_info"),
-      })),
-      settingsRow("fileText", t("settings.log_file"), {
+      }))),
+      named("log_file", settingsRow("fileText", t("settings.log_file"), {
         info: t("settings.log_file_info"),
         control: rowButton("folder", t("settings.open_folder"), () => invoke("open_log_folder").catch((e) => toast(errorText(e), "error"))),
-      }),
+      })),
       device,
     ]);
   }

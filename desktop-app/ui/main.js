@@ -143,7 +143,7 @@ async function refresh() {
     setSetupHost({
       vaultName: () => vaultView.status.active_vault_name || "",
       reload: () => vaultView.reload({ quiet: true }),
-      openSettings: (section) => vaultView.showSettings({ section }),
+      openSettings: (section, row) => vaultView.showSettings({ section, row }),
       reviewMerges: (pairs, onDone) => vaultView.reviewMerges(pairs, onDone),
     });
     maybeOpenSetup(status);
@@ -160,9 +160,9 @@ async function refresh() {
 /** Opens what was asked for once the vault view is up (a request expires after 5 minutes). */
 function flushPendingItem() {
   if (pendingSettings && viewName === "vault" && view && view.showSettings) {
-    const { section, at } = pendingSettings;
+    const { section, row, at } = pendingSettings;
     pendingSettings = null;
-    if (Date.now() - at < 5 * 60 * 1000) view.showSettings({ section });
+    if (Date.now() - at < 5 * 60 * 1000) view.showSettings(section ? { section, row } : {});
   }
   if (pendingNew && viewName === "vault" && view && view.newItem) {
     const { kind, at, keepEdit } = pendingNew;
@@ -365,7 +365,7 @@ listen("show-item", (p) => {
   flushPendingItem();
 });
 listen("show-settings", (p) => {
-  pendingSettings = { section: (p && p.section) || null, at: Date.now() };
+  pendingSettings = { section: (p && p.section) || null, row: (p && p.row) || null, at: Date.now() };
   flushPendingItem();
 });
 listen("new-item", (p) => {

@@ -51,6 +51,7 @@ import { acceptClick, filesWaiting, sharedSync, syncButton, syncToast, waitingCo
 import { LocalReminder } from "./local-reminder.js";
 import { googleSignIn } from "./google.js";
 import { SettingsView } from "./settings.js";
+import { searchSettings } from "./settings-map.js";
 import { openSignInAgainDialog } from "./signin.js";
 import { UnlockPanel } from "./unlock.js";
 import { openLinkDialog, openUnlinkDialog } from "./account-keys.js";
@@ -210,6 +211,9 @@ const TAGS_SHOWN = 3;
 /** The draft of the editor a lock closed. Kept over a full lock, which builds this view anew; only its id. */
 let setAside = null;
 
+/** Where a sync is set up and says how it went (settings-map.js). */
+const SYNC = { section: "vaults", row: "sync_status" };
+
 /** Text is selected on the page or in a field: Ctrl+C is about that. */
 function textSelected() {
   const field = document.activeElement;
@@ -352,7 +356,7 @@ export class VaultView {
       null,
       [
         ["more", this.moreBtn = railButton("more", t("vault.more_title"), () => this.openMoreMenu(), "nav-more")],
-        ["help", railButton("help", t("help.title"), () => this.showSettings({ page: "help" }), "nav-help")],
+        ["help", railButton("help", t("help.title"), () => this.showSettings({ section: "help" }), "nav-help")],
         ["settings", this.gearBtn],
       ],
       [
@@ -388,7 +392,7 @@ export class VaultView {
     this.app = root.querySelector(".app");
     setTitlebarTools(this.searchBox, this.newBtn);
 
-    this.search.addEventListener("input", () => this.reload());
+    this.search.addEventListener("input", () => (this.searchesSettings ? this.paintSettingsNav() : this.searchItems()));
     this.search.addEventListener("keydown", (e) => this.listKeys(e));
     this.list.addEventListener("keydown", (e) => this.listKeys(e));
     this.list.addEventListener("keydown", (e) => this.listMenuKey(e));
@@ -563,7 +567,7 @@ export class VaultView {
     this.leavePane();
     this.mode = "teams";
     this.teamsView = new TeamsView(this.pane, {
-      onClose: () => this.leave(() => { this.teamsView = null; this.showEmpty(); }),
+      onClose: () => this.leave(() => { this.teamsView = null; this.closePage(); }),
       onChanged: () => { this.reload(); this.loadTeams(); },
       onSections: (sections, current, name) => this.teamSections(sections, current, name),
       onOpenItem: (id) => this.showItem(id),
@@ -705,8 +709,8 @@ export class VaultView {
   }
 
   setUpSync(vault) {
-    if (vault.active) this.showSettings({ section: "sync" });
-    else this.switchTo(vault, { settings: { section: "sync" } });
+    if (vault.active) this.showSettings(SYNC);
+    else this.switchTo(vault, { settings: SYNC });
   }
 
   renderOffer(status) {
@@ -1223,9 +1227,9 @@ export class VaultView {
     }
   }
 
-  /** Why a sync the user asked for failed, where they look; Settings, Sync has what helps. */
+  /** Why a sync the user asked for failed, where they look; Settings, Vaults has what helps. */
   syncFailed(text) {
-    const open = { label: t("settings.title"), icon: "gear", onClick: () => this.showSettings({ section: "sync" }) };
+    const open = { label: t("settings.title"), icon: "gear", onClick: () => this.showSettings(SYNC) };
     toast(text, "error", 0, this.mode === "settings" ? {} : { action: open });
   }
 
@@ -1414,7 +1418,7 @@ export class VaultView {
   /** `quiet`: a reload the window does on its own (sync, browser extension); it doesn't count as use for auto-lock. */
   async reload({ quiet = false } = {}) {
     const seq = ++this.searchSeq;
-    const query = this.search.value.trim();
+    const query = this.query.trim();
     let items;
     try {
       items = query ? await invoke("search", { query, quiet }) : await invoke("list_items", { quiet });
@@ -1506,10 +1510,10 @@ export class VaultView {
   /** Shows a login that was just added in the list: a search or filter that hides it goes. An edited one can leave its filter. */
   async revealAdded(id) {
     if (this.visibleItems().some((i) => i.id === id)) return;
-    const searched = !this.items.some((i) => i.id === id) && !!this.search.value;
+    const searched = !this.items.some((i) => i.id === id) && !!this.query;
     this.clearFilters();
     if (!searched) return;
-    this.search.value = "";
+    this.query = "";
     await this.reload();
   }
 
@@ -1652,6 +1656,10 @@ export class VaultView {
   }
 
   listKeys(e) {
+    if (this.searchesSettings && e.target === this.search) {
+      this.settingsSearchKeys(e);
+      return;
+    }
     const items = this.visibleItems();
     if (!items.length) return;
     const index = items.findIndex((i) => i.id === this.selectedId);
@@ -1686,7 +1694,7 @@ export class VaultView {
       case "lock": if (!this.locked) this.lockNow(); return true;
       case "lock_full": this.lockCompletely(); return true;
       case "settings": this.showSettings(); return true;
-      case "help": this.showSettings({ page: "help" }); return true;
+      case "help": this.showSettings({ section: "help" }); return true;
       case "shortcuts": openTutorial("keys", this.tutorialContext()); return true;
       case "edit":
         if (this.mode !== "detail" || !this.current || !itemCaps(this.current).edit) return false;
@@ -1839,7 +1847,7 @@ export class VaultView {
       });
       this.getStarted.load();
     }
-    // The global shortcuts in use (Settings → Keyboard shortcuts); an older status has only the hotkey.
+    // The global shortcuts in use (Settings → App); an older status has only the hotkey.
     const keys = this.status.shortcuts || null;
     const quickKeys = keys ? keys.quick_access : null;
     const autoTypeKeys = hiddenHere("help.keys_windows") ? null : keys ? keys.auto_type : this.status.hotkey || "Ctrl+Alt+P";
@@ -1877,7 +1885,7 @@ export class VaultView {
       shortcuts: this.status.shortcuts || null,
       google: !!this.status.google_available,
       webdav: !!this.status.webdav_supported,
-      openSettings: (section) => this.showSettings({ section }),
+      openSettings: (section, row) => this.showSettings({ section, row }),
       openImport: () => this.showImport(),
     };
   }
@@ -2572,8 +2580,8 @@ export class VaultView {
   async showItem(id) {
     if (this.mode === "edit" && this.selectedId === id) return;
     this.closeItemMenu(false);
-    if (this.search.value || this.filter !== "all" || this.tagFilter || this.vaultFilter) {
-      this.search.value = "";
+    if (this.query || this.filter !== "all" || this.tagFilter || this.vaultFilter) {
+      this.query = "";
       this.filter = "all";
       this.tagFilter = null;
       this.vaultFilter = null;
@@ -3293,6 +3301,7 @@ export class VaultView {
     const r = this.moreBtn.getBoundingClientRect();
     this.openMenu([
       ["download", t("vault.import_title"), () => this.showImport()],
+      ["merge", t("import.find_duplicates"), () => this.showImport({ duplicates: true })],
       ["upload", t("export.submit"), () => this.exportVault(), "", t("vault.export_hint")],
       "sep",
       ["mail", t("settings.generator"), () => this.showSettings({ page: "generator" })],
@@ -3312,11 +3321,11 @@ export class VaultView {
   }
 
   showHome(filter) {
-    const searched = !!this.search.value;
+    const searched = !!this.query;
     this.filter = filter;
     this.tagFilter = null;
     this.vaultFilter = null;
-    this.search.value = "";
+    this.query = "";
     this.renderFilters();
     this.renderTags();
     if (searched) this.reload();
@@ -3367,7 +3376,7 @@ export class VaultView {
   railKey() {
     const mode = this.mode;
     if (this.fromSettings) return "settings";
-    if (mode === "settings") return this.settingsView && this.settingsView.page === "help" ? "help" : "settings";
+    if (mode === "settings") return this.settingsView && this.settingsView.sectionKey === "help" ? "help" : "settings";
     if (["generator", "health", "trash", "teams"].includes(mode)) return mode;
     if (mode === "import") return "more";
     return this.filter === "favorites" ? "favorites" : "home";
@@ -3413,40 +3422,162 @@ export class VaultView {
     if (this.app) this.app.classList.toggle("settings-open", settings);
     if (this.settingsNav) this.settingsNav.hidden = !settings;
     if (this.settingsNav) this.settingsNav.setAttribute("aria-label", t("settings.sections"));
+    if (!settings) this.navSections = null;
+    this.paintSearch(settings);
     this.paintRail();
   }
 
+  /** The box searches Settings while they are open. What was typed for the items waits and comes back with them. */
+  paintSearch(settings) {
+    if (!this.search || settings === !!this.searchesSettings) return;
+    this.searchesSettings = settings;
+    const items = this.itemQuery || "";
+    this.itemQuery = settings ? this.search.value : "";
+    this.search.value = settings ? "" : items;
+    this.settingsHit = null;
+    this.search.placeholder = withShortcut(settings ? t("settings.search") : t("common.search"), "Mod+F");
+    this.search.setAttribute("aria-label", settings ? t("settings.search") : t("quickpick.search"));
+  }
+
+  /** The items' search text, also while the box is about Settings. */
+  get query() {
+    return this.searchesSettings ? this.itemQuery || "" : this.search.value;
+  }
+
+  set query(text) {
+    if (this.searchesSettings) this.itemQuery = text;
+    else this.search.value = text;
+  }
+
+  /** Typing in the box searches the items: a Team's sections make room for the list, and come back once it is empty. */
+  searchItems() {
+    if (this.mode === "teams" && this.navSections) {
+      const listing = !!this.search.value;
+      this.app.classList.toggle("settings-open", !listing);
+      this.settingsNav.hidden = listing;
+    }
+    return this.reload();
+  }
+
   renderSettingsNav(sections, current) {
+    this.navSections = { sections, current };
+    this.paintSettingsNav();
+  }
+
+  /** The sidebar in Settings: the sections, or what the search box finds in them. */
+  paintSettingsNav() {
+    const query = this.searchesSettings ? this.search.value.trim() : "";
+    const { sections, current } = this.navSections || { sections: [], current: null };
     const focused = this.settingsNav.contains(document.activeElement);
-    mount(this.settingsNav, h("ul", { class: "settings-nav-list" }, sections.map(({ key, label }) => {
-      const on = key === current;
-      return h("li", {}, h("button", {
-        class: `settings-nav-item${on ? " current" : ""}`,
-        type: "button",
-        tabindex: on ? "0" : "-1",
-        "aria-current": on ? "page" : null,
-        dataset: { section: key },
-        on: { click: () => {
-          const page = this.mode === "teams" ? this.teamsView : this.settingsView;
-          if (page) page.showSection(key);
-          else if (this.fromSettings) this.showSettings({ section: key });
-        } },
-      }, label));
-    })));
+    if (query) this.renderSettingsHits(query);
+    else {
+      this.settingsHit = null;
+      mount(this.settingsNav, h("ul", { class: "settings-nav-list" }, sections.map(({ key, label }) => {
+        const on = key === current;
+        return h("li", {}, h("button", {
+          class: `settings-nav-item${on ? " current" : ""}`,
+          type: "button",
+          tabindex: on ? "0" : "-1",
+          "aria-current": on ? "page" : null,
+          dataset: { section: key },
+          on: { click: () => this.openSection(key) },
+        }, label));
+      })));
+    }
     if (focused) {
-      const button = this.settingsNav.querySelector(".settings-nav-item.current");
+      const button = this.settingsNav.querySelector(".settings-nav-item.current") || this.settingsNav.querySelector(".settings-nav-item");
       if (button) button.focus({ preventScroll: true });
     }
   }
 
-  /** A Team's page lists its sections in the sidebar, as Settings does; `sections` null: the item list again. */
+  openSection(key) {
+    const page = this.mode === "teams" ? this.teamsView : this.settingsView;
+    // Settings around a page opened from there (Import, Teams and Family): its sections lead back.
+    if (this.fromSettings && !(this.mode === "teams" && this.navSections.own)) {
+      if (key !== "teams" || this.mode !== "teams") this.showSettings({ section: key });
+    } else if (page) page.showSection(key);
+  }
+
+  /** What there is to find in Settings: read off the page, kept for the pages opened from it. */
+  settingsEntries() {
+    if (this.settingsView && this.settingsView.pages) this.settingsIndex = this.settingsView.entries();
+    return this.settingsIndex || [];
+  }
+
+  renderSettingsHits(query) {
+    const hits = searchSettings(this.settingsEntries(), query);
+    this.settingsHits = hits;
+    if (!hits.length) {
+      // It may have been an item they meant.
+      mount(this.settingsNav, h("div", { class: "settings-none", role: "status" }, emptyNote("search", t("vault.nothing_found", { query }), t("settings.search_none"),
+        h("button", { class: "btn small", type: "button", text: t("settings.search_items"), on: { click: () => this.searchItemsFor(query) } }))));
+      return;
+    }
+    const at = hits.findIndex((hit) => hit.id === this.settingsHit);
+    mount(this.settingsNav, h("ul", { class: "settings-nav-list", "aria-label": t("settings.search_results") }, hits.map((hit, i) =>
+      h("li", {}, h("button", {
+        class: `settings-nav-item settings-hit${i === at ? " current" : ""}`,
+        type: "button",
+        tabindex: i === Math.max(0, at) ? "0" : "-1",
+        "aria-current": i === at ? "true" : null,
+        dataset: { hit: hit.id },
+        on: { click: () => this.openHit(hit) },
+      }, h("span", { class: "hit-title", text: hit.title }), hit.place ? h("span", { class: "hit-place", text: hit.place }) : null)))));
+  }
+
+  /** A setting that was found: its section opens at the row. The search stays, for the next one. */
+  openHit(hit) {
+    this.settingsHit = hit.id;
+    this.showSettings(hit.id === "teams" ? { section: "teams" } : { section: hit.section, row: hit.id });
+    if (this.mode === "settings") this.paintSettingsNav();
+  }
+
+  /** Leaves Settings and looks for `query` in the items. */
+  searchItemsFor(query) {
+    this.leave(() => {
+      this.showEmpty();
+      this.clearFilters();
+      this.search.value = query;
+      this.search.focus();
+      this.reload();
+    });
+  }
+
+  settingsSearchKeys(e) {
+    if (e.isComposing) return;
+    const query = this.search.value.trim();
+    if (e.key === "Escape" && this.search.value) {
+      e.preventDefault();
+      this.search.value = "";
+      this.paintSettingsNav();
+    } else if (e.key === "Enter" && query) {
+      e.preventDefault();
+      if ((this.settingsHits || []).length) this.openHit(this.settingsHits[0]);
+    } else if (e.key === "ArrowDown") {
+      const first = this.settingsNav.querySelector(".settings-nav-item[tabindex='0']") || this.settingsNav.querySelector(".settings-nav-item");
+      if (!first) return;
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  /** A Team's page lists its sections in the sidebar, as Settings does; `sections` null: the item list, or Settings, again. */
   teamSections(sections, current, name) {
     if (this.mode !== "teams") return;
+    if (!sections && this.fromSettings) {
+      this.settingsNav.setAttribute("aria-label", t("settings.sections"));
+      this.renderSettingsNav(this.fromSettings.sections, "teams");
+      return;
+    }
     this.app.classList.toggle("settings-open", !!sections);
     this.settingsNav.hidden = !sections;
-    if (!sections) return;
+    if (!sections) {
+      this.navSections = null;
+      return;
+    }
     this.settingsNav.setAttribute("aria-label", name);
-    this.renderSettingsNav(sections, current);
+    this.navSections = { sections, current, own: true };
+    this.paintSettingsNav();
   }
 
   settingsNavKeys(e) {
@@ -3456,6 +3587,11 @@ export class VaultView {
     const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: buttons.length - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
+    // Up from the first hit: back to the box it was typed in.
+    if (to < 0 && this.searchesSettings && this.search.value.trim()) {
+      this.search.focus();
+      return;
+    }
     const next = buttons[(to + buttons.length) % buttons.length];
     for (const b of buttons) b.tabIndex = b === next ? 0 : -1;
     next.focus();
@@ -3512,7 +3648,7 @@ export class VaultView {
     const { mode } = this;
     this.filter = "all";
     this.tagFilter = null;
-    this.search.value = "";
+    this.query = "";
     this.renderFilters();
     await this.reload();
     if (this.destroyed || this.mode !== mode) return;
@@ -3531,8 +3667,15 @@ export class VaultView {
   }
 
   showSettings(options = {}) {
+    // The dot on the gear says an update is ready: that is what a click on it is for.
+    if (!Object.keys(options).length && !this.gearBadge.hidden && this.mode !== "settings") options = { section: "help", row: "version" };
     if (this.locked) {
       this.withUnlock(() => this.showSettings(options));
+      return;
+    }
+    // Teams and Family is a page of its own.
+    if (options.section === "teams" && this.mode !== "settings") {
+      this.showTeams();
       return;
     }
     // Already in Settings: go to the page or section asked for, keeping what was changed there.
@@ -3553,6 +3696,8 @@ export class VaultView {
       leave: (go) => this.leave(go),
       onClose: () => this.leave(() => this.showEmpty()),
       onPage: () => this.paintRail(),
+      hasTeams: () => !!(this.teams && this.teams.visible),
+      onTeams: () => this.viaSettings(() => this.openTeams(), "teams"),
       onSynced: () => {
         this.reload();
         this.onLockChange();
@@ -3562,6 +3707,7 @@ export class VaultView {
         // Settings that didn't load have none: the items stay beside the message.
         this.app.classList.toggle("settings-open", sections.length > 0);
         this.settingsNav.hidden = !sections.length;
+        this.paintSearch(sections.length > 0);
         this.renderSettingsNav(sections, current);
       },
       vaultName: (id) => (((this.status && this.status.vaults) || []).find((v) => v.id === id) || {}).name || "",
@@ -3569,10 +3715,8 @@ export class VaultView {
       onVaultChanged: () => this.onLockChange(),
       onRenamed: () => this.onLockChange(),
       onAccount: () => { this.loadTeams(); this.loadAccount(); this.reload({ quiet: true }); },
-      onImport: (options) => this.viaSettings(() => this.showImport(options), options && options.duplicates ? "duplicates" : "import"),
+      onImport: () => this.viaSettings(() => this.showImport(), "import"),
       onExport: () => this.exportVault(),
-      onHealth: () => this.viaSettings(() => this.showHealth(), "health"),
-      onTrash: () => this.viaSettings(() => this.showTrash(), "trash"),
       onGetStarted: () => {
         this.status = { ...this.status, get_started: true };
         this.showEmpty();
@@ -3620,16 +3764,21 @@ export class VaultView {
   viaSettings(open, row) {
     this.leave(() => {
       const section = this.settingsView && this.settingsView.sectionKey;
+      const { sections } = this.navSections || {};
+      const query = this.searchesSettings ? this.search.value : "";
+      this.settingsEntries();
       open();
       if (this.mode === "settings") return;
-      this.fromSettings = { section, row };
+      this.fromSettings = { section, back: row, sections };
       this.paintChrome();
+      this.search.value = query;
+      this.renderSettingsNav(sections || [], row === "teams" ? "teams" : section);
     });
   }
 
   /** Back from a page: to the Settings section it was opened from, else to the vault. */
   closePage() {
-    if (this.fromSettings) this.openSettings(this.fromSettings);
+    if (this.fromSettings) this.openSettings({ section: this.fromSettings.section, back: this.fromSettings.back });
     else this.showEmpty();
   }
 
@@ -3671,7 +3820,7 @@ export class VaultView {
     if (this.signedOut) openSignInAgainDialog({ onDone: () => this.reload() });
     else if (this.signInNeeded) this.googleSignInAgain();
     else if (!(this.syncState || {}).last_error && Object.values(this.sharedSync()).some((l) => l.length)) this.showTeams("shared");
-    else if (!(this.syncState || {}).last_error && waitingCount(this.waiting)) this.showSettings({ section: "sync" });
+    else if (!(this.syncState || {}).last_error && waitingCount(this.waiting)) this.showSettings({ section: "vaults", row: "files_waiting" });
     else this.syncNow();
   }
 

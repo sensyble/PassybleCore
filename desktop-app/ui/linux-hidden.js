@@ -3,11 +3,11 @@
 // can test it. macOS hides only the Windows passkey provider (MACOS_HIDDEN); Windows hides nothing.
 
 export const LINUX_HIDDEN = Object.freeze([
-  // Settings → Unlock: Windows Hello and the rows that only exist for it.
+  // Settings → Security: Windows Hello and the rows that only exist for it.
   "settings.windows_hello",
   "settings.ask_master",
-  "settings.more_security",
-  // Settings → Autofill: Windows passkeys and the auto-type hotkey.
+  "settings.confirm_each_fill",
+  // Settings → Filling: Windows passkeys and the auto-type hotkey.
   "settings.windows_passkeys",
   "settings.hotkey",
   "settings.otpauth_open_windows",

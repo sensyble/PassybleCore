@@ -52,25 +52,38 @@ export function linkedForm(access, helloAvailable) {
   };
 }
 
-/**
- * The Settings rows of the Passyble password. `unlink` only where Rust offers it (never for the home
- * vault, unless its Team requires a second password, and never while a Team uses one password).
- */
+/** The rows of Settings, Account under the sign-in: the Passyble password, what belongs to it, and the devices. */
 export function securityRows(status) {
   const s = status || {};
-  if (!s.signed_in || s.feature_off) return [];
-  if (s.set === false) return ["setup"];
-  if (s.set !== true) return [];
+  if (!s.signed_in) return [];
+  if (s.feature_off) return ["devices"];
+  if (s.set === false) return ["setup", "devices"];
+  if (s.set !== true) return ["devices"];
   const rows = [];
   // What needs the user first: a waiting e-mail reset, a key that changed, locked key sets.
   if (s.reset && s.reset.waiting) rows.push("reset");
   if (s.key_changed) rows.push("key_changed");
   if (Number(s.locked) > 0) rows.push("locked");
-  rows.push("password", "kit", "recovery", "device_key", "fingerprint", "devices");
-  const v = s.active_vault;
-  if (v && v.linked && v.unlink) rows.push("unlink");
-  if (v && !v.linked && !v.linked_other && v.link !== false) rows.push("link");
+  rows.push("password", "kit", "recovery", "devices", "fingerprint");
   return rows;
+}
+
+/** Whether "Unlock on this PC" (Settings, Security) has something to say: the account has a password whose key can be kept here. */
+export function keepsAccountKey(status) {
+  const s = status || {};
+  return !!s.signed_in && !s.feature_off && s.set === true;
+}
+
+/**
+ * What the open vault's password row offers (Settings, Vaults): `unlink` ("Use a separate password") only where Rust
+ * allows it (never for the home vault, unless its Team requires a second password, and never while a Team uses one
+ * password), `link` ("Use Passyble password"), or null.
+ */
+export function vaultKeyAction(status) {
+  const v = keepsAccountKey(status) ? status.active_vault : null;
+  if (!v) return null;
+  if (v.linked) return v.unlink ? "unlink" : null;
+  return !v.linked_other && v.link !== false ? "link" : null;
 }
 
 export function requestView(r) {

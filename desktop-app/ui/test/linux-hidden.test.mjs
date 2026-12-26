@@ -13,7 +13,7 @@ test("Linux hides exactly this list", () => {
   assert.deepEqual([...LINUX_HIDDEN], [
     "settings.windows_hello",
     "settings.ask_master",
-    "settings.more_security",
+    "settings.confirm_each_fill",
     "settings.windows_passkeys",
     "settings.hotkey",
     "settings.otpauth_open_windows",

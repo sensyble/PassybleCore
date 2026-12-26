@@ -1,6 +1,6 @@
 // The Passyble password (account_keys.rs): one password and a Secret Key on each device open every
-// vault linked to the account. Holds the Settings rows (`passwordSection`) and the dialogs the unlock
-// form uses for a linked vault. Rust answers a few codes instead of errors (account-keys-model.js);
+// vault linked to the account. Holds the Settings rows (`passwordSection`, `deviceKeyRow`, `vaultKeyControls`) and the
+// dialogs the unlock form uses for a linked vault. Rust answers a few codes instead of errors (account-keys-model.js);
 // the dialogs ask for what is missing and try again.
 
 import { confirmDialog, copyToast, dialogHead, errorText, formatDate, formatDateTime, h, holdDialog, icon, invalid, invoke, loadingLine, modal, mount, once, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
@@ -14,6 +14,7 @@ import {
   requestView,
   resetStep,
   securityRows,
+  vaultKeyAction,
 } from "./account-keys-model.js";
 import { openAdminKeyDialog, openCancelResetDialog, openKeyNotice, openLockedListDialog, openStartFreshDialog } from "./account-reset.js";
 import { openCreateRecoveryDialog } from "./recovery.js";
@@ -217,7 +218,7 @@ function openSetupDialog({ email = "", onDone = null } = {}) {
   fields.first.focus();
 }
 
-function openChangeDialog({ email = "", onDone = null } = {}) {
+export function openChangeDialog({ email = "", onDone = null } = {}) {
   const m = modal({ label: t("account_keys.change_title") });
   const old = passwordField({ autocomplete: "current-password" });
   const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email] });
@@ -471,7 +472,7 @@ function openTypeCodeDialog(r, name) {
   });
 }
 
-function openAddDeviceDialog() {
+export function openAddDeviceDialog() {
   let timer = null;
   const m = modal({ label: t("account_keys.add_device_title"), onClose: () => clearTimeout(timer) });
   const qrBox = h("div", { class: "kit-qr" }, loadingLine());
@@ -640,32 +641,93 @@ export function openNewDeviceDialog({ email = "", onDone = null } = {}) {
   ask();
 }
 
-/** The Passyble password rows for Settings. `el.reload({ offer: true })` after a sign-in offers the setup. */
-export function passwordSection({ onChanged = () => {} } = {}) {
+/** Settings, Security: how this PC keeps the account key. `changed()` once the choice was made. */
+export function deviceKeyRow(s, changed) {
+  const select = h("select", { class: "input", id: "ak-device-key" },
+    h("option", { value: "hello", text: t("account_keys.keep_hello") }),
+    h("option", { value: "remember", text: t("account_keys.keep_remember") }),
+    h("option", { value: "off", text: t("account_keys.keep_off") }));
+  select.value = s.device_key || "hello";
+  select.addEventListener("change", async () => {
+    try {
+      const r = await withAccountKey((password) => invoke("account_device_key_set", { mode: select.value, password }));
+      if (r && r.warning) toast(r.warning, "", 9000);
+    } catch (e) {
+      toast(errorText(e), "error");
+    }
+    changed();
+  });
+  const note = s.device_key === "hello" && !s.hello_available ? t("account_keys.hello_unavailable")
+    : [s.device_key === "remember" ? t("account_keys.remember_note") : null, s.kept ? null : t("account_keys.not_kept_yet")].filter(Boolean).join(" ") || null;
+  return settingsRow("hello", t("account_keys.on_this_pc"), { id: "ak-device-key", value: note, info: t("account_keys.on_this_pc_info"), control: select });
+}
+
+/**
+ * Settings, Vaults: what the open vault's password row says and offers because of the Passyble password, as
+ * `{ title, value, valueClass, info, button }` with only what differs from the plain row, or null. A Team's password
+ * rule that isn't met names itself. `again()` after a change.
+ */
+export function vaultKeyControls(s, again) {
+  const action = vaultKeyAction(s);
+  if (!action) return null;
+  const v = s.active_vault;
+  const name = v.name || "";
+  if (action === "link") {
+    const one = v.password_mode === "one_password";
+    return {
+      ...(one ? { title: t("password_mode.one_title"), value: t("password_mode.one_body", { vault: name }), valueClass: "warn" } : {}),
+      button: button(t("account_keys.link_short"), () => openLinkDialog({ vaultName: name, onDone: again }), one ? "tonal" : ""),
+    };
+  }
+  const second = v.home && v.password_mode === "second_password";
+  return {
+    ...(second ? { title: t("password_mode.second_title"), value: t("password_mode.second_body", { vault: name }), valueClass: "warn" } : {}),
+    info: t("account_keys.unlink_info"),
+    button: button(second ? t("password_mode.set_second") : t("account_keys.unlink_short"),
+      () => openUnlinkDialog({ vaultName: name, second, onDone: again }), second ? "tonal" : ""),
+  };
+}
+
+/**
+ * The rows of Settings, Account under the sign-in. `el.reload({ offer: true })` after a sign-in offers the setup.
+ * `onStatus(status, again)`: the account's state for the rows that live in other sections (null: not known), and what
+ * reads it again. `onDevices()` opens the Devices page.
+ */
+export function passwordSection({ onChanged = () => {}, onStatus = () => {}, onDevices = () => {} } = {}) {
   const el = h("div", { class: "account-keys" });
-  const unknown = (text) => settingsRow("lock", t("account_keys.title"), { value: text, valueClass: "warn", control: button(t("common.try_again"), () => load()) });
+  const named = (id, row) => {
+    row.dataset.row = id;
+    return row;
+  };
+  const unknown = (text) => named("passyble_password", settingsRow("lock", t("account_keys.title"), { value: text, valueClass: "warn", control: button(t("common.try_again"), () => load()) }));
+  const devices = () => {
+    const row = named("devices", settingsRow("monitor", t("devices.title"), { value: t("devices.row_value"), onClick: onDevices }));
+    row.dataset.page = "devices";
+    return row;
+  };
   const load = async ({ offer = false } = {}) => {
     let s;
     try {
       s = await invoke("account_keys_status");
     } catch (e) {
       mount(el, unknown(errorText(e)));
-      return;
-    }
-    // Offline before this PC ever heard about the account's password.
-    if (s.signed_in && s.offline && s.set !== true && s.set !== false) {
-      mount(el, unknown(t("account_keys.offline")));
+      onStatus(null, load);
       return;
     }
     const again = () => {
       load();
       onChanged();
     };
+    onStatus(s, again);
+    // Offline before this PC ever heard about the account's password.
+    if (s.signed_in && s.offline && s.set !== true && s.set !== false) {
+      mount(el, unknown(t("account_keys.offline")), devices());
+      return;
+    }
     const email = s.email || "";
-    const v = s.active_vault || {};
     const reset = resetStep(s.reset);
     const rows = {
-      reset: () => settingsRow("clock", t("account_reset.row"), {
+      reset: () => named("reset", settingsRow("clock", t("account_reset.row"), {
         value: reset.step === "due"
           ? t("account_reset.row_due")
           : reset.releaseAt ? t("account_reset.waiting_until", { date: formatDateTime(reset.releaseAt) }) : t("account_reset.waiting"),
@@ -675,81 +737,42 @@ export function passwordSection({ onChanged = () => {} } = {}) {
           s.reset && s.reset.started_here ? button(reset.step === "due" ? t("account_reset.set_keys") : t("account_reset.show"), () => openStartFreshDialog({ email, onDone: again }), "tonal") : null,
           button(t("account_reset.cancel_button"), () => openCancelResetDialog({ onDone: again }), s.reset && s.reset.started_here ? "" : "danger"),
         ],
-      }),
-      key_changed: () => settingsRow("shieldAlert", t("account_reset.key_changed_title", { date: formatDate(s.key_changed.at) }), {
+      })),
+      key_changed: () => named("key_changed", settingsRow("shieldAlert", t("account_reset.key_changed_title", { date: formatDate(s.key_changed.at) }), {
         value: t("account_reset.key_changed_row"),
         valueClass: "warn",
         control: button(t("account_reset.details"), () => openKeyNotice({ kind: "key_changed", ...s.key_changed }, { onChanged: again })),
-      }),
-      locked: () => settingsRow("lock", t("account_reset.locked_title"), {
+      })),
+      locked: () => named("locked_keys", settingsRow("lock", t("account_reset.locked_title"), {
         value: tn("account_reset.locked_count", Number(s.locked) || 0),
         info: t("account_reset.locked_info"),
         control: button(t("account_keys.show"), () => openLockedListDialog({ onChanged: again })),
-      }),
-      setup: () => settingsRow("lock", t("account_keys.title"), {
+      })),
+      setup: () => named("passyble_password", settingsRow("lock", t("account_keys.title"), {
         value: t("account_keys.not_set"),
         info: t("account_keys.info"),
         control: button(t("account_keys.setup_ellipsis"), () => openSetupDialog({ email, onDone: again }), "tonal"),
-      }),
-      password: () => settingsRow("lock", t("account_keys.title"), {
+      })),
+      password: () => named("passyble_password", settingsRow("lock", t("account_keys.title"), {
         value: s.offline ? t("account_keys.offline") : t("account_keys.set"),
         info: t("account_keys.info"),
         control: [button(t("settings.change"), () => openChangeDialog({ email, onDone: again })),
           button(t("signin.forgot"), () => openForgotDialog({ email, kept: !!s.kept, onUnlocked: again }))],
-      }),
-      kit: () => settingsRow("fileText", t("account_keys.kit_title"), {
+      })),
+      kit: () => named("kit", settingsRow("fileText", t("account_keys.kit_title"), {
         info: t("account_keys.kit_info"),
         control: [button(t("account_keys.show"), () => withAccountKey((password) => invoke("account_kit", { password }))
           .then((kit) => kit && openKitDialog(kit, { intro: t("account_keys.kit_intro_again"), again: true }))
           .catch((e) => toast(errorText(e), "error"))),
         button(t("account_keys.new_secret_key"), () => openSecretKeyDialog({ onDone: again }))],
-      }),
-      recovery: () => settingsRow("key", t("account_keys.recovery_code"), {
+      })),
+      recovery: () => named("recovery_code", settingsRow("key", t("account_keys.recovery_code"), {
         value: s.recovery_created_at ? t("account_keys.recovery_made", { date: formatDate(s.recovery_created_at) }) : null,
         info: t("account_keys.recovery_info"),
         control: button(t("account_keys.new_code"), () => newRecoveryCode({ onDone: again })),
-      }),
-      device_key: () => {
-        const select = h("select", { class: "input", id: "ak-device-key" },
-          h("option", { value: "hello", text: t("account_keys.keep_hello") }),
-          h("option", { value: "remember", text: t("account_keys.keep_remember") }),
-          h("option", { value: "off", text: t("account_keys.keep_off") }));
-        select.value = s.device_key || "hello";
-        select.addEventListener("change", async () => {
-          try {
-            const r = await withAccountKey((password) => invoke("account_device_key_set", { mode: select.value, password }));
-            if (r && r.warning) toast(r.warning, "", 9000);
-          } catch (e) {
-            toast(errorText(e), "error");
-          }
-          load();
-        });
-        const note = s.device_key === "hello" && !s.hello_available ? t("account_keys.hello_unavailable")
-          : [s.device_key === "remember" ? t("account_keys.remember_note") : null, s.kept ? null : t("account_keys.not_kept_yet")].filter(Boolean).join(" ") || null;
-        return settingsRow("hello", t("account_keys.on_this_pc"), { id: "ak-device-key", value: note, info: t("account_keys.on_this_pc_info"), control: select });
-      },
-      fingerprint: () => settingsRow("shield", t("account_keys.fingerprint"), { value: s.fingerprint || "", valueClass: "mono selectable", info: t("account_keys.fingerprint_info") }),
-      devices: () => settingsRow("userPlus", t("account_keys.add_device_title"), {
-        info: t("account_keys.add_device_info"),
-        control: button(t("account_keys.add_device_button"), () => openAddDeviceDialog()),
-      }),
-      link: () => settingsRow("link", v.password_mode === "one_password" ? t("password_mode.one_title") : t("account_keys.this_vault"), {
-        value: v.password_mode === "one_password"
-          ? t("password_mode.one_body", { vault: v.name || "" })
-          : t("account_keys.vault_own_password", { vault: v.name || "" }),
-        valueClass: v.password_mode === "one_password" ? "warn" : "",
-        control: button(t("account_keys.link_short"), () => openLinkDialog({ vaultName: v.name || "", onDone: again }), "tonal"),
-      }),
-      unlink: () => {
-        const second = v.home && v.password_mode === "second_password";
-        return settingsRow("link", second ? t("password_mode.second_title") : t("account_keys.this_vault"), {
-          value: second ? t("password_mode.second_body", { vault: v.name || "" }) : t("account_keys.vault_linked", { vault: v.name || "" }),
-          valueClass: second ? "warn" : "",
-          info: t("account_keys.unlink_info"),
-          control: button(second ? t("password_mode.set_second") : t("account_keys.unlink_short"),
-            () => openUnlinkDialog({ vaultName: v.name || "", second, onDone: again }), second ? "tonal" : ""),
-        });
-      },
+      })),
+      devices,
+      fingerprint: () => named("key_fingerprint", settingsRow("shield", t("account_keys.fingerprint"), { value: s.fingerprint || "", valueClass: "mono selectable", info: t("account_keys.fingerprint_info") })),
     };
     mount(el, ...securityRows(s).map((r) => rows[r]()));
     if (offer && s.set === false && !s.feature_off) openSetupDialog({ email, onDone: again });

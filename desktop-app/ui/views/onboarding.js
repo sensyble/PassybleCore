@@ -118,7 +118,7 @@ export class Onboarding {
         h("div", { class: "choice-text", text }),
         h("span", { class: "choice-foot" }, tag ? h("span", { class: "choice-tag", text: tag }) : null, icon("forward", "choice-go")),
       );
-    const iconsPath = [t("settings.title"), t("settings.display"), t("settings.site_icons")].join(" → ");
+    const iconsPath = [t("settings.title"), t("settings.app"), t("settings.site_icons")].join(" → ");
     this.frameWith("onboard wide welcome", [
       h("h1", { text: t("onboarding.welcome") }),
       h("p", { class: "muted", text: t("onboarding.welcome_text") }),

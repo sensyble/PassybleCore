@@ -18,7 +18,9 @@ import {
   quantumNotice,
   requestView,
   resetStep,
+  keepsAccountKey,
   securityRows,
+  vaultKeyAction,
 } from "../views/account-keys-model.js";
 
 test("the Emergency Kit is confirmed by the recovery code's last group", () => {
@@ -58,26 +60,33 @@ test("the linked unlock form asks only for what this PC lacks", () => {
   assert.equal(linkedForm({ signed_in: false, email: "demo@example.com" }, true).email, false);
 });
 
-test("Settings shows the rows the account's state allows", () => {
+test("Settings, Account shows the rows the account's state allows", () => {
   assert.deepEqual(securityRows({ signed_in: false }), []);
-  assert.deepEqual(securityRows({ signed_in: true, feature_off: true, set: false }), []);
-  assert.deepEqual(securityRows({ signed_in: true, set: false }), ["setup"]);
-  assert.deepEqual(securityRows({ signed_in: true, set: null }), [], "unknown while offline without a cache");
-  const base = ["password", "kit", "recovery", "device_key", "fingerprint", "devices"];
+  assert.deepEqual(securityRows({ signed_in: true, feature_off: true, set: false }), ["devices"]);
+  assert.deepEqual(securityRows({ signed_in: true, set: false }), ["setup", "devices"]);
+  assert.deepEqual(securityRows({ signed_in: true, set: null }), ["devices"], "unknown while offline without a cache");
+  const base = ["password", "kit", "recovery", "devices", "fingerprint"];
   assert.deepEqual(securityRows({ signed_in: true, set: true }), base);
-  assert.deepEqual(securityRows({ signed_in: true, set: true, active_vault: { linked: false } }), [...base, "link"]);
-  assert.deepEqual(securityRows({ signed_in: true, set: true, active_vault: { linked: true, unlink: true } }), [...base, "unlink"]);
-  assert.deepEqual(securityRows({ signed_in: true, set: true, active_vault: { linked: true, home: true, unlink: false } }), base, "the home vault keeps its link");
-  assert.deepEqual(securityRows({ signed_in: true, set: true, active_vault: { linked: true, home: true, unlink: true, password_mode: "second_password" } }),
-    [...base, "unlink"], "unless its Team requires a second password");
-  assert.deepEqual(securityRows({ signed_in: true, set: true, active_vault: { linked: false, linked_other: true } }), base);
-  assert.deepEqual(securityRows({ signed_in: true, set: true, active_vault: { linked: false, home: true, link: false } }), base, "a required second password stays");
   // A waiting reset, a changed key and locked key sets come first, in that order.
   assert.deepEqual(
     securityRows({ signed_in: true, set: true, reset: { waiting: true }, key_changed: { at: 1 }, locked: 2 }),
     ["reset", "key_changed", "locked", ...base],
   );
   assert.deepEqual(securityRows({ signed_in: true, set: true, reset: { waiting: false }, key_changed: null, locked: 0 }), base);
+});
+
+test("the open vault's password row offers the link or a separate password only where it may", () => {
+  const on = (active_vault, more = {}) => vaultKeyAction({ signed_in: true, set: true, active_vault, ...more });
+  assert.equal(on(null), null);
+  assert.equal(on({ linked: false }), "link");
+  assert.equal(on({ linked: true, unlink: true }), "unlink");
+  assert.equal(on({ linked: true, home: true, unlink: false }), null, "the home vault keeps its link");
+  assert.equal(on({ linked: true, home: true, unlink: true, password_mode: "second_password" }), "unlink", "unless its Team requires a second password");
+  assert.equal(on({ linked: false, linked_other: true }), null);
+  assert.equal(on({ linked: false, home: true, link: false }), null, "a required second password stays");
+  for (const none of [{ signed_in: false }, { feature_off: true }, { set: false }]) assert.equal(on({ linked: false }, none), null);
+  assert.ok(keepsAccountKey({ signed_in: true, set: true }));
+  assert.ok(!keepsAccountKey(null) && !keepsAccountKey({ signed_in: true, set: null }));
 });
 
 test("an e-mail reset waits 72 hours, then the new keys are due", () => {

@@ -1,8 +1,8 @@
-// Settings → Help: short built-in tutorials, each a dialog with numbered steps and, where it helps, a button
-// to the setting or flow it is about. Texts name the app's own labels through placeholders (`t("settings.sync")`),
+// Settings → Help, How to: short built-in tutorials, each a dialog with numbered steps and, where it helps, a button
+// to the setting or flow it is about. Texts name the app's own labels through placeholders (`t("settings.vaults")`),
 // so each tutorial matches the screen in every language. What a tutorial offers depends on the build and the vault.
 // `ctx` (from Settings or the Get started checklist): `hotkey`, `google`, `webdav` and the actions
-// `openSettings(section)`, `openImport()`, `openGuide()`, `openRecovery()`; a missing action leaves its button out.
+// `openSettings(section, row)`, `openImport()`, `openGuide()`, `openRecovery()`; a missing action leaves its button out.
 
 import { h, icon, invoke, keyLabel, modal, mount, t, toast, errorText } from "../lib.js";
 import { hidden, isMac, onWindows } from "../platform.js";
@@ -53,7 +53,6 @@ function globalKeys(ctx, hotkey) {
 function content(id, ctx) {
   const hotkey = keyLabel(ctx.hotkey || "Ctrl+Alt+P");
   const settings = t("settings.title");
-  const autofill = path(settings, t("settings.autofill"));
   // The choices under "Open a vault" on the welcome screen (onboarding.js, openChoices).
   const toOpen = (label) => path(t("onboarding.tile_open"), label);
   switch (id) {
@@ -77,8 +76,8 @@ function content(id, ctx) {
           t("help.autotype_4"),
           t("help.autotype_5", { type_it: t("totp.type") }),
         ],
-        note: t("help.autotype_note", { path: path(settings, t("settings.shortcuts"), t("shortcuts.auto_type")) }),
-        actions: [["gear", t("help.open_shortcuts"), ctx.openSettings && (() => ctx.openSettings("shortcuts"))]],
+        note: t("help.autotype_note", { path: path(settings, t("settings.filling"), t("shortcuts.auto_type")) }),
+        actions: [["gear", t("help.open_filling"), ctx.openSettings && (() => ctx.openSettings("filling", "auto_type"))]],
       };
     case "totp":
       return {
@@ -101,29 +100,29 @@ function content(id, ctx) {
           t("help.passkeys_1"),
           t("help.passkeys_2"),
           t("help.passkeys_3"),
-          hidden("help.passkeys_4") ? null : t("help.passkeys_4", { path: path(autofill, t("settings.windows_passkeys")) }),
+          hidden("help.passkeys_4") ? null : t("help.passkeys_4", { path: path(settings, t("settings.filling"), t("settings.windows_passkeys")) }),
         ],
         note: t("help.passkeys_note"),
-        actions: [["gear", t("help.open_autofill"), ctx.openSettings && (() => ctx.openSettings("autofill"))]],
+        actions: [["gear", t("help.open_filling"), ctx.openSettings && (() => ctx.openSettings("filling", hidden("help.passkeys_4") ? "extension" : "windows_passkeys"))]],
       };
     case "sync":
       return {
         intro: t("help.sync_intro"),
         steps: [
-          ctx.webdav ? t("help.sync_server", { path: path(settings, t("settings.sync"), "Passyble Server", t("settings.connect")), signin: toOpen(t("vaults.sign_in_server")) }) : null,
+          ctx.webdav ? t("help.sync_server", { path: path(settings, t("settings.vaults"), "Passyble Server", t("settings.connect")), signin: toOpen(t("vaults.sign_in_server")) }) : null,
           ctx.google
-            ? t("help.sync_google", { path: path(settings, t("settings.sync"), t("onboarding.google_backup")), restore: toOpen(t("onboarding.google_restore")) })
+            ? t("help.sync_google", { path: path(settings, t("settings.vaults"), t("onboarding.google_backup")), restore: toOpen(t("onboarding.google_restore")) })
             : null,
-          t("help.sync_folder", { path: path(settings, t("settings.this_vault"), t("settings.file"), t("settings.move")), open: toOpen(t("onboarding.open_file")) }),
+          t("help.sync_folder", { path: path(settings, t("settings.vaults"), t("settings.file"), t("settings.move")), open: toOpen(t("onboarding.open_file")) }),
           ctx.webdav
-            ? t("help.sync_webdav", { path: path(settings, t("settings.sync"), "WebDAV"), restore: t("onboarding.webdav"), more: toOpen(t("onboarding.more_options")) })
+            ? t("help.sync_webdav", { path: path(settings, t("settings.vaults"), "WebDAV"), restore: t("onboarding.webdav"), more: toOpen(t("onboarding.more_options")) })
             : null,
           ctx.webdav ? t("help.sync_phone") : null,
           t("help.sync_install"),
         ],
         note: t("help.sync_note"),
         actions: [
-          ["sync", t("help.open_sync"), ctx.openSettings && (() => ctx.openSettings("sync")), true],
+          ["sync", t("help.open_sync"), ctx.openSettings && (() => ctx.openSettings("vaults", "sync_status")), true],
           ["external", t("help.downloads_open"), openDownloads],
         ],
       };
@@ -136,7 +135,7 @@ function content(id, ctx) {
       return {
         steps: [
           t("help.recovery_1"),
-          t("help.recovery_2", { path: path(settings, t("settings.this_vault"), t("recovery.title")) }),
+          t("help.recovery_2", { path: path(settings, t("settings.vaults"), t("recovery.title")) }),
           t("help.recovery_3", { forgot: t("unlock.forgot") }),
           ctx.webdav ? t("help.recovery_4", { forgot: t("signin.forgot") }) : null,
         ],

@@ -27,7 +27,7 @@ test("a sync the user asked for says why it failed, with the way to its settings
   for (const name of ["  async syncAll() {", "  async syncNow() {"]) {
     assert.match(part(vault, name, "\n  }\n"), /catch \(e\) \{[\s\S]*this\.syncFailed\(text\);/, name);
   }
-  assert.match(part(vault, "  syncFailed(text) {", "\n  }\n"), /showSettings\(\{ section: "sync" \}\)[\s\S]*toast\(text, "error"/);
+  assert.match(part(vault, "  syncFailed(text) {", "\n  }\n"), /showSettings\(SYNC\)[\s\S]*toast\(text, "error"/);
 });
 
 test("one note above the list at a time, a Team's rule first", () => {

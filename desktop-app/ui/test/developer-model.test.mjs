@@ -61,12 +61,14 @@ test("every text key the page and prompt use is in en.json", () => {
   assert.deepEqual(Object.keys(en["developer.keys_ready"]), ["one", "other"]);
 });
 
-test("Settings opens the Developer page and the prompt window renders ssh-sign", () => {
+test("Settings opens the SSH agent and command-line pages and the prompt window renders ssh-sign", () => {
   const settings = read("../views/settings.js");
   assert.match(settings, /import \{ DeveloperPage \} from "\.\/developer\.js";/);
-  assert.match(settings, /developer: h\("div", \{ class: "settings" \}, \(this\.developer = new DeveloperPage\(\)\)\.el\)/);
-  assert.match(settings, /this\.showPage\("developer"\)/);
-  assert.match(settings, /if \(page === "developer" && from !== "developer"\) this\.developer\.load\(\);/);
+  for (const page of ["ssh", "cli"]) {
+    assert.match(settings, new RegExp(`${page}: h\\("div", \\{ class: "settings" \\}, \\(this\\.${page} = new DeveloperPage\\("${page}"\\)\\)\\.el\\)`));
+    assert.ok(settings.includes(`this.showPage("${page}")`), page);
+    assert.ok(settings.includes(`if (page === "${page}" && from !== "${page}") this.${page}.load();`), page);
+  }
   const prompt = read("../prompt.js");
   assert.match(prompt, /prompt\.kind === "ssh-sign"\) renderSshSign\(prompt\.data\)/);
   // Esc and closing deny; Deny has the focus.

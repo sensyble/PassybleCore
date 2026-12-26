@@ -11,7 +11,7 @@ const method = (name) => {
   assert.ok(start > 0, name);
   return source.slice(start, source.indexOf("\n  }\n", start) + 4);
 };
-const make = new Function(`return { ${method("async revealAdded")}, ${method("outsideFilter")} };`);
+const make = new Function(`return { get query() { return this.search.value; }, set query(text) { this.search.value = text; }, ${method("async revealAdded")}, ${method("outsideFilter")} };`);
 
 function view({ all, search = "", filter = null }) {
   const v = Object.assign(make(), {

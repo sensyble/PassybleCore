@@ -355,7 +355,7 @@ class SetupWizard {
     const webdav = () => {
       // Its fields are in Settings → Sync: the setup waits there to be continued.
       this.close({ pause: true });
-      if (host && host.openSettings) host.openSettings("sync");
+      if (host && host.openSettings) host.openSettings("vaults", "sync_status");
     };
     const account = async () => {
       status.busy(t("account.waiting"));

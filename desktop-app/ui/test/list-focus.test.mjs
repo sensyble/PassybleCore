@@ -104,26 +104,31 @@ test("after a deletion the arrows go on from where the item was", () => {
 
 test("Back from a page opened in Settings returns to its row there, with Settings around it meanwhile", () => {
   const view = (props) => Object.assign(new Function(`return { ${method("viaSettings")}, ${method("closePage")} };`)(), {
-    mode: "settings", settingsView: { sectionKey: "vault" }, fromSettings: null, painted: 0, opened: [], left: 0,
-    leave(go) { go(); }, paintChrome() { this.painted += 1; }, openSettings(o) { this.opened.push(o); }, showEmpty() { this.left += 1; },
+    mode: "settings", settingsView: { sectionKey: "vaults" }, navSections: { sections: ["all"], current: "vaults" }, searchesSettings: true, search: { value: "chrome" },
+    fromSettings: null, painted: 0, nav: null, opened: [], left: 0,
+    leave(go) { go(); }, settingsEntries() {}, paintChrome() { this.painted += 1; }, renderSettingsNav(...a) { this.nav = a; }, openSettings(o) { this.opened.push(o); }, showEmpty() { this.left += 1; },
   }, props);
   const v = view();
-  v.viaSettings(() => { v.mode = "trash"; }, "trash");
-  assert.deepEqual([v.fromSettings, v.painted], [{ section: "vault", row: "trash" }, 1]);
+  v.viaSettings(() => { v.mode = "import"; v.search.value = ""; }, "import");
+  assert.deepEqual([v.fromSettings.section, v.fromSettings.back, v.painted], ["vaults", "import", 1]);
+  assert.deepEqual([v.nav, v.search.value], [[["all"], "vaults"], "chrome"], "the sections and the search stay");
   v.closePage();
-  assert.deepEqual([v.opened, v.left], [[{ section: "vault", row: "trash" }], 0]);
+  assert.deepEqual([v.opened, v.left], [[{ section: "vaults", back: "import" }], 0]);
+  // Teams and Family is a section itself: the one before it comes back.
+  const teams = view();
+  teams.viaSettings(() => { teams.mode = "teams"; }, "teams");
+  assert.equal(teams.nav[1], "teams");
+  teams.closePage();
+  assert.deepEqual(teams.opened, [{ section: "vaults", back: "teams" }]);
   // Opened from the rail: back to the vault.
   const rail = view({ mode: "trash" });
   rail.closePage();
   assert.deepEqual([rail.opened, rail.left], [[], 1]);
-  // Any other page forgets it, and all three pages go back this way.
+  // Any other page forgets it, and every page goes back this way.
   assert.match(source, /set mode\(mode\) \{\n\s+this\.currentMode = mode;\n\s+this\.fromSettings = null;/);
-  assert.equal([...source.matchAll(/this\.closePage\(\)/g)].length, 3);
-  const settings = read("../views/settings.js");
-  for (const row of ["health", "trash", "import", "duplicates"]) {
-    assert.match(settings, new RegExp(`\\}\\), "${row}"\\)`), row);
-    assert.ok(source.includes(`"${row}"`), row);
-  }
+  assert.equal([...source.matchAll(/this\.closePage\(\)/g)].length, 4);
+  assert.match(read("../views/settings.js"), /\}\), "import"\)/);
+  assert.match(source, /this\.showImport\(\), "import"\)/);
 });
 
 test("Settings that don't load keep their title and Back, and Try again comes first", () => {

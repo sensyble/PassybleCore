@@ -84,10 +84,9 @@ test("the card's wording follows the shared contract", () => {
   assert.equal(en["common.not_now"], "Not now");
 });
 
-test("Not now goes to Rust; Set up sync opens Settings at Sync", () => {
+test("Not now goes to Rust; Set up sync opens Settings where a sync is set up", () => {
   const card = readFileSync(new URL("../views/local-reminder.js", import.meta.url), "utf8");
   assert.match(card, /invoke\("local_reminder_dismiss", \{ ids \}\)/);
   const view = readFileSync(new URL("../views/vault.js", import.meta.url), "utf8");
-  assert.match(view, /this\.showSettings\(\{ section: "sync" \}\)/);
-  assert.match(view, /this\.switchTo\(vault, \{ settings: \{ section: "sync" \} \}\)/);
+  assert.match(view, /if \(vault\.active\) this\.showSettings\(SYNC\);\n\s+else this\.switchTo\(vault, \{ settings: SYNC \}\);/);
 });

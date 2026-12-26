@@ -151,12 +151,12 @@ test("a Settings page opened directly loads its content", () => {
   const loaded = [];
   const part = (name) => ({ load: () => loaded.push(name) });
   const el = () => ({ hidden: true, focus() {}, querySelector: () => null });
-  const view = new Function("t", `return { ${body} };`)((key) => key);
-  const names = ["main", "security", "devices", "activity", "help", "generator", "ai", "developer"];
-  for (const name of ["generator", "activity", "ai", "developer"]) {
+  const view = new Function("t", `return { ${body}, drawTitle() {} };`)((key) => key);
+  const names = ["main", "devices", "server-devices", "activity", "generator", "ai", "ssh", "cli"];
+  for (const name of ["generator", "activity", "ai", "ssh", "cli", "devices"]) {
     Object.assign(view, {
       page: null, pages: Object.fromEntries(names.map((n) => [n, el()])), pane: el(), title: {}, back: el(), hooks: {},
-      devices: {}, activity: part("activity"), generator: part("generator"), aiTools: part("ai"), developer: part("developer"),
+      devices: {}, activity: part("activity"), generator: part("generator"), aiTools: part("ai"), ssh: part("ssh"), cli: part("cli"), accountDevices: part("devices"),
     });
     view.showPage(name);
     assert.deepEqual(loaded.splice(0), [name]);

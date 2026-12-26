@@ -1,7 +1,7 @@
-// Settings → Developer: Passyble's SSH agent (ssh_agent.rs). The switch starts and stops it at once;
+// Settings → For developers, two pages. "SSH agent" (ssh_agent.rs): the switch starts and stops it at once;
 // the page shows where it listens, how many keys it offers, how to point SSH clients and Git at it,
 // and the programs allowed until Passyble locks (with Revoke). Off by default.
-// Also the `passyble` command-line tool (cli_tool.rs): whether terminals find it (on macOS, Install
+// "Command-line tool" is the `passyble` command (cli_tool.rs): whether terminals find it (on macOS, Install
 // links it into /usr/local/bin), how to use it, and the terminals allowed until Passyble locks.
 
 import { agoText, asMessage, copyToast, errorText, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
@@ -11,42 +11,33 @@ const rowButton = (iconName, label, onClick, cls = "") =>
   h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: onClick } }, iconName ? icon(iconName) : null, label);
 
 export class DeveloperPage {
-  constructor() {
+  /** `part`: "ssh" or "cli", the page this one is. */
+  constructor(part) {
+    this.part = part;
     this.el = h("div", { class: "col developer" });
     this.unlisten = null;
-    this.unlistenCli = null;
   }
 
   async load(state = null) {
+    const ssh = this.part === "ssh";
     if (!this.unlisten) {
-      listen("ssh-activity", () => { if (this.el.isConnected && !this.el.closest("[hidden]")) this.load(); })
+      listen(ssh ? "ssh-activity" : "cli-activity", () => { if (this.el.isConnected && !this.el.closest("[hidden]")) this.load(); })
         .then((u) => { this.unlisten = u; })
-        .catch(() => {});
-    }
-    if (!this.unlistenCli) {
-      listen("cli-activity", () => { if (this.el.isConnected && !this.el.closest("[hidden]")) this.load(); })
-        .then((u) => { this.unlistenCli = u; })
         .catch(() => {});
     }
     const seq = this.loadSeq = (this.loadSeq || 0) + 1;
     let s = state;
-    let c = null;
     try {
-      [s, c] = await Promise.all([s ? Promise.resolve(s) : invoke("ssh_agent_state"), invoke("cli_tool_state").catch(() => null)]);
+      if (!s) s = await invoke(ssh ? "ssh_agent_state" : "cli_tool_state");
     } catch (e) {
       if (seq === this.loadSeq) mount(this.el, h("div", { class: "banner error", text: errorText(e) }));
       return;
     }
     if (seq !== this.loadSeq) return;
-    mount(
-      this.el,
-      this.agentGroup(s),
-      s.enabled ? this.setupGroup(s) : null,
-      s.enabled ? this.grantsGroup(s) : null,
-      c ? this.cliGroup(c) : null,
-      c && c.reach !== "missing" ? this.cliUsageGroup(c) : null,
-      c && c.reach !== "missing" ? this.cliGrantsGroup(c) : null,
-    );
+    const there = ssh ? s.enabled : s.reach !== "missing";
+    mount(this.el, ssh
+      ? [this.agentGroup(s), there ? this.setupGroup(s) : null, there ? this.grantsGroup(s) : null]
+      : [this.cliGroup(s), there ? this.cliUsageGroup(s) : null, there ? this.cliGrantsGroup(s) : null]);
   }
 
   act(command, args) {
@@ -62,10 +53,9 @@ export class DeveloperPage {
     const status = agentStatus(s);
     const keys = keysLine(s);
     const rows = [
-      settingsRow("key", t("developer.ssh_agent"), {
+      settingsRow("key", t("developer.ssh_switch"), {
         value: t(status.key, status.params),
         valueClass: status.cls,
-        info: t("developer.ssh_agent_info"),
         control: toggle,
       }),
     ];
@@ -95,7 +85,7 @@ export class DeveloperPage {
         }));
       }
     }
-    return settingsGroup(t("developer.ssh_agent"), rows, { info: t("developer.ssh_agent_info") });
+    return settingsGroup(null, rows, { sub: t("developer.ssh_agent_info") });
   }
 
   copy(what) {
@@ -129,10 +119,9 @@ export class DeveloperPage {
     const status = cliStatus(c);
     const actions = cliActions(c);
     const rows = [
-      settingsRow("terminal", t("developer.cli"), {
+      settingsRow("terminal", t("developer.cli_command"), {
         value: t(status.key, status.params),
         valueClass: status.cls,
-        info: t("developer.cli_info"),
         control: actions.install ? rowButton("download", t("developer.cli_install"), () => this.installCli()) : null,
       }),
     ];
@@ -148,7 +137,7 @@ export class DeveloperPage {
         h("pre", { class: "mono selectable ai-code", text: c.path_line }),
         h("span", { class: "hint", text: t(c.windows ? "developer.cli_path_note_windows" : "developer.cli_path_note") })));
     }
-    return settingsGroup(t("developer.cli"), rows, { info: t("developer.cli_info") });
+    return settingsGroup(null, rows, { sub: t("developer.cli_info") });
   }
 
   cliUsageGroup(c) {

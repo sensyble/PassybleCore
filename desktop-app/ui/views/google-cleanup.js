@@ -100,16 +100,18 @@ export function driveCleanupRows({ vaultName, onRemoved = null, onError = null }
     }
   });
   const removeButton = rowButton(t("google.remove_button"), () => openRemoveDialog({ vaultName, onRemoved }), "danger");
-  return [
-    settingsRow("history", t("settings.google_old_versions"), {
-      value: t("settings.google_old_versions_value"),
-      info: t("settings.google_old_versions_info"),
-      control: oldButton,
-    }),
-    settingsRow("trash", t("settings.google_remove"), {
-      value: t("settings.google_remove_value"),
-      info: t("settings.google_remove_info"),
-      control: removeButton,
-    }),
-  ];
+  const old = settingsRow("history", t("settings.google_old_versions"), {
+    value: t("settings.google_old_versions_value"),
+    info: t("settings.google_old_versions_info"),
+    control: oldButton,
+  });
+  const remove = settingsRow("trash", t("settings.google_remove"), {
+    value: t("settings.google_remove_value"),
+    info: t("settings.google_remove_info"),
+    control: removeButton,
+  });
+  // Their ids on the map (settings-map.js).
+  old.dataset.row = "drive_old_versions";
+  remove.dataset.row = "drive_remove";
+  return [old, remove];
 }

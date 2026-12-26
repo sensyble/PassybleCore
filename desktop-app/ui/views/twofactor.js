@@ -51,6 +51,7 @@ export class TwoFactorSettings {
       onClick: () => this.hooks.onActivity && this.hooks.onActivity(),
     });
     row.dataset.page = "activity";
+    row.dataset.row = "server_activity";
     return row;
   }
 
@@ -83,6 +84,7 @@ export class TwoFactorSettings {
         control: rowButton("shield", st.pending ? t("twofactor.finish") : t("twofactor.turn_on_ellipsis"), () => openEnableDialog({ onDone: () => this.load() }), "primary"),
       });
     }
+    row.dataset.row = "server_two_factor";
     const rows = [row];
     if (st.enabled && !st.signed_out) {
       const left = st.recovery_codes_left || 0;
@@ -93,6 +95,7 @@ export class TwoFactorSettings {
         valueClass: left <= 3 ? "warn" : "",
         info: t("twofactor.codes_info"),
       }));
+      rows[1].dataset.row = "server_recovery_codes";
     }
     mount(this.el, rows, this.activityRow());
   }

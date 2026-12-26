@@ -212,7 +212,7 @@ pub fn sync_now(app: &AppHandle) {
                 let _ = app.emit_to(
                     "main",
                     "show-settings",
-                    serde_json::json!({ "section": "sync" }),
+                    serde_json::json!({ "section": "vaults", "row": "sync_status" }),
                 );
                 popups::show_main(&app);
             } else {

@@ -115,12 +115,12 @@ export function whyNote(lead, text) {
   return h("p", { class: "why" }, lead ? h("span", { text: `${lead} ` }) : null, why);
 }
 
-/** A settings group: a title with an optional (i), then a card holding `rows`. */
+/** A settings group: a title (null: the page's own is enough) with an optional (i), then a card holding `rows`. */
 export function settingsGroup(title, rows, { info = null, cls = "", sub = null } = {}) {
   return h(
     "section",
     { class: `set-group ${cls}`.trim() },
-    h("h3", { class: "set-head" }, h("span", { text: title }), info ? infoTip(info, title) : null),
+    title ? h("h3", { class: "set-head" }, h("span", { text: title }), info ? infoTip(info, title) : null) : null,
     sub ? h("p", { class: "set-intro", text: sub }) : null,
     h("div", { class: "card set-card" }, rows),
   );
@@ -133,7 +133,8 @@ let switches = 0;
  * One settings row: icon, `title`, an optional `value` line showing state (`valueClass` "warn" or
  * "ok"), an optional (i) `info`, and a `control` at the end. A checkbox `control` is drawn as a
  * switch and the whole row toggles it; `id` labels another control. `onClick` makes the row a
- * button with a chevron. The row keeps `valueEl` and `controlEl` for later updates.
+ * button with a chevron: no (i) then, a click anywhere on it opens the page, which explains itself. The row keeps
+ * `valueEl` and `controlEl` for later updates, and `infoText` for the settings search.
  */
 export function settingsRow(iconName, title, { value = null, valueClass = "", info = null, control = null, onClick = null, id = null, cls = "", valueTitle = null } = {}) {
   const isSwitch = control && control.tagName === "INPUT" && control.type === "checkbox";
@@ -144,7 +145,7 @@ export function settingsRow(iconName, title, { value = null, valueClass = "", in
     isSwitch ? "label" : "div",
     { class: `set-row${onClick ? " set-link" : ""} ${cls}`.trim() },
     icon(iconName, "set-ico"),
-    h("span", { class: "set-text" }, h("span", { class: "set-label" }, label, info ? infoTip(info, title) : null), valueEl),
+    h("span", { class: "set-text" }, h("span", { class: "set-label" }, label, info && !onClick ? infoTip(info, title) : null), valueEl),
     controlEl,
     onClick ? icon("chevronRight", "set-chev") : null,
   );
@@ -169,6 +170,7 @@ export function settingsRow(iconName, title, { value = null, valueClass = "", in
   }
   row.valueEl = valueEl;
   row.controlEl = controlEl;
+  row.infoText = info || "";
   return row;
 }
 
