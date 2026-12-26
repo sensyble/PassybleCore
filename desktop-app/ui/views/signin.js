@@ -4,7 +4,7 @@
 // its fingerprint (trust on first use). One password signs in and unlocks the vault; the server only sees a
 // value derived from it.
 //
-// Also the "Change password" / "Sign in again" dialogs for Passyble Server vaults (Settings → This vault).
+// Also the "Change password" / "Sign in again" dialogs for Passyble Server vaults (Settings → Vaults).
 //
 // Invite and reset links skip the form: "Choose your password" sets it with the one-time code. With two-factor on,
 // requests answer `{step: "two_factor"}` and are sent again with the code (each code works once).
@@ -807,7 +807,7 @@ export function openLinkDialog(link, onDone) {
 }
 
 /**
- * Settings → This vault → Change password (Passyble Server vaults), with "Changed on another device?" to adopt a
+ * Settings → Vaults → Vault password (Passyble Server vaults), with "Changed on another device?" to adopt a
  * password changed elsewhere. `options.signIn` opens it as "Sign in again" for a device that was signed out. Both use
  * `server_adopt_password`, which re-encrypts the unlocked vault if the password changed.
  */

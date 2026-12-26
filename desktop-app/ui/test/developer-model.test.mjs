@@ -1,5 +1,5 @@
 // node --test Core/desktop-app/ui/test/*.test.mjs (Node 22 or later)
-// Settings → Developer: the SSH agent's status line, notices, keys line and setup snippets, and
+// Settings → For developers: the SSH agent's status line, notices, keys line and setup snippets, and
 // that the page, the prompt and Settings are wired to each other.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

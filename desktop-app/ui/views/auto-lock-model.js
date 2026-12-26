@@ -1,4 +1,4 @@
-// How often the vault locks by itself: the choices of Settings → Unlock → Auto-lock and how a
+// How often the vault locks by itself: the choices of Settings → Security → Auto-lock and how a
 // choice maps onto the settings (`auto_lock`: "restart", "system" or "idle" with
 // `auto_lock_minutes`). A choice is "restart", "system" or the minutes as text ("15"). Pure.
 

@@ -130,7 +130,7 @@ pub const ALLOWED: &[&str] = &[
     "extension_show",
     "open_releases_page",
     "setup_progress",
-    // Settings > AI tools: the page, its copy buttons, Revoke and Clear (no vault changes). The
+    // Settings > For developers → AI tools: the page, its copy buttons, Revoke and Clear (no vault changes). The
     // agent itself refuses the connector's commands and reveals while read-only.
     "ai_tools_state",
     "ai_tools_copy",
@@ -251,7 +251,7 @@ pub const ALLOWED: &[&str] = &[
     "org_policies",
     "org_activity",
     "org_billing_open",
-    // Settings → Keyboard shortcuts (a setting on this PC), and Quick access (search and copy).
+    // Settings → App (a setting on this PC), and Quick access (search and copy).
     "shortcuts_state",
     "set_shortcut",
     "shortcuts_recording",

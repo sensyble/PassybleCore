@@ -1,4 +1,4 @@
-//! "Start with Windows" (Settings → Startup & updates): the `Pass` value under
+//! "Start with Windows" (Settings → App): the `Pass` value under
 //! `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, starting `Pass.exe --background` (tray
 //! only). The registry value is the setting; the uninstaller deletes it. macOS uses a LaunchAgent
 //! instead (see [`set`]).

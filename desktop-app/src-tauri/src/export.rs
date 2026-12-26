@@ -1,4 +1,4 @@
-//! Settings → This vault → Export… (`ui/views/export.js`): the open vault as a file, written here after Windows' save
+//! Settings → Vaults → Export… (`ui/views/export.js`): the open vault as a file, written here after Windows' save
 //! dialog, so the export never passes through the webview.
 //!
 //! Formats (`pass_core::export_*`; items in the trash are left out): `encrypted` (recommended; Argon2id +

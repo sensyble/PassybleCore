@@ -1,4 +1,4 @@
-//! Settings → AI tools: the Passyble connector for AI tools (`passyble-mcp`, installed beside `Pass.exe`), the items
+//! Settings → For developers → AI tools: the Passyble connector for AI tools (`passyble-mcp`, installed beside `Pass.exe`), the items
 //! shared with AI tools, the standing permissions ("Allow until the vault locks", with Revoke), the log of recent
 //! requests, and how to add the connector to MCP clients (with the real install path).
 //!

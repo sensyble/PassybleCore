@@ -950,7 +950,7 @@ impl AppUi {
 }
 
 impl AppUi {
-    /// Confirms the user after a yes to an AI tool's request (Settings → AI tools) or an SSH signature (Settings →
+    /// Confirms the user after a yes to an AI tool's request (Settings → For developers → AI tools) or an SSH signature (Settings →
     /// Developer) in the prompt window:
     /// Windows Hello (master password as the other way) where available, else the master password. `true`
     /// when confirmed. Not shown over the browser: these requests come from the connector.

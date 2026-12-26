@@ -2,7 +2,7 @@
 //!
 //! The NSIS installer writes `HKCU\Software\Classes\otpauth` only when no app handles these links yet, and removes it
 //! on uninstall when it still points at that install. It is deliberately not in `plugins.deep-link`: the Tauri template
-//! would overwrite another authenticator's handler without asking. Settings → Startup "Open otpauth links with
+//! would overwrite another authenticator's handler without asking. Settings → Filling "Open otpauth links with
 //! Passyble" claims it later ([`claim`]), the user's explicit choice.
 //!
 //! Windows' default-app choice can override the key (`UrlAssociations\otpauth\UserChoice`, which apps can't write):

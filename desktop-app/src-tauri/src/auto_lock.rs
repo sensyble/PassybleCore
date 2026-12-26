@@ -1,4 +1,4 @@
-//! How often the vault locks by itself (Settings → Unlock → Auto-lock):
+//! How often the vault locks by itself (Settings → Security → Auto-lock):
 //!
 //! * [`AutoLock::Restart`]: only when Passyble or the computer restarts (and on Lock); the vault stays unlocked while
 //!   the computer is on, also while its screen is locked. The default of a new setup.

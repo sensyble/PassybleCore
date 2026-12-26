@@ -114,7 +114,7 @@ pub struct VaultEntry {
     pub windows_hello: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_opened_ms: Option<i64>,
-    /// Settings → Unlock: master password interval and per-fill Windows Hello (`hello/policy.rs`).
+    /// Settings → Security: master password interval and per-fill Windows Hello (`hello/policy.rs`).
     pub hello_policy: crate::hello::HelloPolicy,
     /// "Not now" on the "Unlock with Windows Hello next time?" card: don't offer it again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -215,7 +215,7 @@ pub struct Settings {
     pub extra_extension_ids: Vec<String>,
     /// Windows 11 system passkey provider (`passkey_provider.rs`). Off by default.
     pub passkey_provider: bool,
-    /// Passyble's SSH agent (`ssh_agent.rs`, Settings → Developer). Off by default.
+    /// Passyble's SSH agent (`ssh_agent.rs`, Settings → For developers). Off by default.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ssh_agent: bool,
     /// [`DEFAULTS_VERSION`] this file was migrated to; missing in older files (0).

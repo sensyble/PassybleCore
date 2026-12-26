@@ -1,4 +1,4 @@
-// Settings → Developer, without the DOM: what the SSH agent row says, which notices show and which
+// Settings → For developers, without the DOM: what the SSH agent row says, which notices show and which
 // setup lines are offered, from `ssh_agent_state` (ssh_agent.rs). Tested in ui/test/developer-model.test.mjs.
 
 /** The switch row's line under "SSH agent": `{ key, params, cls }` for t(). */

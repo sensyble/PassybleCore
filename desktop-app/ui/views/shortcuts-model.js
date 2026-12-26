@@ -1,4 +1,4 @@
-// Settings → Keyboard shortcuts (src-tauri/src/shortcuts.rs is the authority): the pure part, tested in
+// Settings → App (src-tauri/src/shortcuts.rs is the authority): the pure part, tested in
 // ui/test/shortcuts-model.test.mjs. The recorder turns key presses into the English shortcut strings Rust
 // parses ("Ctrl+Alt+P"); keyLabel (lib.js) shows them with the key names of the user's language.
 

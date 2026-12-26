@@ -1,4 +1,4 @@
-//! The trash (vault view → ⋯ → Trash, Settings → This vault → Trash). Deleting an item moves it here (`Vault::delete`);
+//! The trash (in the rail). Deleting an item moves it here (`Vault::delete`);
 //! it stays for 30 days (`pass_core::TRASH_RETENTION_MS`, purged by the core when the vault is saved or unlocked) and
 //! syncs like any edit. The view lists the trashed items without secrets, restores them, deletes them for good, or
 //! empties the trash (after a confirmation in the window: that can't be undone). Everything here needs the vault

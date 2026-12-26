@@ -1,4 +1,4 @@
-//! Import from other password managers and authenticator apps (Settings → Import…).
+//! Import from other password managers and authenticator apps (Settings → Vaults…).
 //!
 //! The export is parsed here; parsed items (with secrets) stay on the Rust side until `import_commit`. The webview
 //! only gets the preview. The pending import targets the vault unlocked when it was previewed and is dropped when

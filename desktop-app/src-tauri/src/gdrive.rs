@@ -1,5 +1,5 @@
 //! Google Drive backup on Windows (docs/GOOGLE_DRIVE.md), with the same choices as Android: back up
-//! at vault creation, restore from Drive, and the Settings → Sync actions.
+//! at vault creation, restore from Drive, and the Settings → Vaults actions.
 //!
 //! Sign-in is `google_oauth.rs`. A finished sign-in is pending in memory until a vault uses the
 //! account; then its refresh token goes to Credential Manager. Every Drive call gets a current access

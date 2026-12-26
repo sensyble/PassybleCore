@@ -20,7 +20,7 @@ use super::api::KeyBlobs;
 use crate::i18n::tr;
 use crate::vaults::now_ms;
 
-/// How the account key is kept on this PC (Settings → Passyble password).
+/// How the account key is kept on this PC (Settings → Account).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKey {

@@ -31,7 +31,7 @@ AI tools see only the items you share. Every other item doesn't exist for them, 
      logged. Showing a value to the AI still asks, every time.
 4. **Save**.
 
-**Settings → Autofill → AI tools** lists the items you share. To stop sharing one, turn the switch off in its editor.
+**Settings → For developers → AI tools** lists the items you share. To stop sharing one, turn the switch off in its editor.
 
 The setting syncs with the item to your other devices. A Passyble app that doesn't know about AI tools yet (the
 Android app today) shows it as a custom field called "Passyble: available to AI tools"; deleting that field there
@@ -39,7 +39,7 @@ stops sharing the item. Importing a file never shares anything, not even Passybl
 
 ## 2. Connect an AI tool
 
-The connector is `passyble-mcp` (`passyble-mcp.exe` on Windows), installed beside Passyble. **Settings → Autofill → AI
+The connector is `passyble-mcp` (`passyble-mcp.exe` on Windows), installed beside Passyble. **Settings → For developers → AI
 tools → Connect an AI tool** shows the commands below with the real path on your PC and copy buttons. Passyble must be
 running when the AI tool uses it. Restart the AI tool after adding the connector.
 
@@ -107,7 +107,7 @@ If Passyble is locked, it asks you to unlock first.
 the AI chat and to the AI provider's servers, where Passyble can't protect or delete it. The AI's reason is shown as
 its own words. After **Show it to the AI** comes Windows Hello or the master password.
 
-**Settings → Autofill → AI tools** also lists the **Allowed until Passyble locks** permissions (with **Revoke**) and
+**Settings → For developers → AI tools** also lists the **Allowed until Passyble locks** permissions (with **Revoke**) and
 the **Recent requests**: time, AI tool, items, the command, and how it ended (denied, exit code, stopped at the time
 limit, shown to the AI). The log is kept in memory until Passyble quits and never holds a secret value.
 
@@ -145,7 +145,7 @@ item is in (prompts name it too). On top of the rules above:
   and the editor (where the mark is set) refuses changes in a vault you can't edit.
 - **Your organisation's policy.** While a Team or Family policy turns off exporting (`export_allowed: false`), its
   shared vaults don't exist for AI tools at all: a secret given to an AI tool leaves Passyble just as an export does.
-  Settings > AI tools lists such items as hidden by the policy. Vaults opened through emergency access never take part.
+  Settings > For developers → AI tools lists such items as hidden by the policy. Vaults opened through emergency access never take part.
 - **Update required.** While Passyble is below the minimum version its owner set, `run_with_secret` and
   `reveal_secret` are refused until you update; `list_items` still answers.
 
@@ -233,7 +233,7 @@ What the connector defends against, and what it can't:
 | `agent/src/protocol/ai.rs` | `ai.status`, `ai.list`, `ai.run`, `ai.run_done`, `ai.reveal` (`Agent::handle_ai_line`) |
 | `agent/src/ipc.rs` | `Server::start_restricted_with_ai`: who may send `ai.*` |
 | `mcp/` | `passyble-mcp`: MCP over stdio (`lib.rs`), masking (`mask.rs`), running commands (`run.rs`), the client's program and `PATH` lookup (`process.rs`); end-to-end test `tests/e2e.rs` |
-| `desktop-app/src-tauri/src/ai_tools.rs` | Settings → AI tools commands, setup snippets, prompt data |
+| `desktop-app/src-tauri/src/ai_tools.rs` | Settings → For developers → AI tools commands, setup snippets, prompt data |
 | `desktop-app/src-tauri/src/ui.rs` | `Ui::confirm_ai_run`, `Ui::confirm_ai_reveal` (prompt window, Windows Hello) |
 | `desktop-app/ui/prompt.js`, `views/aitools.js`, `views/editor.js` | the prompts, the AI tools page, the item editor's switch |
 | `../Windows/installer/build-native-host.ps1`, `../Linux/installer/before-bundle.sh` | build `passyble-mcp` with the native host for the bundles (`externalBin`) |

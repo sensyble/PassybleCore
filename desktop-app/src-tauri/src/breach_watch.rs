@@ -1,5 +1,5 @@
 //! Automatic breach checks ("Check saved passwords for breaches automatically", Password health and
-//! Settings > More security; off until the user turns it on).
+//! Settings > Security; off until the user turns it on).
 //!
 //! A thread of its own checks while a vault is unlocked: the first request 10 minutes after the
 //! unlock, then one request every 2 seconds at most and never more than 300 in an hour, each through

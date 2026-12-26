@@ -1,4 +1,4 @@
-// Settings → AI tools: how to add the Passyble connector (passyble-mcp) to AI tools, the items shared
+// Settings → For developers → AI tools: how to add the Passyble connector (passyble-mcp) to AI tools, the items shared
 // with them, the standing permissions ("Allow until the vault locks") with Revoke, and the log of
 // recent requests (memory only, never a secret).
 

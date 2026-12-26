@@ -1,5 +1,5 @@
 // node --test Core/desktop-app/ui/test/*.test.mjs (Node 22 or later)
-// Settings → Keyboard shortcuts, the main window's own keys and a Mac's menu bar, Quick Access and
+// Settings → App, the main window's own keys and a Mac's menu bar, Quick Access and
 // the screen QR scan's window.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

@@ -103,7 +103,7 @@ test("English uses one word for one thing", () => {
     [/organis|recognis|licence\b/i, "American spelling"],
     [/\bplease\b|\bsorry\b/i, "plain words"],
     [/!/, "no exclamation marks"],
-    [/Settings, [A-Z]/, "Settings → Sync"],
+    [/Settings, [A-Z]/, "Settings → Vaults"],
     [/admin(-assisted)? recovery/i, "account recovery"],
   ];
   const found = texts("en.json").filter(([key]) => !native.test(key)).flatMap(([key, text]) => BANNED.filter(([re]) => re.test(text)).map(([, use]) => `${key}: ${text} (${use})`));

@@ -685,7 +685,7 @@ impl ImportBatch {
         // re-plans against the current vault with these decisions (missing → default, unknown ids ignored, a choice id
         // not in the group → default), then upserts; the caller serializes/saves and syncs afterwards
 }
-// Duplicates already in the vault (Settings → Import → Find duplicates): logins sharing a website (normalised host)
+// Duplicates already in the vault (⋯ → Find duplicates): logins sharing a website (normalised host)
 // and the same username, or, both without a username, the same password. No secrets.
 #[derive(uniffi::Record)] struct DuplicateGroup { id: String, kind: ClashKind /* Identical | Differs */, title: String,
     username: String, url: Option<String>, item_ids: Vec<String> /* most recently changed first; the first is kept */,
@@ -1066,7 +1066,7 @@ manager's app has synced; `webdav_sync` first tries to go back to the server's l
   ...) once more on a fresh port; the host's own `agent_unavailable` answer is final. The extension's "Start Pass" closes the native
   port and sends `status` again, so a fresh host starts the app. A browser without the host registered reports "Specified native messaging host not
   found." (Chrome/Edge) or "No such native application …" (Firefox); the extension then says to open Passyble →
-  Settings → Autofill instead of offering Start Passyble.
+  Settings → Filling instead of offering Start Passyble.
 
 ### Envelope
 
@@ -1254,7 +1254,7 @@ so someone using Passyble isn't locked out mid-use and an idle Passyble still lo
 The "Ask for master password every N days" interval is a policy, not a timer of use: it never slides.
 
 **Per-fill verification.** When the vault's "Require Windows Hello before each fill" policy is on (desktop app,
-Settings → Unlock), `logins.fill`, `passkey.create`, `passkey.get`, and `totp.get` / `totp.popup` for a
+Settings → Security), `logins.fill`, `passkey.create`, `passkey.get`, and `totp.get` / `totp.popup` for a
 login other than the one just filled on that site (the pending OTP) first ask for Windows Hello
 (`Ui::verify_user`). Declining returns `cancelled`. No new methods or fields; `logins.find` and `status` are
 never gated. For a request from the browser the desktop app shows Windows' Hello dialog over the browser window
@@ -1634,7 +1634,7 @@ syncs the home vault's WebDAV or Passyble Server account and the shared vaults: 
 
 | method | params | result |
 |---|---|---|
-| `sync.now` | `{}` | `{ "synced": n, "failed": [ { "vault": name, "reason": text } ], "waiting"?: [ { "vault": name, "reason": text } ], "no_sync": bool, "files_waiting"?: [ { "vault", "files", "bytes", "reason", "message" } ] }` (`files_waiting` only when attached files of a synced vault couldn't go up: `reason` is `server_too_old`, `storage_full`, `too_large`, `offline`, `not_on_this_device` or `failed`, `message` the words for it): `synced` the vaults that synced (the home vault and shared vaults; Google Drive, WebDAV or Passyble Server), `failed` each vault that didn't with the reason in the user's language, `waiting` (only when there are any) shared vaults whose changes stay on this device until a manager's app has synced: nothing went wrong, `no_sync: true` when no open vault has sync set up (nothing was tried; the extension can offer "Set up sync", which the app does in Settings → Sync). Blocks until the sync is done (a few seconds at most for an unchanged vault). `locked` while locked (also soft-locked: unlock first); `update_required` in read-only mode. Not a background method: it counts as activity. Advertised as the `sync.now` feature in `status`; older desktop apps answer "unknown method" |
+| `sync.now` | `{}` | `{ "synced": n, "failed": [ { "vault": name, "reason": text } ], "waiting"?: [ { "vault": name, "reason": text } ], "no_sync": bool, "files_waiting"?: [ { "vault", "files", "bytes", "reason", "message" } ] }` (`files_waiting` only when attached files of a synced vault couldn't go up: `reason` is `server_too_old`, `storage_full`, `too_large`, `offline`, `not_on_this_device` or `failed`, `message` the words for it): `synced` the vaults that synced (the home vault and shared vaults; Google Drive, WebDAV or Passyble Server), `failed` each vault that didn't with the reason in the user's language, `waiting` (only when there are any) shared vaults whose changes stay on this device until a manager's app has synced: nothing went wrong, `no_sync: true` when no open vault has sync set up (nothing was tried; the extension can offer "Set up sync", which the app does in Settings → Vaults). Blocks until the sync is done (a few seconds at most for an unchanged vault). `locked` while locked (also soft-locked: unlock first); `update_required` in read-only mode. Not a background method: it counts as activity. Advertised as the `sync.now` feature in `status`; older desktop apps answer "unknown method" |
 
 The extension asks `account.status` for its Options and setup pages and polls it for a while after "Sign in" or
 "Sign out" handed over to the app (`app.show_account`; Sign out happens in the app, after its own confirmation). When
@@ -1781,7 +1781,7 @@ clears its response line from memory once written.
 The log (`Agent::ai_log`, newest first, at most 200 entries, memory only): `{ "id", "at" (unix ms), "client",
 "action": "list" | "run" | "reveal", "items": [titles], "command", "cwd", "approval"?, "outcome": "listed" | "denied" |
 "locked" | "running" | "finished" | "timed_out" | "cancelled" | "failed" | "revealed", "exit_code"? }`. Never a
-value. `Agent::ai_grants` / `ai_revoke(item_id, client_key)` / `ai_clear_log` serve Settings → AI tools.
+value. `Agent::ai_grants` / `ai_revoke(item_id, client_key)` / `ai_clear_log` serve Settings → For developers → AI tools.
 
 The MCP side (stdio, newline-delimited JSON-RPC 2.0, protocol versions 2025-11-25, 2025-06-18, 2025-03-26 and
 2024-11-05): `initialize` (server `passyble`, capability `tools`, `instructions`), `ping`, `tools/list`,
@@ -1790,7 +1790,7 @@ The MCP side (stdio, newline-delimited JSON-RPC 2.0, protocol versions 2025-11-2
 `reveal_secret` (`{ item, field?, reason }`). Agent errors, denials and timeouts are tool results with
 `isError: true` and a sentence for the AI; an unknown tool is JSON-RPC error -32602.
 
-Desktop app commands for Settings → AI tools (Tauri `invoke`, main window; not on the wire): `ai_tools_state` →
+Desktop app commands for Settings → For developers → AI tools (Tauri `invoke`, main window; not on the wire): `ai_tools_state` →
 `{ locked, installed, path, appimage, setup: { claude_code, codex, json }, shared: [ { id, title, kind, access } ],
 grants, log }`, `ai_tools_revoke { itemId, clientKey }`, `ai_tools_clear_log`, `ai_tools_copy { what:
 "claude_code" | "codex" | "json" | "path" }`; event `ai-activity`. Prompt kinds `ai-run` (answer `{ decision: "deny" |
@@ -1821,7 +1821,7 @@ the session until the next lock of any kind, `reconfigure`, or 10 minutes withou
 (`CLI_GRANT_IDLE`). `verify` is set on the first approval since the unlock: the app confirms with Windows Hello, Touch
 ID or the master password after the yes. One prompt at a time, up to 3 more waiting (`rate_limited`); after 3 denials
 of a session within 2 minutes it is refused without asking. A lock while a prompt waits answers `locked`.
-`Agent::cli_grants` / `cli_revoke(session)` serve Settings > Developer (`Ui::cli_activity` when they change).
+`Agent::cli_grants` / `cli_revoke(session)` serve Settings > For developers (`Ui::cli_activity` when they change).
 
 None of these requests counts as activity for the auto-lock. All `cli.*` requests together: at most 60 a minute
 (`rate_limited`). While the vault is locked, `cli.list`, `cli.get`, `cli.totp` and `cli.add` ask `Ui::request_unlock`
@@ -1852,7 +1852,7 @@ here; it is never an argument of the tool. The agent clears its response line fr
 Passyble's SSH agent speaks the SSH agent protocol (draft-miller-ssh-agent) on a pipe or socket of its own, not
 this JSON protocol: `\\.\pipe\openssh-ssh-agent` when free, else `\\.\pipe\passyble-ssh-agent` (Windows),
 `~/.passyble/ssh-agent.sock` (macOS), `$XDG_RUNTIME_DIR/passyble/ssh-agent.sock` (Linux). Messages, approvals and
-limits: docs/SSH_AGENT.md. Desktop app commands (Settings → Developer, not on the wire): `ssh_agent_state` → `{
+limits: docs/SSH_AGENT.md. Desktop app commands (Settings → For developers, not on the wire): `ssh_agent_state` → `{
 enabled, running, address, default_address, default_held, service_running, windows, error, setup: { env, config, git
 }, uses_default, grants, locked, keys, max_keys }`, `ssh_agent_set { enabled }` and `ssh_agent_restart` (both answer
 the state), `ssh_agent_revoke { fingerprint, programKey }`, `ssh_agent_copy { what: "address" | "env" | "config" |
@@ -2261,7 +2261,7 @@ trait Ui: Send + Sync {
     // with Windows Hello or the master password (commands: when the per-fill policy is on; reveals: always).
     fn confirm_ai_run(&self, request: &AiRunRequest) -> Option<AiDecision> { None }
     fn confirm_ai_reveal(&self, request: &AiRevealRequest) -> Option<bool> { None }
-    fn ai_activity(&self) {}                                      // the AI log or grants changed: refresh Settings → AI tools
+    fn ai_activity(&self) {}                                      // the AI log or grants changed: refresh Settings → For developers → AI tools
     fn ai_allows_vault(&self, vault: &VaultRef) -> bool { true }  // a shared vault for AI tools at all (desktop: the export policy)
 
     // The SSH agent (docs/SSH_AGENT.md). A program asks to sign with a key that no "Allow this program until locked"
@@ -2269,7 +2269,7 @@ trait Ui: Send + Sync {
     // is signed (SSH_AGENT_FAILURE). With `request.verify` (the first yes since the unlock) the UI confirms the user
     // after a yes (Windows Hello / Touch ID or the master password) and answers Deny if that fails.
     fn confirm_ssh_sign(&self, request: &SshSignRequest) -> Option<SshDecision> { None }
-    fn ssh_activity(&self) {}                                     // the SSH grants changed: refresh Settings → Developer
+    fn ssh_activity(&self) {}                                     // the SSH grants changed: refresh Settings → For developers
 }
 struct CrossFillRequest { item_id: String, title: String, username: String, item_domain: String, page_host: String }
 enum Verification { Verified /* just verified: Windows Hello, or the unlock this request triggered */,
@@ -2326,7 +2326,7 @@ use in a vault the account can't upload to stays on this device.
 | `server_qr_from_file` | – | file dialog for a PNG/JPEG of the pairing QR code → the link, or `null` if cancelled |
 | `server_qr_from_clipboard` | – | the link from a QR code in the clipboard image (Win+Shift+S) |
 | `setup_server_connect` | `{ link, create, path, password, name? }` | Add vault (first start: Open a vault) → More options → Pairing link. `create: false` downloads the server's vault to `path` and unlocks it with its master password; `create: true` (the server has none) creates a vault at `path` and uploads it. Same result as `setup_create` |
-| `server_use_for_vault` | `{ link }` | Settings → Sync → Passyble Server → Connect for the unlocked vault: syncs with the server (uploads if it has no vault, merges a copy of this vault) and keeps the account. `{ connected: true, created_remote, uploaded, added, updated, deleted }`, or `{ different_vault: true }` with nothing saved |
+| `server_use_for_vault` | `{ link }` | Settings → Vaults → Passyble Server → Connect for the unlocked vault: syncs with the server (uploads if it has no vault, merges a copy of this vault) and keeps the account. `{ connected: true, created_remote, uploaded, added, updated, deleted }`, or `{ different_vault: true }` with nothing saved |
 | `server_pair_take` | – | the link from the last `server.pair`, once (`null` if none) |
 | `server_signin_link` | `{ link }` | parses a pasted/scanned link for the sign-in form: `{ server_url, host, username, pins, pinned, https, pairing, code_kind }` (`pairing: true` = has a token, use the pairing flow; `code_kind: "invite" \| "reset"` = an e-mailed link, show "Choose your password"; never the token or the code) |
 | `server_code_set_password` | `{ link, newPassword }` | §3.5: sets the password with the link's one-time code, signs in again, then the vault: invite → create/download; reset → re-wrap the unlocked vault here (`{ step: "done", rewrapped: true }`), or `{ step: "unlock_local", vault_id, vault_name, hello: true }`, or the server's copy (`{ step: "previous_password", reset: true }` if it needs the old password), or `{ step: "done", warning }` |
@@ -2337,9 +2337,9 @@ use in a vault the account can't upload to stays on this device.
 | `server_signin_set_password` | `{ current, newPassword }` | replaces the admin-set password, then continues like `server_signin` |
 | `server_signin_previous` | `{ previous, password }` | the server's vault still uses `previous`: unlock with it, re-wrap with `password`, upload. `{ step: "done", warning }` |
 | `server_signin_cancel` | – | forgets the pending sign-in (the device stays registered on the server) |
-| `server_change_password` | `{ current, newPassword }` | Settings → This vault → Change password (unlocked Passyble Server vault): checks `current` against the vault, changes the server password, re-wraps (rotating the key if the old password was admin-set), saves, uploads. `{ warning, rotated, others_signed_out }`; `others_signed_out` is true when the account already had a password, i.e. the server signed the account's other devices out (setting the first password of a token-only account signs out nobody) |
+| `server_change_password` | `{ current, newPassword }` | Settings → Vaults → Vault password (unlocked Passyble Server vault): checks `current` against the vault, changes the server password, re-wraps (rotating the key if the old password was admin-set), saves, uploads. `{ warning, rotated, others_signed_out }`; `others_signed_out` is true when the account already had a password, i.e. the server signed the account's other devices out (setting the first password of a token-only account signs out nobody) |
 | `server_adopt_password` | `{ password }` | "Changed on another device?" and "Sign in again": the server checks the password (`server_verify_password` with this device's token). If the token was revoked (another device changed the password, or this device was signed out) or is gone, it signs in again with the password (`server_login`: the account's real name and this device's name; an admin-set password is refused), stores the new token and leaves the signed-out state. It re-wraps the unlocked vault with the password only if the vault doesn't already use it. `{ warning, unchanged, signed_in }`, or `{ unchanged: true }` when the token still worked and the password is the vault's |
-| `server_devices` | – | Settings → Signed-in devices: the active Passyble Server vault's devices (`server_list_devices`). `{ signed_out: false, devices: [ServerDevice] }` with `ServerDevice { id, name, created_at, last_used_at, current, limited }` (times in unix ms; `last_used_at` may be `null`; `current` = this device; `limited` = signed in with an admin-set password not changed yet), or `{ signed_out: true }` when this device has no token or the server refused it |
+| `server_devices` | – | Settings → Passyble Server → Signed-in devices: the active Passyble Server vault's devices (`server_list_devices`). `{ signed_out: false, devices: [ServerDevice] }` with `ServerDevice { id, name, created_at, last_used_at, current, limited }` (times in unix ms; `last_used_at` may be `null`; `current` = this device; `limited` = signed in with an admin-set password not changed yet), or `{ signed_out: true }` when this device has no token or the server refused it |
 | `server_sign_out_device` | `{ deviceId }` | "Sign out" on a device in that list (`server_revoke_device`). `{ current }`: true when it was this device, whose token is then deleted and the vault marked signed out ("Sign in again" → `server_adopt_password`). Error "That device was already signed out." if the server doesn't know it |
 
 `sync-status` / `SyncStatus` (`status.sync`) is `{ last_sync_ms, last_error, running, pending, sign_in_needed, signed_out, remote_bytes,
@@ -2367,7 +2367,8 @@ stored with the vault's `webdav` settings.
 
 `desktop-app/src-tauri/src/{account,teams,teams_vaults,teams_admin,teams_send}.rs`; `desktop-app/README.md`, "Teams
 and Family". Account: `account_status`, `account_sign_in`, `account_sign_in_cancel`, `account_sign_out` (`signOutExtension`:
-the Sign out confirmation's browser extension box). Member:
+the Sign out confirmation's browser extension box), `account_devices` (`GET /v1/sessions`: `{ signed_out, devices: [{ id, name,
+kind, created_at, last_used_at, current }] }`), `account_device_sign_out` (`{ id }`, `DELETE /v1/sessions/<id>`). Member:
 `teams_overview` (`visible: false` for a user without an account in a Team or Family and without a shared vault),
 `teams_refresh`, `teams_publish_keys`, `teams_invite_answer`, `shared_vault_info`, `shared_vault_rename`,
 `shared_vault_leave`, `shared_old_copy`, `shared_old_copy_open`, `shared_old_copy_confirm`, `shared_trust_confirm`,

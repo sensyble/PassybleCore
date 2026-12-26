@@ -90,7 +90,7 @@ impl From<PasswordInterval> for String {
     }
 }
 
-/// Settings → This vault → Unlock (stored per vault in settings.json as `hello_policy`).
+/// Settings → Security (stored per vault in settings.json as `hello_policy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HelloPolicy {

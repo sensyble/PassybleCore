@@ -1,4 +1,4 @@
-// Settings → Sync for a vault backed up to Google Drive (src-tauri/src/gdrive.rs): "Delete old versions"
+// Settings → Vaults for a vault backed up to Google Drive (src-tauri/src/gdrive.rs): "Delete old versions"
 // (earlier copies still open with the old password after a password change; also offered right after one) and
 // "Delete the copy on Google Drive" (deletes this vault's copy and turns the backup off here; other devices
 // that sync through Drive keep their own copy).
@@ -88,7 +88,7 @@ export function openRemoveDialog({ vaultName, onRemoved = null } = {}) {
   input.focus();
 }
 
-/** The two Drive rows of Settings → Sync. `onRemoved()`: redraw Settings; `onError(text)`: deleting old versions failed. */
+/** The two Drive rows of Settings → Vaults. `onRemoved()`: redraw Settings; `onError(text)`: deleting old versions failed. */
 export function driveCleanupRows({ vaultName, onRemoved = null, onError = null }) {
   const oldButton = rowButton(t("google.old_versions_button"), async () => {
     if (!(await confirmOldVersions())) return;

@@ -217,7 +217,7 @@ pub fn server_signin_cancel() {
     *pending() = None;
 }
 
-/// Settings → This vault → Change password (a Passyble Server vault, unlocked).
+/// Settings → Vaults → Vault password (a Passyble Server vault, unlocked).
 #[tauri::command]
 pub async fn server_change_password(
     app: AppHandle,
@@ -228,7 +228,7 @@ pub async fn server_change_password(
     blocking(move || imp::change_password(&app, current, new_password, otp)).await
 }
 
-/// Settings → This vault → "Changed on another device?": re-wraps the unlocked vault with the
+/// Settings → Vaults → "Changed on another device?": re-wraps the unlocked vault with the
 /// account's current password after the server confirms it.
 #[tauri::command]
 pub async fn server_adopt_password(

@@ -1,4 +1,4 @@
-//! Settings → Signed-in devices (Passyble Server vaults): the account's devices, each with "Sign out"
+//! Settings → Passyble Server → Signed-in devices (Passyble Server vaults): the account's devices, each with "Sign out"
 //! (`pass_core::server_list_devices` / `server_revoke_device`), and the "signed out" sync state.
 //!
 //! A password change signs out the account's other devices, and any device can sign out another from this list. Such a

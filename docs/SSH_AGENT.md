@@ -13,7 +13,7 @@ This page is the user guide (sections 1 to 3) and the design (sections 4 to 7). 
    your data, but never offered: Passyble uses no RSA (it never generates RSA keys or signs with them), and the
    editor suggests generating an Ed25519 key instead.
 2. In the key's editor, turn on **Use with SSH agent**.
-3. Open **Settings → Developer** and turn on **SSH agent**. The page shows where it listens and how many keys are
+3. Open **Settings → For developers** and turn on **SSH agent**. The page shows where it listens and how many keys are
    ready. Passyble offers at most 10 keys, since SSH servers count every key tried (6 by default).
 
 ### Windows
@@ -26,7 +26,7 @@ The pipe is not free while Windows' **OpenSSH Authentication Agent** service run
 
 * stop the service (Services, OpenSSH Authentication Agent, Stop, startup type Disabled; or, in PowerShell as
   administrator, `Stop-Service ssh-agent; Set-Service ssh-agent -StartupType Disabled`), then select **Try again**
-  in Settings → Developer; Passyble never changes the service itself, it only reads whether it runs; or
+  in Settings → For developers; Passyble never changes the service itself, it only reads whether it runs; or
 * point your clients at Passyble's pipe: set `SSH_AUTH_SOCK` for your user (the page has the PowerShell line) or add
   `IdentityAgent` to `%USERPROFILE%\.ssh\config` (the page has the lines; note that ssh_config needs the pipe's
   backslashes doubled).
@@ -54,7 +54,7 @@ Host *
     IdentityAgent "~/.passyble/ssh-agent.sock"
 ```
 
-Settings → Developer shows the exact path and copies the lines.
+Settings → For developers shows the exact path and copies the lines.
 
 ## 2. Approving a request
 
@@ -67,7 +67,7 @@ When a program asks to sign, Passyble asks you first:
 * a warning when the request comes through agent forwarding, from another computer.
 
 **Deny** is the default. **Allow once** signs this time. **Allow until locked** lets this program sign with this key
-without asking until Passyble locks; Settings → Developer lists these grants with **Revoke**. A program Passyble
+without asking until Passyble locks; Settings → For developers lists these grants with **Revoke**. A program Passyble
 can't identify gets no "until locked" choice. Neither does a request through agent forwarding: it asks every time,
 even when the program has a grant, because another computer is asking (OpenSSH 8.9 and later say so).
 

@@ -1332,7 +1332,7 @@ through the desktop app).
   address, or `k3vq9tmz@mydomain.com` for a domain of theirs that accepts any address. The tag is 8 random
   characters, or with "Mention the website" the site's name (`github`). Nothing leaves the device.
 * **E-mail alias services** (network, optional): a new alias at the user's own account, over the service's
-  official HTTPS API. Set up in Settings (Windows: This vault, Username and e-mail generator; Android: Settings)
+  official HTTPS API. Set up in Settings (Windows: Filling, Email addresses and aliases; Android: Settings)
   with the account's API token and a Test button. The configs, the default service and the user's address and
   domain are kept in the vault's settings blob (§1, "Vault settings"): encrypted with the vault key, synced with
   the vault, never in a plain settings file; the Windows window gets back only whether a token is saved. The

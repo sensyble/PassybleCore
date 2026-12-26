@@ -353,7 +353,7 @@ class SetupWizard {
       onAddSeparate: (link) => window.dispatchEvent(new CustomEvent("pass-server-add", { detail: link })),
     });
     const webdav = () => {
-      // Its fields are in Settings → Sync: the setup waits there to be continued.
+      // Its fields are in Settings → Vaults: the setup waits there to be continued.
       this.close({ pause: true });
       if (host && host.openSettings) host.openSettings("vaults", "sync_status");
     };

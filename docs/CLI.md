@@ -11,10 +11,10 @@ an argument. Code: `Core/cli` (package `passyble-cli`); the agent side is `agent
 |---|---|---|
 | Windows (NSIS, per user) | `%LOCALAPPDATA%\Programs\Passyble\bin\passyble.exe` | The installer adds `<install>\bin` (nothing else is in it) to the user's PATH and the uninstaller removes it, through `Pass.exe --cli-path add / remove`. Open a new terminal after installing. |
 | Windows (MSI, per machine) | `C:\Program Files\Passyble\bin\passyble.exe` | The MSI adds the folder to the system PATH (`Windows/installer/cli-path.wxs`). |
-| macOS | `Passyble.app/Contents/MacOS/passyble` | Settings > Developer > Install command-line tool links `/usr/local/bin/passyble` to it (macOS asks for an administrator password), or shows the `PATH` line for your shell profile. |
+| macOS | `Passyble.app/Contents/MacOS/passyble` | Settings > For developers > Install command-line tool links `/usr/local/bin/passyble` to it (macOS asks for an administrator password), or shows the `PATH` line for your shell profile. |
 | Linux (deb, rpm) | `/usr/bin/passyble` | Always on PATH. The AppImage has it inside, not on PATH. |
 
-The agent accepts `cli.*` requests only from exactly that file. Settings > Developer shows whether terminals find it.
+The agent accepts `cli.*` requests only from exactly that file. Settings > For developers shows whether terminals find it.
 
 ## Commands
 

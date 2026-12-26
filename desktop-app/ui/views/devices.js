@@ -1,4 +1,4 @@
-// Settings → Signed-in devices: every device signed in to the account, with when it signed in and
+// Settings → Passyble Server → Signed-in devices: every device signed in to the account, with when it signed in and
 // was last used, badges, and "Sign out" (devices.rs). Signing out this device forgets its token
 // here, as does the server refusing it (a password change on another device signs out the others).
 

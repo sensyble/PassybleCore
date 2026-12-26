@@ -65,7 +65,7 @@ cargo tauri build --config tauri.bundle.conf.json   # installers; bundle pass-na
 ```
 
 `Pass.exe` opens no console window, in debug builds too; its diagnostics are in
-`%LOCALAPPDATA%\Pass\logs\pass.log` (Settings → About → Log file → Open folder), and on stderr under `cargo run`.
+`%LOCALAPPDATA%\Pass\logs\pass.log` (Settings → Help → Log file → Open folder), and on stderr under `cargo run`.
 
 For a dev run, copy `target\release\pass-native-host.exe` (Core's root workspace) next to the `Pass.exe` you run
 (`desktop-app\src-tauri\target\debug\` for `cargo tauri dev`; the desktop app is its own workspace). Passyble registers the native host for Chrome, Edge and Firefox in HKCU on
@@ -129,7 +129,7 @@ cd ..\Android
 5. **Android install + autofill**: create or restore vault, enable autofill service, fill a login in Chrome
    and in a native app. Check Gboard chips.
 6. **Android OTP notification**: fill a TOTP login where the 2FA screen has no detectable field.
-   The notification shows the live code and Copy works. By default (Settings → Autofill → 2FA notification → **Keep until dismissed**) it stays and
+   The notification shows the live code and Copy works. By default (Settings → Filling → 2FA notification → **Keep until dismissed**) it stays and
    keeps refreshing until dismissed or copied; the older 30-second behaviour is the other choice (item 66).
    **Collapsed (not expanded)** it already shows the site, the big code, a count-down and a Copy button;
    expanded it adds Copy / Dismiss. Switch to another app and wait across a period boundary (30 s) on a
@@ -196,13 +196,13 @@ cd ..\Android
     paste the link (also try Read QR from picture…, and Read QR from clipboard with a Win+Shift+S snip of the terminal
     QR). The check shows host, account, device and "Pinned self-signed certificate"; with no vault on the server,
     create one and check `pass-server versions` after the next edit. Pair a second device: Pairing link on it
-    downloads the vault after the master password; Settings → Sync → Passyble Server → Connect on a different vault
+    downloads the vault after the master password; Settings → Vaults → Passyble Server → Connect on a different vault
     reports "different vault" and changes nothing. Delete `data_dir/tls/` and restart the server: sync reports
     "The server's certificate changed since this device connected…" (what to do, no raw TLS error). From the extension, `server.pair` opens the same dialog
     prefilled (unlocked: for the open vault; locked: the add form).
 18. **Android multi-vault**: install this build over the single-vault build with a vault, WebDAV sync and
     biometrics set up. Passyble shows **Your vaults** with one entry "Personal" (location "This device · WebDAV
-    <host>"); it unlocks with the same master password and the same fingerprint, and Settings → Sync still has the
+    <host>"); it unlocks with the same master password and the same fingerprint, and Settings → Vaults still has the
     WebDAV account and last sync time. Switch vault or add one → **Add a vault** → **Use on this phone** (More
     options → name it "Work"), lock, then **Add a vault** → **Open a vault file** with a `.vault` copied from the PC
     (keep More options → "Keep using this file" on): both
@@ -214,7 +214,7 @@ cd ..\Android
     a few seconds it is gone, the server copy / file stays). Removing the last vault asks first and then shows
     onboarding. For the file vault, edit on the PC (Syncthing/cloud folder) and then on the phone: the phone
     merges the external change before writing (both edits survive).
-19. **Android import**: Settings → Import from another app. (a) Export file: a Bitwarden JSON, a Chrome CSV, an Aegis
+19. **Android import**: Settings → Vaults → Import from another app. (a) Export file: a Bitwarden JSON, a Chrome CSV, an Aegis
     JSON. The preview shows the format, "N new · M merged · K already in the vault", warnings, "Can't import" with
     reasons and one row per entry (New / Merge "Adds 2FA to …" / Separate / Already there). Import, then the
     vault list has the items, and the red card offers **Delete <file>** (Downloads / local storage; asks first).
@@ -232,7 +232,7 @@ cd ..\Android
     Sync → Connect to Passyble Server with a fresh pairing for an empty server vault → **Upload this vault**
     (`pass-server versions` shows it); with the first vault's link → "Sync this vault with it" fails with "different
     master password or another vault" and nothing is saved, "Add as a separate vault" downloads it and switches to
-    it. Replace the server's certificate (delete `data_dir/tls/`, restart): Settings → Sync → Sync now says the
+    it. Replace the server's certificate (delete `data_dir/tls/`, restart): Settings → Vaults → Sync now says the
     certificate doesn't match the pairing link; "Pair again with a new link" fixes it. A link with `scheme=http`
     shows the unencrypted-HTTP warning.
 21. **Extension: Add Passyble Server**: with the server from item 17, `pass-server pair <user> --device "Browser PC"`.
@@ -248,7 +248,7 @@ cd ..\Android
     in the extension's storage (DevTools → Application → Extension storage). Remove `&token=…` from a link and paste
     it: the preview says "Invite: you'll sign in in the Passyble app" (no token row), and after sending the desktop app
     asks for the account's password.
-22. **Android biometric autofill and unlock policy**: on a phone with a fingerprint, Settings → Unlock → turn on
+22. **Android biometric autofill and unlock policy**: on a phone with a fingerprint, Settings → Security → turn on
     Biometric unlock (one prompt). Lock the vault, focus a login field in Chrome and in a native app: the dropdown
     and the Gboard chip read "Unlock with fingerprint" (no titles/usernames while locked); tapping it opens the
     fingerprint prompt at once, and after it the logins are offered. "Use master password" puts the cursor in the
@@ -272,7 +272,7 @@ cd ..\Android
 23. **Windows Hello bound to a Hello key (desktop)**: with a profile from an older build that has Hello on,
     start this build and unlock with Hello: one or two extra Hello prompts (key creation, signature check) and
     `%LOCALAPPDATA%\Pass\hello\<id>.bin` now has `"version":2,"mode":"key_credential"` and a `challenge`;
-    Settings → Unlock → Windows Hello says "On · key bound to this PC". Lock (Ctrl+L): the main
+    Settings → Security → Windows Hello says "On · key bound to this PC". Lock (Ctrl+L): the main
     window starts Hello by itself; cancel it: the password form shows with "Unlock with Windows Hello" still
     offered. With Passyble locked and in the tray: (a) extension inline menu → fill a login: the small "Unlock …"
     window comes to the front with Windows' Hello dialog over it (check it is in front, not behind the browser,
@@ -290,7 +290,7 @@ cd ..\Android
     window true, own taskbar button false, foreground is the dialog true". (b) Cancel Hello: **Try again** works; **Use master
     password instead** opens the main window's password form and the fill continues after it. (c) `Ctrl+Alt+P` in
     a native app and the quick-pick: same Hello prompt, then it types. (d) With the Windows passkey provider on,
-    sign in on webauthn.io while locked: one Hello prompt only (unlock), not two. Settings → Unlock →
+    sign in on webauthn.io while locked: one Hello prompt only (unlock), not two. Settings → Security →
     "Ask for the master password: Every day", then set the clock 2 days ahead (or edit `password_unlock_ms` in the
     `.bin` to an old value): Hello isn't offered, the unlock screen says the master password is due; after one
     password unlock Hello works again. "After each start of Pass": quit and restart Passyble, Hello needs the password
@@ -306,7 +306,7 @@ cd ..\Android
     and a synced vault on the PC and the phone. Leave both unlocked and idle: the server log shows at most an
     occasional `304: not modified` line (desktop: one per 30 min while you use Passyble, plus one when a Passyble window
     gets focus after 5 min; Android: on unlock, on opening the app at most every 5 min), never `vault stored`.
-    Settings → Sync (desktop) says "Synced … ago". Edit a login on the PC: Settings shows "Changes pending",
+    Settings → Vaults (desktop) says "Synced … ago". Edit a login on the PC: Settings shows "Changes pending",
     about 10 s later one `vault stored` line and back to "Synced just now". Edit on the phone, bring Passyble on the PC to
     the front: the change appears (one download). Restart Passyble and unlock: one `304`, no upload. Stop the
     server and edit: the status shows the failure and Passyble retries at growing intervals (30 s, 1 min, 2 min, …),
@@ -325,7 +325,7 @@ cd ..\Android
     exists, `pass-server versions alice/personal` shows the upload. On a second Windows profile or PC: sign in with
     `only alice knows` → the vault downloads and opens directly (no "choose" step). While the first PC had only
     signed in with `temporary1` (before choosing), `curl -u alice:<token> .../dav/alice/personal.vault` gives 403.
-    **Change password** (Settings → This vault): wrong current password is refused and nothing changes; with the
+    **Change password** (Settings → Vaults): wrong current password is refused and nothing changes; with the
     right one, lock the other PC's vault and unlock it with the new password (it downloads the server copy), the
     old password fails. **Reset**: `pass-server user reset-password alice` (`temporary2`); sign in on a third
     profile with `temporary2` → choose `alice again` → "Unlock your vault" asks for the previous password; a wrong
@@ -352,7 +352,7 @@ cd ..\Android
     (e.g. `adb shell am start -a android.intent.action.VIEW -d '<pass+server://… link>'`, quote it): Passyble opens the
     sign-in form prefilled, also while a vault is unlocked; a `pass+server://` pairing link (with `token=`) opens the
     pairing flow instead (Settings' Connect to Passyble Server when unlocked, Add a vault → pairing link when locked).
-    (c) Settings → This vault: "Passyble Server account" shows "alice · <phone model>". **Change password**: a wrong current
+    (c) Settings → Vaults: "Passyble Server account" shows "alice · <phone model>". **Change password**: a wrong current
     password is refused and nothing changes; with the right one, the PC's copy then unlocks only with the new
     password (it downloads the server's copy). With the PC's vault unlocked during the change, use **Changed on
     another device?** there. On the phone: change the password on the PC, then lock the phone and unlock with the
@@ -403,7 +403,7 @@ cd ..\Android
     Server**, plus **Open a vault file**; WebDAV and pairing links under More options. Use on this phone: the cursor
     is in the password field with the keyboard up, Next → Repeat it → Done creates the vault; no name needed
     ("Personal"). The item list offers **Unlock with your fingerprint next time?** → Turn on (one prompt) → lock →
-    the fingerprint prompt comes up by itself; Settings → Unlock → "Ask for master password" says every 30
+    the fingerprint prompt comes up by itself; Settings → Security → "Ask for master password" says every 30
     days. On a second vault, **Not now** hides the card for good (Settings still has the switch). With one vault,
     the lock screen is only the unlock form and "Switch vault or add one". (b) Sign in: type ` HTTPS://<IP>:8443// `
     (spaces, slashes) with a server that has its own self-signed certificate and no link: **Trust this server?**
@@ -430,7 +430,7 @@ cd ..\Android
     time?** → **Turn on**: exactly one Windows Hello prompt (plus Windows' own prompt if the vault's Hello key is
     created for the first time), then "Windows Hello is on"; Lock completely (Ctrl+Shift+L), close the window and
     open it from the tray: Hello starts by itself (never right after the lock itself, item 78). **Not now** on
-    another vault hides the card for good (Settings still has the switch). Settings → Unlock: "Ask for
+    another vault hides the card for good (Settings still has the switch). Settings → Security: "Ask for
     the master password" says Every 30 days on new vaults and on vaults that had the old 14-day default
     (`settings.json` gets `"defaults_version": 1`; an explicit 14 days chosen afterwards stays). (c) With one vault,
     the locked window is just its unlock form with **Switch vault or add another** (which opens the list). (d) Sign
@@ -472,7 +472,7 @@ cd ..\Android
     or on an emulator image without Play services, no Google options appear anywhere. (b) Fresh install → **Use on
     this phone** → switch on **Back up to Google Drive** → master password twice → **Sign in with Google and
     create**: Google's account picker and consent sheet ("See, create, and delete its own configuration data in
-    your Google Drive"), then the vault opens. Settings → Sync shows Google Drive with your account
+    your Google Drive"), then the vault opens. Settings → Vaults shows Google Drive with your account
     ((i) has the zero-knowledge note) and "Synced … ago". Drive web → Settings → Manage apps → Passyble shows hidden app data
     of a few KB. (c) Add an item: about 10 s later the "Synced …" row updates (one metadata request and one upload).
     (d) Second phone (or clear data): **Restore from Google Drive** → sign in → the vault is listed by name, date
@@ -480,23 +480,23 @@ cd ..\Android
     Edit on both phones and **Sync now** on each: both edits are on both. (e) Rename the vault on one phone and
     sync: the restore list on another device shows the new name. (f) In Google Account → Security → Third-party
     access, remove Passyble. Edit and wait: the status says "Sign in to Google again to keep backing up this vault"
-    with no retry loop and no notifications. Settings → Sync: the status row's **Sign in** → consent → synced.
+    with no retry loop and no notifications. Settings → Vaults: the status row's **Sign in** → consent → synced.
     (g) **Turn off backup** with "Also delete the copy on Google Drive": Manage apps shows no Passyble data (or 0 bytes); the
-    vault stays on the phone. (h) A vault on Passyble Server has no Google option in Settings → Sync. (i) Airplane
+    vault stays on the phone. (h) A vault on Passyble Server has no Google option in Settings → Vaults. (i) Airplane
     mode: "Can't reach …" in the quiet status line; it syncs on reconnect. Windows: step 32.
 32. **Windows: Google Drive backup and restore** (docs/GOOGLE_DRIVE.md): in the same Google Cloud project add a
     *Desktop app* OAuth client and build with `PASS_GOOGLE_CLIENT_ID` / `PASS_GOOGLE_CLIENT_SECRET` set (or
     `Core/desktop-app/src-tauri/google-oauth.env`). (a) Built without them: no Google option anywhere (Open a vault
-    on the welcome screen, Add vault, Settings → Sync). (b) Fresh profile → **Create a vault** → master password twice
+    on the welcome screen, Add vault, Settings → Vaults). (b) Fresh profile → **Create a vault** → master password twice
     → switch on **Back up to Google Drive** (the zero-knowledge note appears, the button says **Sign in with Google
     and create**) → the default browser opens Google's account picker and consent ("See, create, and delete its own
     configuration data in your Google Drive"); Passyble shows "Finish signing in with Google in your browser" with
     **Cancel**. After consent the tab says "You can close this tab and return to Pass", Passyble comes to the front and
-    the vault opens. Settings → Sync shows "Google Drive · <you>". Credential Manager (Windows
+    the vault opens. Settings → Vaults shows "Google Drive · <you>". Credential Manager (Windows
     Credentials → Generic) has `Pass/GoogleDrive/<you>`; `settings.json` has only `google_drive.account_email`, no
     token. (c) Start again and press **Cancel** while the browser waits: nothing is created and the form is usable
     again; deny on the consent screen: "Google sign-in was cancelled in the browser…"; untick the Drive permission:
-    "Pass needs permission to use its own folder…". (d) Add an item: ~10 s later Settings → Sync shows
+    "Pass needs permission to use its own folder…". (d) Add an item: ~10 s later Settings → Vaults shows
     "Synced just now". (e) The Android phone from step 31 (same account): **Restore from Google Drive** lists this vault; edits
     on both sides meet after **Sync now**. On a second Windows profile or PC: **Open a vault** → **Restore from Drive** → sign
     in → list (name, date, size) → master password (a wrong one: "Wrong master password…", nothing written) → the
@@ -517,13 +517,13 @@ cd ..\Android
     `%LOCALAPPDATA%\Pass` (hello, vaults) alone. The installed app was not started. Still to check:
     (a) Interactive install: no admin prompt, the folder page shows `…\AppData\Local\Programs\Passyble`, the finish
     page starts Passyble; no console window appears (also for `target\debug\Pass.exe`). Passyble registers the browsers
-    from the install folder: Settings → Autofill → Browser extension shows Chrome / Edge / Firefox green; the extension connects.
+    from the install folder: Settings → Filling → Browser extension shows Chrome / Edge / Firefox green; the extension connects.
     (b) Settings: every section has short labels with an icon; hover or Tab to each (i): the bubble is readable in
     light and dark and doesn't toggle the switch next to it. Everything still saves (vault name, Move… / Locate…,
     Windows Hello and its policy, auto-lock, Google Drive / Passyble Server / WebDAV, hotkey, Windows passkeys, extra
     extension IDs). **Start with Windows** on → `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` has `Pass` =
     `"…\Pass.exe" --background`; sign out and in: Passyble is in the tray. Off removes the value.
-    (c) Settings → About → Log file → **Open folder** opens Explorer on `%LOCALAPPDATA%\Pass\logs`; `pass.log` has a
+    (c) Settings → Help → Log file → **Open folder** opens Explorer on `%LOCALAPPDATA%\Pass\logs`; `pass.log` has a
     "Passyble <version> started" line per start and no secrets; it rotates to `pass.old.log` past 512 KB.
     (d) Updates, with a local manifest: install N, serve N+1
     signed + `latest.json`, set `update_endpoints`. Within ~1 minute of starting Passyble a dot appears on the Settings
@@ -594,7 +594,7 @@ cd ..\Android
     request; no passwords reach it when you save a login. Start the real Passyble: the host connects again. A copy of
     `pass-native-host.exe` run from another folder, with a real Passyble running, is also refused. (d) **Passkey UV
     flag**: on webauthn.io, run the registration and authentication with *User verification: required* (and then
-    *discouraged*). Settings → Unlock → More security options → "Confirm each fill" **on**: each ceremony shows a
+    *discouraged*). Settings → Security → "Confirm each fill" **on**: each ceremony shows a
     Windows Hello prompt and succeeds, the debugger on webauthn.io shows flags with `UV` set. With it **off** and
     the vault already unlocked: *required* fails (the response only has user presence, `UP`) while *preferred*
     / *discouraged* succeed; if the request itself had to unlock the vault (locked Passyble, unlock with password or
@@ -718,16 +718,16 @@ cd ..\Android
     `Programs\Passyble\Pass.exe`; no empty `%LOCALAPPDATA%\Passyble`; `%APPDATA%\Pass`, `%LOCALAPPDATA%\Pass`
     untouched. The same over an old "Pass" install. (b) Interactive Passyble setup over a running SenPass: it
     asks to close SenPass, then installs; the Start menu shows only Passyble; at first start the browsers are
-    registered from `Programs\Passyble` (Settings → Autofill → Browser extension green) and vaults, settings,
+    registered from `Programs\Passyble` (Settings → Filling → Browser extension green) and vaults, settings,
     Windows Hello unlock all still work. (c) In-app update from an installed SenPass N to a signed Passyble
     N+1: Passyble N+1 starts from `Programs\Passyble` with its
     window open, `Passyble.lnk` is in the Start menu, "Start with Windows" stays on. (d) Names: window
     titles, tray tooltip "Passyble (locked)", tray menu Open / Quit Passyble, Windows Hello prompt "Unlock
-    Passyble", Settings → About "Passyble <version>", Task Manager shows "Passyble". (e) MSI, as admin on a test
+    Passyble", Settings → Help "Passyble <version>", Task Manager shows "Passyble". (e) MSI, as admin on a test
     PC or VM: `msiexec /i Passyble_<v>_x64_en-US.msi /qn` → `C:\Program Files\Passyble`, Start menu "Passyble"
     for every user, Apps entry Passyble; each user's first start registers the browsers (manifests in
     `%LOCALAPPDATA%\Pass\native-messaging`), the extension connects, `pass+server://` links open the app.
-    Settings → About has no "Check for updates automatically" row and says "Managed install. Update with the
+    Settings → Help has no "Check for updates automatically" row and says "Managed install. Update with the
     new MSI."; **Check now** may show a newer version but no **Update and restart**, and no dot on Settings.
     A newer MSI upgrades in place (one Apps entry). `msiexec /x` removes the folder, shortcut, Apps entry and
     `HKLM\Software\Classes\pass+server`; vaults and settings stay. (f) The Passyble MSI over an installed
@@ -783,7 +783,7 @@ cd ..\Android
     domain directly, as a normal login, without the sheet. (g) The X app (`com.twitter.android`) is offered
     `x.com` and `twitter.com` logins; an unrelated app gets no suggestions for them.
 47. **Android: Switch vault shows the vault list, not biometrics** (biometric unlock on for the open vault; try with one
-    vault and with two). Settings > This vault > **Switch vault**: the lock screen shows "Switch vault" with the list of
+    vault and with two). Settings > Vaults > **Switch vault**: the lock screen shows "Switch vault" with the list of
     vaults (also with a single vault) and Add vault / Passyble Server, and no fingerprint prompt and no password field. Tapping
     a vault row opens its unlock form and, when biometric unlock is on for that vault, the prompt comes up then (also when
     you pick the vault you came from). Add vault from the list and backing out returns to the list. With one vault,
@@ -800,7 +800,7 @@ cd ..\Android
     the same file again: everything is Identical/skipped, nothing changes. Repeat on a fresh vault choosing **From
     import** for GitLab: the new password is used (the old one is in the item's history, not shown in the UI yet).
     Switch GitLab off: a second GitLab item appears. No password or 2FA value appears anywhere in the review.
-    Then save two logins for the same site and username with different passwords: Settings → Import → **Find
+    Then save two logins for the same site and username with different passwords: ⋯ → **Find
     duplicates** lists them ("2 copies", Keep password with each item's title and date); **Merge 1** leaves one
     item (the most recently changed, with both websites) and the review shows **No duplicates**. Sync to the other
     device: the merged item and the deletion arrive.
@@ -824,7 +824,7 @@ cd ..\Android
     Fiddler / HTTP Toolkit: only `GET https://<host>/…` with `User-Agent: Passyble-icon/1`, no cookies, no
     Referer). (b) Restart and unlock again: icons appear at once from the cache (`%LOCALAPPDATA%\Pass\icons`,
     Android `cacheDir/icons`: file names are SHA-256 hashes, not site names). (c) Lock: no new requests until
-    the next unlock. (d) Settings → Display → **Show website icons** off: letters right away, the icon folder
+    the next unlock. (d) Settings → App → **Show website icons** off: letters right away, the icon folder
     is emptied, no more requests; the (i) explains that sites and the network can see which sites you have
     logins for. Back on: the icons are fetched again. (e) Extension popup on github.com with the Windows app
     unlocked: the matching login shows the GitHub icon (only that page's logins); with the setting off, or
@@ -905,7 +905,7 @@ cd ..\Android
 54. **Soft lock: the list stays, secrets ask to unlock** (Windows app with the extension, and Android; automated:
     `Core/agent/tests/it/protocol.rs`, `commands.rs` / `site_icons.rs` / `tray.rs` / `ui.rs` unit tests,
     `Extension/test/popup-softlock.test.js`, `background.test.js`, Android `SoftLockTest`, `FillLabelsTest`,
-    `PasskeyAllowListTest`; ARCHITECTURE.md section 12). (a) Windows, Settings → Unlock → **Keep list visible when
+    `PasskeyAllowListTest`; ARCHITECTURE.md section 12). (a) Windows, Settings → Security → **Keep list visible when
     locked** on (default): unlock, open an item, wait for the auto-lock (set 1 minute). The window keeps the
     list, search, filters and website icons, a **Locked** pill next to the vault name, and the item with its
     username and websites; password, 2FA code and notes are dots with "Unlock to view". Windows Hello does not
@@ -944,7 +944,7 @@ cd ..\Android
     copies without showing. Autofill 2FA rows show only the item's name, never the code. The one-time-code
     notification shows dots with **Show** / Hide and Copy; Copy works without Show.
 56. **Windows passkey provider, one switch** (installed Passyble, Windows 11 26100.6725+). (a) Without Developer
-    Mode and with an unsigned build: Settings → Autofill → Windows passkeys says "Needs Developer Mode or a signed
+    Mode and with an unsigned build: Settings → Filling → Windows passkeys says "Needs Developer Mode or a signed
     build", the switch is off and disabled, **Open** goes to Windows Settings → System → For developers. (b) With
     Developer Mode (or a signed release): turn it on, Save: the note says to restart; the row shows "Restart to
     finish". **Restart**: Passyble comes back, Windows Settings → Accounts → Passkeys → Advanced options opens, the
@@ -1110,7 +1110,7 @@ cd ..\Android
     actor `admin`. (f) `[audit] enabled = false`: no log is written, `/api/v1/security-events` is 404 and the client says the
     server keeps no events, `/info` says `security_events: false`, and `pass-server audit` says it is turned off.
 66. **Android: the 2FA notification setting and syncing while locked** (`OtpTimingTest`, `WebLinksTest`; Android/README.md).
-    (a) Settings → Autofill → **2FA notification**. **Keep until dismissed** (default): fill a login with a 2FA secret on a
+    (a) Settings → Filling → **2FA notification**. **Keep until dismissed** (default): fill a login with a 2FA secret on a
     site whose 2FA screen shows up; the notification stays past 30 seconds and keeps refreshing the live code at each
     period change (also after about 3 minutes, when Android 14 ends the foreground service: it may blink and come back
     on phones that freeze background apps). Tap **Dismiss** or swipe it away: it is gone and stays gone. Copy the code: it stays
@@ -1156,7 +1156,7 @@ cd ..\Android
     shows a **Passkey** tag after its title in the popup and the inline menu, and the vault search results show the 2FA and
     Passkey tags.
 68. **Windows: change the master password of any vault, password history, manual backups** (`Core/agent/tests/it/protocol.rs`,
-    `pass-desktop` command tests; Core/desktop-app/README.md). (a) Settings → This vault → **Change password…** on a local file vault, a
+    `pass-desktop` command tests; Core/desktop-app/README.md). (a) Settings → Vaults → **Change password…** on a local file vault, a
     WebDAV, a folder and a Google Drive vault (a Passyble Server vault keeps its own change-password flow). A wrong
     current password and an invalid or mismatching new one are refused with a message; a good change toasts "Master
     password changed" (and a warning if saving or syncing failed); lock and unlock with the new password, the old one is
@@ -1216,7 +1216,7 @@ cd ..\Android
     and can't be opened. **Mark as done** ticks the step without a connection. (c) Import a CSV, create a recovery code,
     connect a sync account (or move the file into OneDrive), turn on Windows Hello from the checklist: each step ticks
     when its flow closes; after the last one the card disappears with "You're all set". (d) **Hide** on a new vault:
-    gone after a restart too; Settings → Help and tutorials → Get started checklist → **Show again** brings it back.
+    gone after a restart too; Settings → Help → Get started checklist → **Show again** brings it back.
     (e) Every tutorial opens, its buttons lead to the right place (Sync settings scrolls Settings to Sync), the
     auto-type tutorial shows the hotkey set in Settings, and Downloads opens the GitHub releases page. Check (b) and the
     tutorials once in German and Japanese for text that doesn't fit.
@@ -1285,7 +1285,7 @@ cd ..\Android
     password": the field is focused with the keyboard up; rotate: no new prompt. Cancel by tapping outside: no
     loop; Home and back: the prompt once. Autofill: tap the locked suggestion in another app: the sheet opens with
     the prompt already up; a fingerprint fills. Credential Manager (passkey or password sign-in, Passyble chosen
-    while locked): the same. Master password due (Settings → Unlock, "after the phone restarts", then restart): the
+    while locked): the same. Master password due (Settings → Security, "after the phone restarts", then restart): the
     field is focused, no prompt. Fail the fingerprint 5 times: the lockout message under the focused field, no
     loop.
 
@@ -1327,7 +1327,7 @@ cd ..\Android
     apps**: a banking or app-lock screen with a number pad and no username: no sheet, and no dropdown unless a
     login for exactly that app is saved (then only that login). (j) **Never for this app**: in the second app,
     submit another login and tap **Never** on Android's sheet: the toast says Passyble won't offer to save there;
-    submitting again shows no sheet, filling still works. Settings -> Autofill -> **Never save** lists the app;
+    submitting again shows no sheet, filling still works. Settings -> Filling -> **Never save** lists the app;
     remove it and the sheet comes back. With the vault locked, the unlock sheet after "Save" has **Never for this
     app**, which does the same without unlocking. In Chrome, **Never** on a site's sheet lists the site
     (registrable domain) instead of Chrome. (k) **Websites unchanged**: a site's sign-in in Chrome or Samsung
@@ -1428,7 +1428,7 @@ cd ..\Android
     the app, build or config words ("this build", OAuth client, Developer Mode, MSIX) or `pass-server` commands;
     the detail goes to the log (`%LOCALAPPDATA%\Pass\logs\pass.log`, Android logcat).
     (a) **Build without Google sign-in** (no `google-oauth.env`, no `PASS_GOOGLE_CLIENT_ID`): no Google option on
-    the welcome screen, in Add vault, in Settings → Sync, in the Get started checklist or the sync tutorial. A vault
+    the welcome screen, in Add vault, in Settings → Vaults, in the Get started checklist or the sync tutorial. A vault
     that was backed up to Drive by another build shows "Not available in this version of Passyble" with Turn off
     only (no delete-the-copy box), and its sync pill says the same in plain words, never a sign-in request.
     (b) **Android release build whose signing SHA-1 isn't registered** with Google: Back up to Google Drive shows
@@ -1438,7 +1438,7 @@ cd ..\Android
     a server that answers 500 or 418, a self-signed server, a wrong pairing link, Windows passkeys on a copy that
     can't register its package (shows "Not available in this version of Passyble", no Developer Mode button), the
     auto-type hotkey taken by another program. Each says what happened and what to do; `pass.log` has the detail.
-    (d) **Developer options** (Settings → Autofill: extra extension IDs, helper paths, Developer Mode for Windows
+    (d) **Developer options** (Settings → Filling: extra extension IDs, helper paths, Developer Mode for Windows
     passkeys) only show in debug builds or once extension IDs were added to `settings.json`.
 80. **Android: the setup checklist names the default browser** (phone with Passyble's Autofill still off, so the
     "Finish setting up Passyble" card shows; repeat with Autofill on and Passkeys or Code notifications still off).
@@ -1485,7 +1485,7 @@ cd ..\Android
     Windows Hello, the extension; automated: `cargo test -p pass-desktop` (`every_time_*` in `hello/policy.rs`),
     `cargo test -p pass-agent` (`an_unlock_for_a_fill_names_its_login`, `fills_and_codes_are_checked_per_login`),
     `Extension/test/background-unlock.test.js` ("an unlock for a login picked while locked says which one")).
-    Settings → Unlock → Confirm each fill on, After confirming **Every time**. (a) Lock, unlock in the main window,
+    Settings → Security → Confirm each fill on, After confirming **Every time**. (a) Lock, unlock in the main window,
     then within 30 s fill a login from the in-page menu: Windows Hello asks for that fill. (b) Lock, pick a login
     in the in-page menu: one Windows Hello dialog (the unlock), the login fills; the same with the master password
     in the menu's field, with the popup's form (soft-locked fill, copy of a password, copy of a 2FA code) and with
@@ -1560,11 +1560,11 @@ cd ..\Android
 87. **Client secrets audit decisions** (Android phone with a lock screen and, if you have one, a paired watch;
     Windows app; extension; automated: `cargo test -p pass-core` (`plain_http_only_on_local_networks` in
     `server.rs` and `tests/it/webdav.rs`), Android unit tests `WebDavAddressTest`, `OtpNotificationPolicyTest`,
-    `ExportChoiceTest`, `ClipClearRuleTest`, `LogsTest`). (a) WebDAV over plain http: Android Settings → Sync →
+    `ExportChoiceTest`, `ClipClearRuleTest`, `LogsTest`). (a) WebDAV over plain http: Android Settings → Vaults →
     WebDAV (and Add a vault → WebDAV) with `http://cloud.example.com/dav/pass.vault`: the explanation shows under
     the address while typing, Save & sync is off, nothing is saved; `http://192.168.1.10/dav/pass.vault`,
     `http://nas.local/...`, `http://nas.lan/...` and any `https://` address are accepted. The Windows app's
-    Settings → Sync refuses the public `http://` address with the core's explanation. An `http://` public address
+    Settings → Vaults refuses the public `http://` address with the core's explanation. An `http://` public address
     saved by an older version: the sync status shows the same explanation and nothing is sent. (b) 2FA
     notification: with Settings (Android) → Notifications → lock screen set to **show all content**, lock the
     phone while the notification is up: the lock screen shows "One-time code ready / Unlock your device to see

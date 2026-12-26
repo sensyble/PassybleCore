@@ -257,7 +257,7 @@ are.
 | trash | papelera | corbeille | Papierkorb | 回收站 | ゴミ箱 | 휴지통 | ट्रैश | sampah |
 
 For autofill, use the word Android and Windows use in your language. Names of menus in the Windows
-app (Settings → Autofill) should match between the Windows app and the extension, which refers to them.
+app (Settings → Filling) should match between the Windows app and the extension, which refers to them.
 
 ## Tone and register
 
@@ -403,11 +403,11 @@ list it in `customLanguageFiles`. Keep `{{product_name}}`, `${PRODUCTNAME}`, `${
 
 ## See your translation in the apps
 
-**Windows app:** Settings → Display → Language. "System default" follows the Windows display
+**Windows app:** Settings → App → Language. "System default" follows the Windows display
 language. Every window reloads in the new language.
 
 **Android app:** on Android 13 and later, Settings → Apps → Passyble → Language (Passyble's own
-Settings → Display → Language opens it). The language must be in `locales_config.xml`. On older
+Settings → App → Language opens it). The language must be in `locales_config.xml`. On older
 Android versions, Passyble follows the phone's language.
 
 **pass-core:** its messages follow the language of the app that shows them (Windows or Android, as

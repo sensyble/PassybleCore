@@ -2440,7 +2440,7 @@ pub fn copy_history_password(
     clipboard::copy_secret(&value)
 }
 
-/// Settings → This vault → Change password, for a vault not on Passyble Server: checks `current`,
+/// Settings → Vaults → Vault password, for a vault not on Passyble Server: checks `current`,
 /// gives the vault a new key under `new_password` and re-encrypts it (a copy kept with the old password
 /// never opens what is saved from now on), saves and syncs. Then what wrapped the old key follows
 /// (`password_change::after_change`: recovery code, emergency grants, admin recovery, Windows Hello,
@@ -2526,7 +2526,7 @@ pub fn get_settings(state: AppState_<'_>) -> Value {
     let s = state.settings();
     let vault = s.active().cloned().unwrap_or_default();
     let webdav = vault.webdav.clone().unwrap_or_default();
-    // Settings → This vault → Vault file: the file's size on disk (also while soft-locked) and
+    // Settings → Vaults → Vault file: the file's size on disk (also while soft-locked) and
     // the item count (the unlocked vault's, or the kept list's; unknown when locked completely).
     let vault_bytes = crate::sizes::file_bytes(&vault.path);
     let vault_items = state.agent().and_then(|a| a.item_count());
@@ -2570,7 +2570,7 @@ pub fn get_settings(state: AppState_<'_>) -> Value {
         "windows_hello": vault.windows_hello,
         "hello_available": state.hello_available.load(std::sync::atomic::Ordering::Relaxed),
         "hello_enrolled": !vault.id.is_empty() && hello::enrolled(&vault.id),
-        // Settings → Unlock: the policy, and whether the key is bound to a Windows Hello key
+        // Settings → Security: the policy, and whether the key is bound to a Windows Hello key
         // (`false`: DPAPI only, `hello_note` says why) or what Hello is waiting for.
         "hello_policy": vault.hello_policy,
         "hello_status": (!vault.id.is_empty()).then(|| hello::readiness(&vault.id, &vault.hello_policy)),
@@ -2594,7 +2594,7 @@ pub fn get_settings(state: AppState_<'_>) -> Value {
     // because one more key overflows `json!`'s recursion limit.
     out["get_started"] = json!(vault.get_started);
     out["auto_lock"] = json!(s.auto_lock);
-    // Settings → Autofill → Developer options (extra extension IDs, helper paths, Developer Mode
+    // Settings → For developers → Developer options (extra extension IDs, helper paths, Developer Mode
     // for Windows passkeys): debug builds, or once extension IDs were added by hand.
     out["developer_options"] = json!(cfg!(debug_assertions) || !s.extra_extension_ids.is_empty());
     out
@@ -2686,7 +2686,7 @@ pub async fn set_settings(app: AppHandle, update: SettingsUpdate) -> Res<Value> 
                 .collect();
         }
 
-        // Settings → Keyboard shortcuts changes the auto-type hotkey at once (shortcuts.rs); older
+        // Settings → App changes the auto-type hotkey at once (shortcuts.rs); older
         // windows send it with the other settings.
         if let Some(hotkey) = update.hotkey.map(|h| h.trim().to_string()) {
             if hotkey != old.hotkey {
@@ -2909,7 +2909,7 @@ pub fn restart_app(app: AppHandle) {
     app.request_restart();
 }
 
-/// Sync now (the pill, Settings → Sync). A failure is `{ message, signed_out }`: `signed_out` is
+/// Sync now (the pill, Settings → Vaults). A failure is `{ message, signed_out }`: `signed_out` is
 /// the sync status' flag (Passyble Server no longer accepts this device's token), so the windows
 /// don't need to recognise the message, which is in the user's language.
 #[tauri::command]

@@ -162,7 +162,7 @@ pub async fn setup_server_connect(
     blocking(move || imp::setup(&app, &parse(&link)?, create, &path, &password, name)).await
 }
 
-/// Settings → This vault → Use Passyble Server: syncs the unlocked vault with the server and keeps the
+/// Settings → Vaults → Use Passyble Server: syncs the unlocked vault with the server and keeps the
 /// account. `{ "connected": true, ... }`, or `{ "different_vault": true }` (nothing saved) when the
 /// server holds another vault, which the user can add from the vault list instead.
 #[tauri::command]

@@ -1,4 +1,4 @@
-//! Settings > Developer: the `passyble` command-line tool (Core/cli, docs/CLI.md). Where it is installed, whether
+//! Settings > For developers: the `passyble` command-line tool (Core/cli, docs/CLI.md). Where it is installed, whether
 //! terminals find it (PATH, or on macOS the /usr/local/bin link), the terminals allowed until Passyble locks (with
 //! Revoke), and the approval prompt the agent asks for ([`pass_agent::Ui::confirm_cli`]).
 //!

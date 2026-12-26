@@ -31,7 +31,7 @@ gives Google nothing it can decrypt:
 | Drive v3 REST client and sync algorithm | `Core/core/src/gdrive.rs` (feature `gdrive`, on by default; same ureq + rustls stack as WebDAV) |
 | Tests against a fake Drive | `Core/core/src/gdrive/tests.rs` |
 | Android sign-in and tokens | `Android/.../vault/GoogleDrive.kt` (Google Identity Services `AuthorizationClient`) |
-| Android flows | `VaultRepository` (restore / enable / disable / sync), `ui/vaults/AddVaultScreen.kt`, Settings → Sync |
+| Android flows | `VaultRepository` (restore / enable / disable / sync), `ui/vaults/AddVaultScreen.kt`, Settings → Vaults |
 | Desktop sign-in and tokens | `Core/desktop-app/src-tauri/src/google_oauth.rs` (loopback + PKCE, token endpoint, Credential Manager); tests against a fake token endpoint in `google_oauth/tests.rs` |
 | Desktop flows | `Core/desktop-app/src-tauri/src/gdrive.rs` (sign-in, restore, enable / disable, background sync), `ui/views/google.js`, `onboarding.js`, `settings.js` |
 | Browser extension | none of its own: Google Drive sync needs the Passyble app on the same computer, and the extension uses the app's vaults (see [Browser extension](#browser-extension)) |
@@ -235,7 +235,7 @@ with the committed debug keystore gets Google sign-in without any other local se
 
 - **Testing** status: only test users can sign in, and Google **expires their authorization 7 days
   after consent**, refresh tokens included. On Android, sync then pauses with "Sign in to Google again
-  to keep backing up this vault" until the user taps *Sign in to Google again* in Settings → Sync.
+  to keep backing up this vault" until the user taps *Sign in to Google again* in Settings → Vaults.
   That is fine for development, not for real users.
 - **In production** (*Audience → Publish app*): `drive.appdata` is non-sensitive, so only the basic
   **brand verification** applies. That means a verified home page and privacy policy on domains you
@@ -259,14 +259,14 @@ with the committed debug keystore gets Google sign-in without any other local se
   services caches and refreshes it. On `AuthRequired` the token is dropped (`clearToken`) and asked
   for once more. If Google needs the user (`hasResolution()`, e.g. access revoked or Testing-mode
   expiry), the vault is marked "Sign in to Google again": sync pauses (`SyncManager` skips it, the
-  worker doesn't retry) and the quiet status line says so. Settings → Sync → *Sign in to Google
+  worker doesn't retry) and the quiet status line says so. Settings → Vaults → *Sign in to Google
   again* launches the consent UI.
 - UX:
   - **Welcome / Add a vault**: *Use on this phone* has a **Back up to Google Drive** switch. When it is
     on, *Create* first runs Google sign-in, then creates the vault with the backup on. *Restore from
     Google Drive* is a peer of *Sign in to Passyble Server*: sign in → list of vaults on that account
     (name, last backup, size) → master password → restore.
-  - **Settings → Sync** (vaults that don't use Passyble Server): *Back up to Google Drive…*. Once on, it
+  - **Settings → Vaults** (vaults that don't use Passyble Server): *Back up to Google Drive…*. Once on, it
     shows the account, *Sync now* and *Turn off* (optionally deleting the copy on Drive). Google Drive
     replaces WebDAV for that vault; one sync account per vault.
 - Dependency: `com.google.android.gms:play-services-auth:21.6.0` (minSdk 23, AAR metadata has no
@@ -285,7 +285,7 @@ The same core calls (`gdrive_sync`, `gdrive_list_vaults`, `gdrive_download`, `gd
   vault* (in *Add vault* it is the *Google Drive* choice): sign in → the vaults on that account (name, last backup,
   size; "already on this PC") → master password → restore. The local copy is `%LOCALAPPDATA%\Pass\vaults\<vault
   id>.vault` (no location to choose, like a Passyble Server vault), listed as "Google Drive · <e-mail>".
-- **Settings → Sync → Google Drive → Back up…** (not for Passyble Server vaults; it replaces
+- **Settings → Vaults → Google Drive → Back up…** (not for Passyble Server vaults; it replaces
   plain WebDAV, which moves under *WebDAV*). It signs in, syncs with that account
   (uploads, or merges a copy already there) and only then saves the account. Once on: the account,
   the note, *Sync now* (or *Sign in to Google again*) and *Turn off* (dialog with *Also delete the copy

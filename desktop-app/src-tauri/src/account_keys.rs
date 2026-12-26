@@ -471,7 +471,7 @@ fn active_link(state: &AppState) -> Option<pass_core::VaultAccess> {
     (access.kind == "account").then_some(access)
 }
 
-/// Settings → Passyble account → Passyble password: the account key's state here and the active
+/// Settings → Account: the account key's state here and the active
 /// vault's link.
 #[tauri::command]
 pub async fn account_keys_status(app: AppHandle) -> Res<Value> {

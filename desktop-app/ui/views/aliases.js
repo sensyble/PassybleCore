@@ -1,4 +1,4 @@
-// Settings → This vault → Username and e-mail generator (generator.rs): the user's own address (plus
+// Settings → Filling → Email addresses and aliases (generator.rs): the user's own address (plus
 // addressing), catch-all domain and e-mail alias services. Kept encrypted in the vault and applied at
 // once. The window never gets a saved token back, only whether there is one.
 

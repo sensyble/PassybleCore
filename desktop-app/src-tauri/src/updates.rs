@@ -1,4 +1,4 @@
-//! In-app updates (Settings → Startup & updates).
+//! In-app updates (Settings → Help).
 //!
 //! * The release publishes installers, their minisign signatures and one `latest.json` for every
 //!   platform. Pass asks `…/releases/latest/download/latest.json` (`plugins.updater.endpoints`, or

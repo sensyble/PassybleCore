@@ -1,7 +1,7 @@
 //! Forced and recommended updates: the owner sets a minimum and a recommended version per platform in the admin console;
 //! `GET https://account.passyble.com/api/app-versions` serves them and this app reads its platform's entry.
 //!
-//! * The request is anonymous (no cookies, account, device or vault data, no version) and follows Settings → Startup &
+//! * The request is anonymous (no cookies, account, device or vault data, no version) and follows Settings → Help,
 //!   updates → "Check for updates automatically". Release builds ask at start and every 6 hours (30 minutes after a
 //!   failure); debug builds only when `app_versions_endpoint` points at a test server.
 //! * The last good answer is cached in `%LOCALAPPDATA%\Pass\app-versions.json`. With nothing ever fetched, nothing is

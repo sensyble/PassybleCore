@@ -1,4 +1,4 @@
-//! Global keyboard shortcuts (Settings → Keyboard shortcuts). Each action is registered on its own with
+//! Global keyboard shortcuts (Settings → App). Each action is registered on its own with
 //! the global shortcut plugin, so changing one never touches the others.
 //!
 //! | Action | Default | On a Mac |

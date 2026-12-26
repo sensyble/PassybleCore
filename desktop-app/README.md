@@ -29,7 +29,7 @@ the Credential Manager targets and the "Pass" autostart value. It provides:
 * optionally, a **Windows 11 system passkey provider** (`webauthn.dll` plugin authenticator), so
   every browser and native app can use Passyble passkeys through Windows' own passkey dialogs
 * a tray icon (Open, Lock, Lock completely, Sync now, Generate password, Quit), close-to-tray and a single instance
-* a per-user NSIS installer with signed in-app updates (Settings → About), and a per-machine MSI for
+* a per-user NSIS installer with signed in-app updates (Settings → Help), and a per-machine MSI for
   IT deployment
 
 ```
@@ -44,7 +44,8 @@ Core/desktop-app/
     src/server.rs       Connect to Passyble Server: pairing links, QR codes, connection check, connect
     src/signin.rs       Sign in to Passyble Server (password), change / adopt password, invite and reset links
     src/sizes.rs        file sizes for Settings ("84 KB · 132 items"), one formatter for the vault file and the remote copy
-    src/devices.rs      Passyble Server: Settings → This vault → Signed-in devices (list, sign out), "signed out" sync state
+    src/devices.rs      Passyble Server: Settings → Passyble Server → Signed-in devices (list, sign out), "signed out" sync state
+    src/account_devices.rs  Settings → Account → Devices: where the Passyble account is signed in, signing one out
     src/twofactor.rs    Passyble Server: two-factor sign-in (status, turn on with a QR code, recovery codes, turn off),
                         Recent security activity
     src/trash.rs        Trash: list, restore, delete for good, empty
@@ -147,7 +148,7 @@ cargo tauri build --config tauri.bundle.conf.json
   `C:\Program Files\Passyble` with a Start menu shortcut for all users; `msiexec /x` (or Apps & features)
   removes what it installed. Each user's browser registration is made by the app at its first start
   (HKCU, manifests in `%LOCALAPPDATA%\Pass\native-messaging` since Program Files isn't writable). The
-  app doesn't update itself there (Settings → About: "Managed install. Update with the new MSI");
+  app doesn't update itself there (Settings → Help: "Managed install. Update with the new MSI");
   deploy the next version's MSI, which upgrades in place (fixed `upgradeCode`).
 * **Languages:** the NSIS setup follows the Windows display language (English, Spanish, French,
   German, Chinese Simplified, Japanese, Korean, Hindi, Indonesian; else English; no language
@@ -190,9 +191,9 @@ and `Extension/dist/pass-firefox.zip` (after `npm run package`).
 to the browser over stdio. Diagnostics (start-up, hotkey and browser registration errors, passkey
 provider, URL scheme, update checks, panics; never vault contents or secrets) go to
 `%LOCALAPPDATA%\Pass\logs\pass.log` (rotated to `pass.old.log` at 512 KB) and to stderr when there is
-one (`cargo run`). Settings → About → Log file → **Open folder**.
+one (`cargo run`). Settings → Help → Log file → **Open folder**.
 
-**Updates** (`src/updates.rs`). Settings → About shows the state under the version: "Up
+**Updates** (`src/updates.rs`). Settings → Help shows the state under the version: "Up
 to date", "Version X available" with **What's new** (the release page) and **Update and restart**, which
 downloads with a progress bar, saves and locks the vault, runs the installer in passive mode (small
 progress window), and Passyble starts again with its window open. With **Check for updates automatically**
@@ -200,7 +201,7 @@ on (default), release builds check about a minute after start and then daily; a 
 a dot on the Settings button (never a dialog). Downloads must carry a minisign signature matching
 `plugins.updater.pubkey`. Debug builds check only on **Check now**, unless `update_endpoints` is set. A **managed install** (built
 for the MSI, or running from Program Files) never installs updates and doesn't check by itself;
-Settings → About says "Managed install. Update with the new MSI" (`updates::managed_install`).
+Settings → Help says "Managed install. Update with the new MSI" (`updates::managed_install`).
 
 Which copies update themselves (`updates::install_kind`, `updates::UpdateWay`, unit-tested in `updates.rs`):
 
@@ -274,15 +275,15 @@ is over 5 minutes old, and every 30 minutes while the vault was used in the last
 vault is one conditional `GET` answered `304` with no body, an edit adds one `PUT`. Never while locked. Failures back
 off (30 s doubling with jitter, up to 15 minutes for Google Drive, 1 h otherwise); a Drive rate limit also slows
 the 20 s checks to 2 minutes for an hour and is counted in the log (`sync: Google Drive rate limit #n`). Settings →
-Sync shows "Synced just now" / "Synced 5 min ago" or "Changes pending" (or "Not synced" with the error), with
+Vaults shows "Synced just now" / "Synced 5 min ago" or "Changes pending" (or "Not synced" with the error), with
 **Sync now** / **Try again** / **Sign in**; background checks don't flash "Syncing…".
 
-**File sizes** (`src/sizes.rs`). Settings → This vault → **Vault file** shows the size of the vault file on disk and
+**File sizes** (`src/sizes.rs`). Settings → Vaults → **File** shows the size of the vault file on disk and
 its item count ("84 KB · 132 items"; also while soft-locked, from the kept list; only the size when locked
-completely). Settings → Sync → **Backup on Google Drive / Passyble Server / WebDAV** shows the size of the remote
+completely). The sync row under it ("Synced 5 min ago", then where to: "Google Drive · you@example.com · 47 KB") ends with the size of the remote
 copy as the last sync saw it: `SyncResult.remote_bytes` (what was uploaded, what was downloaded, the Drive
 metadata's `size`, or, for a `304`, the size recorded in the vault's local sync state), kept in `SyncStatus`. No
-request is made just to show it; before the first sync that knew it, the row says "Size shows after the next sync".
+request is made just to show it; before the first sync that knew it, the row leaves it out.
 
 **Footer.** "Created for the community by Sensyble" (small, muted) links to https://www.sensyble.net at the bottom
 of Settings, the welcome screen and the unlock screen. It calls `open_sensyble_site`, which opens that one address
@@ -293,7 +294,7 @@ or TOTP popup) and typing a code from the popup count as a use, saved in the vau
 with the next sync for any reason, or after 6 hours at most. The list's **Filter** menu has **Most used**: the used items, most used first.
 
 WebDAV addresses: `https://`, or plain `http://` only for this PC or a private network (the core's
-`check_plain_http`, the same rule as Android and Passyble Server addresses); Settings → Sync refuses a public
+`check_plain_http`, the same rule as Android and Passyble Server addresses); Settings → Vaults refuses a public
 `http://` address with the core's explanation, and the core's WebDAV calls refuse one saved by an older version.
 
 Cargo features: `webdav` (on by default) enables WebDAV sync (`ureq`/`rustls`); `gdrive` (on by default,
@@ -334,11 +335,11 @@ Settings live in `%APPDATA%\Pass\settings.json`:
 | `defaults_version` | 1 | which changed defaults were applied (1: Windows Hello password interval 14 → 30 days, see Policy) |
 | `last_server_url`, `last_server_user`, `last_server_pins` | none | the last Passyble Server sign-in, to prefill the form |
 | `google_oauth` | none | `{client_id, client_secret}`: a Google OAuth Desktop client instead of the one compiled in (development) |
-| `update_auto_check` | true | Settings → About → Check for updates automatically |
+| `update_auto_check` | true | Settings → Help → Check for updates automatically |
 | `update_endpoints` | [] | `latest.json` URLs to use instead of the built-in one (testing; the signature check stays) |
 | `app_versions_endpoint` | none | the version requirements URL to use instead of `https://account.passyble.com/api/app-versions` (testing; also turns on automatic checks in debug builds) |
-| `show_site_icons` | true | Settings → Display → Show website icons (see [Website icons](#website-icons)) |
-| `keep_list_when_locked` | true | Settings → Unlock → Keep list visible when locked (see [Locking](#locking-and-the-list-kept-on-screen)) |
+| `show_site_icons` | true | Settings → App → Show website icons (see [Website icons](#website-icons)) |
+| `keep_list_when_locked` | true | Settings → Security → Keep list visible when locked (see [Locking](#locking-and-the-list-kept-on-screen)) |
 | `extension_connected` | false | a browser extension has connected on this PC (or "Mark as done" in the [setup guide](#browser-extension-setup-guide)): ticks the Get started checklist's browser step |
 
 "Start with Windows" isn't in this file: it is the `Pass` value under
@@ -408,7 +409,7 @@ it opens with the Passyble password when the account has one, else with a master
 plan's vault limit ("Your plan hosts up to N vaults…") shows under the form.
 
 Each vault's own menu (right-click or ⋯ on its row in the vault switcher and on **Your vaults**; the same
-rows in **Settings → This vault** for the open vault) has **Rename**, **Show in folder**, **Remove from
+rows in **Settings → Vaults** for the open vault) has **Rename**, **Show in folder**, **Remove from
 the list** and, for a vault of the signed-in account's own on Passyble Cloud (never its home vault,
 never a Team or Family vault), **Delete vault from your account**: the vault's name typed to confirm,
 **Export first** for the open vault, then `DELETE /api/v1/vaults/<u>/<vault>` (owner only) and the vault
@@ -460,12 +461,12 @@ extension, auto-type and the Windows passkey provider always use the active vaul
 WebDAV sync status, the sync scheduler and 30-second folder reload follow the new vault, and Windows'
 passkey list is emptied and refilled from the new vault once it is unlocked. Auto-lock, hotkey and the
 other app-wide settings are shared. In the unlocked app, the vault name at the top of the sidebar and
-Settings → This vault → Switch vault → **Switch** lock the vault completely and return to the list.
+Settings → Vaults → Switch vault → **Switch** lock the vault completely and return to the list.
 
 ### Locking and the list kept on screen
 
 Every ordinary lock is soft. **Lock** (Ctrl+L, the lock button, tray **Lock**), **auto-lock**, **Win+L** and **sleep** are a *soft lock*
-while Settings → Unlock → **Keep list visible when locked** is on (the default, `keep_list_when_locked`,
+while Settings → Security → **Keep list visible when locked** is on (the default, `keep_list_when_locked`,
 applied with `Agent::set_keep_list`): the agent forgets the vault key and every secret, but keeps the list
 of items without secrets (`pass_core::ItemSummary`: titles, usernames, websites, linked apps, passkey
 account names, has-password / has-2FA / has-notes / has-fields flags, tags, a card's holder, brand, last four
@@ -529,8 +530,22 @@ activity**) with a back arrow
 vault's name when its field is left. Move and Locate ask first, because they lock the vault. Only the WebDAV account
 and the developer extension IDs have a **Save** button, right under their fields.
 
-Settings → **This vault** manages the active vault's name and file; its WebDAV account is under Sync and
-its Windows Hello switch under Unlock. Changes to the vault path, WebDAV account and auto-lock time apply
+**The map of Settings** (`ui/views/settings-map.js`, checked by `ui/test/settings-map.test.mjs`) is sorted by why someone
+comes: **Account** (sign-in, Passyble password, Emergency Kit, recovery code, devices), **Vaults** (the open vault: its name,
+file, password and recovery code; sync and backup; import and export; switching and removing), **Security** (Windows
+Hello, when it locks, confirming fills, breach checks), **Filling** (browser extension, Windows passkeys, auto-type, email
+aliases, 2FA links), **App** (language, notifications, website icons, startup, shortcuts), **Teams and Family** and
+**Passyble Server** where they apply, **For developers** (SSH agent, command line, AI tools) and **Help**. Every row has one
+home and an id (`data-row`); links name both (`showSettings({ section, row })`), and the row is scrolled to and marked for a
+moment. The section on show is the page's title. Settings open at the section shown last, Account at first. Tools aren't
+settings: Password health, the generator and the trash are in the rail, Find duplicates in its "⋯" menu.
+
+**Search in Settings.** While Settings are open the search box (Ctrl+F) looks for settings: titles, captions and help texts
+as they are on the page, plus the everyday words of each row in the user's language (`settings.words.*`: "fingerprint",
+"lost phone", "backup"). Hits stand in the sidebar; opening one leads to the row. What was typed for the items comes back
+when Settings close; without a hit "Search my items" takes the words there.
+
+Changes to the vault path, WebDAV account and auto-lock time apply
 immediately, without a restart (`Agent::reconfigure`). A new vault path or WebDAV account first saves the
 vault to the old place, then locks it, so you unlock again against the new configuration. Moving the
 vault copies the current file to the new place and keeps the old one.
@@ -572,21 +587,20 @@ long. **Settings → Help → Get started checklist → Show again** brings it b
 
 ### Help and tutorials
 
-Settings → **Help and tutorials** (a page of its own, `ui/views/settings.js` `helpPage`, `ui/views/help.js`):
+Settings → **Help** (`ui/views/settings.js`, `ui/views/help.js`), also the rail's Help button:
 
 * **Get started checklist**: on the start page / Hidden, **Show again** (closes Settings and shows it).
-* **Set up the browser extension**: the [guide](#browser-extension-setup-guide).
 * **How to**: short tutorials in a dialog, numbered steps plus a button to the setting or flow they are about:
   Fill passwords in your browser (opens the guide) · Auto-type into Windows apps (the hotkey in use, the
-  `windows:<exe>` website trick, the 2FA popup's Type it; Autofill settings) · 2FA codes (paste the setup key into
+  `windows:<exe>` website trick, the 2FA popup's Type it; Filling settings) · 2FA codes (paste the setup key into
   the editor's two-factor field, the extension fills the code after the password, its Scan QR on this page, importing
   from authenticator apps; Import…) · Passkeys (the extension, the browser's own dialog as fallback, Windows
-  passkeys; Autofill settings) · Sync with your phone and other PCs (Passyble Server sign-in, Google Drive when this
+  passkeys; Filling settings) · Sync with your phone and other PCs (Passyble Server sign-in, Google Drive when this
   build has Google sign-in, a OneDrive / Dropbox folder, WebDAV, the Android app, the downloads page; Sync settings,
   Downloads page) · Import from another password manager (Import…) · Recovery code and a forgotten master password
   (Create a recovery code…) · Keyboard shortcuts (the main window's, the auto-type hotkey, the extension's
   Ctrl+Shift+L / Alt+Shift+P / Alt+Shift+K). The texts name the app's own labels through placeholders
-  (`{path}` = "Settings → Sync → WebDAV" in the UI's language), so they match the screen in every language.
+  (`{path}` = "Settings → Vaults → WebDAV" in the UI's language), so they match the screen in every language.
   Options a build doesn't have (Google Drive, sync) are left out.
 * **Downloads**: opens https://github.com/sensyble/pass-releases/releases/latest (`open_releases_page`, that one
   address only): the Windows setup and release notes, for installing Passyble on other PCs.
@@ -621,7 +635,7 @@ file on the PC: you sign in (`src/signin.rs`, `ui/views/signin.js`, docs/PROTOCO
   `<user>@<host>`. The device token goes to Credential Manager, the pins and device name ("Pass on
   <COMPUTERNAME>") to the vault's `webdav` entry, as for pairing. Unlocking later works like any vault
   (master password = your Passyble Server password, or Windows Hello).
-* **Change password.** Settings → This vault → Change password → **Change** (Passyble Server vaults): current password
+* **Change password.** Settings → Vaults → Vault password → **Change** (Passyble Server vaults): current password
   (checked against the vault first), new password twice. Order: server first, then the vault is re-wrapped,
   saved and uploaded. If the upload fails, background sync retries it; a device signing in meanwhile asks
   for the previous password and repairs the vault. If the old password was set by the admin, the vault key
@@ -633,7 +647,7 @@ file on the PC: you sign in (`src/signin.rs`, `ui/views/signin.js`, docs/PROTOCO
   re-wraps and syncs. Also the way back in when the old password is forgotten but this PC still has the
   vault unlocked.
 * **Change password (other vaults).** For a vault that isn't on Passyble Server (local file, folder, WebDAV, Google
-  Drive) Settings → This vault → Change password → **Change** asks for the current password (checked against
+  Drive) Settings → Vaults → Vault password → **Change** asks for the current password (checked against
   the open vault with `Vault::check_password`, which replaces nothing), then the new one twice with the strength
   hint (`change_master_password`, main window only). Order: the vault key is re-wrapped
   (`Vault::change_master_password`), saved through the agent, then synced if the vault has a sync account (a failed
@@ -650,10 +664,10 @@ file on the PC: you sign in (`src/signin.rs`, `ui/views/signin.js`, docs/PROTOCO
   `2fa_required:` / `2fa_invalid:` error that gets past these flows.
 * **Signed out.** When the server refuses this device's token (the password was changed on another device,
   or the device was signed out from a device list), sync stops retrying: the vault view shows **Signed out ·
-  Sign in again** and Settings → Sync says "Not synced · Signed out of Passyble Server" with **Sign in**. Clicking it asks for the
+  Sign in again** and Settings → Vaults says "Not synced · Signed out of Passyble Server" with **Sign in**. Clicking it asks for the
   Passyble Server password only (same command as Changed on another device?: a new token, and a re-wrap if the
   password changed). "Sync now" still tries once.
-* **Signed-in devices.** Settings → This vault → **Signed-in devices** (Passyble Server vaults; its own page) lists the account's devices
+* **Signed-in devices.** Settings → Passyble Server → **Signed-in devices** (Passyble Server vaults; its own page) lists the account's devices
   (`server_list_devices`): name, when it signed in and was last used, **This device**, and **Must change
   password** for one signed in with an admin-set password. **Sign out** (after a confirmation;
   `server_revoke_device`) stops that device at once. Signing out this PC forgets its token and opens the
@@ -704,7 +718,7 @@ choice**, and it doesn't unlock anything by itself.
   `HKCU\Software\Classes\otpauth` (`URL Protocol`, `shell\open\command`) **only when nothing handles
   `otpauth` yet** (it reads the merged `HKCR` view, so a per-machine handler counts). Uninstalling removes the key if it
   points at this install (not during an update). Another authenticator's handler is never overwritten silently:
-  **Settings → Startup → Open otpauth links with Passyble** (`otpauth_handler.rs`, no admin rights) shows who has them and
+  **Settings → Filling → Open otpauth links with Passyble** (`otpauth_handler.rs`, no admin rights) shows who has them and
   claims them on request. When Windows' own default-app choice (`UserChoice`) prefers another app, the row sends the
   user to Windows' settings instead, because only the user can change that. All registry access goes through the
   `Registry` trait; the tests use a fake and never touch the real keys. The MSI (per machine) registers nothing at
@@ -739,7 +753,7 @@ choice**, and it doesn't unlock anything by itself.
 
 * **Where.** **Add vault → More options → Pairing link** (on first start: **Open a vault → More options →
   Pairing link**) opens **Connect to Passyble Server**, which adds the server's vault, or creates a new one
-  there. **Settings → Sync → Passyble Server → Connect** connects the open vault.
+  there. **Settings → Vaults → Passyble Server → Connect** connects the open vault.
 * **Input.** Paste the link, or **Read QR from picture** (PNG/JPEG screenshot or photo, decoded with the
   core's `import-qr` decoder) or **Read QR from clipboard** (a Win+Shift+S snip of the terminal; the
   clipboard image goes through the same decoder as RGBA).
@@ -752,7 +766,7 @@ choice**, and it doesn't unlock anything by itself.
 * **Adding the server's vault.** If the server has the vault, Passyble downloads it, asks for its master password
   (checked before anything is written), keeps a local copy and syncs it (the WebDAV restore flow). If
   not, the form asks for a new master password, creates the vault locally and uploads it right away.
-* **Use Passyble Server (open vault)** (Settings → Sync → Passyble Server → **Connect**). Passyble syncs the unlocked vault with the server: an empty server gets
+* **Use Passyble Server (open vault)** (Settings → Vaults → Passyble Server → **Connect**). Passyble syncs the unlocked vault with the server: an empty server gets
   this vault, a server holding a copy of this vault is merged. Only then is the account saved, and the
   vault stays unlocked (`Agent::set_webdav`). If the server holds a different vault, nothing changes and
   the dialog offers **Add as a separate vault** (locks this vault and opens the add form).
@@ -790,7 +804,7 @@ can't read it: your master password stays the key."
 * **Restore from Drive** (under **Open a vault** on the welcome screen; **Google Drive** under **Add vault**): sign
   in → the vaults on that account → master password (checked before anything is written) → a local copy at
   `%LOCALAPPDATA%\Pass\vaults\<vault id>.vault`, listed as "Google Drive · <e-mail>".
-* **Settings → Sync → Back up to Google Drive → Back up…**: syncs the open vault with the account
+* **Settings → Vaults → Back up to Google Drive → Back up…**: syncs the open vault with the account
   (uploads it, or merges a copy already there) and only then saves the account; it replaces a plain
   WebDAV account (not offered for Passyble Server vaults). Then: the account, the status row with **Sync now**
   / **Sign in**, and **Turn off backup** (the copy on Drive stays; Passyble's access is revoked when no other vault uses the
@@ -835,7 +849,7 @@ HKCU\Software\Mozilla\NativeMessagingHosts\com.sensyble.pass
 Each Chromium browser reads only its own key: without the Brave key, Brave reports the host as
 not found.
 
-Settings → Autofill → Browser extension shows each registration (its (i) has the host and manifest paths; a missing host
+Settings → Filling → Browser extension shows each registration (its (i) has the host and manifest paths; a missing host
 exe is called out) and **Set up**, which opens the [setup guide](#browser-extension-setup-guide). Registration is
 idempotent and heals itself if the install folder moves. The
 uninstaller deletes those three keys when they point at the installed copy, and the manifests.
@@ -843,7 +857,7 @@ uninstaller deletes those three keys when they point at the installed copy, and 
 ### Browser extension setup guide
 
 `ui/views/extension.js`, `src/setup_guide.rs`. Opened from the Get started checklist, Settings → Help and
-Settings → Autofill → Browser extension → **Set up**. The extension isn't in the browser stores yet, so it is
+Settings → Filling → Browser extension → **Set up**. The extension isn't in the browser stores yet, so it is
 loaded from the copy the installer ships ([Bundled browser extension](#building-on-windows)).
 
 * **Browser.** Chrome, Edge, Brave and Firefox as a segmented choice. Preselected: the browser whose extension is
@@ -870,11 +884,11 @@ loaded from the copy the installer ships ([Bundled browser extension](#building-
   in settings.json. **Mark as done** ticks the checklist step without it (e.g. when the popup wasn't opened).
   Copied paths and addresses are plain clipboard text (no secret, not cleared).
 * Missing extension files (a build without them) show a warning with **Downloads page**; a missing host exe or a
-  registration error show the same banners as Settings → Autofill.
+  registration error show the same banners as Settings → Filling.
 
 ## Global keyboard shortcuts
 
-Settings → Keyboard shortcuts lists every action with its shortcut (`src/shortcuts.rs`,
+Settings → App lists every action with its shortcut (`src/shortcuts.rs`,
 `ui/views/shortcuts-model.js`). Each is registered on its own with the global shortcut plugin, so changing
 or clearing one never touches the others, and a change applies at once (no "Save settings", no restart).
 
@@ -930,12 +944,12 @@ Window commands: `shortcuts_state`, `set_shortcut`, `shortcuts_recording` (Setti
 The vault screen's toolbar always has a **Sync** button (`ui/views/sync-model.js`): "Sync now" as its tooltip, it
 turns while syncing, then says "Synced just now" (later "Synced 5 min ago") or, after a failure, the reason, and a toast
 says what the sync did. Double clicks are one sync. With no vault that has sync set up it offers **Set up sync**
-(Settings → Sync). The tray menu has **Sync now**, and so has Settings → Keyboard shortcuts (no default); with no
-vault that has sync they open Settings → Sync. The browser extension's Sync button in app mode asks the agent
+(Settings → Vaults). The tray menu has **Sync now**, and so has Settings → App (no default); with no
+vault that has sync they open Settings → Vaults. The browser extension's Sync button in app mode asks the agent
 (`sync.now`, docs/PROTOCOL.md "Sync now in app mode").
 
 All of them run `background::sync_all` (window command `sync_all`, `Ui::sync_now`): the home vault's Google Drive,
-WebDAV or Passyble Server account through the same path as Settings → Sync → Sync now, and every shared vault of
+WebDAV or Passyble Server account through the same path as Settings → Vaults → Sync now, and every shared vault of
 Teams and Family; vaults without sync are skipped. The answer is `{ synced, failed: [{ vault, reason }], no_sync }`
 (the window command adds the home vault's `changes`). It needs the vault unlocked (the tray and the shortcut ask
 to unlock first) and is refused in read-only mode.
@@ -994,7 +1008,7 @@ when another item is opened (`maskedCode` in `ui/lib.js`).
 Right after a master-password unlock (or creating a vault, or signing in) of a vault without Windows Hello,
 the item list shows a card **Unlock with Windows Hello next time?** (not while the vault's [Get started
 checklist](#get-started-checklist) is on: that has its own Windows Hello step): **Turn on** sets it up with one Windows
-Hello prompt (`enable_hello`), **Not now** hides the card for that vault for good. Settings → **Unlock** has the same switch, per vault (it needs Hello set up in Windows: face, fingerprint or PIN). Once set
+Hello prompt (`enable_hello`), **Not now** hides the card for that vault for good. Settings → **Security** has the same switch, per vault (it needs Hello set up in Windows: face, fingerprint or PIN). Once set
 up, Windows Hello is the default everywhere Passyble needs to be unlocked:
 
 * **Main window**: the unlock screen shows "Unlock with Windows Hello" with "Use master password instead"
@@ -1169,12 +1183,12 @@ before the dialog is the time up to `hello: dialog requested` plus Windows' own 
 `hello: dialog answered` is the user (and, for the unlock, the TPM signing the challenge).
 
 **Fallback.** If `KeyCredentialManager.IsSupportedAsync` is false or the signatures aren't deterministic, the
-vault key is stored with DPAPI only (as before) and Settings → Unlock says so under Windows Hello; the Hello prompt is then
+vault key is stored with DPAPI only (as before) and Settings → Security says so under Windows Hello; the Hello prompt is then
 only a presence check. **Migration.** Blobs from older builds (`version` 1, DPAPI only) are migrated at
 the next master-password unlock or at the next Hello unlock (where the Hello key's signature replaces
 the presence prompt); if that's cancelled the old blob keeps working and is migrated next time.
 
-### Policy (Settings → Unlock)
+### Policy (Settings → Security)
 
 * **Ask for the master password**: never / every day / 7 / 14 / 30 days (default) / after each start of
   Passyble. Vaults that still had the old 14-day default move to 30 days once (`defaults_version` 1; the
@@ -1262,8 +1276,21 @@ the Secret Key, the account key (AK) or a vault key.
 * **Settings**: change the password (the old one signs, other devices signed out by default), show the
   kit again (Windows Hello or the password; without the recovery code), a new Secret Key (a new kit), a
   new recovery code (the headers of the linked vaults on this PC updated; others at their next open),
-  "Forgot password?" (this PC's kept AK with Windows Hello plus a fresh sign-in, or the recovery code plus a fresh
-  sign-in), how AK is kept here, the key's fingerprint.
+  "Forgot your password?" (below), the devices and the key's fingerprint are in Account; how AK is kept here ("Unlock on
+  this PC") is in Security, and "Use Passyble password" / "Use a separate password" with the vault's password in Vaults.
+* **Forgot your password?** is one door, on the unlock screen and beside the Passyble password
+  (`ui/views/unlock-model.js` `forgotWays`). It asks "What do you still have?" and shows only ways that exist: this PC (it
+  keeps AK: Windows Hello plus a fresh sign-in), the Emergency Kit or recovery code (plus a fresh sign-in), another device
+  (when this PC keeps no key: it approves this one), a Team or Family admin (once enrolled), and last "None of these: start
+  fresh". A vault with its own master password asks for its recovery code, Windows Hello where it still opens the vault
+  (it can't set a new password), or a Team admin; its last answer says that nobody can open it, and that the file stays.
+* **Devices** (Settings → Account → Devices; `src/account_devices.rs`, `ui/views/account-devices.js`): where the account is
+  signed in (`GET /v1/sessions`): name, kind, last used, **This device**, **Sign out** on the others
+  (`DELETE /v1/sessions/<id>`, asked once), **Add a device** first. A sign-out ends that session's tokens and its Passyble
+  Cloud device at once: no shared vaults, no account, no Passyble Cloud sync there. It can't reach a vault file that is
+  already on the device: that stays and still opens with the password or Windows Hello used there, also after the Passyble
+  password was changed (the device's offline cache has the old wrap), and a sync with Google Drive or WebDAV goes on. The
+  page says so, and gives the two steps for a lost device: sign it out, change the Passyble password.
 * **Changing a vault's password** (`src/password_change.rs`, `ui/views/password-change.js`; audit H4, design D5):
   every change (Settings, Change password; a recovery code or admin recovery; a Passyble Server sign-in that
   re-encrypts) gives the vault a new key and re-encrypts it, so old copies never open what is saved from then on.
@@ -1283,8 +1310,8 @@ the Secret Key, the account key (AK) or a vault key.
   the other device's Settings (`state: "check"`, then `account_device_request_confirm`; "doesn't match" drops
   them). Admin recovery of the account key checks the fingerprint the same way (`account_admin_recovery_finish`
   `fingerprint`, `matches`).
-* **E-mail reset** (`account_keys/reset.rs`, `ui/views/account-reset.js`; design 5.6): "Forgot password?" lists
-  this PC, the recovery code and an admin first, then "Start fresh": a fresh sign-in starts the 72-hour
+* **E-mail reset** (`account_keys/reset.rs`, `ui/views/account-reset.js`; design 5.6): the last answer of "Forgot
+  your password?" is "start fresh": a fresh sign-in starts the 72-hour
   wait (`POST /v1/account-key/reset`), a waiting screen shows the release time, and when it is over
   this PC makes a whole new key set as a setup does (`/reset/complete`, signed with the new `ak_sign`)
   and shows the new Emergency Kit. The old set stays on this PC (`old_keys` in the cache, its Secret
@@ -1335,7 +1362,7 @@ code"). It looks like `7K3QD-…` (six groups of five letters and digits, a chec
 unlocks the vault on any device that has a copy of the vault file. Passyble shows it once and never keeps
 it; the vault file keeps the vault key wrapped by a key derived from it.
 
-* **Settings → This vault → Recovery code**: "None: a forgotten master password can't be recovered"
+* **Settings → Vaults → Recovery code**: "None: a forgotten master password can't be recovered"
   (warning) with **Create**, or "Made <date>" with **Replace** and **Remove**. Create / Replace explain
   what the code is, ask for the master password (`recovery_code_create`), then show the code with **Copy**
   (`copy_secret`, cleared after 45 s), **Save as a text file** (`recovery_code_save`, through the save
@@ -1346,7 +1373,7 @@ it; the vault file keeps the vault key wrapped by a key derived from it.
 * **After "Create vault"** (onboarding and **Add vault → Create a vault**): **Create a recovery
   code?** over the new vault, **Skip** closes it. No password asked again: `setup_create` allows one
   `recovery_code_create` without it for 10 minutes.
-* **Unlock screen → Forgot password? Use your recovery code** (under the password form, also in the
+* **Unlock screen → Forgot your password? → My recovery code** (under the password form, also in the
   unlock dialog over a soft-locked list): the code (dashes, spaces and case don't matter;
   `recovery_unlock`). A typo, a code of another vault or a replaced one, and a vault without a code each
   get their own message. The local file is tried first; for a WebDAV / Passyble Server vault whose local
@@ -1375,14 +1402,14 @@ Manual checks (Windows):
 1. A new vault: "Create a recovery code?" appears after Create vault; Skip closes it; Create shows the code
    without asking for the password; Copy, Save as a text file… (file content, CRLF) and Print… (only the
    sheet prints) work; Done stays disabled until the box is ticked; Esc does nothing on that step.
-2. Settings → This vault → Recovery code shows "Made <today>"; Replace… with a wrong password says so;
+2. Settings → Vaults → Recovery code shows "Made <today>"; Replace… with a wrong password says so;
    with the right one shows a new code; Remove… asks for the password and the row then shows "None".
-3. Lock completely → Forgot password? → a code with one character changed: "has a typo"; another vault's
+3. Lock completely → Forgot your password? → My recovery code → a code with one character changed: "has a typo"; another vault's
    code: "doesn't open this vault"; the right code typed in lower case without dashes: the vault opens
    behind the dialog, which asks for a new master password (strength hint, mismatch error); Lock vault locks
    again; after setting it the old password fails and the new one works; Windows Hello (if set up) still
    unlocks; "Make a new recovery code?" → a new code, and the old one no longer opens the vault.
-4. A vault without a code: Forgot password? → "This vault has no recovery code…".
+4. A vault without a code: Forgot your password? → My recovery code → "This vault has no recovery code…".
 5. Two PCs syncing one vault (WebDAV or a shared folder): a code made on PC A opens the vault on PC B
    after a sync, and also before PC B synced (WebDAV: the server's copy is used).
 6. A Passyble Server vault: the code unlocks it; the dialog explains the separate server password; E-mail me
@@ -1400,7 +1427,7 @@ passkey plugin API. Design and details: `src-tauri/src/passkey_provider.rs` and
 
 ### Turning it on
 
-1. **Passyble → Settings → Autofill → Windows passkeys**: turn it on.
+1. **Passyble → Settings → Filling → Windows passkeys**: turn it on.
    Passyble registers its Windows package (see below). If the row says "Needs Developer Mode or a
    signed build", click **Open** next to "Turn on Developer Mode", switch on **Developer Mode** in
    Windows Settings → System → For developers, come back and turn the switch on again.
@@ -1498,7 +1525,7 @@ Remove it again with `target\release\Pass.exe --passkey-setup remove`.
 4. Delete the passkey's login in Passyble: within ~10 s it disappears from Windows' list
    (credential metadata sync). Turning the setting off removes Passyble from Advanced options.
 
-Troubleshooting: Settings → About → Log file → **Open folder** (`pass.log`) for `passkey provider: …`
+Troubleshooting: Settings → Help → Log file → **Open folder** (`pass.log`) for `passkey provider: …`
 lines. "refusing request" means a request without a valid Windows signature. `Pass.exe
 --passkey-setup status` shows the package registration (`package_registered`, `package_elsewhere`
 when it points at another folder) and whether the process has identity (`package_identity`).
@@ -1549,14 +1576,13 @@ those values), and the star toggle uses `set_favorites`. Duplicate copies the wh
 
 Deleting (the item pane, the list menu, the selection bar) moves items to the Trash (`Vault::delete`) with
 the Undo toast; they stay there for 30 days and the core removes them after that
-(`pass_core::TRASH_RETENTION_MS`). The trash syncs like any edit. **⋯ → Trash** (or Settings → This vault →
-Trash) lists them without secrets, most recently deleted first, with when each is removed for good
+(`pass_core::TRASH_RETENTION_MS`). The trash syncs like any edit. **Trash** in the rail lists them without secrets, most recently deleted first, with when each is removed for good
 (`trash_list`); **Restore** takes one out (`trash_restore`), **Delete for good** (`trash_delete`) and **Empty
 trash** (`trash_empty`) ask first ("This can't be undone"). The trash needs the vault unlocked.
 
 ## Export
 
-Settings → Import and export → **Export** (or ⋯ → Export…) opens a dialog (`ui/views/export.js`,
+Settings → Vaults → **Export** (or ⋯ → Export…) opens a dialog (`ui/views/export.js`,
 `src/export.rs`) that warns that an export holds every password, then offers:
 
 * **Encrypted** (recommended): Passyble JSON encrypted with a password chosen for the export (typed twice,
@@ -1581,28 +1607,26 @@ kept.
 
 ## Password health
 
-**⋯ → Password health** (or Settings → This vault → Password health; `ui/views/health.js`, `src/health.rs`)
-shows how many passwords were checked, how many look fine and how many to fix, then one section per check
-that found something (a title with the count, a plain explanation, the items, an action), password problems
-first, and at the end the checks that found nothing ("All good"). Order and counts come from
-`ui/views/health-model.js` (unit-tested in `ui/test/health-model.test.mjs`).
+**Password health** in the rail (`ui/views/health.js`, `src/health.rs`) is one list of **passwords to change**: one row per
+login with all its reasons, worst first (`ui/views/health-model.js` `passwordRows`, tested in
+`ui/test/health-model.test.mjs`).
 
-- **Found in data breaches** (after a breach check, below), **Weak** (score 0-1, with the strength in words),
-  **Reused** (grouped by the shared password), **Unsecured websites** (a saved `http://` address to a public
-  site; local and private addresses are left out), **Contains your name or the site's**, **Old** (unchanged
-  for over a year): each item with **Edit**, which opens it in the editor. Unsecured websites also offer
-  **Change to https** where that is safe (a domain name without a port): a confirmation shows the new
-  addresses, then `health_use_https` saves them.
-- **Two-factor sign-in available** (the site offers a second step, from the core's bundled 2FA Directory, and
-  the login has no 2FA code or passkey), with the methods as chips and **How to turn it on**
-  (`health_open_guide`, the directory's link for the item's site, opened in the browser; the window never
-  passes a URL), **Logins without a password**, **Saved more than once** (with **Review and merge**, which
-  opens Find duplicates) and **Passkeys available** (with **How to add one**).
+- The reasons, in that order: **found in data breaches** (a check below, or an automatic one), **weak** (score 0-1, in words),
+  **the same password as** other logins, **contains your name or the site's**, a **website saved without https**, **old**
+  (unchanged for over a year). The tooltip explains each.
+- **Change it on <site>** opens the login's first web address in the browser (`open_item_url`: http and https only), where
+  the password is changed; the extension then offers to save it. **Edit** opens the form at the password, and the list
+  comes back after it. A login whose password was changed leaves the list, also after a breach check
+  (`health_breach_status` leaves out passwords changed since they were read) and when the extension saved it.
+- One line of numbers under the list: how many were checked and how many look fine.
+- **More you can do** (folded): websites saved without https whose password is fine (**Change to https** where that is safe: a
+  confirmation shows the new addresses, then `health_use_https` saves them), logins without a password, two-factor
+  sign-in (from the core's bundled 2FA Directory, with **How to turn it on**: `health_open_guide`, the window never passes a
+  URL), passkeys, and accounts saved more than once (**Review and merge**).
+- **What Passyble checks** (folded): every check, what it looks for and what it found.
 
-"Look fine" is the report's `healthy` (no password problem; the account checks don't lower it) less the
-items a breach check found that it counted as fine. The window gets titles, usernames, domains, addresses,
-scores, methods and guide links only (`password_health`); nothing is looked up online except by the breach
-check.
+The window gets titles, usernames, domains, addresses, scores, methods and guide links only (`password_health`); nothing is
+looked up online except by the breach check.
 
 **Check for breaches** is optional and only runs on that click. The first click shows a short notice: only the
 first 5 characters of each password's SHA-1 fingerprint go to Have I Been Pwned (api.pwnedpasswords.com, run by
@@ -1631,7 +1655,7 @@ only the answer: `master_password_weak` in the vault's entry in `settings.json` 
 gone with the entry when the vault is removed from the list). Windows Hello and recovery code unlocks leave it
 as it is; a password changed on another device clears it at the next unlock here. While it is set, Password
 health shows a calm note at the top (the info banner, not a warning) with **Change master password** (the same
-dialog as Settings → This vault, the Passyble Server account's for a server vault) and **Dismiss**
+dialog as Settings → Vaults, the Passyble Server account's for a server vault) and **Dismiss**
 (`master_password_tip_dismiss`, `master_password_tip_dismissed`, allowed in read-only mode like the Windows
 Hello offer's "Not now"). Changing the master password here clears both. `password_health` answers
 `master_password_tip` (weak and not dismissed) and `master_password_server`; nothing on the unlock screen, no
@@ -1682,8 +1706,10 @@ secret: kept out of Windows clipboard history and the cloud clipboard and cleare
 
 ## Import
 
-Settings → Import → **Import from another app**, the sidebar's import button, or dropping a file on the window opens the import pane (`ui/views/import.js`, commands in `src-tauri/src/import.rs`):
+Settings → Vaults → **Import from another app**, the sidebar's import button, or dropping a file on the window opens the import pane (`ui/views/import.js`, commands in `src-tauri/src/import.rs`):
 
+0. **Where are your passwords now?** Most people have no file yet: each app (`SOURCES`) shows its own steps to one, with
+   **Choose file** beside them. The 2FA links and Find duplicates come after it.
 1. **Choose file** (CSV, JSON, ZIP, `.1pux`, `.2fas`, a Passyble export, also an encrypted one, which asks
    for its password first, or a PNG/JPEG screenshot of Google Authenticator's export QR code), or paste
    `otpauth-migration://` / `otpauth://` links.
@@ -1703,7 +1729,7 @@ Settings → Import → **Import from another app**, the sidebar's import button
 4. **Import** adds the items to the currently unlocked vault with those decisions (`import_commit`), saves it
    and starts a sync. Locking the vault or switching to another one drops a pending import.
 
-**Find duplicates** (Settings → Import, or the button on the import page) shows the same review for logins
+**Find duplicates** (the rail's "⋯" menu, or the button on the import page) shows the same review for logins
 already saved twice in the vault (same website and username, or same website and password without a
 username; `find_duplicates`). **Merge N** merges the groups left on into their most recently changed item and
 deletes the other copies (`merge_duplicates`); the review then runs again.
@@ -1727,7 +1753,7 @@ letter and are never fetched.
   vault is unlocked and the setting is on: a cached icon shows at once, a missing or stale one is fetched
   in the background (at most 4 at a time, each domain at most once per 6 hours per run) and swapped in
   when it arrives (`site-icon` event). Locking empties the queue.
-* **Setting.** Settings → Display → Show website icons (`show_site_icons`, this PC only, on by default).
+* **Setting.** Settings → App → Show website icons (`show_site_icons`, this PC only, on by default).
   Turning it off stops the queue, deletes the cached icons and turns `icons.get` off; the avatars go back
   to letters right away.
 * **Privacy.** A fetch is an anonymous HTTPS GET to the site itself that carries only its host name, no
@@ -2007,7 +2033,7 @@ files it saves). Log messages stay English.
   case except in German (`inSentence` in `ui/i18n.js`).
 * **Missing texts** fall back to English, then to the key itself (with a console warning), so a
   partial catalog works.
-* **Language choice:** Settings → Display → Language (`settings.json` `language`; "System
+* **Language choice:** Settings → App → Language (`settings.json` `language`; "System
   default" leaves it out). The default is Windows' display language
   (`GetUserPreferredUILanguages`, then the user locale), matched to the catalogs: the exact tag,
   Chinese by script (`zh-Hans`/`zh-CN`/`zh-SG` → `zh-CN`; `zh-Hant`/`zh-TW`/`zh-HK` only with a

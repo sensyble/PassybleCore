@@ -1,4 +1,4 @@
-//! Settings → Developer → SSH agent: Passyble answers `ssh`, `git` and `ssh-keygen -Y sign` with the SSH keys
+//! Settings → For developers → SSH agent: Passyble answers `ssh`, `git` and `ssh-keygen -Y sign` with the SSH keys
 //! marked "Use with SSH agent" (`pass_agent::ssh`, docs/SSH_AGENT.md). Off by default; the switch starts and stops
 //! it at once.
 //!
