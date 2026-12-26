@@ -258,3 +258,24 @@ test("the help mark is always there, and never in the way of a row that opens a 
   const lib = read("../lib.js");
   assert.match(lib, /info && !onClick \? infoTip\(info, title\) : null/);
 });
+
+test("the gear opens the settings where they were, Account at first, never Help", () => {
+  const start = settings.indexOf("\n  showSection(");
+  const body = settings.slice(start, settings.indexOf("\n  }\n", start) + 4);
+  const make = new Function(`let lastSection = null; return { view: {${body}}, last: () => lastSection };`);
+  const { view, last } = make();
+  const children = ["account", "vaults", "security", "help"].map((section) => ({ dataset: { section }, hidden: false }));
+  let teams = 0;
+  Object.assign(view, { sections: ["account", "vaults", "security", "teams", "help"].map((key) => ({ key })), pages: { main: { children } }, page: "main", pane: {}, hooks: { onTeams: () => { teams += 1; } }, drawTitle() {} });
+  view.showSection(null, { quiet: true });
+  assert.equal(view.sectionKey, "account");
+  view.showSection("security");
+  assert.deepEqual([view.sectionKey, last(), children.filter((c) => !c.hidden).length], ["security", "security", 1]);
+  view.showSection("help");
+  assert.deepEqual([view.sectionKey, last()], ["help", "security"]);
+  // Teams and Family is a page of its own: the section on show stays for the way back.
+  view.showSection("teams");
+  assert.deepEqual([teams, view.sectionKey], [1, "help"]);
+  view.showSection("gone");
+  assert.equal(view.sectionKey, "account", "a section this vault doesn't have");
+});

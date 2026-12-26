@@ -124,6 +124,7 @@ export class SettingsView {
     }
     if (page) this.showPage(page);
     else if (section || row) this.showSection(section || sectionOfRow(row));
+    else if (this.page === "main" && this.sectionKey === "help") this.showSection(lastSection || "account");
     else this.showPage("main");
     if (row) this.pointOut(row);
   }
@@ -391,7 +392,8 @@ export class SettingsView {
     const current = has(key) ? key : sections.length ? sections[0].key : null;
     this.section = null;
     this.sectionKey = current;
-    lastSection = current;
+    // Help has a button of its own in the rail: the gear goes on where the settings were.
+    if (current !== "help") lastSection = current;
     for (const el of this.pages.main.children) el.hidden = el.dataset.section !== current;
     if (!quiet && this.page !== "main") this.showPage("main");
     else this.drawTitle();
