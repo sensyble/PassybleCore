@@ -488,9 +488,12 @@ type SharedList = (String, VaultRef, Arc<Vec<ItemSummary>>);
 /// in memory and are written by the next save; locking keeps a copy beside the file.
 const SAVE_ATTEMPTS: usize = 4;
 
-/// The error of a save that gave up because the file kept changing ([`SAVE_ATTEMPTS`]).
+/// The text of the `Conflict` of a save that gave up because the file kept changing ([`SAVE_ATTEMPTS`]): apps tell it
+/// apart by this constant and say it in their own words.
+pub const FILE_KEPT_CHANGING: &str = "the vault file kept changing while it was saved";
+
 fn file_kept_changing() -> PassError {
-    PassError::Conflict("the vault file kept changing while it was saved".into())
+    PassError::Conflict(FILE_KEPT_CHANGING.into())
 }
 
 /// Where a vault that couldn't be saved to `path` is kept instead: a sibling that the next unlock

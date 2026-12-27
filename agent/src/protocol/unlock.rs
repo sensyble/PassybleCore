@@ -18,7 +18,7 @@ pub(crate) const PASSWORD_ATTEMPTS_PER_MINUTE: usize = 5;
 const MAX_PASSWORD: usize = 1024;
 
 /// Same text the desktop app shows for a wrong master password.
-pub(crate) const WRONG_PASSWORD: &str = "Wrong master password. Check Caps Lock and try again.";
+pub(crate) const WRONG_PASSWORD: &str = "The password you entered doesn't open this vault. Check Caps Lock and look for a typo.";
 
 #[derive(Deserialize)]
 pub(super) struct PasswordParams {

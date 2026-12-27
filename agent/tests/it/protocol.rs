@@ -5764,7 +5764,7 @@ fn inline_unlock_with_the_master_password() {
     assert_eq!(code(&wrong), "wrong_password");
     assert_eq!(
         wrong["error"]["message"],
-        "Wrong master password. Check Caps Lock and try again."
+        "The password you entered doesn't open this vault. Check Caps Lock and look for a typo."
     );
     assert!(!wrong.to_string().contains("nope"), "{wrong}");
     assert!(agent.is_locked());

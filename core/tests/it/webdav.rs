@@ -540,14 +540,14 @@ fn a_quota_rejection_shows_the_servers_message() {
     ));
     assert_eq!(
         sync_error(&vault),
-        format!("upload: storage quota reached: {message}")
+        format!("upload: your storage on the server is full: {message}")
     );
 
     // Capped.
     store.lock().unwrap().reject = Some((507, "text/plain", "x".repeat(1000).into_bytes()));
     assert_eq!(
         sync_error(&vault),
-        format!("upload: storage quota reached: {}", "x".repeat(300))
+        format!("upload: your storage on the server is full: {}", "x".repeat(300))
     );
 
     // Not text (wrong type, invalid UTF-8) or empty: no message, never the raw bytes.
@@ -557,7 +557,7 @@ fn a_quota_rejection_shows_the_servers_message() {
         ("text/plain", b" \n".to_vec()),
     ] {
         store.lock().unwrap().reject = Some((507, content_type, body));
-        assert_eq!(sync_error(&vault), "upload: storage quota reached");
+        assert_eq!(sync_error(&vault), "upload: your storage on the server is full");
     }
 
     // Other statuses are the core's plain words, whatever their body says: never the body or
@@ -568,7 +568,7 @@ fn a_quota_rejection_shows_the_servers_message() {
         "upload: the server has a problem right now. Try again later"
     );
     store.lock().unwrap().reject = Some((403, "text/plain", b"nope".to_vec()));
-    assert_eq!(sync_error(&vault), "upload: authentication failed");
+    assert_eq!(sync_error(&vault), "upload: the server didn't accept this sign-in. The username or password is wrong, or this device was signed out");
 }
 
 #[test]

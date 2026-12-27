@@ -118,7 +118,7 @@ pub use alias::{alias_check, alias_generate};
 pub use alias::{
     alias_service_name, AliasConfig, AliasService, EmailGeneratorSettings, ADDY_DEFAULT_DOMAIN,
 };
-pub use i18n::{core_message_arg, core_message_is, set_language};
+pub use i18n::{core_message_arg, core_message_is, core_message_text, set_language};
 #[cfg(feature = "icons")]
 pub use icons::cache::{
     site_icon_cache_clear, site_icon_cache_file_name, site_icon_cache_read,

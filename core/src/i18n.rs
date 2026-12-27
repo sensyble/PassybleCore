@@ -361,6 +361,15 @@ pub fn core_message_is(message: String, key: String) -> bool {
         .any(|t| match_template(&message, t).is_some())
 }
 
+/// The core's text `key` in its current language as the catalog has it, placeholders and all (the `other` form of a
+/// plural): for windows that tell core messages apart without asking the core. `None`: no such key.
+pub fn core_message_text(key: &str) -> Option<String> {
+    match lookup(key)? {
+        Value::String(s) => Some(s),
+        v => v.get("other").and_then(Value::as_str).map(str::to_string),
+    }
+}
+
 /// The value of the placeholder `name` in `message` when it is the core's text `key` (see
 /// [`core_message_is`]), e.g. `minutes` of `server.too_many_attempts`. `None` if it isn't.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
@@ -643,6 +652,14 @@ mod tests {
     }
 
     #[test]
+    fn a_text_is_given_as_the_catalog_has_it() {
+        let text = core_message_text("server.too_many_attempts").unwrap();
+        assert!(text.contains("{action}") && text.contains("{count}"), "{text}");
+        assert_eq!(core_message_text("vault.no_item"), Some(tr!("vault.no_item")));
+        assert_eq!(core_message_text("no.such_key"), None);
+    }
+
+    #[test]
     fn core_messages_are_recognised_in_any_language() {
         let english = tr!("webdav.auth_failed", action = "upload");
         assert!(core_message_is(
@@ -675,7 +692,7 @@ mod tests {
         );
         assert_eq!(
             core_message_arg(
-                "sign in: too many failed attempts; try again in 15 minutes".into(),
+                "sign in: too many tries in a short time. Wait 15 minutes, then try again".into(),
                 "server.too_many_attempts".into(),
                 "count".into()
             ),

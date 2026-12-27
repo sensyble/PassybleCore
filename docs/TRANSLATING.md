@@ -53,7 +53,7 @@ The app READMEs have more detail: `Core/desktop-app/README.md`, `Extension/READM
 entry, what a merge adds ("2 websites"), a malformed link, a server or Google Drive error. One
 translation serves Windows and Android; each app tells the core its language (`set_language`), and
 the core's messages follow it. Short words such as "upload" or "sign-in" (keys `action.*`) start
-error messages ("upload: storage quota reached"), so translate them as such a label. Item titles the
+error messages ("upload: your storage on the server is full"), so translate them as such a label. Item titles the
 core makes up ("Imported note", "Card •••• 1234") and custom field names it gives imported data
 ("Phone", keys `import.field.*`) are saved into the vault in the language that was active.
 

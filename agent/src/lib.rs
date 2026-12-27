@@ -39,7 +39,7 @@ pub use agent::{
     core_error_is, drafts_file, drafts_files,
     Agent, AgentConfig, AgentHost, FileRemote, KeptFile, LinkedError, LinkedNotice, LinkedStatus, LinkedVaultConfig,
     LockKind, OldCopy, PasswordPolicy, PasswordPolicyMode, PendingOtp, TeamsSummary, Timers, VaultKind,
-    VaultRef, WindowMatch, DELETE_UNDO_WINDOW, USE_SAVE_DELAY,
+    VaultRef, WindowMatch, DELETE_UNDO_WINDOW, FILE_KEPT_CHANGING, USE_SAVE_DELAY,
 };
 pub use ai::{
     command_line as ai_command_line, AiAction, AiClient, AiDecision, AiGrant, AiLogEntry,

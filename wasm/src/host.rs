@@ -338,7 +338,7 @@ impl BrowserHost {
         if !vault.check_password(password.to_string())? {
             return Err(rpc(
                 ErrorCode::WrongPassword,
-                "Wrong master password. Check Caps Lock and try again.",
+                "The password you entered doesn't open this vault. Check Caps Lock and look for a typo.",
             ));
         }
         Ok(json!({ "grant": self.issue_grant() }))
