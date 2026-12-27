@@ -369,7 +369,26 @@ fn log_failure(e: &tauri_plugin_updater::Error) {
     }
 }
 
-fn friendly(e: tauri_plugin_updater::Error) -> String {
+/// `other`: the host of an update server somebody set for this app instead of ours.
+fn friendly(e: tauri_plugin_updater::Error, other: Option<&str>) -> String {
+    use tauri_plugin_updater::Error as E;
+    match (e, other) {
+        (E::Reqwest(_) | E::Network(_), Some(host)) => tr!("errors.cant_reach_host", host = host),
+        (E::ReleaseNotFound, Some(host)) => tr!("errors.update_no_info_host", host = host),
+        (e, _) => friendly_ours(e),
+    }
+}
+
+/// The host of the first update server set in the settings, if it isn't ours.
+fn other_server(custom: &[Url]) -> Option<String> {
+    let url = custom.first()?;
+    match crate::errors::Asked::of(url.as_str())? {
+        crate::errors::Asked::Server { host, .. } => Some(host),
+        _ => None,
+    }
+}
+
+fn friendly_ours(e: tauri_plugin_updater::Error) -> String {
     use tauri_plugin_updater::Error as E;
     match e {
         E::Reqwest(_) | E::Network(_) => tr!("errors.update_unreachable"),
@@ -416,21 +435,23 @@ pub async fn check(app: &AppHandle, asked: bool) -> Result<(), String> {
     }
     emit(app);
     let mut quiet = false;
+    let custom = custom_endpoints(app);
+    let other = other_server(&custom);
+    let other = other.as_deref();
     let result = async {
         let mut builder = app.updater_builder().timeout(REQUEST_TIMEOUT);
-        let custom = custom_endpoints(app);
         if !custom.is_empty() {
-            builder = builder.endpoints(custom).map_err(friendly)?;
+            builder = builder.endpoints(custom).map_err(|e| friendly(e, other))?;
         }
         builder
             .build()
-            .map_err(friendly)?
+            .map_err(|e| friendly(e, other))?
             .check()
             .await
             .map_err(|e| {
                 log_failure(&e);
                 quiet = !asked && !shown_unasked(&e);
-                friendly(e)
+                friendly(e, other)
             })
     }
     .await;
@@ -559,7 +580,7 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         Ok(bytes) => bytes,
         Err(e) => {
             plog!("updates: download failed: {e}");
-            let message = friendly(e);
+            let message = friendly(e, other_server(&custom_endpoints(&app)).as_deref());
             with_state(|s| {
                 s.progress = None;
                 s.error = Some(message.clone());
@@ -606,7 +627,7 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         Err(e) => {
             plog!("updates: install failed: {e}");
             let _ = std::fs::remove_file(&marker);
-            let message = friendly(e);
+            let message = friendly(e, other_server(&custom_endpoints(&app)).as_deref());
             with_state(|s| {
                 s.installing = false;
                 s.error = Some(message.clone());
@@ -654,6 +675,25 @@ mod tests {
         assert!(!shown_unasked(&E::Network("offline".into())));
         assert!(shown_unasked(&E::MissingSignedVersion));
         assert!(shown_unasked(&E::TargetNotFound("windows-x86_64".into())));
+    }
+
+    #[test]
+    fn an_unusable_answer_is_ours_unless_somebody_set_another_update_server() {
+        use tauri_plugin_updater::Error as E;
+        let url = |u: &str| vec![Url::parse(u).unwrap()];
+        assert_eq!(friendly(E::ReleaseNotFound, None), tr!("errors.update_no_info"));
+        assert_eq!(other_server(&[]), None);
+        assert_eq!(other_server(&url("https://www.passyble.com/latest.json")), None);
+        let set = other_server(&url("https://updates.example.org/latest.json"));
+        assert_eq!(set.as_deref(), Some("updates.example.org"));
+        assert_eq!(
+            friendly(E::ReleaseNotFound, set.as_deref()),
+            tr!("errors.update_no_info_host", host = "updates.example.org")
+        );
+        assert_eq!(
+            friendly(E::Network("x".into()), set.as_deref()),
+            tr!("errors.cant_reach_host", host = "updates.example.org")
+        );
     }
 
     const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMyRTg4RTI1MUZDOTI1OTcKUldTWEpja2ZKWTdvTXZUN0luU3dDTFZoK1BsZ2M1SnJaZWdkaXVncmpiRTIzY0lPZmp5TmkyQnEK";

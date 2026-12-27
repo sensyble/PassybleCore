@@ -446,7 +446,7 @@ pub fn passkey_provider_open(page: String) -> Result<(), String> {
     let uri = match page.as_str() {
         "passkeys" => PASSKEY_SETTINGS_URI,
         "developers" => DEVELOPER_SETTINGS_URI,
-        _ => return Err(crate::i18n::tr!("errors.pp_unknown_page")),
+        _ => return Err(crate::errors::internal("settings page", &page)),
     };
     crate::platform::open_browser(uri)
 }

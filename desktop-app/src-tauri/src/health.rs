@@ -613,6 +613,7 @@ fn announce(app: &AppHandle, state: &JobState) {
 
 #[cfg(feature = "webdav")]
 fn range(prefix: &str) -> Res<String> {
+    let _asked = crate::errors::asking("https://api.pwnedpasswords.com");
     pass_core::hibp_range(prefix).map_err(|e| match e {
         pass_core::PassError::Network(m) => crate::errors::network(&m),
         other => crate::errors::friendly(other),

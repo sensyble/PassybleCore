@@ -404,6 +404,62 @@ pub fn languages() -> Value {
     )
 }
 
+/// pass-core's texts the windows tell apart to show whose side an error is on (`core:` in ui/error-sides.js).
+const CORE_SHOWN: &[&str] = &[
+    "account_key.invalid_salt",
+    "alias.cant_reach",
+    "alias.rate_limited",
+    "alias.server_error",
+    "alias.unexpected_answer",
+    "attachments.not_available",
+    "gdrive.kept_changing",
+    "gdrive.no_upload_session",
+    "gdrive.server_error",
+    "gdrive.unexpected_answer",
+    "gdrive.vault_gone",
+    "gdrive.vault_removed",
+    "merge.already_undone",
+    "net.busy",
+    "net.connection_lost",
+    "net.refused",
+    "net.server_error",
+    "net.too_large",
+    "net.unexpected_answer",
+    "pinning.cant_connect",
+    "pinning.tls_setup",
+    "server.cant_send_email",
+    "server.invalid_salt",
+    "server.invalid_vault_path",
+    "server.members_manager_only",
+    "server.no_devices_api",
+    "server.no_security_events",
+    "server.no_such_device",
+    "server.subscription_inactive",
+    "share.handover_stale",
+    "share.handover_sync_first",
+    "share.members_rollback",
+    "share.no_upload",
+    "share.old_copy_changed",
+    "share.old_copy_not_needed",
+    "share.pq_keys_missing",
+    "share.takeover_changed",
+    "share.takeover_not_needed",
+    "share.waiting_update",
+    "vault.no_item",
+    "vault.no_item_in_trash",
+    "vault.unsupported_version",
+    "webdav.kept_changing",
+    "webdav.no_etag",
+    "webdav.unexpected_304",
+];
+
+fn core_shown() -> Map<String, Value> {
+    CORE_SHOWN
+        .iter()
+        .filter_map(|key| Some((key.to_string(), Value::String(pass_core::core_message_text(key)?))))
+        .collect()
+}
+
 /// The windows' start-up call: active language, Settings choice, catalogs and language list.
 #[tauri::command]
 pub fn i18n_state() -> Value {
@@ -421,6 +477,7 @@ pub fn i18n_state() -> Value {
         // English is sent once: as the catalog, or as the fallback (ui/i18n.js).
         "source": if code == SOURCE { Value::Null } else { entries(SOURCE) },
         "languages": languages(),
+        "core": core_shown(),
     })
 }
 
@@ -615,6 +672,12 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_core_text_the_windows_tell_apart_exists() {
+        assert_eq!(core_shown().len(), CORE_SHOWN.len());
+        assert!(i18n_state()["core"]["net.connection_lost"].as_str().is_some_and(|t| t.starts_with("{action}: ")));
     }
 
     #[test]

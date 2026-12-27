@@ -222,6 +222,7 @@ mod imp {
         };
         let home = format!("{user}/{HOME}");
         let home_url = format!("{base}/dav/{home}.vault");
+        let _asked = crate::errors::asking(&home_url);
         let home_free = !listed(&home)
             && !pass_core::webdav_exists(pass_core::WebDavConfig {
                 url: home_url.clone(),
@@ -239,7 +240,7 @@ mod imp {
             let key = made["vault"].as_str().unwrap_or_default().to_string();
             let path = made["path"].as_str().unwrap_or_default().to_string();
             if key.is_empty() || !path.starts_with("/dav/") {
-                return Err(tr!("errors.generic"));
+                return Err(tr!("errors.teams_unexpected_answer"));
             }
             (key, format!("{base}{path}"))
         };

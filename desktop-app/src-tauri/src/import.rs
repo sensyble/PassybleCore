@@ -254,7 +254,7 @@ fn stage(app: &AppHandle, data: &[u8], source: &str) -> Res<Value> {
 fn parse_error(e: pass_core::PassError) -> String {
     match e {
         pass_core::PassError::InvalidInput(m) => capitalize(&m),
-        other => other.to_string(),
+        other => crate::errors::friendly(other),
     }
 }
 

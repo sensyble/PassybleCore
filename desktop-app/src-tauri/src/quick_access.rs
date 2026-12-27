@@ -56,7 +56,7 @@ fn known_use(what: &str) -> bool {
 #[tauri::command]
 pub fn quick_access_unlock(app: AppHandle, id: String, what: String) -> Result<(), String> {
     if !known_use(&what) {
-        return Err(crate::i18n::tr!("errors.unknown_field"));
+        return Err(crate::errors::internal("item field", &what));
     }
     popups::hide(&app, "quickaccess");
     thread::Builder::new()
@@ -80,7 +80,7 @@ pub fn quick_access_unlock(app: AppHandle, id: String, what: String) -> Result<(
             popups::show_quick_access(&app);
         })
         .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| crate::errors::internal("quick access", e))
 }
 
 #[tauri::command]

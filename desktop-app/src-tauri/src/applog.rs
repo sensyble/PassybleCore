@@ -110,13 +110,18 @@ fn timestamp(t: SystemTime) -> String {
 #[tauri::command]
 pub fn open_log_folder() -> Result<(), String> {
     let dir = dir();
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    let failed = |e: std::io::Error| {
+        crate::errors::logged(crate::i18n::tr!("errors.open_folder_failed"), "open the log folder", e)
+    };
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    fs::create_dir_all(&dir).map_err(failed)?;
     #[cfg(windows)]
     {
         let mut child = std::process::Command::new("explorer.exe")
             .arg(&dir)
             .spawn()
-            .map_err(|e| e.to_string())?;
+            .map_err(failed)?;
         std::thread::spawn(move || {
             let _ = child.wait();
         });
@@ -124,11 +129,15 @@ pub fn open_log_folder() -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        pass_macos::finder::reveal(&dir).map_err(|e| e.to_string())
+        pass_macos::finder::reveal(&dir).map_err(|e| {
+            crate::errors::logged(crate::i18n::tr!("errors.open_folder_failed"), "open the log folder", e)
+        })
     }
     #[cfg(target_os = "linux")]
     {
-        pass_linux::files::open(&dir).map_err(|e| e.to_string())
+        pass_linux::files::open(&dir).map_err(|e| {
+            crate::errors::logged(crate::i18n::tr!("errors.open_folder_failed"), "open the log folder", e)
+        })
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {

@@ -177,6 +177,7 @@ mod imp {
         let Some(a) = account(app)? else {
             return Ok(json!({ "signed_out": true }));
         };
+        let _asked = crate::errors::asking(&a.base);
         let s = pass_core::server_two_factor_status(a.base, a.user, a.token, a.pins)
             .map_err(|e| message(app, e))?;
         clear_signed_out(app);
@@ -195,6 +196,7 @@ mod imp {
             return Err(tr!("errors.enter_server_password"));
         }
         let a = require(app)?;
+        let _asked = crate::errors::asking(&a.base);
         let s = pass_core::server_two_factor_setup(a.base, a.user, a.token, password, a.pins)
             .map_err(|e| message(app, e))?;
         let (size, path) = qr_path(&s.otpauth_uri)?;
@@ -212,6 +214,7 @@ mod imp {
 
     pub fn confirm(app: &AppHandle, code: String) -> Res<Value> {
         let a = require(app)?;
+        let _asked = crate::errors::asking(&a.base);
         let codes = pass_core::server_two_factor_confirm(a.base, a.user, a.token, code, a.pins)
             .map_err(|e| message(app, e))?;
         Ok(json!({ "recovery_codes": codes }))
@@ -222,6 +225,7 @@ mod imp {
             return Err(tr!("errors.enter_server_password"));
         }
         let a = require(app)?;
+        let _asked = crate::errors::asking(&a.base);
         pass_core::server_two_factor_disable(a.base, a.user, a.token, password, code, a.pins)
             .map_err(|e| message(app, e))
     }
@@ -270,6 +274,7 @@ mod imp {
         let Some(a) = account(app)? else {
             return Ok(json!({ "signed_out": true }));
         };
+        let _asked = crate::errors::asking(&a.base);
         let events =
             pass_core::server_security_events(a.base, a.user, a.token, limit.min(200), a.pins)
                 .map_err(|e| message(app, e))?;

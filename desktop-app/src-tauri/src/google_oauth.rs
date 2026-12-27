@@ -405,11 +405,15 @@ impl Loopback {
                             &tr!("google.page_close_tab"),
                         ),
                     );
-                    return Err(AuthError::Failed(if cancelled {
-                        tr!("errors.google_cancelled_browser")
+                    return Err(if cancelled {
+                        AuthError::Cancelled
                     } else {
-                        crate::errors::logged(tr!("errors.google_failed"), "Google sign-in", error)
-                    }));
+                        AuthError::Failed(crate::errors::logged(
+                            tr!("errors.google_failed"),
+                            "Google sign-in",
+                            error,
+                        ))
+                    });
                 }
                 Callback::Code { .. } | Callback::Error { .. } => respond(
                     &mut stream,
@@ -456,6 +460,14 @@ struct TokenResponse {
 
 pub fn parse_token_response(status: u16, body: &str) -> Result<Tokens, AuthError> {
     let r: TokenResponse = serde_json::from_str(body).unwrap_or_default();
+    // Google's own trouble, whatever it calls it.
+    if status >= 500 {
+        return Err(AuthError::Failed(crate::errors::logged(
+            tr!("errors.google_http"),
+            "Google token endpoint",
+            format!("HTTP {status}"),
+        )));
+    }
     if let Some(error) = r.error.as_deref().filter(|e| !e.is_empty()) {
         return Err(match error {
             // Revoked, expired (Testing: 7 days), evicted, or a code already used.

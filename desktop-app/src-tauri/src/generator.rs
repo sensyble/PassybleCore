@@ -41,7 +41,7 @@ fn username_options(o: UsernameDto) -> Res<UsernameOptions> {
         "words" => UsernameKind::Words,
         "word_number" => UsernameKind::WordNumber,
         "characters" => UsernameKind::Characters,
-        _ => return Err(tr!("errors.generator_kind")),
+        _ => return Err(crate::errors::internal("generator", "unknown kind")),
     };
     Ok(UsernameOptions {
         kind,
@@ -65,7 +65,7 @@ pub fn generate_email(state: AppState_<'_>, kind: String, website: Option<String
     let (kind, missing) = match kind.as_str() {
         "plus" => (EmailKind::PlusAddress, saved.address.is_empty()),
         "catch_all" => (EmailKind::CatchAll, saved.domain.is_empty()),
-        _ => return Err(tr!("errors.generator_kind")),
+        _ => return Err(crate::errors::internal("generator", "unknown kind")),
     };
     if missing {
         return Err(tr!("errors.email_generator_not_set_up"));
@@ -80,7 +80,7 @@ pub fn generate_email(state: AppState_<'_>, kind: String, website: Option<String
 }
 
 fn service(id: &str) -> Res<AliasService> {
-    AliasService::from_id(id).ok_or_else(|| tr!("errors.alias_unknown_service"))
+    AliasService::from_id(id).ok_or_else(|| crate::errors::internal("alias service", id))
 }
 
 /// A new alias at the user's alias service (`None`: the default one). Network; `website` is sent

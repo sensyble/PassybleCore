@@ -368,6 +368,7 @@ fn sync_with_linked(
     let mut signed_out = false;
     let mut busy = false;
     let mut lapsed = false;
+    let _asked = webdav.as_ref().map(crate::errors::asking_vault);
     let mut webdav_sync = || {
         agent.sync().map_err(|e| {
             if pass_server && crate::account_vaults::is_vault_gone(&e) {
@@ -580,11 +581,11 @@ fn add_linked(
     linked: LinkedResults,
 ) {
     for (key, result) in linked {
-        let vault = configs
-            .iter()
-            .find(|c| c.key == key)
-            .map(|c| c.name.clone())
-            .unwrap_or(key);
+        let config = configs.iter().find(|c| c.key == key);
+        let _asked = config
+            .and_then(|c| c.webdav.as_ref())
+            .map(|w| crate::errors::asking(&w.url));
+        let vault = config.map(|c| c.name.clone()).unwrap_or(key);
         match result {
             Ok(Some(_)) => report.synced += 1,
             Ok(None) => {}

@@ -64,7 +64,7 @@ pub fn server_signin_link(link: String) -> Res<Value> {
                 None => m,
             }
         }
-        other => other.to_string(),
+        other => crate::errors::friendly(other),
     })?;
     // The code itself stays in the link (the UI passes the link back), not in this answer.
     Ok(json!({
@@ -294,7 +294,7 @@ pub(crate) mod imp {
             PassError::InvalidPassword => tr!("errors.wrong_sign_in"),
             PassError::CertificateChanged(_) => tr!("errors.certificate_link_mismatch"),
             PassError::Crypto(m) if crate::errors::core_says(&m, "server.unsafe_parameters") => {
-                tr!("errors.unsafe_parameters", detail = m)
+                tr!("errors.unsafe_parameters", detail = errors::inline(errors::sentence(&m)))
             }
             other => pass_err(other),
         }
@@ -304,6 +304,7 @@ pub(crate) mod imp {
     /// server's pin, fetched without trusting it, for the "Trust this server?" dialog.
     fn trust_step(server_url: &str) -> Res<Value> {
         let base = pass_core::normalize_server_url(server_url.to_string()).map_err(err)?;
+        let _asked = crate::errors::asking(&base);
         let pin = pass_core::fetch_server_pin(base.clone()).map_err(err)?;
         let host = WebDavSettings {
             url: base.clone(),
@@ -429,6 +430,7 @@ pub(crate) mod imp {
         pins: Vec<String>,
         otp: Option<String>,
     ) -> Res<Value> {
+        let _asked = crate::errors::asking(&server_url);
         let s = match pass_core::server_login_2fa(
             server_url.clone(),
             username,
@@ -465,6 +467,7 @@ pub(crate) mod imp {
         otp: Option<String>,
     ) -> Res<Value> {
         let mut s = session()?;
+        let _asked = crate::errors::asking(&s.server_url);
         check_new_master_password(&app_state(app), &new_password, &[s.username.clone()], false)?;
         if new_password == current {
             return Err(tr!("errors.choose_different_password"));
@@ -495,6 +498,7 @@ pub(crate) mod imp {
 
     pub fn previous(app: &AppHandle, previous: String, password: String) -> Res<Value> {
         let s = session()?;
+        let _asked = crate::errors::asking(&s.server_url);
         let config = s.webdav_config().map_err(|_| no_vault())?;
         let bytes = pass_core::webdav_download(config).map_err(err)?;
         let device_id = app_state(app).settings().device_id;
@@ -589,6 +593,7 @@ pub(crate) mod imp {
         let agent = state.require_agent()?;
         let vault = state.vault()?;
         let (id, webdav, token, base) = active_account(app)?;
+        let _asked = crate::errors::asking(&base);
         // 1. The current password must open this vault (nothing changes otherwise).
         if !vault.check_password(current.clone()).map_err(pass_err)? {
             return Err(tr!("errors.current_password_wrong"));
@@ -665,6 +670,7 @@ pub(crate) mod imp {
         let agent = state.require_agent()?;
         let vault = state.vault()?;
         let (id, webdav, token, base) = active_server(app)?;
+        let _asked = crate::errors::asking(&base);
         let wrong = || tr!("errors.not_server_password");
         // The server decides whether it is the account's password. A password change elsewhere
         // signed this device out (or it was signed out from a device list, or its token is gone):
@@ -772,6 +778,7 @@ pub(crate) mod imp {
         otp: Option<String>,
     ) -> Res<Value> {
         let parsed = pass_core::parse_server_link(link.trim()).map_err(err)?;
+        let _asked = crate::errors::asking(&parsed.server_url);
         let (Some(code), Some(_)) = (parsed.code.clone(), parsed.code_kind.clone()) else {
             return Err(tr!("errors.link_no_code"));
         };
@@ -813,6 +820,7 @@ pub(crate) mod imp {
         otp: Option<String>,
     ) -> Res<Value> {
         let parsed = pass_core::parse_server_link(link.trim()).map_err(err)?;
+        let _asked = crate::errors::asking(&parsed.server_url);
         let Some(kind) = parsed.code_kind.clone() else {
             return Err(tr!("errors.link_no_code"));
         };
@@ -933,6 +941,7 @@ pub(crate) mod imp {
 
     pub fn reset_hello(app: &AppHandle, vault_id: String, password: String) -> Res<Value> {
         let s = session()?;
+        let _asked = crate::errors::asking(&s.server_url);
         let state = app_state(app);
         let entry = state
             .settings()
@@ -955,6 +964,7 @@ pub(crate) mod imp {
 
     pub fn new_vault(app: &AppHandle, password: String) -> Res<Value> {
         let s = session()?;
+        let _asked = crate::errors::asking(&s.server_url);
         // The account's password (set with the reset link, which applied the master password
         // rule): only the old minimum here.
         check_master_password(&password)?;
@@ -993,17 +1003,12 @@ pub(crate) mod imp {
         user_or_email: String,
         pins: Vec<String>,
     ) -> Res<Value> {
+        let _asked = crate::errors::asking(&server_url);
         match pass_core::server_request_reset(server_url.clone(), user_or_email, pins.clone()) {
             Ok(()) => Ok(json!({ "sent": true })),
             Err(e) if untrusted(&e, &pins) => trust_step(&server_url),
-            Err(PassError::Network(m)) if !m.contains("://") && !m.contains("too many") => {
-                // The server's own explanation (no e-mail configured, rate limit).
-                let mut c = m.chars();
-                Err(match c.next() {
-                    Some(f) => format!("{}{}.", f.to_uppercase(), c.as_str()),
-                    None => m,
-                })
-            }
+            // The server's own explanation (an older one without e-mail sends only its text).
+            Err(PassError::Network(m)) if !errors::is_core_network(&m) => Err(errors::sentence(&m)),
             Err(e) => Err(err(e)),
         }
     }
@@ -1025,6 +1030,7 @@ pub(crate) mod imp {
         };
         let token = settings::webdav_password(vault_id, &webdav)
             .ok_or_else(|| tr!("errors.token_missing"))?;
+        let _asked = crate::errors::asking(&webdav.url);
         let config = pass_core::WebDavConfig {
             url: webdav.url.clone(),
             username: webdav.username.clone(),

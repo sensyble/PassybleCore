@@ -154,7 +154,7 @@ fn entry_of<'a>(vaults: &'a [Value], vault_id: &str) -> Res<&'a Value> {
     vaults
         .iter()
         .find(|v| v.get("vault_id").and_then(Value::as_str) == Some(vault_id))
-        .ok_or_else(|| tr!("errors.teams_service_refused", code = "not_found"))
+        .ok_or_else(|| tr!("errors.teams_vault_gone"))
 }
 
 /// The service's own id (`shv_...`) of an entry: its routes find a vault by it, not by `vault_id`.
@@ -593,7 +593,11 @@ fn not_invited(answer: &Value) -> Option<String> {
         Some("invited") => tr!("admin.csv_state_invited"),
         Some("invalid_email") => tr!("errors.teams_bad_email"),
         Some("unknown_department") => tr!("admin.csv_state_no_department"),
-        other => tr!("errors.teams_service_refused", code = other.unwrap_or("not_invited")),
+        other => crate::errors::logged(
+            tr!("errors.our_service_refused"),
+            "teams: not invited",
+            other.unwrap_or("no reason"),
+        ),
     })
 }
 

@@ -328,7 +328,7 @@ impl Loopback {
                 return Err(AuthError::Cancelled);
             }
             if Instant::now() >= deadline {
-                return Err(AuthError::Failed(tr!("errors.account_too_long")));
+                return Err(AuthError::Failed(tr!("errors.account_code_expired")));
             }
             let mut stream = match self.listener.accept() {
                 Ok((stream, _)) => stream,
@@ -425,6 +425,11 @@ pub fn parse_tokens(answer: &Answer) -> Result<Tokens, AuthError> {
         return Err(match code.as_str() {
             "invalid_grant" => AuthError::SignInAgain,
             "too_many_requests" => AuthError::Failed(tr!("errors.too_many_attempts")),
+            _ if answer.status >= 500 => AuthError::Failed(crate::errors::logged(
+                tr!("errors.our_service_problem"),
+                "account token endpoint",
+                format!("HTTP {}", answer.status),
+            )),
             _ => AuthError::Failed(crate::errors::logged(
                 tr!("errors.account_failed"),
                 "account token endpoint",
@@ -435,7 +440,7 @@ pub fn parse_tokens(answer: &Answer) -> Result<Tokens, AuthError> {
     let access = t.access_token.filter(|a| !a.is_empty());
     let refresh = t.refresh_token.filter(|r| !r.is_empty());
     let (Some(access), Some(refresh)) = (access, refresh) else {
-        return Err(AuthError::Failed(tr!("errors.account_failed")));
+        return Err(AuthError::Failed(tr!("errors.teams_unexpected_answer")));
     };
     let account = t.account.unwrap_or_default();
     Ok(Tokens {

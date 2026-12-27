@@ -55,6 +55,11 @@ pub(crate) fn pass_err(e: PassError) -> String {
     crate::errors::friendly(e)
 }
 
+/// A window asked for a field this item doesn't have: a mistake of the app.
+fn unknown_field() -> String {
+    crate::errors::internal("item field", "no such field")
+}
+
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1089,6 +1094,7 @@ pub(crate) fn restore_from_remote(
         password: secret.clone(),
         pins: webdav.pins.clone(),
     };
+    let _asked = crate::errors::asking_vault(&webdav);
     let bytes = pass_core::webdav_download(config).map_err(pass_err)?;
     let device_id = app_state(app).settings().device_id;
     pass_core::Vault::unlock(bytes.clone(), password.to_string(), device_id).map_err(pass_err)?;
@@ -1422,7 +1428,7 @@ pub fn item_secret(state: AppState_<'_>, id: String, field: String) -> Res<Strin
     let (vault_ref, vault) = vault_of(&state, &id, false)?;
     revealable(&vault_ref)?;
     let item = vault.get(id).ok_or_else(|| tr!("errors.item_not_found"))?;
-    secret_of(&item, &field)?.ok_or_else(|| tr!("errors.unknown_field"))
+    secret_of(&item, &field)?.ok_or_else(unknown_field)
 }
 
 /// The QR code that joins Wi-Fi item `id`'s network (its `WIFI:` text, password included), for
@@ -1435,7 +1441,7 @@ pub fn wifi_qr(state: AppState_<'_>, id: String) -> Res<Value> {
     revealable(&vault_ref)?;
     let item = vault.get(id).ok_or_else(|| tr!("errors.item_not_found"))?;
     if item.kind != ItemKind::Wifi {
-        return Err(tr!("errors.unknown_field"));
+        return Err(unknown_field());
     }
     let text = pass_core::wifi_qr_payload(item).ok_or_else(|| tr!("errors.wifi_no_network"))?;
     let qr = wifi_qr_rows(text).ok_or_else(|| tr!("errors.wifi_qr_too_long"))?;
@@ -1472,7 +1478,7 @@ fn secret_of(item: &Item, field: &str) -> Res<Option<String>> {
         _ => {
             if let Some(name) = field.strip_prefix("identity.") {
                 let identity = item.identity.clone().unwrap_or_default();
-                let value = serde_json::to_value(&identity).map_err(|e| e.to_string())?;
+                let value = serde_json::to_value(&identity).map_err(|e| crate::errors::internal("identity", e))?;
                 match name {
                     "full_name" => identity.full_name(),
                     "address" => address_text(&identity),
@@ -1483,7 +1489,7 @@ fn secret_of(item: &Item, field: &str) -> Res<Option<String>> {
                         .to_string(),
                 }
             } else if let Some(index) = field.strip_prefix("field.") {
-                let index: usize = index.parse().map_err(|_| tr!("errors.unknown_field"))?;
+                let index: usize = index.parse().map_err(|_| unknown_field())?;
                 // The index into the fields the window lists ([`ItemDto`] leaves the AI tools mark
                 // out, wherever another app put it).
                 item.fields
@@ -1554,7 +1560,7 @@ fn address_text(i: &IdentityData) -> String {
 #[tauri::command]
 pub fn open_item_url(state: AppState_<'_>, id: String, field: String) -> Res<()> {
     let url = if let Some(index) = field.strip_prefix("url.") {
-        let index: usize = index.parse().map_err(|_| tr!("errors.unknown_field"))?;
+        let index: usize = index.parse().map_err(|_| unknown_field())?;
         match listing(&state, false)? {
             l @ (Listing::Unlocked(_) | Listing::Locked(_)) => l.summary(&id).map(|(_, s)| s.urls),
         }
@@ -1567,9 +1573,9 @@ pub fn open_item_url(state: AppState_<'_>, id: String, field: String) -> Res<()>
             .vault()?
             .get(id)
             .ok_or_else(|| tr!("errors.item_not_found"))?;
-        secret_of(&item, &field)?.ok_or_else(|| tr!("errors.unknown_field"))?
+        secret_of(&item, &field)?.ok_or_else(unknown_field)?
     } else {
-        return Err(tr!("errors.unknown_field"));
+        return Err(unknown_field());
     };
     let url = web_address(&url).ok_or_else(|| tr!("errors.not_web_address"))?;
     platform::open_browser(&url)
@@ -2359,7 +2365,7 @@ pub fn copy_field(state: AppState_<'_>, id: String, field: String) -> Res<()> {
             .as_str()
             .unwrap_or_default()
             .to_string(),
-        other => secret_of(&item, other)?.ok_or_else(|| tr!("errors.unknown_field"))?,
+        other => secret_of(&item, other)?.ok_or_else(unknown_field)?,
     };
     if value.is_empty() {
         return Err(tr!("errors.nothing_to_copy"));

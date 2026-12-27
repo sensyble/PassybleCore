@@ -258,7 +258,8 @@ fn loopback_reports_a_refusal() {
     let err = loopback
         .wait_for_code("st", Duration::from_secs(10), &AtomicBool::new(false))
         .unwrap_err();
-    assert!(matches!(&err, AuthError::Failed(m) if m.contains("cancelled in the browser")));
+    // They cancelled: nothing is said about it.
+    assert!(matches!(&err, AuthError::Cancelled));
     assert!(browser.join().unwrap().contains("Sign-in cancelled"));
 }
 
@@ -313,14 +314,14 @@ fn token_responses() {
     );
     assert!(matches!(
         parse_token_response(401, r#"{"error":"invalid_client","error_description":"Unauthorized"}"#),
-        Err(AuthError::Failed(m)) if m == "Google sign-in isn't working in Passyble right now. Try again later, or back up your vault another way."
+        Err(AuthError::Failed(m)) if m == tr!("errors.google_client_rejected")
     ));
     assert!(matches!(
         parse_token_response(400, r#"{"error":"invalid_request","error_description":"Missing code verifier."}"#),
         Err(AuthError::Failed(m)) if m == "Google sign-in didn't work. Try again."
     ));
     assert!(
-        matches!(parse_token_response(502, "<html>bad gateway</html>"), Err(AuthError::Failed(m)) if m == "Google sign-in didn't work. Try again in a moment.")
+        matches!(parse_token_response(502, "<html>bad gateway</html>"), Err(AuthError::Failed(m)) if m == tr!("errors.google_http"))
     );
     assert!(matches!(
         parse_token_response(200, "{}"),
@@ -445,7 +446,7 @@ fn unreachable_token_endpoint_is_plain_language() {
     };
     let err = refresh(&ep, &client(), "r").unwrap_err();
     assert!(
-        matches!(&err, AuthError::Failed(m) if m.starts_with("Can't reach 127.0.0.1:")),
+        matches!(&err, AuthError::Failed(m) if m.starts_with("Passyble can't reach 127.0.0.1:")),
         "{err:?}"
     );
 }

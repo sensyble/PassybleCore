@@ -568,7 +568,7 @@ pub fn unlock_attempt(
                     let _ = fs::remove_file(&file);
                     tr!("errors.hello_key_stale")
                 }
-                other => other.to_string(),
+                other => crate::errors::friendly(other),
             },
         })?;
     if let Some(migrated) = &opened.migrated {

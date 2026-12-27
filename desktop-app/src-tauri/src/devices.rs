@@ -105,6 +105,7 @@ mod imp {
 
     pub fn list(app: &AppHandle) -> Res<Value> {
         let (_, webdav, token, base) = active_server(app)?;
+        let _asked = crate::errors::asking(&base);
         let Some(token) = token else {
             mark_signed_out(app);
             return Ok(json!({ "signed_out": true }));
@@ -137,6 +138,7 @@ mod imp {
 
     pub fn sign_out(app: &AppHandle, device_id: String) -> Res<Value> {
         let (id, webdav, token, base) = active_server(app)?;
+        let _asked = crate::errors::asking(&base);
         let token = token.ok_or_else(signed_out_text)?;
         let refused = |e: PassError| {
             if is_signed_out(&e) {
@@ -203,10 +205,10 @@ mod tests {
     fn refused_tokens_are_signed_out() {
         // Core/core/src/server.rs (account API) and Core/core/src/webdav.rs (vault file).
         assert!(is_signed_out(&PassError::Network(
-            "devices: authentication failed (the device was revoked or signed out)".into()
+            "devices: the server doesn't accept this device anymore. It was signed out or removed there. Sign in again".into()
         )));
         assert!(is_signed_out(&PassError::Network(
-            "sync: authentication failed".into()
+            "sync: the server didn't accept this sign-in. The username or password is wrong, or this device was signed out".into()
         )));
         assert!(!is_signed_out(&PassError::InvalidPassword));
         assert!(!is_signed_out(&PassError::Network(

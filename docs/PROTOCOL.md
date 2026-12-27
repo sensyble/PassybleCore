@@ -2177,8 +2177,8 @@ on items and `status.vaults`) with attached files their storage wouldn't take at
 `reason`: `server_too_old`, `storage_full`, `too_large`, `offline`, `not_on_this_device` or `failed`; `message`: the same
 in words. The passwords synced. `sync-status` is sent when it changes.
 Errors from every command are plain sentences with what to do next (`Core/desktop-app/src-tauri/src/errors.rs`):
-"Can't reach <host>. Check the address…", "Too many attempts. Wait N minutes…", "The server's certificate
-changed…", "Wrong master password. Check Caps Lock…".
+"Passyble can't reach <host>…", "Too many tries in a short time. Wait N minutes…", "The server's certificate
+changed…", "The password you entered doesn't open this vault…". A cancelled sign-in rejects with `cancelled`.
 
 Errors are plain strings (`"The vault is locked"`, the parser's message, …).
 

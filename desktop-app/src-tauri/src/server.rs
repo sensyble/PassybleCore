@@ -35,7 +35,7 @@ fn parse(link: &str) -> Res<PairingLink> {
     }
     parse_pairing_link(link).map_err(|e| match e {
         pass_core::PassError::InvalidInput(m) => format!("{}.", capitalize(&m)),
-        other => other.to_string(),
+        other => crate::errors::friendly(other),
     })
 }
 
@@ -63,7 +63,7 @@ fn pick_link(texts: Vec<String>) -> Res<String> {
 fn qr_error(e: pass_core::PassError) -> String {
     match e {
         pass_core::PassError::InvalidInput(m) => format!("{}.", capitalize(&m)),
-        other => other.to_string(),
+        other => crate::errors::friendly(other),
     }
 }
 
@@ -212,6 +212,7 @@ mod imp {
     }
 
     pub fn exists(link: &PairingLink) -> Res<bool> {
+        let _asked = crate::errors::asking(&link.url);
         pass_core::webdav_exists(link.webdav_config()).map_err(connect_err)
     }
 
@@ -223,6 +224,7 @@ mod imp {
         password: &str,
         name: Option<String>,
     ) -> Res<Value> {
+        let _asked = crate::errors::asking(&link.url);
         let exists = exists(link)?;
         let webdav = settings_for(link);
         if exists {
@@ -251,6 +253,7 @@ mod imp {
     }
 
     pub fn use_for_vault(app: &AppHandle, link: &PairingLink) -> Res<Value> {
+        let _asked = crate::errors::asking(&link.url);
         let state = app_state(app);
         let agent = state.require_agent()?;
         let vault = state.vault()?;

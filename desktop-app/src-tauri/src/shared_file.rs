@@ -37,11 +37,16 @@ fn call(webdav: &WebDavConfig, method: &str) -> Result<ureq::Request, String> {
 
 /// The host's own trouble in plain words; never the URL's path or the login.
 #[cfg(feature = "webdav")]
-fn refused(e: ureq::Error) -> String {
+fn refused(e: ureq::Error, webdav: &WebDavConfig) -> String {
+    let asked = crate::errors::Asked::of(&webdav.url);
     match e {
         ureq::Error::Status(status, _) => {
             crate::applog::plog!("teams: the vault's file server answered {status}");
-            tr!("errors.teams_unexpected_answer")
+            match asked {
+                Some(asked) if status >= 500 => asked.problem(),
+                Some(asked) => asked.refused(),
+                None => tr!("errors.server_problem"),
+            }
         }
         ureq::Error::Transport(t) => crate::errors::network(&t.to_string()),
     }
@@ -51,10 +56,11 @@ fn refused(e: ureq::Error) -> String {
 #[cfg(feature = "webdav")]
 pub fn read(webdav: &WebDavConfig) -> Result<File, String> {
     use std::io::Read;
-    let response = call(webdav, "GET")?.set("Cache-Control", "no-cache").call().map_err(refused)?;
+    let response = call(webdav, "GET")?.set("Cache-Control", "no-cache").call().map_err(|e| refused(e, webdav))?;
     let etag = response.header("ETag").map(|t| t.trim().to_string()).unwrap_or_default();
     if etag.is_empty() || etag.starts_with("W/") {
-        return Err(tr!("errors.teams_unexpected_answer"));
+        let asked = crate::errors::Asked::of(&webdav.url);
+        return Err(asked.map_or_else(|| tr!("errors.server_problem"), |a| a.unreadable()));
     }
     let mut bytes = Vec::new();
     pass_core::Paced::new(response.into_reader())
@@ -73,7 +79,7 @@ pub fn replace(webdav: &WebDavConfig, bytes: &[u8], etag: &str) -> Result<Put, S
     match pass_core::send_paced(request, bytes) {
         Ok(_) => Ok(Put::Stored),
         Err(ureq::Error::Status(412, _)) => Ok(Put::Changed),
-        Err(e) => Err(refused(e)),
+        Err(e) => Err(refused(e, webdav)),
     }
 }
 

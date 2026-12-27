@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use crate::errors::Asked;
+
 /// Answers are small JSON documents; a vault file never comes through here.
 const MAX_ANSWER: u64 = 4 * 1024 * 1024;
 
@@ -99,7 +101,7 @@ impl ApiError {
                 Some(n) => tr!("errors.teams_vault_limit_n", limit = n),
                 None => tr!("errors.teams_vault_limit"),
             },
-            ApiError::Refused { code, message, .. } => match known_code_text(code) {
+            ApiError::Refused { code, message, status, .. } => match known_code_text(code) {
                 Some(text) => text,
                 None => {
                     let line: String = message
@@ -111,7 +113,8 @@ impl ApiError {
                         .take(300)
                         .collect();
                     if line.trim().is_empty() {
-                        tr!("errors.teams_service_refused", code = code)
+                        crate::applog::plog!("teams api: refused: {status} {code}");
+                        whose_words(&Asked::Ours, *status)
                     } else {
                         line.trim().to_string()
                     }
@@ -154,13 +157,35 @@ fn known_code_text(code: &str) -> Option<String> {
     })
 }
 
+/// A refusal without words of its own, by who runs the service: its trouble (5xx), too many requests, or a no.
+fn whose_words(asked: &Asked, status: u16) -> String {
+    match status {
+        500..=599 => asked.problem(),
+        408 | 429 => asked.busy(),
+        _ => asked.refused(),
+    }
+}
+
+/// An answer of the account service.
 pub fn parse_answer(answer: &Answer) -> Result<Value, ApiError> {
+    parse_answer_of(answer, &Asked::Ours)
+}
+
+/// The words of a refusal the service explains itself. Its own trouble (5xx) counts only with a code that says what it
+/// is (read-only maintenance, no e-mail): anything else is a crash or a proxy's page.
+fn own_words(status: u16, code: &str, message: String) -> Option<String> {
+    let message = message.trim();
+    let crash = status >= 500 && matches!(code, "" | "internal" | "internal_error" | "server_error");
+    (!crash && !message.is_empty() && !message.starts_with(['<', '{'])).then(|| message.to_string())
+}
+
+/// An answer of the service `asked`.
+pub(crate) fn parse_answer_of(answer: &Answer, asked: &Asked) -> Result<Value, ApiError> {
     if (200..300).contains(&answer.status) {
         if answer.body.trim().is_empty() {
             return Ok(Value::Null);
         }
-        return serde_json::from_str(&answer.body)
-            .map_err(|_| ApiError::Unexpected(crate::i18n::tr!("errors.teams_unexpected_answer")));
+        return serde_json::from_str(&answer.body).map_err(|_| ApiError::Unexpected(asked.unreadable()));
     }
     let json: Option<Value> = serde_json::from_str(&answer.body).ok();
     let field = |name: &str| {
@@ -196,6 +221,10 @@ pub fn parse_answer(answer: &Answer) -> Result<Value, ApiError> {
         format!("api.http_{}", answer.status)
     } else {
         format!("api.{code}")
+    });
+    let message = own_words(answer.status, &code, message).unwrap_or_else(|| {
+        crate::applog::plog!("teams api: refused: {} {code}", answer.status);
+        whose_words(asked, answer.status)
     });
     Err(ApiError::Refused {
         status: answer.status,
@@ -392,6 +421,7 @@ pub(crate) fn file_agent(pins: &[String]) -> Result<ureq::Agent, ApiError> {
 impl Transport for UreqTransport {
     fn send(&self, request: &Request) -> Result<Answer, ApiError> {
         use std::io::Read;
+        let _asked = crate::errors::asking(&request.url);
         let file = request.body.as_ref().is_some_and(|(_, b)| b.len() > FILE_BODY);
         let mut builder = agent_builder(file);
         let pins: Vec<String> = request
@@ -642,13 +672,25 @@ impl<'a> ServerApi<'a> {
         }
     }
 
+    fn asked(&self) -> Asked {
+        Asked::of(&self.base).unwrap_or(Asked::Ours)
+    }
+
     fn call(
         &self,
         method: &'static str,
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, ApiError> {
-        parse_answer(&self.transport.send(&self.request(method, path, body))?)
+        parse_answer_of(&self.transport.send(&self.request(method, path, body))?, &self.asked())
+    }
+
+    /// `answer` read by [`typed`] or [`info_features`]: one that can't be read is this server's, not ours.
+    fn read<T>(&self, answer: Result<T, ApiError>) -> Result<T, ApiError> {
+        answer.map_err(|e| match e {
+            ApiError::Unexpected(_) => ApiError::Unexpected(self.asked().unreadable()),
+            e => e,
+        })
     }
 
     fn vault_path(owner_vault: &str) -> String {
@@ -657,12 +699,12 @@ impl<'a> ServerApi<'a> {
     }
 
     pub fn whoami(&self) -> Result<Whoami, ApiError> {
-        typed(self.call("GET", "/api/v1/whoami", None)?)
+        self.read(typed(self.call("GET", "/api/v1/whoami", None)?))
     }
 
     /// `GET /api/v1/info` `features` (`create_vault`, `max_owned_vaults`, ...).
     pub fn features(&self) -> Result<Value, ApiError> {
-        info_features(self.call("GET", "/api/v1/info", None)?)
+        self.read(info_features(self.call("GET", "/api/v1/info", None)?))
     }
 
     /// A new vault owned by this account, `<user>/<name>`: `kind` `department` or
@@ -691,19 +733,19 @@ impl<'a> ServerApi<'a> {
     }
 
     pub fn notifications(&self, since: i64) -> Result<ServerNotifications, ApiError> {
-        typed(self.call(
+        self.read(typed(self.call(
             "GET",
             &format!("/api/v1/notifications?since={}", since.max(0)),
             None,
-        )?)
+        )?))
     }
 
     pub fn user_keys(&self, user: &str) -> Result<StoredKeys, ApiError> {
-        typed(self.call(
+        self.read(typed(self.call(
             "GET",
             &format!("/api/v1/users/{}/keys", segment(user)),
             None,
-        )?)
+        )?))
     }
 
     /// [`publish`] for this account (`account` must be the server user name).
@@ -1581,6 +1623,7 @@ impl<'a> AccountApi<'a> {
     fn download(&self, path: &str) -> Result<Vec<u8>, ApiError> {
         use std::io::Read;
         let url = format!("{}/v1{path}", self.base);
+        let _asked = crate::errors::asking(&url);
         let response = agent_builder(true)
             .build()
             .get(&url)
@@ -2164,6 +2207,21 @@ pub(crate) mod tests {
                 ..Answer::default()
             }),
             Ok(Value::Null)
+        );
+        // Its own trouble has whose side it is on, never a proxy's page or a number; a 503 that explains itself is kept.
+        let down = |body: &str, code: Option<&str>| Answer { status: 503, error_code: code.map(str::to_string), body: body.into() };
+        let ours = parse_answer(&down("<html>503 Service Unavailable</html>", None)).unwrap_err();
+        assert_eq!(ours.message(), crate::i18n::tr!("errors.our_service_problem"));
+        let nas = Asked::of("https://nas.home/").unwrap();
+        let theirs = parse_answer_of(&down("Service Unavailable", Some("internal_error")), &nas).unwrap_err();
+        assert_eq!(theirs.message(), crate::i18n::tr!("errors.server_problem_host", host = "nas.home"));
+        let said = parse_answer_of(&down("Read-only until 10:00.", Some("maintenance")), &nas).unwrap_err();
+        assert_eq!(said.message(), "Read-only until 10:00.");
+        let unread = Answer { status: 200, error_code: None, body: "<html>".into() };
+        assert_eq!(parse_answer(&unread).unwrap_err().message(), crate::i18n::tr!("errors.teams_unexpected_answer"));
+        assert_eq!(
+            parse_answer_of(&unread, &nas).unwrap_err().message(),
+            crate::i18n::tr!("errors.server_answer_host", host = "nas.home")
         );
         // A strange code can't inject anything into a text.
         let odd = Answer {
