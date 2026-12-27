@@ -10,13 +10,16 @@
 let locale = "en";
 let catalog = {};
 let source = {};
+// pass-core's texts the windows tell apart (error-sides.js), in the active language: `{ key: text }`.
+let core = {};
 let languages = [];
 let preference = null;
 let pluralRules = null;
 const warned = new Set();
 
-/** Applies a catalog: `active` for `code`, `english` the source used for anything missing. */
-export function setCatalog(code, active, english = active) {
+/** Applies a catalog: `active` for `code`, `english` the source used for anything missing, `coreTexts` pass-core's. */
+export function setCatalog(code, active, english = active, coreTexts = {}) {
+  core = coreTexts || {};
   locale = code || "en";
   catalog = active || {};
   source = english || {};
@@ -59,6 +62,20 @@ function entry(key, want) {
   if (typeof own === "string" || isPlural(own)) return own;
   if (typeof en === "string" || isPlural(en)) return en;
   return null;
+}
+
+/** The active catalog, to tell whether something made from it is still current. */
+export const activeCatalog = () => catalog;
+
+/** The text of `key` as the catalog has it, placeholders and all: every form of a plural. `core:` keys are pass-core's. */
+export function templatesOf(key) {
+  if (key.startsWith("core:")) {
+    const own = core[key.slice(5)];
+    return typeof own === "string" ? [own] : [];
+  }
+  const v = entry(key, "string");
+  if (typeof v === "string") return [v];
+  return isPlural(v) ? Object.values(v) : [];
 }
 
 function fill(text, params) {
@@ -180,7 +197,7 @@ async function load() {
       languages = state.languages || [];
       preference = state.preference || null;
       // English comes once: `source` is null when English is the active catalog.
-      setCatalog(state.locale, state.catalog, state.source || state.catalog);
+      setCatalog(state.locale, state.catalog, state.source || state.catalog, state.core);
     } catch (e) {
       console.error("i18n: could not load the catalogs", e);
     }

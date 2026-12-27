@@ -6,7 +6,7 @@
 // reviewed as groups with a "Merge" switch and, when passwords differ, which one to keep. Find duplicates (here and in
 // the rail's "..." menu) shows the same review for logins saved twice and for authenticator codes that belong to a login.
 
-import { agoText, avatar, confirmDiscard, copyToast, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, passwordField, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { agoText, avatar, confirmDiscard, copyToast, errorBanner, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, mount, passwordField, settingsRow, showError, t, tn, toast, withShortcut } from "../lib.js";
 
 /** Where passwords and codes may be now, most asked first: `[id, name, how to get a file out of it]`. */
 export const SOURCES = [
@@ -312,7 +312,7 @@ export class ImportView {
       placeholder: "otpauth-migration://offline?data=…\notpauth://totp/…",
       "aria-label": t("import.export_links"),
     });
-    this.message = h("div", { class: "col" }, error ? h("div", { class: "banner error", text: error }) : null);
+    this.message = h("div", { class: "col" }, error ? errorBanner(error) : null);
     this.leftOut = [];
     this.steps = h("div", { class: "col import-steps", "aria-live": "polite" });
     this.tiles = SOURCES.map(([id, name]) => h("button", {
@@ -372,7 +372,7 @@ export class ImportView {
       await fn();
     } catch (e) {
       if (this.destroyed) toast(errorText(e), "error");
-      else mount(this.message, h("div", { class: "banner error", text: errorText(e) }));
+      else mount(this.message, errorBanner(e));
     } finally {
       this.busy = false;
     }
@@ -421,7 +421,7 @@ export class ImportView {
             const name = await invoke("import_key_file");
             if (name != null) { keyName.textContent = name; removeKey.hidden = false; }
           } catch (err) {
-            error.textContent = errorText(err);
+            showError(error, err);
           }
         },
       },
@@ -448,7 +448,7 @@ export class ImportView {
                   pw.reset();
                   if (!this.destroyed) this.renderPreview(r);
                 } catch (err) {
-                  error.textContent = errorText(err);
+                  showError(error, err);
                   pw.input.select();
                 } finally {
                   submit.disabled = false;

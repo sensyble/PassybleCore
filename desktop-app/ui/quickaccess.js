@@ -4,7 +4,7 @@
 // passes through this window), Ctrl+O opens the item in the main window (Cmd on a Mac). Other kinds
 // open in the main window on Enter. Closes when it loses focus, like a launcher.
 
-import { emptyNote, errorText, escapeHides, h, icon, invoke, isLockedError, keyLabel, listen, mount, t, tn, tx } from "./lib.js";
+import { emptyNote, errorText, escapeHides, h, icon, invoke, isLockedError, isRed, keyLabel, listen, mount, t, tn, tx } from "./lib.js";
 import { isMac } from "./platform.js";
 import { itemAvatar, watchIcons } from "./siteicons.js";
 import { quickAccessKey, quickAccessRows } from "./views/quickaccess-model.js";
@@ -68,7 +68,9 @@ function close() {
   invoke("hide_window");
 }
 
+/** An error that is nobody's fault, or only says that there is nothing to copy, isn't red. */
 function say(text, kind = "") {
+  if (kind === "error" && !isRed(text)) kind = "";
   status.className = `qa-status ${kind}`.trim();
   status.textContent = text || "";
 }

@@ -4,7 +4,7 @@
 // vault's passwords or the new master password. The request's code shows big: the member reads it to the admin on a
 // call, and the admin types it to approve.
 
-import { errorText, h, holdDialog, icon, invoke, modal, mount, t, toast } from "../lib.js";
+import { h, holdDialog, icon, invoke, modal, mount, showError, t, toast } from "../lib.js";
 import { newPasswordFields } from "./signin.js";
 import { afterPasswordChange } from "./password-change.js";
 import { requestCodeBox } from "./teams-dialogs.js";
@@ -50,7 +50,7 @@ export function openAdminRecoveryDialog(status, { onUnlocked = () => {} } = {}) 
               saveRequest("vault", me, pending);
               finishStep();
             } catch (err) {
-              error.textContent = errorText(err);
+              showError(error, err);
               send.disabled = false;
             } finally {
               holdDialog(m.box, false);
@@ -92,7 +92,7 @@ export function openAdminRecoveryDialog(status, { onUnlocked = () => {} } = {}) 
               afterPasswordChange(r);
             } catch (err) {
               step = "finish";
-              error.textContent = errorText(err);
+              showError(error, err);
               go.disabled = false;
             } finally {
               holdDialog(m.box, false);

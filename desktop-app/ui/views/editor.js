@@ -7,7 +7,7 @@
 // Up front only what the item is; the rest sits under "More details" (closed for a new item, see `detailsOpen`).
 // A login's password is checked as typed (`password_check`, on this PC only); it only warns, saving is never blocked.
 
-import { askSave, clearErrorOnEdit, confirmDialog, copyToast, dialogHead, errorText, expiryText, formatCode, formatDate, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, markInvalid, modal, mount, pressEscape, t, toast, tx } from "../lib.js";
+import { askSave, clearErrorOnEdit, confirmDialog, copyToast, dialogHead, errorText, expiryText, formatCode, formatDate, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, markInvalid, modal, mount, pressEscape, showError, t, toast, tx } from "../lib.js";
 import { errorCode } from "./account-keys-model.js";
 import { generatorControls, generatorOptions, saveGeneratorOptions, usernamePanel } from "./generator.js";
 import { siteOf } from "./generator-model.js";
@@ -1082,7 +1082,7 @@ export class Editor {
         this.useSshKey(found);
         toast(t("typed.ssh_imported"));
       } catch (e) {
-        error.textContent = errorText(e);
+        showError(error, e);
       } finally {
         busy = false;
         ok.disabled = false;
@@ -1118,7 +1118,7 @@ export class Editor {
         this.useSshKey(made);
         toast(t("typed.ssh_generated"));
       } catch (e) {
-        error.textContent = errorText(e);
+        showError(error, e);
         ok.disabled = false;
       }
     };
@@ -1135,7 +1135,7 @@ export class Editor {
   copySshPublic() {
     const text = String(this.typedValues["ssh_key.public_key"] || "").trim();
     if (!text) return;
-    invoke("copy_secret", { text }).then(() => copyToast(t("vault.copied_label", { label: t("typed.public_key") }))).catch((e) => { this.error.textContent = errorText(e); });
+    invoke("copy_secret", { text }).then(() => copyToast(t("vault.copied_label", { label: t("typed.public_key") }))).catch((e) => { showError(this.error, e); });
   }
 
   /** "Export private key": an OpenSSH key file, protected by a passphrase if one is typed, saved where the user picks. */
@@ -1155,7 +1155,7 @@ export class Editor {
         dialog.close();
         if (path) toast(t("typed.ssh_exported"));
       } catch (e) {
-        error.textContent = errorText(e);
+        showError(error, e);
         ok.disabled = false;
       }
     };
@@ -1274,7 +1274,7 @@ export class Editor {
     try {
       pw = await invoke("generate_password", { options });
     } catch (e) {
-      this.error.textContent = errorText(e);
+      showError(this.error, e);
       return;
     }
     if (n !== this.genSeq || !this.password.isConnected) return;
@@ -1761,7 +1761,7 @@ export class Editor {
       this.hooks.onSaved(saved, { addFile });
       return true;
     } catch (e) {
-      this.error.textContent = errorText(e);
+      showError(this.error, e);
       return false;
     } finally {
       this.saving = false;

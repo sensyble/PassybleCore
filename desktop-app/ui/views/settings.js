@@ -5,7 +5,7 @@
 // Every change applies at once (`applyNow`), the vault's name when its field is left. Only what has to be complete
 // before it can work, the WebDAV account and the developer extension IDs, has a Save button, right under its fields.
 
-import { agoText, clearErrorOnEdit, confirmDialog, emptyNote, errorText, formatNumber, h, icon, iconButton, infoTip, invoke, keyLabel, mount, passwordField, sensybleCredit, settingsGroup, settingsRow, t, tn, toast, withoutStop, withShortcut } from "../lib.js";
+import { agoText, clearErrorOnEdit, confirmDialog, emptyNote, errorBanner, errorText, formatNumber, h, icon, iconButton, infoTip, invoke, isRed, keyLabel, mount, passwordField, reportable, says, sensybleCredit, settingsGroup, settingsRow, showError, t, tn, toast, withoutStop, withShortcut } from "../lib.js";
 import { AiToolsPage } from "./aitools.js";
 import { DeveloperPage } from "./developer.js";
 import { GeneratorSettings } from "./aliases.js";
@@ -161,7 +161,8 @@ export class SettingsView {
       h("div", { class: "card load-failed", role: "alert" },
         emptyNote("alert", t("settings.load_failed"), text),
         h("div", { class: "row" },
-          h("button", { class: "btn", type: "button", text: t("support.report"), on: { click: () => reportProblem(text) } }),
+          // Settings that don't load are nobody's mistake: also a text nobody listed is ours.
+          isRed(text) ? h("button", { class: "btn", type: "button", text: t("support.report"), on: { click: () => reportProblem(text) } }) : null,
           retry))));
     if (this.hooks.onSections) this.hooks.onSections([], null);
     retry.focus();
@@ -338,7 +339,7 @@ export class SettingsView {
         for (const [field] of sent) this.touchedFields.delete(field);
         const result = await this.applyNow(update(), { onError: (err) => {
           for (const [field] of sent) this.touchedFields.add(field);
-          error.textContent = errorText(err);
+          showError(error, err);
         } });
         save.disabled = false;
         if (!result || result.locked || this.destroyed) return;
@@ -813,7 +814,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       });
     }
 
-    const banner = (text) => (text ? h("div", { class: "banner error", text }) : null);
+    const banner = (text) => (text ? errorBanner(text) : null);
     this.autoTypeSlot = h("div", { class: "account-keys" });
     return settingsGroup(null, [
       named("extension", nh.supported === false
@@ -889,7 +890,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     try {
       this.shortcuts = state || (await invoke("shortcuts_state"));
     } catch (e) {
-      mount(this.shortcutsCard, h("div", { class: "banner error", text: errorText(e) }));
+      mount(this.shortcutsCard, errorBanner(e));
       return;
     }
     const actions = this.shortcuts.actions || [];
@@ -1017,7 +1018,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         this.googleWait,
         this.filesRow,
         stop(),
-        ...driveCleanupRows({ vaultName: s.vault_name, onRemoved: () => this.load(), onError: (text) => mount(this.message, h("div", { class: "banner error", text })) }),
+        ...driveCleanupRows({ vaultName: s.vault_name, onRemoved: () => this.load(), onError: (text) => mount(this.message, errorBanner(text)) }),
       ]);
     }
 
@@ -1117,7 +1118,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     } else if (status.last_error) {
       [title, value, warn] = [t("settings.not_synced"), t("settings.keeps_trying", { error: withoutStop(status.last_error) }), true];
       action = ["retry", t("settings.retry"), () => this.syncNow()];
-      problem = status.last_error;
+      problem = reportable(status.last_error);
     } else {
       title = status.pending ? t("settings.changes_pending") : status.last_sync_ms ? t("settings.synced_ago", { ago: agoText(status.last_sync_ms) }) : t("settings.not_synced_yet");
       action = ["sync", t("settings.sync_now"), () => this.syncNow()];
@@ -1497,7 +1498,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       mount(value, t("settings.not_checked"));
     }
     // Nothing to check against: the download page always has the newest version.
-    if (action === check && !u.managed && u.error && u.error === t("errors.update_no_info")) action = [this.downloadButton(), check];
+    if (action === check && !u.managed && u.error && says(u.error, "errors.update_no_info")) action = [this.downloadButton(), check];
     mount(row.controlEl, action);
   }
 
@@ -1541,7 +1542,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       this.hooks.onSynced && this.hooks.onSynced();
     } catch (e) {
       mount(this.googleWait);
-      mount(this.message, h("div", { class: "banner error", text: errorText(e) }));
+      mount(this.message, errorBanner(e));
     } finally {
       button.disabled = false;
     }
@@ -1559,7 +1560,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       this.s = await invoke("get_settings");
       this.render();
     } catch (e) {
-      mount(this.message, h("div", { class: "banner error", text: errorText(e) }));
+      mount(this.message, errorBanner(e));
       button.disabled = false;
     }
   }

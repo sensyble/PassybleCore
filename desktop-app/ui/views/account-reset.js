@@ -2,7 +2,7 @@
 // (account_keys/reset.rs and admin.rs). "Start fresh" is the last way back in: a 72-hour wait, then
 // new keys and a new Emergency Kit. Old vaults stay locked, not deleted.
 
-import { confirmDialog, dialogHead, errorText, formatDate, formatDateTime, h, icon, invalid, invoke, loadingLine, modal, mount, passwordField, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, dialogHead, errorNote, errorText, formatDate, formatDateTime, h, icon, invalid, invoke, loadingLine, modal, mount, passwordField, settingsRow, t, tn, toast } from "../lib.js";
 import { adminKeyRow, errorCode, lockedWays, namesKey, resetStep, SECRET_KEY_NEEDED } from "./account-keys-model.js";
 import { askFingerprintMatch, button, cancelButton, choice, codeInput, field, formOf, openKitDialog, showKeysDropped, withAccountKey, withFreshSignIn } from "./account-keys.js";
 import { newPasswordFields } from "./signin.js";
@@ -73,7 +73,7 @@ export async function openStartFreshDialog({ email = "", onDone = null } = {}) {
     if (r && r.waiting) waiting(r);
     else explain();
   } catch (e) {
-    mount(body, h("div", { class: "error-text", text: errorText(e) }), h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancelButton(m)));
+    mount(body, errorNote(e), h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancelButton(m)));
   }
 }
 
@@ -143,7 +143,7 @@ export function openLockedListDialog({ onChanged = null } = {}) {
         r && r.offline ? h("p", { class: "muted", text: t("account_reset.locked_offline") }) : null,
         sets.length ? h("div", { class: "set-card" }, sets.map(row)) : h("p", { class: "muted", text: t("account_reset.locked_none") }));
     } catch (e) {
-      mount(list, h("div", { class: "error-text", text: errorText(e) }));
+      mount(list, errorNote(e));
     }
   };
   load();
@@ -330,7 +330,7 @@ export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = nu
   try {
     status = await invoke("account_admin_recovery_status");
   } catch (e) {
-    mount(body, h("div", { class: "error-text", text: errorText(e) }), h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancelButton(m)));
+    mount(body, errorNote(e), h("div", { class: "row modal-actions" }, h("span", { class: "spacer" }), cancelButton(m)));
     return;
   }
   const want = vaultId || (status.ak_id ? `ak:${status.ak_id}` : "");

@@ -2,7 +2,7 @@
 // without a vault or read-only (people who can't get in need it most). Signed in: the account's tickets.
 // Otherwise guest tickets, confirmed once by e-mail. The pure rules are in support-model.js.
 
-import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, listen, loadingLine, markInvalid, modal, mount, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, confirmDialog, confirmDiscard, errorText, formatDate, formatDateTime, h, holdDialog, icon, invoke, listen, loadingLine, markInvalid, modal, mount, reportable, settingsRow, showError, t, tn, toast } from "../lib.js";
 import { accountRow } from "./account.js";
 import {
   BODY_MAX, diagnosticsLines, formatCode, NAME_MAX, parseCodeInput, problemMessage, SUBJECT_MAX, sortTickets, ticketProblems,
@@ -85,8 +85,12 @@ export function startSupport() {
   invoke("support_status").then((s) => s && s.link_pending && openSupport({ claim: true })).catch(() => {});
 }
 
+/**
+ * The support form for a fault of ours. Of `message` only the fixed text is quoted: what was filled into it or stands
+ * around it can be a vault's name, a path or an address.
+ */
 export function reportProblem(message) {
-  openSupport({ problem: problemMessage(message) });
+  openSupport({ problem: problemMessage(reportable(message) || t("errors.generic")) });
 }
 
 class SupportDialog {
@@ -172,7 +176,7 @@ class SupportDialog {
         this.showList();
       } catch (e) {
         confirm.disabled = false;
-        message.textContent = errorText(e);
+        showError(message, e);
       } finally {
         claiming = false;
       }
@@ -376,7 +380,7 @@ class SupportDialog {
       }
     } catch (e) {
       holdDialog(this.m.box, false);
-      f.message.textContent = errorText(e);
+      showError(f.message, e);
     }
   }
 
@@ -400,7 +404,7 @@ class SupportDialog {
         if (this.shows(view)) this.showThread(thread);
       } catch (e) {
         go.disabled = false;
-        message.textContent = errorText(e);
+        showError(message, e);
       }
     }, "primary");
     code.addEventListener("keydown", (e) => {
@@ -526,7 +530,7 @@ class SupportDialog {
         if (this.shows(view)) this.showThread(next);
       } catch (e) {
         holdDialog(this.m.box, false);
-        message.textContent = errorText(e);
+        showError(message, e);
       }
     }, "primary", "send");
     const closeTicket = closed ? null : button(t("support.close_ticket"), async () => {

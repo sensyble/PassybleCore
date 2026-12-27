@@ -1422,6 +1422,7 @@ cd ..\Android
     or open the toolbar popup: Windows Hello over the browser; a site's "Sign in with a passkey" button: the
     unlock prompt, then the passkey; the auto-type hotkey: Windows Hello in Passyble's prompt window.
 79. **No developer text for users** (Windows app, Android; automated: `Core/desktop-app/ui/test/errors.test.mjs`,
+    `error-sides.test.mjs`, `error-texts.test.mjs` (wording rules, all languages),
     `Core/desktop-app/src-tauri/src/errors.rs` tests, `Core/core/src/i18n_tests.rs` `english_has_no_developer_text`,
     android `UiStringsTest.noDeveloperTextInAnyLanguage`, `FriendlyErrorTextTest`, `CoreNetworkErrorsTest`).
     No message, label or tip may show raw OS or library text, HTTP status codes or bodies, HRESULTs, file paths of

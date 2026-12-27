@@ -4,7 +4,7 @@
 // three unencrypted, which need the master password again and an explicit "I understand". Rust writes
 // the file after the save dialog; nothing passes through the window. export-model.js holds the pure part.
 
-import { errorText, h, icon, invalid, invoke, isLockedError, listen, markInvalid, modal, mount, passwordField, t, toast } from "../lib.js";
+import { errorText, h, icon, invalid, invoke, isLockedError, listen, markInvalid, modal, mount, passwordField, says, showError, t, toast } from "../lib.js";
 import { newPasswordFields } from "./signin.js";
 import { exportAllowed } from "./teams-model.js";
 import { exportFormats, exportMessages, exportNeeds } from "./export-model.js";
@@ -134,7 +134,7 @@ export function openExportDialog(options = {}) {
             args.masterPassword = fields.master.input.value;
           }
         } catch (err) {
-          error.textContent = errorText(err);
+          showError(error, err);
           return;
         }
         submit.disabled = true;
@@ -144,9 +144,9 @@ export function openExportDialog(options = {}) {
           m.close();
           for (const note of exportMessages(format, r)) toast(note.text, "", note.kind === "warn" ? 12000 : 9000);
         } catch (err) {
-          const wrong = fields.kind === "plain" && errorText(err) === t("errors.wrong_master_password");
+          const wrong = fields.kind === "plain" && says(err, "errors.wrong_master_password");
           if (wrong) markInvalid(fields.master.input, errorText(err));
-          else error.textContent = errorText(err);
+          else showError(error, err);
           if (options.onError && isLockedError(err)) {
             m.close();
             options.onError(err, () => openExportDialog(options));

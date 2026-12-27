@@ -3,7 +3,7 @@
 // a live check that watches for the extension to connect. Firefox loads it only as a temporary
 // add-on, and the guide says so.
 
-import { copyToast, errorText, h, icon, invoke, keyLabel, modal, mount, t, toast } from "../lib.js";
+import { copyToast, errorBanner, errorText, h, icon, invoke, keyLabel, modal, mount, t, toast } from "../lib.js";
 
 const POLL_MS = 2000;
 /** Paste, as the keyboard of the user's language names it ("Strg+V"). */
@@ -177,8 +177,8 @@ export async function openExtensionGuide({ onClose = null } = {}) {
   mount(m.box,
     h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("globe")), h("h2", { class: "grow", text: t("extsetup.title") })),
     h("p", { text: t("extsetup.intro") }),
-    info.host_exists === false ? h("div", { class: "banner error", text: t("settings.helper_missing_info") }) : null,
-    info.native_error ? h("div", { class: "banner error", text: info.native_error }) : null,
+    info.host_exists === false ? errorBanner(t("settings.helper_missing_info")) : null,
+    info.native_error ? errorBanner(info.native_error) : null,
     h("div", { class: "row wrap" }, h("span", { class: "muted", text: t("extsetup.browser") }), seg),
     firefoxNote,
     steps,

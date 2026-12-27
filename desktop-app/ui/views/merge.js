@@ -5,7 +5,7 @@
 // Android apps of both are kept. The core picks which item's id stays. Secrets are dots until revealed.
 // One `merge_preview` gives each field's state and the core's default pick, so the merge rules live in one place.
 
-import { avatar, emptyNote, errorText, h, icon, iconButton, invoke, liveTotp, maskedCode, mount, t } from "../lib.js";
+import { avatar, emptyNote, errorBanner, h, icon, iconButton, invoke, liveTotp, maskedCode, mount, t } from "../lib.js";
 import { fieldRows, mergePicks, pickedTitle, pickerRows, unionRows } from "./merge-model.js";
 
 const PASSWORD_MASK = "••••••••••••";
@@ -161,7 +161,7 @@ export class MergeSheet {
       this.close();
       if (onMerged) onMerged(result);
     } catch (e) {
-      mount(this.error, h("div", { class: "banner error", text: errorText(e) }));
+      mount(this.error, errorBanner(e));
       this.mergeBtn.disabled = false;
     } finally {
       this.busy = false;

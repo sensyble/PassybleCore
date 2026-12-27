@@ -4,7 +4,7 @@
 // out of the capture, so "Scan again" can run with it open. A Google Authenticator export opens the
 // import preview in the main window.
 
-import { asMessage, errorText, escapeHides, fitHeight, h, icon, invoke, listen, loadingLine, mount, t, tn } from "./lib.js";
+import { asMessage, errorNote, errorText, escapeHides, fitHeight, h, icon, invoke, isRed, listen, loadingLine, mount, showError, t, tn } from "./lib.js";
 import { NEW_LOGIN, addLabel, detailRows, initialChoice, matchDetail, newLoginTitle, replaces } from "./views/otpauth-model.js";
 import { codeRows, firstStep, pickableLogins, qrscanTitle } from "./views/qrscan-model.js";
 
@@ -78,6 +78,7 @@ function migrationRow() {
 }
 
 function message(text, kind = "", hint = null) {
+  if (kind === "error" && !isRed(text)) kind = "";
   return h("div", { class: "col" },
     h("div", { class: `qr-message ${kind}`.trim() }, h("span", { class: "modal-icon" }, icon(kind === "error" ? "alert" : "qr")),
       hint ? h("div", { class: "col" }, h("p", { class: "qr-strong", text }), h("p", { class: "muted", text: hint })) : h("p", { text })),
@@ -173,7 +174,7 @@ async function review(code, back) {
     try {
       items = await invoke("search", { query });
     } catch (e) {
-      if (mine === seq) mount(results, h("div", { class: "error-text", text: errorText(e) }));
+      if (mine === seq) mount(results, errorNote(e));
       return;
     }
     if (mine !== seq) return;
@@ -222,7 +223,7 @@ async function review(code, back) {
       closing = setTimeout(close, 2500);
     } catch (e) {
       addBtn.disabled = false;
-      error.textContent = errorText(e);
+      showError(error, e);
     }
   }
 

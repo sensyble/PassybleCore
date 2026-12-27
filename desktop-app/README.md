@@ -427,14 +427,24 @@ file** (`pick_vault_file`, then `set_settings` with the new path; it works while
 can't be undone (emptying the trash or deleting an item from it for good, starting a new empty vault after
 a reset, discarding unsaved edits).
 
-**Errors** are plain sentences with what to do next, one mapping for every command
-(`src/errors.rs`, `friendlyError` in `ui/errors.js`): "Can't reach pass.example.com. Check the address and
-your internet connection…", "Too many attempts. Wait 15 minutes…", "The server's certificate changed…",
-"Wrong master password. Check Caps Lock…". **Sync problems** never open a dialog: a quiet **Sync paused ·
+**Errors** say what happened, whose side it is on and what to do next, one mapping for every command
+(`src/errors.rs`, `friendlyError` in `ui/errors.js`). The side comes from what the code knows:
+* **the person's own** ("The password you entered doesn't open this vault"): red, under the field;
+* **ours** (a fault in Passyble, the account service, Passyble Cloud or the update server: "It's on our side"): red, with
+  "Report this problem" in toasts, banners, error lines and the sync row;
+* **somebody else's** (Google, Windows, or a server by its host: "nas.home has a problem right now") and **nobody's**
+  (offline, changed elsewhere): neutral; **nothing to do** ("Nothing to copy"): a short neutral line.
+
+The core's network texts don't name the server, so a command that talks to one holds `errors::asking(url)` (or
+`asking_vault`) meanwhile: a host under `passyble.com` is ours, anything else is named. "Can't reach" becomes "This PC is
+offline" when the system says there is no network (`navigator.onLine`; no request is made to find out). A cancel
+(Windows Hello, a sign-in in the browser, a file dialog) is never told back. `ui/error-sides.js` lists the texts of each
+side by key, so messages are told apart in every language; a new error of ours, of a server or of nobody goes there, and
+pass-core's in `CORE_SHOWN` (`src/i18n.rs`) too. `ui/test/error-texts.test.mjs` checks the wording rules. **Sync problems** never open a dialog: a quiet **Sync paused ·
 Try again** pill appears next to the vault name (tooltip: the reason); Passyble keeps retrying in the background.
 Users never see technical text: OS and library errors, HTTP codes, HRESULTs and the like go to the log
 (`errors::logged`, `%LOCALAPPDATA%Passlogspass.log`) and the window shows what happened and what to do;
-anything unmapped that still looks technical becomes "Something went wrong. Try again." (`ui/errors.js`).
+anything unmapped that still looks technical becomes "This is a problem in Passyble, not something you did…" (`ui/errors.js`).
 Features this copy can't offer (Google Drive without an OAuth client, sync without the `webdav` feature,
 updates without an updater key, Windows passkeys without a registrable package) are hidden or say "Not
 available in this version of Passyble".
@@ -1923,8 +1933,8 @@ shared vault on the active vault's Passyble Server.
 
 Code: `src-tauri/src/support.rs`, `ui/views/support.js` and `support-model.js` (rules the UI tests cover).
 
-* **Entry points**: Settings, "Help and support"; "Report this problem" on an error toast (the error code is
-  quoted in a new ticket); `passyble://support` links (the browser extension's help button, a guest ticket's app
+* **Entry points**: Settings, "Help and support"; "Report this problem" beside a fault of ours (a new ticket
+  quotes that fault's fixed text, never the message itself, which can hold a vault's name, a path or an address); `passyble://support` links (the browser extension's help button, a guest ticket's app
   link); the tray, when a staff reply is waiting.
 * **Guest flow** (no Passyble account): a new ticket needs an e-mail address. The service e-mails a link with a
   one-time code. The `passyble://support/app?r=&c=` link opens the app on a "Confirm" page that shows only the

@@ -2,7 +2,7 @@
 // addressing), catch-all domain and e-mail alias services. Kept encrypted in the vault and applied at
 // once. The window never gets a saved token back, only whether there is one.
 
-import { confirmDialog, errorText, h, icon, infoTip, invoke, isLockedError, modal, mount, passwordField, settingsGroup, settingsRow, t, toast } from "../lib.js";
+import { confirmDialog, errorText, h, icon, infoTip, invoke, isLockedError, modal, mount, passwordField, settingsGroup, settingsRow, showError, t, toast } from "../lib.js";
 import { aliasConfig, generatorSummary, serviceState } from "./generator-model.js";
 
 const HELP = {
@@ -83,7 +83,7 @@ export class GeneratorSettings {
             toast(t("settings.generator_saved"));
             await this.load();
           } catch (e) {
-            error.textContent = errorText(e);
+            showError(error, e);
           } finally {
             save.disabled = false;
           }
@@ -139,7 +139,7 @@ export class GeneratorSettings {
       try {
         await work();
       } catch (e) {
-        error.textContent = errorText(e);
+        showError(error, e);
       } finally {
         button.disabled = false;
       }

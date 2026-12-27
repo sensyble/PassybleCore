@@ -2,7 +2,7 @@
 // Rust: this window gets the details to show, never the secret. Issuer and account come from
 // whoever made the link, so they are plain text only. Nothing is added until Add.
 
-import { errorText, h, icon, invoke, modal, mount, t, toast } from "../lib.js";
+import { errorText, h, icon, invoke, modal, mount, showError, t, toast } from "../lib.js";
 import { NEW_LOGIN, addLabel, detailRows, initialChoice, matchDetail, newLoginTitle, replaces } from "./otpauth-model.js";
 
 let current = null;
@@ -90,7 +90,7 @@ export async function openOtpauthDialog(link, { onAdded }) {
       onAdded(item);
     } catch (e) {
       addBtn.disabled = false;
-      error.textContent = errorText(e);
+      showError(error, e);
     }
   }
 

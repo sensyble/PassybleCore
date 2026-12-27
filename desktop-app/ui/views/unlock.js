@@ -13,7 +13,7 @@
 //
 // "Forgot your password?" is one door for both kinds: it asks what the person still has (unlock-model.js `forgotWays`).
 
-import { errorText, h, icon, invoke, isHelloCancelled, listen, markInvalid, mount, passwordField, t, toast, wordmark } from "../lib.js";
+import { errorText, h, icon, invoke, isCancelled, listen, markInvalid, mount, passwordField, showError, t, toast, wordmark } from "../lib.js";
 import { openForgotVaultDialog } from "./recovery.js";
 import { openForgotDialog, openNewDeviceDialog } from "./account-keys.js";
 import { EMAIL_NEEDED, errorCode, linkedForm, LOCKED, opensWithAccount, PASSWORD_NEEDED, SECRET_KEY_NEEDED } from "./account-keys-model.js";
@@ -436,10 +436,10 @@ export class UnlockPanel {
     }
   }
 
-  /** Shows `text` under the password; `calm` (the user cancelled Hello) uses muted text, red is for real failures. */
-  showError(text, calm = false) {
-    this.error.textContent = text;
-    this.error.classList.toggle("calm", calm);
+  /** Shows `text` under the password; nothing for a Windows Hello the person cancelled. */
+  showError(text) {
+    if (text) showError(this.error, text);
+    else mount(this.error);
   }
 
   recover() {
@@ -477,12 +477,12 @@ export class UnlockPanel {
       if (run !== this.helloRun) return; // called off for the password: that form stays as it is
       this.helloUp = false;
       this.helloBtn.disabled = false;
-      if (isHelloCancelled(e) && this.options.onHelloCancelled) {
+      if (isCancelled(e) && this.options.onHelloCancelled) {
         this.options.onHelloCancelled();
         return;
       }
-      if (!isHelloCancelled(e)) noteFailedStart(this.vault.id);
-      this.showError(errorText(e), isHelloCancelled(e));
+      if (!isCancelled(e)) noteFailedStart(this.vault.id);
+      this.showError(errorText(e));
       this.usePassword = true;
       this.render();
       this.password.focus();

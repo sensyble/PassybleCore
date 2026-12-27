@@ -3,7 +3,7 @@
 // made locally; an alias is made at the user's service only on "Create alias", and the website goes along
 // only with "Mention the website".
 
-import { copyToast, errorText, h, icon, invoke, mount, t, toast } from "../lib.js";
+import { copyToast, errorText, h, icon, invoke, mount, showError, t, toast } from "../lib.js";
 import { copyCommand, emailSources, PIN_MAX, PIN_MIN, pinLength } from "./generator-model.js";
 import { checkContext, passwordFeedback } from "./password-issues-model.js";
 
@@ -329,7 +329,7 @@ export function usernamePanel(onUse, { website = "" } = {}) {
         const name = await invoke("generate_username", { options });
         if (n === seq) show(name);
       } catch (e) {
-        if (n === seq) { show(""); error.textContent = errorText(e); }
+        if (n === seq) { show(""); showError(error, e); }
       }
       return;
     }
@@ -361,7 +361,7 @@ export function usernamePanel(onUse, { website = "" } = {}) {
       const address = await invoke("generate_email", { kind: src.value, website: mention.checked ? website : null });
       if (n === seq) show(address);
     } catch (e) {
-      if (n === seq) { show(""); error.textContent = errorText(e); }
+      if (n === seq) { show(""); showError(error, e); }
     }
   }
 
@@ -376,7 +376,7 @@ export function usernamePanel(onUse, { website = "" } = {}) {
       const alias = await invoke("generate_alias", { serviceId: src.service.id, website: mention.checked ? website : null });
       if (n === seq) show(alias);
     } catch (e) {
-      if (n === seq) error.textContent = errorText(e);
+      if (n === seq) showError(error, e);
     } finally {
       create.disabled = false;
       mount(create, icon("mail"), t("generator.create_alias"));

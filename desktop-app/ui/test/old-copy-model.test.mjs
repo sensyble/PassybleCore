@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { canConfirm, hasOldCopy, itemsMayBeChanged, managerUnknown, mustCompare, oldCopyFacts, oldCopyMember, oldCopyWarnings, removedOnes, toDecide } from "../views/old-copy-model.js";
-import { friendlyError } from "../errors.js";
+import { friendlyError, withoutStop } from "../errors.js";
 import { syncToast } from "../views/sync-model.js";
 import { attentionCount, linkedState, namedChange, noticeLines } from "../views/teams-model.js";
 
@@ -96,7 +96,7 @@ test("why a change to the members didn't happen is always shown, in Core's words
     const core = JSON.parse(readFileSync(new URL(f, locales), "utf8"));
     for (const key of ["share.no_upload", "share.members_not_allowed"]) {
       const text = core[key][0].toUpperCase() + core[key].slice(1);
-      assert.equal(friendlyError(text), text, `${f}: ${key}`);
+      assert.equal(withoutStop(friendlyError(text)), text, `${f}: ${key}`);
     }
   }
 });

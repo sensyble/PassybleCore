@@ -1,7 +1,7 @@
 // "Connect to Passyble Server": the pairing link input (paste, or read a QR code), the connection
 // check that shows what the link points at, and the dialog that connects the open vault.
 
-import { asMessage, dialogHead, errorText, h, icon, invoke, modal, mount, t, toast } from "../lib.js";
+import { dialogHead, errorBanner, h, icon, invoke, modal, mount, showError, t, toast } from "../lib.js";
 import { onWindows } from "../platform.js";
 
 export function linkField(initial, onChange) {
@@ -34,7 +34,7 @@ export function linkField(initial, onChange) {
       area.value = link;
       changed();
     } catch (e) {
-      error.textContent = errorText(e);
+      showError(error, e);
     }
   };
   const el = h(
@@ -85,7 +85,7 @@ export function serverInfo(info) {
       ),
     ),
     info.https ? null : h("div", { class: "banner warn", text: t("server.plain_http") }),
-    info.error ? h("div", { class: "banner error", text: asMessage(info.error) }) : null,
+    info.error ? errorBanner(info.error) : null,
   );
 }
 
@@ -171,7 +171,7 @@ export class ServerDialog {
       this.connectBtn.disabled = Boolean(info.error);
       if (!info.error) this.connectBtn.focus();
     } catch (e) {
-      if (seq === this.checkSeq) this.error.textContent = errorText(e);
+      if (seq === this.checkSeq) showError(this.error, e);
     } finally {
       this.checkBtn.disabled = false;
       this.checkBtn.lastChild.textContent = t("server.check");
@@ -197,7 +197,7 @@ export class ServerDialog {
       this.close();
       if (this.options.onConnected) this.options.onConnected();
     } catch (e) {
-      this.error.textContent = errorText(e);
+      showError(this.error, e);
     } finally {
       this.connectBtn.disabled = !this.info || Boolean(this.info.error);
       this.connectBtn.textContent = t("server.connect");

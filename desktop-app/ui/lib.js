@@ -2,6 +2,7 @@
 // errors, toasts, password fields, dialogs and the TOTP ring.
 
 import { asMessage, friendlyError } from "./errors.js";
+import { isCancelText, isRed, reportable, sideOf } from "./error-sides.js";
 import { formatDate, t, tn, tx } from "./i18n.js";
 import { ICONS } from "./icons.js";
 import { isMac } from "./platform.js";
@@ -40,7 +41,8 @@ if (tauri && typeof document !== "undefined") {
   })));
 }
 
-export { asMessage, friendlyError, isHelloCancelled, isLockedError, LOCKED_ERROR, looksTechnical, withoutStop } from "./errors.js";
+export { asMessage, friendlyError, isCancelled, isLockedError, LOCKED_ERROR, looksTechnical, says, withoutStop } from "./errors.js";
+export { isRed, reportable, sideOf } from "./error-sides.js";
 
 /** What a form's line for errors says about `e`: nothing for one that stands under its field already ([`invalid`]). */
 export const errorText = (e) => (e && e.atField ? "" : friendlyError(e));
@@ -223,6 +225,46 @@ export function clearErrorOnEdit(root, ...lines) {
   }, true);
 }
 
+/**
+ * What an error line, note or banner holds (error-sides.js): the text, and under a fault of ours the way to report
+ * it. Neutral text for what is nobody's or somebody else's.
+ */
+function errorParts(text) {
+  const message = asMessage(text);
+  return [
+    isRed(message) ? message : h("span", { class: "error-text calm", text: message }),
+    reportable(message) && problemReporter
+      ? [" ", h("button", { class: "link report-problem", type: "button", text: t("support.report"), on: { click: () => problemReporter(message) } })]
+      : null,
+  ];
+}
+
+/** Puts `e` (a rejected command, an error or a text) into the error line `line`; a cancel or a field's own error empties it. */
+export function showError(line, e) {
+  const text = errorText(e);
+  mount(line, text ? errorParts(text) : null);
+}
+
+/** `e` where a list or a result would stand. */
+export function errorNote(e) {
+  const line = h("div", { class: "error-text", role: "alert" });
+  showError(line, e);
+  return line;
+}
+
+/** `e` as a banner: red for a fault of ours or a mistake, neutral for the rest. Null for a cancel. */
+export function errorBanner(e) {
+  const text = errorText(e);
+  if (!text) return null;
+  const report = reportable(text) && problemReporter
+    ? h("button", { class: "btn small", type: "button", text: t("support.report"), on: { click: () => problemReporter(text) } })
+    : null;
+  const cls = `banner ${isRed(text) ? "error" : sideOf(text) === "quiet" ? "" : "warn"}`.trim();
+  return report
+    ? h("div", { class: cls, role: "alert" }, h("span", { class: "grow", text }), report)
+    : h("div", { class: cls, role: "alert", text });
+}
+
 /** "Loading…" with the one spinner, for a dialog, a list or a small window. */
 export function loadingLine(text = t("common.loading")) {
   return h("p", { class: "loading-line", role: "status" }, icon("sync", "spin"), h("span", { text }));
@@ -320,28 +362,31 @@ let toastHost;
 // The last toast of each `options.group`.
 const grouped = new Map();
 let problemReporter = null;
-/** Error toasts offer the main window's "Report this problem" through this. */
+/** Faults of ours offer the main window's "Report this problem" through this. */
 export function setProblemReporter(fn) {
   problemReporter = typeof fn === "function" ? fn : null;
 }
 
 /**
  * A short message at the bottom of the window. `options.action`: `{ label, icon?, onClick }` adds a
- * button (e.g. Undo); such toasts stay longer. An error toast without one offers "Report this
- * problem" (`options.report: false` leaves it out). A toast of a `options.group` takes the place of
+ * button (e.g. Undo); such toasts stay longer. An error whose side is ours offers "Report this
+ * problem" instead, one that is nobody's or somebody else's looks neutral, and a cancel says nothing. A toast of a `options.group` takes the place of
  * that group's last one instead of standing under it. Returns `{ close() }`.
  */
 export function toast(message, kind = "", ms = 0, options = {}) {
+  const error = kind === "error";
+  if (error && (!message || (typeof message === "string" && isCancelText(message)))) return { close() {} };
+  if (error && typeof message === "string" && !isRed(message)) kind = "";
   if (!toastHost) {
     toastHost = h("div", { id: "toasts", role: "status", "aria-live": "polite" });
     document.body.append(toastHost);
   }
   const reporter = problemReporter;
   const action = options.action
-    || (kind === "error" && reporter && options.report !== false
+    || (error && reporter && typeof message === "string" && reportable(message)
       ? { label: t("support.report"), icon: "lifeBuoy", onClick: () => reporter(String(message)) }
       : null);
-  const duration = ms || (action ? 8000 : kind === "error" ? 6000 : 2600);
+  const duration = ms || (action ? 8000 : error ? 6000 : 2600);
   const el = h("div", { class: `toast ${kind}${action ? " has-action" : ""}` }, h("span", { class: "grow", text: typeof message === "string" ? asMessage(message) : message }));
   let timer = null;
   const close = () => {

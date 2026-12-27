@@ -11,7 +11,7 @@
 // (`item_secret`) and Copy copies it in Rust (`copy_field`), so the value never needs to pass through
 // the page. What is revealed resets when another item is opened.
 
-import { agoText, askSave, avatar, cardExpired, cardLabel, confirmDiscard, copyToast, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, t, tn, toast, tx, withoutStop, withShortcut } from "../lib.js";
+import { agoText, askSave, avatar, cardExpired, cardLabel, confirmDiscard, copyToast, emptyNote, errorText, expiryText, formatDate, formatDateTime, formatNumber, h, hasTag, icon, iconButton, identityName, inSentence, invoke, isLockedError, keyLabel, liveTotp, LOCKED_ERROR, maskedCode, modal, modKey, mount, pressEscape, ring, showError, t, tn, toast, tx, withoutStop, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { autoStartFailed, forgetFailedStart, listMayAskHello } from "./unlock-model.js";
 import { Editor, IDENTITY_GROUPS, itemRuleBadge, KINDS, newerRows, openChangedDialog, theirKeys } from "./editor.js";
@@ -731,7 +731,7 @@ export class VaultView {
         this.renderOffer(status);
         toast(r && r.warning ? r.warning : t("vault.hello_on"), "", r && r.warning ? 9000 : 0);
       } catch (e) {
-        msg.textContent = errorText(e);
+        showError(msg, e);
         on.disabled = false;
       }
     });

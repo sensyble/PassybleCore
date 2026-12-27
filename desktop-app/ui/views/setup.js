@@ -7,7 +7,7 @@
 // `SetupProgress`), and again after an unlock until it is done, unless "Finish later" (or Esc) paused
 // it. A lock closes it without pausing it (the steps need the vault open).
 
-import { errorText, formatDate, h, icon, invoke, keyLabel, modal, mount, t, tn, toast } from "../lib.js";
+import { errorBanner, errorText, formatDate, h, icon, invoke, keyLabel, modal, mount, t, tn, toast } from "../lib.js";
 import { hidden } from "../platform.js";
 import { openKitDialog, withAccountKey } from "./account-keys.js";
 import { openExtensionGuide, setupChanged } from "./extension.js";
@@ -302,7 +302,7 @@ class SetupWizard {
       info = r || {};
       connected = info.connected || null;
       draw();
-    }).catch((e) => mount(note, h("div", { class: "banner error", text: errorText(e) })));
+    }).catch((e) => mount(note, errorBanner(e)));
     const timer = setInterval(async () => {
       const now = await invoke("extension_connected").catch(() => null);
       if (now !== connected) {

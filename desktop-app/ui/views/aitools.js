@@ -2,7 +2,7 @@
 // with them, the standing permissions ("Allow until the vault locks") with Revoke, and the log of
 // recent requests (memory only, never a secret).
 
-import { agoText, copyToast, errorText, formatDateTime, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, toast } from "../lib.js";
+import { agoText, copyToast, errorBanner, errorText, formatDateTime, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, toast } from "../lib.js";
 
 const rowButton = (iconName, label, onClick, cls = "") =>
   h("button", { class: `btn small ${cls}`.trim(), type: "button", on: { click: onClick } }, iconName ? icon(iconName) : null, label);
@@ -49,7 +49,7 @@ export class AiToolsPage {
     try {
       s = await invoke("ai_tools_state");
     } catch (e) {
-      if (seq === this.loadSeq) mount(this.el, h("div", { class: "banner error", text: errorText(e) }));
+      if (seq === this.loadSeq) mount(this.el, errorBanner(e));
       return;
     }
     if (seq !== this.loadSeq) return;

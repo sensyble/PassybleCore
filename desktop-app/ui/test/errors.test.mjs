@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { asMessage, friendlyError, isHelloCancelled, LOCKED_ERROR, withoutStop } from "../errors.js";
+import { asMessage, friendlyError, LOCKED_ERROR, withoutStop } from "../errors.js";
 import { t } from "../i18n.js";
 
 const GENERIC = t("errors.generic");
@@ -27,6 +27,9 @@ test("known core and agent texts are mapped", () => {
     friendlyError("network error: sign in: https://pass.example.com/api: Dns Failed"),
     t("errors.cant_reach_host", { host: "pass.example.com" }),
   );
+  // An error kind of pass-core's `PassError` in front of its text goes, whatever the text is.
+  assert.equal(friendlyError("crypto failure: this passkey is damaged and can't be used"), "This passkey is damaged and can't be used");
+  assert.equal(friendlyError("network error: the server is busy. Try again in a few minutes"), "The server is busy. Try again in a few minutes.");
 });
 
 test("technical text never reaches the screen", () => {
@@ -49,16 +52,6 @@ test("technical text never reaches the screen", () => {
   }
 });
 
-test("a cancelled Windows Hello is told apart from a real failure", () => {
-  assert.equal(isHelloCancelled(t("errors.hello_cancelled")), true);
-  assert.equal(isHelloCancelled(new Error(t("errors.hello_verification_cancelled"))), true);
-  assert.equal(isHelloCancelled(t("errors.hello_failed")), false);
-  assert.equal(isHelloCancelled(t("errors.hello_invalidated")), false);
-  assert.equal(isHelloCancelled("wrong master password"), false);
-  assert.equal(isHelloCancelled(""), false);
-  assert.equal(isHelloCancelled(null), false);
-});
-
 test("asMessage: one sentence loses its full stop, two keep theirs", () => {
   assert.equal(asMessage("Wrong master password."), "Wrong master password");
   assert.equal(asMessage("Wrong master password"), "Wrong master password");
@@ -68,6 +61,17 @@ test("asMessage: one sentence loses its full stop, two keep theirs", () => {
   assert.equal(asMessage("サーバーが混み合っています。もう一度お試しください。"), "サーバーが混み合っています。もう一度お試しください。");
   assert.equal(asMessage("पासवर्ड गलत है।"), "पासवर्ड गलत है");
   assert.equal(asMessage(null), "");
+});
+
+test("a message about a server starts with its host as it is", () => {
+  assert.equal(friendlyError(t("errors.server_problem_host", { host: "nas.home" })), t("errors.server_problem_host", { host: "nas.home" }));
+  assert.equal(friendlyError("the server is busy"), "The server is busy");
+});
+
+test("two sentences inside another message end with a stop, in its script", () => {
+  assert.equal(asMessage("Couldn't sync Home: This PC is offline. Connect to the internet"), "Couldn't sync Home: This PC is offline. Connect to the internet.");
+  assert.equal(asMessage("サーバーが混み合っています。もう一度お試しください"), "サーバーが混み合っています。もう一度お試しください。");
+  assert.equal(asMessage("Saved to “Home”. Open “Home.”"), "Saved to “Home”. Open “Home.”");
 });
 
 test("withoutStop: an error that goes inside another message", () => {

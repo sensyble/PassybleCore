@@ -4,7 +4,7 @@
 // code here, nor asked about backup next to its master password. A further vault's form has the Google Drive switch and
 // the "Only on this device" notice, which never blocks creating a vault.
 
-import { clearErrorOnEdit, errorText, h, icon, invalid, invoke, mount, passwordField, sensybleCredit, t, toast, whyNote, wordmark } from "../lib.js";
+import { clearErrorOnEdit, errorText, h, icon, invalid, invoke, mount, passwordField, sensybleCredit, showError, t, toast, whyNote, wordmark } from "../lib.js";
 import { driveVaultDetails, googleNote, googleSignIn } from "./google.js";
 import { createNoticeShown } from "./local-reminder-model.js";
 import { setupChanged } from "./extension.js";
@@ -250,7 +250,7 @@ export class Onboarding {
         this.accountVault();
       } catch (e) {
         const code = (e && e.code) || String((e && e.message) || e);
-        if (code !== "cancelled") error.textContent = errorText(e);
+        if (code !== "cancelled") showError(error, e);
       } finally {
         go.disabled = false;
         mount(status);
@@ -293,7 +293,7 @@ export class Onboarding {
       } catch (e) {
         // Cancelled here or in the browser: no error, the choices as they were.
         const code = (e && e.code) || String((e && e.message) || e);
-        if (code !== "cancelled") error.textContent = errorText(e);
+        if (code !== "cancelled") showError(error, e);
       } finally {
         button.disabled = false;
         mount(status);
@@ -390,7 +390,7 @@ export class Onboarding {
             try {
               await onSubmit(error);
             } catch (err) {
-              error.textContent = errorText(err);
+              showError(error, err);
             } finally {
               submit.disabled = false;
               submit.textContent = label;
@@ -640,7 +640,7 @@ export class Onboarding {
         render();
         vaults = await invoke("google_drive_vaults", { email: account.email });
       } catch (e) {
-        error.textContent = errorText(e);
+        showError(error, e);
       } finally {
         button.disabled = false;
       }
@@ -740,7 +740,7 @@ export class Onboarding {
         info = await invoke("server_link_check", { link: link.value() });
         afterCheck();
       } catch (err) {
-        checkError.textContent = errorText(err);
+        showError(checkError, err);
       } finally {
         checkBtn.disabled = false;
         checkBtn.textContent = t("server.check");

@@ -249,7 +249,7 @@ export class AttachmentsSection {
     }
     if (r.usage) this.usage = { ...(this.usage || {}), ...r.usage };
     const limits = limitsOf(this.usage);
-    for (const m of addMessages(r, limits)) toast(m.text, m.kind, m.kind === "error" ? 10000 : 0, { report: false });
+    for (const m of addMessages(r, limits)) toast(m.text, m.kind, m.kind === "error" ? 10000 : 0);
     this.changed(listOf(r, this.list));
     // The cache was dropped with the change: keep what the answer said.
     if (r.usage) usageCache.set(itemVaultId(this.item) || `item:${this.item.id}`, { at: Date.now(), value: this.usage });

@@ -4,7 +4,7 @@
 // "Command-line tool" is the `passyble` command (cli_tool.rs): whether terminals find it (on macOS, Install
 // links it into /usr/local/bin), how to use it, and the terminals allowed until Passyble locks.
 
-import { agoText, asMessage, copyToast, errorText, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, asMessage, copyToast, errorBanner, errorText, h, icon, invoke, listen, mount, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
 import { agentNotices, agentStatus, cliActions, cliStatus, keysLine, setupSnippets } from "./developer-model.js";
 
 const rowButton = (iconName, label, onClick, cls = "") =>
@@ -30,7 +30,7 @@ export class DeveloperPage {
     try {
       if (!s) s = await invoke(ssh ? "ssh_agent_state" : "cli_tool_state");
     } catch (e) {
-      if (seq === this.loadSeq) mount(this.el, h("div", { class: "banner error", text: errorText(e) }));
+      if (seq === this.loadSeq) mount(this.el, errorBanner(e));
       return;
     }
     if (seq !== this.loadSeq) return;

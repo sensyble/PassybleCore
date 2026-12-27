@@ -1808,6 +1808,7 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
 }
 .settings > .col:empty { display: none; }
 .load-failed { display: flex; flex-direction: column; align-items: center; gap: var(--sp-4); padding: var(--sp-5); }
+.load-failed > .empty-note { text-align: center; }
 
 .add-choices .btn.choice { padding: 12px 14px; }
 .add-choices .choice-go { width: 16px; height: 16px; flex: none; color: var(--text-3); }

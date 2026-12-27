@@ -1,6 +1,6 @@
 // Vaults only this account manages, when it leaves a Team: the choice's page, "Leave", and taking over what somebody
 // left. The backend (`teams_handover.rs`) acts only on what the person answered here for exactly what they were shown.
-import { confirmDialog, errorText, h, holdDialog, icon, invoke, modal, mount, once, settingsGroup, settingsRow, t, toast } from "../lib.js";
+import { confirmDialog, errorText, h, holdDialog, icon, invoke, modal, mount, once, settingsGroup, settingsRow, showError, t, toast } from "../lib.js";
 import { withFreshSignIn } from "./account-keys.js";
 import { askMember, choiceNote, keptAfter, leaveRows, onlyManager, outcomeLines, questionTexts, rowText, shownOnLeave, vaultState } from "./handover-model.js";
 import { leaveOrg, openConfirmKeysDialog } from "./teams-dialogs.js";
@@ -80,7 +80,7 @@ export function choicePage(org, view, hooks) {
           } catch (err) {
             busy = false;
             save.disabled = false;
-            error.textContent = errorText(err);
+            showError(error, err);
             hooks.failed(err, { quiet: true });
           }
         },

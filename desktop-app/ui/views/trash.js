@@ -2,7 +2,7 @@
 // every device after sync; Delete for good and Empty trash ask first. The core removes items itself
 // after 30 days.
 
-import { confirmDialog, emptyNote, errorText, formatDate, h, icon, iconButton, invoke, mount, t, tn, toast, withShortcut } from "../lib.js";
+import { confirmDialog, emptyNote, errorBanner, formatDate, h, icon, iconButton, invoke, mount, t, tn, toast, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { purgeText, rowSubtitle, trashMatches } from "./items-model.js";
 
@@ -47,7 +47,7 @@ export class TrashView {
       r = await invoke("trash_list");
     } catch (e) {
       if (seq !== this.loadSeq) return;
-      mount(this.list, h("div", { class: "banner error", text: errorText(e) }));
+      mount(this.list, errorBanner(e));
       return;
     }
     if (seq !== this.loadSeq || !this.pane.contains(this.list)) return;

@@ -14,7 +14,7 @@
 // Automatic breach checks (breach_watch.rs, off by default): a switch under the breach check (`breach_watch_set`). What
 // they found (`password_health` → `breach_watch`) is a reason like a find of "Check for breaches".
 
-import { confirmDialog, emptyNote, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, listen, mount, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
+import { confirmDialog, emptyNote, errorBanner, errorText, formatDate, formatNumber, h, icon, iconButton, invoke, listen, mount, settingsRow, t, tn, toast, withShortcut } from "../lib.js";
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { allBreaches, breachCard, breachNoticeNeeded, breachWatch, fineCount, healthChecks, httpsChanges, masterTipDialog, methodTexts, passwordRows, showMasterTip, tipRows, websiteIndex } from "./health-model.js";
 import { ageText, breachText, strengthText } from "./items-model.js";
@@ -94,7 +94,7 @@ export class HealthView {
       this.report = await invoke("password_health");
       this.watch = breachWatch(this.report && this.report.breach_watch);
     } catch (e) {
-      if (!this.destroyed) mount(this.body, h("div", { class: "banner error", text: errorText(e) }));
+      if (!this.destroyed) mount(this.body, errorBanner(e));
       return;
     }
     const status = await invoke("health_breach_status").catch(() => null);

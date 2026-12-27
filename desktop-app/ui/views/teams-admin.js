@@ -4,7 +4,7 @@
 // approvals (Teams) and the activity log. One section at a time, listed in the sidebar as in Settings; the first one has
 // who waits for a manager. Logic in admin-model.js.
 
-import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, invalid, invoke, loadingRow, modal, mount, once, settingsGroup, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, confirmDialog, errorText, formatDate, formatDateTime, h, icon, invalid, invoke, loadingRow, modal, mount, once, settingsGroup, settingsRow, showError, t, tn, toast } from "../lib.js";
 import {
   accessSummary,
   activityActor,
@@ -746,7 +746,7 @@ export class OrgAdminView {
       try {
         text = await f.text();
       } catch (e) {
-        if (mine === seq) summary.textContent = errorText(e);
+        if (mine === seq) showError(summary, e);
         return;
       } finally {
         file.value = "";

@@ -2,7 +2,7 @@
 // account's recent security activity. The QR code of the authenticator secret is drawn from Rust's module grid,
 // never by a web service. The 10 recovery codes are shown once; Done only after "I saved them".
 
-import { agoText, copyToast, errorText, formatDate, formatDateTime, h, holdDialog, icon, invalid, invoke, loadingRow, modal, mount, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { agoText, copyToast, errorText, formatDate, formatDateTime, h, holdDialog, icon, invalid, invoke, loadingRow, modal, mount, passwordField, qrCode, settingsRow, showError, t, tn, toast } from "../lib.js";
 import { eventText } from "./items-model.js";
 import { twoFactorField } from "./signin.js";
 
@@ -124,7 +124,7 @@ export function openEnableDialog({ onDone } = {}) {
           try {
             await onSubmit();
           } catch (err) {
-            error.textContent = errorText(err);
+            showError(error, err);
           } finally {
             holdDialog(m.box, false);
             submit.disabled = false;
@@ -226,7 +226,7 @@ export function openDisableDialog({ onDone } = {}) {
             toast(t("twofactor.is_off"));
             if (onDone) onDone();
           } catch (err) {
-            error.textContent = errorText(err);
+            showError(error, err);
           } finally {
             submit.disabled = false;
           }

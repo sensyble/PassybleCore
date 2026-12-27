@@ -7,7 +7,7 @@
 // `openNeedsCompareDialog` show the comparison (a loud warning when their keys changed) and run the command again
 // with the compared fingerprint, which pins them.
 
-import { confirmDialog, copyToast, errorText, h, holdDialog, icon, invalid, invoke, modal, mount, passwordField, settingsRow, t, tn, toast, tx } from "../lib.js";
+import { confirmDialog, copyToast, errorBanner, errorText, h, holdDialog, icon, invalid, invoke, modal, mount, passwordField, settingsRow, showError, t, tn, toast, tx } from "../lib.js";
 import { withAccountKey } from "./account-keys.js";
 import {
   compareFingerprints,
@@ -75,7 +75,7 @@ export function formDialog({ title, iconName = "users", body = [], submit = t("c
             result = answer === undefined ? true : answer;
             m.close();
           } catch (err) {
-            error.textContent = errorText(err);
+            showError(error, err);
             holdDialog(form, false);
             go.disabled = false;
           }
@@ -136,7 +136,7 @@ export async function openTrustDialog(vault, info = null, nameOf = (account) => 
     // Trusting comes after comparing: Enter doesn't do it by itself.
     safe: true,
     cancel: fp ? t("common.cancel") : t("common.close"),
-    body: failed ? [h("div", { class: "banner error", text: failed })] : [
+    body: failed ? [errorBanner(failed)] : [
       pin === "changed" ? changedBanner(signer) : null,
       h("p", {}, tx("teams.trust_text", { manager: h("strong", { class: "selectable", text: signer }) })),
       fp ? fingerprintBox(t("teams.trust_fingerprint", { manager: signer }), fp) : h("div", { class: "banner warn", text: t("teams.trust_no_fingerprint") }),

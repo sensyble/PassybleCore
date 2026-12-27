@@ -3,7 +3,7 @@
 // "Update required" screen, with "View my passwords" leading to the vault under a bar that stays.
 // Below the recommended version: an "Update available" bar, closed per version.
 
-import { errorText, h, icon, invoke, listen, t, toast } from "../lib.js";
+import { errorText, h, icon, invoke, listen, showError, t, toast } from "../lib.js";
 import { appVersionsView } from "./app-versions-model.js";
 
 let status = null;
@@ -23,7 +23,7 @@ async function update(note) {
       else toast(t("app_versions.download_opened"));
     }
   } catch (e) {
-    if (note) note.textContent = errorText(e);
+    if (note) showError(note, e);
     else toast(errorText(e), "error");
   } finally {
     busy = false;

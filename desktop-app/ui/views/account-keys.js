@@ -3,7 +3,7 @@
 // dialogs the unlock form uses for a linked vault. Rust answers a few codes instead of errors (account-keys-model.js);
 // the dialogs ask for what is missing and try again.
 
-import { confirmDialog, copyToast, dialogHead, errorText, formatDate, formatDateTime, h, holdDialog, icon, invalid, invoke, loadingLine, modal, mount, once, passwordField, qrCode, settingsRow, t, tn, toast } from "../lib.js";
+import { confirmDialog, copyToast, dialogHead, errorNote, errorText, formatDate, formatDateTime, h, holdDialog, icon, invalid, invoke, loadingLine, modal, mount, once, passwordField, qrCode, settingsRow, showError, t, tn, toast } from "../lib.js";
 import {
   codeText,
   confirmsCode,
@@ -68,7 +68,7 @@ export function formOf(onSubmit, submitLabel, children, buttons = []) {
         try {
           await onSubmit();
         } catch (err) {
-          error.textContent = errorText(err);
+          showError(error, err);
         } finally {
           submit.disabled = false;
           submit.textContent = submitLabel;
@@ -522,7 +522,7 @@ export function openAddDeviceDialog() {
       mount(qrBox, qrCode(inv.qr, t("account_keys.add_device_qr")), h("div", { class: "hint", text: t("account_keys.add_device_qr_hint") }),
         button(t("account_keys.new_qr"), showQr));
     } catch (e) {
-      mount(qrBox, h("div", { class: "error-text", text: errorText(e) }));
+      mount(qrBox, errorNote(e));
     }
   };
 
@@ -582,7 +582,7 @@ export function openAddDeviceDialog() {
     } catch (e) {
       if (seq !== asked) return;
       shown = null;
-      mount(list, h("div", { class: "error-text", text: errorText(e) }));
+      mount(list, errorNote(e));
     }
     if (m.isOpen()) timer = setTimeout(refresh, POLL_MS);
   };
@@ -648,7 +648,7 @@ export function openNewDeviceDialog({ email = "", onDone = null } = {}) {
           toast(errorText(e), "error");
           return;
         }
-        status.textContent = errorText(e);
+        showError(status, e);
         status.classList.add("error-text");
       }
       timer = setTimeout(poll, POLL_MS);

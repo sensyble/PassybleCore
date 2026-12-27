@@ -3,7 +3,7 @@
 // and Unlock → "Forgot your password?" (`openForgotVaultDialog`). A Passyble Server vault shares its password with the server account,
 // so its new password comes from the server's password reset, not from here.
 
-import { copyToast, dialogHead, errorText, formatDate, h, holdDialog, icon, invalid, invoke, modal, mount, passwordField, settingsRow, t, toast } from "../lib.js";
+import { copyToast, dialogHead, errorBanner, errorText, formatDate, h, holdDialog, icon, invalid, invoke, modal, mount, passwordField, says, settingsRow, showError, t, toast } from "../lib.js";
 import { newPasswordFields, openLinkDialog } from "./signin.js";
 import { afterPasswordChange } from "./password-change.js";
 import { openAdminRecoveryDialog, teamRecovery } from "./teams-recovery.js";
@@ -43,7 +43,7 @@ function formOf(onSubmit, submitLabel, children, buttons = []) {
         try {
           await onSubmit();
         } catch (err) {
-          error.textContent = errorText(err);
+          showError(error, err);
         } finally {
           if (box) holdDialog(box, false);
           submit.disabled = false;
@@ -132,7 +132,7 @@ export function openCreateRecoveryDialog({ askPassword = true, replacing = false
           r = await invoke("recovery_code_create", { password: pw ? pw.input.value : null });
         } catch (e) {
           // The few minutes without the password are over: ask for it.
-          if (!pw && errorText(e).toLowerCase() === t("errors.enter_master_password").toLowerCase()) {
+          if (!pw && says(e, "errors.enter_master_password")) {
             render(true);
             return;
           }
@@ -357,7 +357,7 @@ export function openRecoveryUnlockDialog(vault, { onUnlocked = () => {} } = {}) 
             await invoke("recovery_server_reset");
             mount(sent, h("div", { class: "banner" }, icon("mail"), h("span", { class: "grow", text: t("recovery.link_sent") })));
           } catch (err) {
-            mount(sent, h("div", { class: "banner error", text: errorText(err) }));
+            mount(sent, errorBanner(err));
           } finally {
             btn.disabled = false;
           }

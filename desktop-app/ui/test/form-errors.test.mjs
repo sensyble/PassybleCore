@@ -106,7 +106,7 @@ test("a copy message takes the last one's place; an Undo and an error stay", () 
   const host = { append: (el) => shown.push(el) };
   const h = (tag, props, ...kids) => node(props.text ?? (kids[0] && kids[0].text));
   const src = `let toastHost = host; const problemReporter = null; const grouped = new Map();\n${fn("toast")}\n${fn("copyToast")}\nreturn { toast, copyToast };`;
-  const api = new Function("host", "h", "t", "icon", "asMessage", "setTimeout", "clearTimeout", src)(host, h, (k) => k, () => null, (m) => m, () => 0, () => {});
+  const api = new Function("host", "h", "t", "icon", "asMessage", "isCancelText", "isRed", "reportable", "setTimeout", "clearTimeout", src)(host, h, (k) => k, () => null, (m) => m, () => false, () => true, () => null, () => 0, () => {});
   api.toast("Moved to trash", "", 0, { action: { label: "Undo", onClick() {} } });
   api.toast("It failed", "error");
   api.copyToast("Username copied");

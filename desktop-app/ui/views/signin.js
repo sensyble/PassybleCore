@@ -9,7 +9,7 @@
 // Invite and reset links skip the form: "Choose your password" sets it with the one-time code. With two-factor on,
 // requests answer `{step: "two_factor"}` and are sent again with the code (each code works once).
 
-import { clearErrorOnEdit, dialogHead, errorText, h, icon, iconButton, invalid, invoke, modal, mount, passwordField, t, toast, trustDialog } from "../lib.js";
+import { clearErrorOnEdit, dialogHead, h, icon, iconButton, invalid, invoke, modal, mount, passwordField, showError, t, toast, trustDialog } from "../lib.js";
 import { onWindows } from "../platform.js";
 import { masterFeedback, masterIssueText, masterNames } from "./master-password-model.js";
 import { afterPasswordChange } from "./password-change.js";
@@ -299,7 +299,7 @@ function form(onSubmit, submitLabel, children, extraButtons = []) {
           try {
             await onSubmit();
           } catch (err) {
-            error.textContent = errorText(err);
+            showError(error, err);
           } finally {
             submit.disabled = false;
             submit.textContent = submitLabel;
@@ -337,7 +337,7 @@ function serverField(onLink) {
       input.value = link;
       onLink(link);
     } catch (e) {
-      error.textContent = errorText(e);
+      showError(error, e);
     }
   };
   const id = `si-${++uid}`;
@@ -404,7 +404,7 @@ export class SignInFlow {
       this.showTrust(info);
       (this.user.value ? this.pw.input : this.user).focus();
     } catch (e) {
-      this.server.error.textContent = errorText(e);
+      showError(this.server.error, e);
     }
   }
 

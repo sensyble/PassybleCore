@@ -132,7 +132,7 @@ test("a vault whose start by itself failed waits until it was opened another way
   assert.match(view, /if \(!status\.locked\) for \(const v of status\.vaults \|\| \[\]\) if \(v\.active\) forgetFailedStart\(v\.id\);/);
   const form = readFileSync(new URL("../views/unlock.js", import.meta.url), "utf8");
   assert.match(form, /this\.usePassword = !!status\.prefer_password \|\| autoStartFailed\(vault\.id\);/);
-  assert.match(form, /if \(!isHelloCancelled\(e\)\) noteFailedStart\(this\.vault\.id\);/, "a cancelled Windows Hello is not a failure");
+  assert.match(form, /if \(!isCancelled\(e\)\) noteFailedStart\(this\.vault\.id\);/, "a cancelled Windows Hello is not a failure");
 });
 
 test("Forgot your password? asks for what is left: only ways that exist, starting fresh last", () => {
