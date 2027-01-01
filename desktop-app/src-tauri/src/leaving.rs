@@ -115,4 +115,31 @@ mod tests {
         assert!(menu.contains("Some(Route::Quit) => crate::leaving::quit(app)"));
         assert!(!menu.contains("quit_now"));
     }
+
+    /// Only a Quit the user chose keeps the browser's connector from starting Passyble again (`quit_note`): not an
+    /// update, a restart or the end of the Windows session, which end in `lock_before_exit` without it.
+    #[test]
+    fn only_quit_leaves_the_note_and_every_start_takes_it_away() {
+        let tray = include_str!("tray.rs");
+        let body = &tray[tray.find("pub fn quit_now(").unwrap()..];
+        let body = &body[..body.find("\n}\n").or_else(|| body.find("\r\n}\r\n")).unwrap()];
+        assert!(body.contains("quit_note::leave()"));
+        assert!(body.contains(r#"notify("app_quit""#));
+        let note = ["quit_note", "::leave"].concat();
+        assert_eq!(tray.matches(&note).count(), 1);
+        for (name, source) in [
+            ("main.rs", include_str!("main.rs")),
+            ("updates.rs", include_str!("updates.rs")),
+            ("commands.rs", include_str!("commands.rs")),
+            ("app_menu.rs", include_str!("app_menu.rs")),
+            ("start_problems.rs", include_str!("start_problems.rs")),
+        ] {
+            assert!(!source.contains(&note), "{name}");
+        }
+        let main = include_str!("main.rs");
+        let clear = main.find("quit_note::clear()").unwrap();
+        let single = main.find("tauri_plugin_single_instance::init").unwrap();
+        let agent = main.find("state.ensure_agent(&handle)").unwrap();
+        assert!(single < clear && clear < agent, "the running copy, before it answers the browser");
+    }
 }

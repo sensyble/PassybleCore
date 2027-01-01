@@ -232,6 +232,17 @@ impl FillGate {
         outcome
     }
 
+    /// Whether a code of login `item` may be shown again without anyone asking for it: within the grace period, or
+    /// (with "Every time") while codes follow that login's confirmed fill. Looks only: an unlock's one-shot credit
+    /// stays for what the user unlocked for.
+    pub fn shows_code_again(&self, now: Instant, grace: Duration, item: &str) -> bool {
+        if grace.is_zero() {
+            return self.code_follows_fill(now, item);
+        }
+        self.last_verified
+            .is_some_and(|t| now.saturating_duration_since(t) <= grace)
+    }
+
     fn code_follows_fill(&self, now: Instant, item: &str) -> bool {
         self.confirmed_fill.as_ref().is_some_and(|(filled, at)| {
             filled == item && now.saturating_duration_since(*at) <= OTP_AFTER_FILL
@@ -477,6 +488,28 @@ mod tests {
         gate.unlocked(t0, None);
         gate.reset();
         assert_eq!(gate.without_prompt(t0 + ms(30), s(300)), None);
+    }
+
+    /// An open popup reading its codes again: it neither asks, nor uses up the unlock, nor makes the grace longer.
+    #[test]
+    fn a_code_shown_again_changes_nothing_in_the_gate() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut gate = FillGate::default();
+        assert!(!gate.shows_code_again(t0, s(60), "a"));
+        gate.unlocked(t0, Some("a".into()));
+        assert!(gate.shows_code_again(t0 + s(30), s(60), "b"));
+        assert!(gate.shows_code_again(t0 + s(60), s(60), "b"));
+        assert!(!gate.shows_code_again(t0 + s(61), s(60), "b"));
+        // "Every time": not by the unlock, which is still there for the fill it was for.
+        assert!(!gate.shows_code_again(t0 + s(1), Duration::ZERO, "a"));
+        assert_eq!(
+            gate.without_prompt_for(t0 + s(2), Duration::ZERO, Gated::Password("a")),
+            Some(true)
+        );
+        assert!(gate.shows_code_again(t0 + s(3), Duration::ZERO, "a"));
+        assert!(!gate.shows_code_again(t0 + s(3), Duration::ZERO, "b"));
+        assert!(!gate.shows_code_again(t0 + s(2) + OTP_AFTER_FILL + s(1), Duration::ZERO, "a"));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::Agent;
 
-fn user() -> String {
+pub(crate) fn user() -> String {
     std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| "default".into())

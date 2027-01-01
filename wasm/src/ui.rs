@@ -176,6 +176,10 @@ impl Ui for BrowserUi {
         }
     }
 
+    fn allows_quietly(&self, _item_id: &str, secret: ItemSecret) -> bool {
+        matches!(secret, ItemSecret::Code { follows_fill: true }) || !self.grants().1
+    }
+
     /// A site demands user verification (passkeys): only a grant is one.
     fn require_verification(&self, _reason: &Reason) -> Verification {
         if self.grants().0.verified {

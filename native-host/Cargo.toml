@@ -19,3 +19,9 @@ serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+# The real host beside a stand-in for the app (this test's own executable): who may start it.
+[[test]]
+name = "starting_the_app"
+path = "tests/starting_the_app.rs"
+harness = false

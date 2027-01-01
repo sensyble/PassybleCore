@@ -567,6 +567,11 @@ auto-type asks for something you did (`startup.rs`). The "show the window on the
 an update leaves counts for 5 minutes only, so a stale one can't open the window at the next Windows sign-in.
 A second launch only brings up the existing window.
 
+**Quit means quit.** Quit (tray, menu bar) leaves a note for the native host (`pass_agent::quit_note`, `tray::quit_now`),
+so the browser extension's own requests don't start Passyble again until the user does something in the extension, starts
+Passyble, or signs in to Windows anew. Every start takes the note away; an update or a restart leaves none
+(docs/PROTOCOL.md, "Starting the app").
+
 ### Get started checklist
 
 `ui/views/getstarted.js`, `src/setup_guide.rs` (`get_started`, `get_started_show`). A card above the vault view's

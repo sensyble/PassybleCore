@@ -208,6 +208,9 @@ impl Ui for FakeUi {
             _ => self.verify_user(reason),
         }
     }
+    fn allows_quietly(&self, _item_id: &str, secret: ItemSecret) -> bool {
+        self.verify.is_none() || matches!(secret, ItemSecret::Code { follows_fill: true })
+    }
     fn prefer_verification(&self, reason: &Reason, passkey_of: Option<&str>) -> Verification {
         self.preferred_calls
             .lock()
@@ -7291,6 +7294,8 @@ fn background_requests_are_not_activity() {
         ("vaults.pins", json!({})),
         // An open popup's own refresh, not a person typing.
         ("logins.search", json!({ "query": "git", "background": true })),
+        // The code an open popup or the page's 2FA notice shows again each period.
+        ("totp.get", json!({ "url": page, "id": item.id, "background": true })),
     ];
     for (method, params) in background {
         let answer = call(&agent, method, params);
@@ -7310,6 +7315,8 @@ fn background_requests_are_not_activity() {
         ("logins.search", json!({ "query": "git", "background": "true" })),
         ("logins.search", json!({ "query": "git", "background": false })),
         ("logins.fill", json!({ "url": page, "id": item.id, "background": true })),
+        ("totp.get", json!({ "url": page, "id": item.id })),
+        ("totp.get", json!({ "url": page, "id": item.id, "background": 1 })),
     ] {
         std::thread::sleep(PAUSE);
         let answer = call(&agent, method, params.clone());
@@ -7323,6 +7330,50 @@ fn background_requests_are_not_activity() {
     assert_eq!(fill["result"]["password"], "pw");
     assert!(agent.idle_for() < PAUSE);
     assert_eq!(uses(&ui), before + 1);
+}
+
+/// An open popup shows a login's code and reads it again every period. With "Confirm each fill" that must neither ask
+/// (nobody did anything) nor hand out a code the user would have had to confirm.
+#[test]
+fn a_code_read_again_by_itself_never_asks_and_never_skips_the_question() {
+    let ui = Arc::new(FakeUi {
+        verify: Some(true),
+        ..Default::default()
+    });
+    let (_dir, agent) = setup(ui.clone());
+    agent.create_vault("m").unwrap();
+    let item = add_github(&agent);
+    let page = "https://github.com/login";
+    let again = json!({ "url": page, "id": item.id, "background": true });
+    let refused = call(&agent, "totp.get", again.clone());
+    assert_eq!(refused["error"]["code"], "verification_required", "{refused}");
+    assert!(ui.verifications.lock().unwrap().is_empty());
+    // The user's own click asks, as ever.
+    let picked = call(&agent, "totp.get", json!({ "url": page, "id": item.id }));
+    assert!(picked["result"]["code"].is_string(), "{picked}");
+    assert_eq!(ui.verifications.lock().unwrap().len(), 1);
+    // The login just filled here: its code needs no question of its own.
+    call(&agent, "logins.fill", json!({ "url": page, "id": item.id }));
+    let asked = ui.verifications.lock().unwrap().len();
+    let follows = call(&agent, "totp.get", again);
+    assert!(follows["result"]["code"].is_string(), "{follows}");
+    assert_eq!(ui.verifications.lock().unwrap().len(), asked);
+}
+
+/// The popup left open on a login with a 2FA code: the vault locks on time.
+#[test]
+fn an_open_popup_reading_its_code_again_does_not_put_off_the_lock() {
+    let (_dir, agent) = setup_lock(Arc::default(), Duration::from_millis(1200));
+    agent.create_vault("m").unwrap();
+    let item = add_github(&agent);
+    let page = "https://github.com/login";
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(200));
+        call(&agent, "totp.get", json!({ "url": page, "id": item.id, "background": true }));
+        call(&agent, "logins.search", json!({ "query": "git", "background": true }));
+        agent.tick();
+    }
+    assert!(agent.is_locked());
 }
 
 #[test]
@@ -7613,6 +7664,11 @@ fn automatic_requests() -> Vec<(&'static str, Value)> {
         (
             "totp.get",
             json!({ "url": "https://github.com/sessions/two-factor" }),
+        ),
+        // The next code for an open popup or the page's 2FA notice.
+        (
+            "totp.get",
+            json!({ "url": page, "id": "x", "background": true }),
         ),
     ]
 }

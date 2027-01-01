@@ -263,11 +263,16 @@ pub const BACKGROUND_METHODS: &[&str] = &[
     "account.peer_signed_out",
 ];
 
-/// `logins.search` is a person typing, unless the caller says `background: true`: an open popup that reads its results
-/// again after a change made elsewhere. The parameter means "no activity" and nothing else, and only there.
+/// `logins.search` is a person typing and `totp.get` a person's pick, unless the caller says `background: true`: an
+/// open popup that reads its results again after a change made elsewhere, or shows the next code of a login. Only
+/// those two take the parameter. Besides "no activity" it means "ask nobody" for `totp.get` ([`crate::Ui::allows_quietly`]).
 fn is_background(method: &str, params: &Value) -> bool {
     BACKGROUND_METHODS.contains(&method)
-        || (method == "logins.search" && params.get("background") == Some(&Value::Bool(true)))
+        || (matches!(method, "logins.search" | "totp.get") && says_background(params))
+}
+
+fn says_background(params: &Value) -> bool {
+    params.get("background") == Some(&Value::Bool(true))
 }
 
 /// Requests whose steps are timed: the path from picking a login or passkey to the filled page.
@@ -730,7 +735,10 @@ impl Agent {
             "logins.fill" => self.rpc_fill(parse(params)?),
             "logins.save" => self.rpc_save(parse(params)?),
             "logins.save_check" => self.rpc_save_check(parse(params)?),
-            "totp.get" => self.rpc_totp_get(parse(params)?),
+            "totp.get" => {
+                let by_itself = says_background(&params);
+                self.rpc_totp_get(parse(params)?, by_itself)
+            }
             "totp.popup" => self.rpc_totp_popup(parse(params)?),
             "generate" => self.rpc_generate(parse(params)?),
             "generate.copy" => self.rpc_generate_copy(parse(params)?),
@@ -917,12 +925,15 @@ impl Agent {
         }
     }
 
+    fn code_follows_fill(&self, url: &str, item: &Item) -> bool {
+        self.pending_otp(url)
+            .is_some_and(|pending| pending.item_id == item.id)
+    }
+
     /// A code for the login just filled on this site continues that verified fill, so by default
     /// it doesn't ask again. Any other login's code does.
     fn verified_code(&self, url: &str, item: &Item) -> Result<(), RpcError> {
-        let follows_fill = self
-            .pending_otp(url)
-            .is_some_and(|pending| pending.item_id == item.id);
+        let follows_fill = self.code_follows_fill(url, item);
         self.verified_item(
             Reason::UseCode {
                 title: item.title.clone(),
@@ -1008,7 +1019,9 @@ impl Agent {
         }))
     }
 
-    fn rpc_totp_get(&self, p: ItemParams) -> RpcResult {
+    /// `by_itself`: nobody asked for this code (`background: true`), so it is no use of the login and no reason to
+    /// ask the user anything; a code that needs the user's yes is `verification_required`.
+    fn rpc_totp_get(&self, p: ItemParams, by_itself: bool) -> RpcResult {
         self.unlocked()?;
         // A picked code is a use. The pending code (no id) belongs to the fill that just counted.
         let picked = p.id.is_some();
@@ -1024,8 +1037,17 @@ impl Agent {
         let code = self
             .totp_json(&item)
             .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "this login has no 2FA secret"))?;
-        self.verified_code(&p.url, &item)?;
-        if picked {
+        if by_itself {
+            let follows_fill = self.code_follows_fill(&p.url, &item);
+            if !self.ui.allows_quietly(&item.id, ItemSecret::Code { follows_fill }) {
+                return Err(verification_required());
+            }
+        } else {
+            self.verified_code(&p.url, &item)?;
+        }
+        if by_itself {
+            // Shown again, not used.
+        } else if picked {
             self.record_use(&item.id);
         } else {
             // Not counted again for "most used first", but still a use.

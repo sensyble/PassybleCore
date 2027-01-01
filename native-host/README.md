@@ -2,9 +2,17 @@
 
 The browser starts this tiny relay through Native Messaging (`com.sensyble.pass`). It forwards each
 message to the desktop agent's local socket and passes back responses and events. It holds no secrets.
-When the app isn't running it tries to start `Pass.exe --background` (from its own folder) once and waits
-up to ~15 s for it. If that fails it answers `agent_unavailable`, but tries to connect again before each
-request (without starting the app again), so it works as soon as Passyble is up.
+When the app isn't running it starts `Pass.exe --background` (from its own folder) once and waits up to
+~15 s for it. If that fails it answers `agent_unavailable`, but tries to connect again before each request
+and every 2 s in between (without starting the app again), so it works as soon as Passyble is up, and tells
+the extension so (`app_running`).
+
+Not after the user quit Passyble (Quit in the tray or the menu bar, `pass_agent::quit_note`): then it starts
+the app only for a request with `"start_app": true`, something the user just did in the extension. The
+extension's own requests (badge, lookups, sync) get `agent_unavailable`. The note is gone once the app starts,
+and with the sign-out from Windows. An extension older than the field can't tell, so it still starts the app.
+See "Starting the app" in `docs/PROTOCOL.md`; `tests/starting_the_app.rs` runs the real host beside a stand-in
+for the app.
 
 The credentials it relays do pass through its memory, so a release build hardens itself first thing
 (`pass_agent::harden`, as the app does): no crash dumps, and on Windows a process DACL that keeps the

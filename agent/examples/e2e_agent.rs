@@ -6,7 +6,7 @@ use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pass_agent::{Agent, AgentConfig, Consent, PasskeyChoice, Reason, Ui, Verification};
+use pass_agent::{Agent, AgentConfig, Consent, ItemSecret, PasskeyChoice, Reason, Ui, Verification};
 
 struct AutoUi {
     verify: bool,
@@ -35,6 +35,9 @@ impl Ui for AutoUi {
         } else {
             Verification::Allowed
         }
+    }
+    fn allows_quietly(&self, _item_id: &str, secret: ItemSecret) -> bool {
+        !self.verify || matches!(secret, ItemSecret::Code { follows_fill: true })
     }
     fn require_verification(&self, _reason: &Reason) -> Verification {
         if self.verify {

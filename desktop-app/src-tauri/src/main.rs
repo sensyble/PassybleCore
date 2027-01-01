@@ -208,6 +208,8 @@ fn main() {
             if let Some(hardening) = pass_agent::harden::last() {
                 applog::plog!("start: {hardening}");
             }
+            // Running again, whoever started it: the browser connector may start it by itself from now on.
+            pass_agent::quit_note::clear();
             // First: the steps below run on the UI thread, and the log names the one that never ends.
             ui_watchdog::start(app.handle());
             ui_watchdog::stage("start: settings");

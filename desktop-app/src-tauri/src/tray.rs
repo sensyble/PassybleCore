@@ -340,6 +340,14 @@ pub fn quit_now(app: &AppHandle) {
         return;
     }
     let state = app.state::<Arc<AppState>>();
+    // From here on only something the user does in the browser extension starts Passyble again (native-host); the
+    // extension is told, so that it waits for the next start instead of asking now and then.
+    if let Err(e) = pass_agent::quit_note::leave() {
+        crate::applog::plog!("quit: no note for the browser connector: {e}");
+    }
+    if let Some(server) = state.server.get() {
+        server.notify("app_quit", serde_json::json!({}));
+    }
     state.prompts.cancel_all(app);
     state.resolve_unlock_waiters(false);
     let app = app.clone();

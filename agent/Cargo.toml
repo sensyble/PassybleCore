@@ -44,6 +44,8 @@ windows-sys = { version = "0.61", features = [
     # Parents and start times of processes: the command-line tool's terminal session (process.rs).
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Pipes",
+    # The note that the user quit the app (quit_note.rs).
+    "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
 

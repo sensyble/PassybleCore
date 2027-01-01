@@ -25,6 +25,9 @@ mod platform_passkey;
 #[cfg(feature = "native")]
 pub mod process;
 mod protocol;
+/// Whether the user quit the desktop app on purpose (the native host then doesn't start it by itself).
+#[cfg(feature = "native")]
+pub mod quit_note;
 mod read_only;
 /// The SSH agent (`ssh`, `git` and `ssh-keygen -Y sign` with the vault's SSH keys).
 pub mod ssh;
@@ -94,7 +97,8 @@ pub enum Verification {
     /// Declined or failed: the request is refused with `cancelled`.
     Refused,
     /// This host can't prompt during a request: it fails with `verification_required` and the
-    /// host retries with its own grant. The desktop app never answers this.
+    /// host retries with its own grant. The desktop app never answers this (but see
+    /// [`Ui::allows_quietly`]).
     Required,
 }
 
@@ -427,6 +431,13 @@ pub trait Ui: Send + Sync {
             ItemSecret::Code { follows_fill: true } => Verification::Allowed,
             _ => self.verify_user(reason),
         }
+    }
+    /// Whether `secret` of login `item_id` may go out now without asking the user anything, for a request
+    /// nobody made (an open popup showing the next code). Must not prompt, and must not use up an unlock that
+    /// counts once for what the user is doing. Default: only a code that follows its login's fill.
+    fn allows_quietly(&self, item_id: &str, secret: ItemSecret) -> bool {
+        let _ = item_id;
+        matches!(secret, ItemSecret::Code { follows_fill: true })
     }
     /// Like [`Ui::verify_user`] for WebAuthn `userVerification: "required"`: only
     /// [`Verification::Verified`] succeeds; anything else answers `not_supported` so the extension

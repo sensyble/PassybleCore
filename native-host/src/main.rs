@@ -3,10 +3,12 @@
 //! The browser starts this process and talks to it over stdin/stdout with 32-bit
 //! native-endian length-prefixed JSON. It relays each message, unchanged, to the
 //! desktop agent over local IPC, and relays the agent's responses and events back. It holds no
-//! secrets and makes no decisions.
+//! secrets. Its one decision is whether to start the desktop app when it isn't running: not once the user
+//! quit it, unless the request says that the user just did something ([`may_start_app`]).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::ExitCode;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -14,7 +16,7 @@ use std::time::Duration;
 use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::Stream;
 use pass_agent::ipc::connect;
-use pass_agent::timing;
+use pass_agent::{quit_note, timing};
 use serde_json::{json, Value};
 
 /// The browser caps host to extension messages at 1 MB.
@@ -24,6 +26,8 @@ const MAX_IN: usize = 8 * 1024 * 1024;
 /// How long the host waits for the desktop app it launched: 60 × 250 ms = 15 s.
 const LAUNCH_POLLS: u32 = 60;
 const LAUNCH_POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// How often a host without an agent looks for one while the browser asks nothing.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 fn read_message(input: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
     let mut len = [0u8; 4];
@@ -91,11 +95,8 @@ fn error_reply(request: &[u8], code: &str, message: &str) -> Vec<u8> {
         .into_bytes()
 }
 
-/// Tries to reach the agent, starting the desktop app once if it isn't running.
-fn connect_agent() -> Option<Stream> {
-    if let Some(stream) = try_connect() {
-        return Some(stream);
-    }
+/// Starts the desktop app and waits for its agent.
+fn start_app() -> Option<Stream> {
     if launch_app() {
         for _ in 0..LAUNCH_POLLS {
             thread::sleep(LAUNCH_POLL_INTERVAL);
@@ -107,19 +108,55 @@ fn connect_agent() -> Option<Stream> {
     None
 }
 
+/// Whether this request may start an app the user quit: `start_app: true`, something the user just did
+/// in the extension, not `false`, which the extension sends with everything it asks by itself. An extension
+/// older than the field says nothing; it relies on this host to start the app, so it still does.
+fn may_start_app(request: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(request)
+        .is_ok_and(|r| r.is_object() && r.get("start_app") != Some(&Value::Bool(false)))
+}
+
+/// The browser's requests, read on a thread of their own so that a host without an agent can look for one
+/// meanwhile. The channel closes with the port.
+fn read_requests(mut input: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
+    let (tx, requests) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        while let Ok(Some(request)) = read_message(&mut input) {
+            if tx.send(request).is_err() {
+                break;
+            }
+        }
+    });
+    requests
+}
+
 /// The agent wasn't there at start: answers each request with `agent_unavailable`, but first tries
 /// `connect` again, so a desktop app that comes up later (autostart after the browser, a slow
-/// restart after an update) is found without the extension having to restart this host. Returns the
-/// agent's stream and the request that is still to be relayed, or `None` once the browser closes the
-/// port.
+/// restart after an update) is found without the extension having to restart this host. Also looks every
+/// `every` while nothing is asked, and then tells the extension (`app_running`), which asks again what it
+/// missed. `start` starts the app for a request that may ([`may_start_app`]). Returns the agent's stream and
+/// the request that is still to be relayed, if any, or `None` once the browser closes the port.
 fn wait_for_agent<T>(
-    input: &mut impl Read,
+    requests: &Receiver<Vec<u8>>,
     out: &Mutex<impl Write>,
+    every: Duration,
     mut connect: impl FnMut() -> Option<T>,
-) -> Option<(T, Vec<u8>)> {
-    while let Ok(Some(request)) = read_message(input) {
-        if let Some(stream) = connect() {
-            return Some((stream, request));
+    mut start: impl FnMut() -> Option<T>,
+) -> Option<(T, Option<Vec<u8>>)> {
+    loop {
+        let request = match requests.recv_timeout(every) {
+            Ok(request) => request,
+            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Timeout) => {
+                let Some(stream) = connect() else { continue };
+                let event = json!({ "event": "app_running", "data": {} }).to_string();
+                write_message(out, event.as_bytes()).ok()?;
+                return Some((stream, None));
+            }
+        };
+        let found = connect().or_else(|| may_start_app(&request).then(&mut start).flatten());
+        if let Some(stream) = found {
+            return Some((stream, Some(request)));
         }
         let reply = error_reply(
             &request,
@@ -129,7 +166,6 @@ fn wait_for_agent<T>(
         write_message(out, &reply).ok()?;
         time_unanswered(&request);
     }
-    None
 }
 
 /// Requests relayed and not answered yet, while timing is on (`pass_agent::timing`).
@@ -489,15 +525,23 @@ fn main() -> ExitCode {
     pass_agent::harden::harden_process();
     timing::set_process("host");
     let stdout = Arc::new(Mutex::new(io::stdout()));
-    let mut stdin = io::stdin().lock();
+    let requests = read_requests(io::stdin());
 
-    // Only the first attempt launches the app. After that, every request tries to connect again (and
-    // gets `agent_unavailable` while that fails), so the extension can show "open Pass" instead of
-    // hanging, and works as soon as Pass is up.
-    let (stream, pending) = match connect_agent() {
+    // One start of the app per host: at once, or, when the user quit the app, for the first request that may.
+    // After that, every request tries to connect again (and gets `agent_unavailable` while that fails), so the
+    // extension can show "open Pass" instead of hanging, and works as soon as Pass is up.
+    let mut started = false;
+    let mut start_once = || {
+        if std::mem::replace(&mut started, true) {
+            return None;
+        }
+        start_app()
+    };
+    let found = try_connect().or_else(|| (!quit_note::left()).then(&mut start_once).flatten());
+    let (stream, pending) = match found {
         Some(stream) => (stream, None),
-        None => match wait_for_agent(&mut stdin, &*stdout, try_connect) {
-            Some((stream, request)) => (stream, Some(request)),
+        None => match wait_for_agent(&requests, &*stdout, LOOK_EVERY, try_connect, start_once) {
+            Some(found) => found,
             None => return ExitCode::SUCCESS,
         },
     };
@@ -524,7 +568,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
-    while let Ok(Some(request)) = read_message(&mut stdin) {
+    while let Ok(request) = requests.recv() {
         if !relay(&mut send, &*stdout, agent_pid, &request) {
             break;
         }
@@ -680,23 +724,81 @@ b",
         assert!(replies[2].get("error").is_none());
     }
 
+    const LONG: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn only_a_request_of_the_extension_itself_leaves_a_quit_app_alone() {
+        assert!(may_start_app(br#"{"id":1,"method":"unlock","start_app":true}"#));
+        assert!(!may_start_app(br#"{"id":1,"method":"unlock","start_app":false}"#));
+        // Extensions before the field.
+        assert!(may_start_app(br#"{"id":1,"method":"status"}"#));
+        assert!(!may_start_app(b"not json"));
+        assert!(!may_start_app(b"[]"));
+        // Not from inside the parameters, which a page may have a say in.
+        assert!(!may_start_app(
+            br#"{"id":1,"method":"x","params":{"start_app":true},"start_app":false}"#
+        ));
+    }
+
+    #[test]
+    fn a_waiting_host_starts_the_app_for_the_user_only_and_looks_for_it_by_itself() {
+        let requests = read_requests(framed(&[
+            r#"{"id":1,"method":"logins.find","start_app":false}"#,
+            r#"{"id":2,"method":"unlock","start_app":true}"#,
+        ]));
+        let out = Mutex::new(Vec::new());
+        let mut starts = 0;
+        let found = wait_for_agent(
+            &requests,
+            &out,
+            LONG,
+            || None,
+            || {
+                starts += 1;
+                Some("agent")
+            },
+        );
+        let (_, request) = found.unwrap();
+        assert!(request.unwrap().starts_with(br#"{"id":2"#));
+        assert_eq!(starts, 1);
+        assert_eq!(replies(out).len(), 1);
+
+        // Nothing asked: it looks again and says what it found.
+        let (_browser, requests) = mpsc::channel();
+        let out = Mutex::new(Vec::new());
+        let mut looks = 0;
+        let found = wait_for_agent(
+            &requests,
+            &out,
+            Duration::from_millis(5),
+            || {
+                looks += 1;
+                (looks == 3).then_some("agent")
+            },
+            || panic!("nobody asked for it"),
+        );
+        assert_eq!(found, Some(("agent", None)));
+        assert_eq!(replies(out), [json!({ "event": "app_running", "data": {} })]);
+    }
+
     #[test]
     fn waits_for_the_agent_and_hands_over_the_request_that_found_it() {
-        let mut input = framed(&[
+        let requests = read_requests(framed(&[
             r#"{"id":1,"method":"status"}"#,
             r#"{"id":2,"method":"logins.find"}"#,
             r#"{"id":3,"method":"logins.fill"}"#,
             r#"{"id":4,"method":"status"}"#,
-        ]);
+        ]));
         let out = Mutex::new(Vec::new());
         let mut attempts = 0;
-        let connected = wait_for_agent(&mut input, &out, || {
+        let connect = || {
             attempts += 1;
             (attempts == 3).then_some("agent")
-        });
+        };
+        let connected = wait_for_agent(&requests, &out, LONG, connect, || None);
         let (stream, request) = connected.unwrap();
         assert_eq!(stream, "agent");
-        assert_eq!(request, br#"{"id":3,"method":"logins.fill"}"#);
+        assert_eq!(request.unwrap(), br#"{"id":3,"method":"logins.fill"}"#);
         assert_eq!(attempts, 3, "one attempt per request");
         let replies = replies(out);
         assert_eq!(
@@ -710,16 +812,16 @@ b",
         }
         // Request 4 is left for the relay.
         assert_eq!(
-            read_message(&mut input).unwrap().unwrap(),
+            requests.recv().unwrap(),
             br#"{"id":4,"method":"status"}"#
         );
     }
 
     #[test]
     fn without_the_agent_answers_every_request_until_the_browser_closes_the_port() {
-        let mut input = framed(&[r#"{"id":7}"#, "not json"]);
+        let requests = read_requests(framed(&[r#"{"id":7}"#, "not json"]));
         let out = Mutex::new(Vec::new());
-        let connected = wait_for_agent(&mut input, &out, || None::<()>);
+        let connected = wait_for_agent(&requests, &out, LONG, || None::<()>, || None);
         assert!(connected.is_none());
         let replies = replies(out);
         assert_eq!(replies.len(), 2);

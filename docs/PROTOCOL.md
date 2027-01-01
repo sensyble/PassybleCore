@@ -1056,23 +1056,52 @@ manager's app has synced; `webdav_sync` first tries to go back to the server's l
   `LOCAL_PEERTOKEN`, code requirement `anchor apple generic and identifier ... and certificate leaf[subject.OU]`).
   The native host and the AI tools connector keep using the socket above.
 * The native host is a dumb relay. If the agent isn't running, the host answers requests with error
-  `agent_unavailable`. On Windows it tries to start `Pass.exe --background` once, when it is spawned and finds
-  no agent, and waits up to ~15 s for it. After that it tries to connect again before each request, without
-  starting the app again: once Passyble is up (autostart after the browser, a slow restart after an update), the
-  request that finds it is relayed and the host works as usual. The app is started detached from the host (null
+  `agent_unavailable`. It starts `Pass.exe --background` at most once in its life and waits up to ~15 s for it (see
+  "Starting the app" below for when). After that it tries to connect again before each request, and every 2 s while
+  nothing is asked, without starting the app again: once Passyble is up (autostart after the browser, a slow restart
+  after an update, started by the user), the request that finds it is relayed, or the host sends the event
+  `app_running`, and it works as usual. The app is started detached from the host (null
   stdio, its own process group, on Windows `CREATE_BREAKAWAY_FROM_JOB` when the host's job allows it), so it keeps
   running when the browser ends the host. When the port closes with requests unanswered (the host exited), the
   extension rejects them as `agent_unavailable` but sends read-only ones (`status`, `logins.find`, `cards.list`,
   ...) once more on a fresh port; the host's own `agent_unavailable` answer is final. The extension's "Start Pass" closes the native
-  port and sends `status` again, so a fresh host starts the app. A browser without the host registered reports "Specified native messaging host not
+  port and sends `status` again with `start_app: true`, so a fresh host starts the app. A browser without the host registered reports "Specified native messaging host not
   found." (Chrome/Edge) or "No such native application …" (Firefox); the extension then says to open Passyble →
   Settings → Filling instead of offering Start Passyble.
+
+### Starting the app
+
+Passyble starts with the browser as long as the user hasn't quit it: a host that finds no agent when it is spawned
+starts the app at once, whatever the request (the PC or the browser was just started, the app crashed or was updated).
+
+**Quit means quit.** Quit in the tray or the menu bar leaves a note (`pass_agent::quit_note`) and sends the event
+`app_quit` to the connected browsers. While the note is there, the host starts the app only for a request that says
+`"start_app": true`; the others get `agent_unavailable`, quickly and without side effects. Every start of the app takes
+the note away. An update, "Restart Passyble", a crash and the end of the Windows session leave none. The note is for this
+sign-in to the computer only: on Windows a volatile registry key under `HKCU\Software` (gone at the next sign-out,
+restart or shutdown), on macOS and Linux a file beside the agent's socket. After the next sign-in the app starts with
+the browser again, also when "Start with Windows" is off.
+
+`start_app` stands beside `method`, never in `params`, and only the host reads it (the agent ignores it):
+
+* `true`: the user just did something in the extension that needs the app: unlock, fill, copy, open an item, edit, save,
+  sync, **Start Passyble**, a menu opened with the Passyble icon, a key or a shortcut. Opening the popup alone is not
+  enough: it says that Passyble isn't running and offers **Start Passyble**.
+* `false`: everything the extension asks by itself (badge, page loads, field focus, save checks, an open popup's refresh,
+  the account, the `status` that looks whether the app still answers).
+* missing: an extension from before 0.2.1. It can't say who asked and its **Start Passyble** relies on the host, so the
+  host starts the app, as before. An older host ignores the field and starts the app for any request, as before.
+
+After `app_quit` the extension sends one `status` with `start_app: false` a second after the port closed. That leaves a
+host waiting, which tells the browser within about 2 s of the next start (`app_running`; the extension then reads the lock
+state, the lists and the badge again). Without `app_quit` nothing is sent: during an update a host in use would be in the
+installer's way.
 
 ### Envelope
 
 ```jsonc
-// request
-{ "id": 7, "method": "logins.find", "params": { "url": "https://github.com/login" } }
+// request (`start_app`: see "Starting the app")
+{ "id": 7, "method": "logins.find", "params": { "url": "https://github.com/login" }, "start_app": false }
 // success
 { "id": 7, "result": { … } }
 // failure
@@ -1080,6 +1109,8 @@ manager's app has synced; `webdav_sync` first tries to go back to the server's l
 // unsolicited event (no id)
 { "event": "lock_state", "data": { "locked": true, "soft": true } }   // soft: the list is kept (see "Soft lock")
 { "event": "vault_changed", "data": {} }                              // ask again: lists, an open item, the vaults
+{ "event": "app_quit", "data": {} }                                   // the user quit the app; it ends in a moment
+{ "event": "app_running", "data": {} }                                // from the waiting host: the app is there now
 ```
 
 `vault_changed` goes to every connected browser as soon as a change is saved, from any side: an edit in a window or
@@ -1122,7 +1153,7 @@ Binary values are **base64url without padding**.
 | `unlock.cancel` | `{}` | `{ "cancelled": bool }`: the user chose the master password while `unlock.hello` was pending (the extension's "Use master password instead"). Cancels that Windows Hello operation (and any `unlock.hello` still waiting for its turn), which then answers `cancelled`, and a Windows Hello check of a request from the browser (a fill, a passkey), which is then refused; `cancelled: false` when none was pending. Windows may leave a dialog that was already up on screen until the user closes it. Answers at once; not activity, never prompts. Only with `unlock.hello_browser`; older desktop apps answer "unknown method" |
 | `logins.find` | `{ url }` | `{ "items": [ { "id", "title", "username", "has_totp", "has_passkey", "favorite" } ], "pending_otp": { "id", "title", "skips_2fa" } \| null, "locked": bool }` (`skips_2fa`: see `otp.outcome`). Items in suggestion order: the same host first, then other subdomains of the site (a stored path the page matches doesn't rank higher, so an imported login saved with its sign-in page's path can't hide the most used one); within each, favorites, then the most used (ARCHITECTURE.md §13), then by title. Soft-locked: the same items from the kept list, `locked: true`, `pending_otp: null`; fully locked: error `locked`. Doesn't count as activity for auto-lock (the extension sends it on every page with a login form), nor does `status`; see **Activity** below |
 | `logins.fill` | `{ url, id }` | `{ "username", "password", "totp": { "code", "period", "remaining_secs" } \| null, "skips_2fa": bool }` and starts a 3-minute pending-OTP window for that registrable domain (and, with a `totp`, an `otp.outcome` attempt). Counts as a use of the login (`Vault::record_use`, no sync), as do `logins.fill_cross`, `logins.copy` of a password or code and `passkey.get`. The use is written to the vault file about 2 s later on a thread of its own (`Agent::save_soon`, `USE_SAVE_DELAY`; a lock writes it at once), so the answer never waits for the disk. `skips_2fa`: see `otp.outcome` (always `false` without a `totp`) |
-| `totp.get` | `{ url, id? }` | `{ "id", "title", "code", "period", "remaining_secs" }`. With no `id`, the pending-OTP item for the URL is used. Error `not_found` if there is none. With an `id` (a code the user picked: copied from the popup, chosen in the menu) it counts as a use of the login (ARCHITECTURE.md §13); the pending code belongs to the fill that counted already |
+| `totp.get` | `{ url, id?, background? }` | `{ "id", "title", "code", "period", "remaining_secs" }`. `background: true`: nobody asked for this code (an open popup or the 2FA notice shows the next one): it is no activity and no use of the login, and nobody is asked anything; a code the per-fill policy would ask about is `verification_required`. Older apps ignore it. With no `id`, the pending-OTP item for the URL is used. Error `not_found` if there is none. With an `id` (a code the user picked: copied from the popup, chosen in the menu) it counts as a use of the login (ARCHITECTURE.md §13); the pending code belongs to the fill that counted already |
 | `totp.popup` | `{ url, id }` | `{}`; the desktop app shows its TOTP popup (Windows fallback) |
 | `otp.outcome` | `{ url, outcome }` | `{ "recorded": bool, "skips_2fa": bool }`. How the 2FA step went after the last `logins.fill` of a login with a 2FA secret on that registrable domain: `"asked"` (the 2FA step showed up), `"skipped"` (signed in without it) or `"used"` (the code was filled or copied). Each fill opens one attempt for 5 minutes, which keeps its strongest outcome (`used` > `asked` > `skipped`; a code field that appears after a "skipped" still counts); outcomes without an open attempt are not recorded (`recorded: false`). The agent keeps the last 5 outcomes per site and answers `skips_2fa: true` when the last two were `skipped`, also in `logins.find`'s `pending_otp` and in `logins.fill`. Kept in memory and in `%LOCALAPPDATA%\Pass\otp-history.json` (device-local, never synced; at most 500 sites): keys are the hex SHA-256 of the registrable domain (with a fixed prefix), values only outcome letters and a time; no URLs, item ids or codes. Works while locked; not activity for auto-lock. Errors: `invalid_params` (another `outcome`). Older desktop apps answer "unknown method", which the extension ignores |
 | `logins.save_check` | `{ url, username, password, kind?, filled_id?, ignore_id?, canonical_url? }` | What the save banner should offer after a form submit, decided by comparing with the site's saved logins in the agent (stored passwords never go to the browser): `{ "action": "none" \| "update_password" \| "update_username" \| "save_new", "id"?, "title"? }`. Rules, in order: the password of `filled_id` (the login Passyble just filled on that tab, if it is one of this site's) or a login saved **as is** → `none` (no banner); the same username (trimmed, case-insensitive; user names and e-mail addresses alike) → `update_password`; `kind: "change"` (password change form) → `update_password` for `filled_id` or the host's only login (`none` if that login has this password already); another username but the password of **exactly one** login → `update_username`; otherwise `save_new`, with `lookalike: { "domain", "host", "reason" }` (as in `logins.search`) when the page looks like the site of a saved login without being it (`Vault::lookalike_for_save`), so the banner warns. **Only a login of the page's own host is ever updated** (`Vault::find_for_save`): the host compared case-insensitively, `www.` the same as the bare domain (`www.example.com` = `example.com`), ports and paths ignored. A login saved for another subdomain of the site (`example.com` on `app.example.com`, `app.example.com` on `example.com`, `a.example.com` on `b.example.com`) is never offered for `update_password` or `update_username`, also not as `filled_id` or the only login of a change form: the answer is `save_new`, a login for this subdomain. It is still filled there (`logins.find`), and the same username and password saved for another subdomain still count as saved as is (`none`). **Canonical host** (`canonical_url`, browser extension only): the page's `<link rel="canonical" href>` as the extension read it. When it names another host of the page's own site, the two hosts are one for saving: the logins of either may be updated (the page's host first). The agent checks this itself and never takes the extension's word for it (pass-core `canonical_save_origin`): the page and the link must both be `https`, both hosts domain names (no IP addresses) of the same registrable domain by the Public Suffix List (`app.example.com` and `example.com` yes; `evil.com` claiming `bank.com` no; `alice.github.io` and `bob.github.io` no, `github.io` being a public suffix), and another host than the page's (`www.` or not); anything else is ignored as if absent. Android never has a canonical host: autofill gets only the page's web domain, not its markup, so there the page's own host is the only one. Saved as is: a login of the site (the logins `logins.find` lists: any path, `www.` and other subdomains of the registrable domain, `http` and `https`, and for a plain-`http` page also the logins saved for its `https` address, which are never filled there) with the same username and the same password; without a username (a password-only page, the second step of an identifier-first sign-in whose first step wasn't captured), any login of the site with this password, except on a change form with a login to change. Passwords are compared exactly (no trimming, case counts) and in constant time. Logins in the trash don't count (`save_new`: a new login is offered and the trashed one stays restorable until the trash is emptied). Locked (soft or full): `locked`; the extension then decides as described under "Extension notes" (the save banner). `ignore_id`: a login left out of the comparison (the extension's auto-saved draft of a password it generated on that page, which would otherwise always answer `none`). Doesn't count as activity; `rate_limited` after 30 a minute. Older desktop apps: "unknown method", and the extension falls back to "same username → update, else save" from `logins.find` |
@@ -1236,7 +1267,9 @@ so someone using Passyble isn't locked out mid-use and an idle Passyble still lo
   `identities.list`, `notes.list`, `generate`, `generate.options`, `unlock.options`, `unlock.cancel`, `passkey.find`,
   `passkey.create_options`, `vaults.list`, `account.status`, and the sign-in handoff's `account.peer`,
   `account.handoff_to_extension`, `account.handoff_begin`, `account.handoff_finish`, `account.sign_out`,
-  `account.peer_signed_out`. Nor the desktop app's sync, health and live password
+  `account.peer_signed_out`; and `logins.search` and `totp.get` with `background: true` (an open popup reading its
+  results again, a code on screen shown again each period). Only the JSON value `true` counts, and only for these two:
+  without it they are the user typing or picking. Nor the desktop app's sync, health and live password
   checks, the setup checklist, a window reloading after a sync, and codes the TOTP popup or the merge view show
   again each period.
 * **Once it succeeds**: every other method. A request refused (`cancelled`: Windows Hello or a prompt declined),
@@ -2224,6 +2257,8 @@ trait Ui: Send + Sync {
     // unlock only for the login it was asked for (`for`) and lets the confirmed login's codes through for 2 minutes.
     // Default: a pending code (`follows_fill`) is Allowed, anything else is `verify_user`.
     fn verify_item(&self, reason: &Reason, item_id: &str, secret: ItemSecret) -> Verification;
+    // `totp.get` with `background: true`: may the code go out without asking? Never prompts, never uses up an unlock.
+    fn allows_quietly(&self, item_id: &str, secret: ItemSecret) -> bool; // default: only a pending code
     fn vault_changed(&self) {}                                    // the extension edited the vault: reload windows
     fn lists_changed(&self) {}                                    // a saved change from any side: the `vault_changed` event, and the windows
     fn credential_used(&self) {}                                  // a use went through (Agent::note_use): slide the per-fill grace period

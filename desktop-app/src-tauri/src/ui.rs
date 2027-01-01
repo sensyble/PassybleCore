@@ -1274,6 +1274,24 @@ impl Ui for AppUi {
         self.verify_gated(&reason_text(reason), what)
     }
 
+    fn allows_quietly(&self, item_id: &str, secret: ItemSecret) -> bool {
+        let state = self.state();
+        let Some(entry) = self
+            .hello_vault(&state)
+            .filter(|e| e.hello_policy.verify_each_fill)
+        else {
+            return true;
+        };
+        let grace = entry.hello_policy.grace();
+        match secret {
+            ItemSecret::Code { follows_fill: true } if !grace.is_zero() => true,
+            ItemSecret::Code { .. } => {
+                lock(&self.gate).shows_code_again(Instant::now(), grace, item_id)
+            }
+            ItemSecret::Password | ItemSecret::Passkey => false,
+        }
+    }
+
     fn require_verification(&self, reason: &Reason) -> Verification {
         self.require_verified(&reason_text(reason))
     }
