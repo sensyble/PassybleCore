@@ -152,6 +152,7 @@
         "allow-get-item-for-edit",
         "allow-item-secret",
         "allow-wifi-qr",
+        "allow-totp-qr",
         "allow-breach-watch-status",
         "allow-breach-watch-set",
         "allow-breach-watch-read",

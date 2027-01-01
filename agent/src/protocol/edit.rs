@@ -928,6 +928,25 @@ impl Agent {
             .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "this login has no 2FA code"))
     }
 
+    /// The `otpauth://` link of login `id` ([`pass_core::totp_qr_payload`]), for "Show QR code". It
+    /// holds the 2FA secret, so no request over the pipe answers it.
+    pub fn any_login_totp_qr(&self, id: &str) -> Result<Value, RpcError> {
+        self.unlocked()?;
+        let (vault_ref, _, item) = self.any_login(id)?;
+        if !vault_ref.can_reveal {
+            return Err(fill_only());
+        }
+        self.verified_edit(
+            &item.id,
+            Reason::EditLogin {
+                title: item.title.clone(),
+            },
+        )?;
+        let text = pass_core::totp_qr_payload(item)?
+            .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "this login has no 2FA code"))?;
+        Ok(json!({ "text": text }))
+    }
+
     /// Changes the given fields of login `id` (`fields` as in `logins.update`).
     pub fn any_login_update(&self, id: &str, fields: Value) -> Result<Value, RpcError> {
         let fields: Fields = serde_json::from_value(fields).map_err(|e| invalid(e.to_string()))?;

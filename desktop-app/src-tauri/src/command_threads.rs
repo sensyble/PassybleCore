@@ -157,6 +157,7 @@ pub const ORDERED: &[&str] = &[
     "teams_notifications_seen",
     "totp",
     "totp_check",
+    "totp_qr",
     "trash_delete",
     "trash_empty",
     "trash_list",

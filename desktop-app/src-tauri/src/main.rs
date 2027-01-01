@@ -517,6 +517,7 @@ fn main() {
             commands::get_item_for_edit,
             commands::item_secret,
             commands::wifi_qr,
+            commands::totp_qr,
             commands::ssh_key_read,
             commands::ssh_key_new,
             commands::ssh_key_export,

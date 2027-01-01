@@ -209,6 +209,11 @@ test("the QR code's path: one rectangle per run of dark modules, inside the quie
   assert.equal(qrPath(["0"], 4), "");
   assert.equal(qrPath(["1"], 0), "M0 0h1v1h-1z");
   assert.equal(qrPath(null), "");
+  // A 2FA link's code is larger: every dark module is drawn, none outside.
+  const rows = Array.from({ length: 41 }, (_, y) => Array.from({ length: 41 }, (_, x) => ((x * y + x) % 3 ? "0" : "1")).join(""));
+  const drawn = Array.from({ length: 41 }, () => Array(41).fill("0"));
+  for (const [, x, y, w] of qrPath(rows, 4).matchAll(/M(\d+) (\d+)h(\d+)v1h-\d+z/g)) for (let i = 0; i < Number(w); i++) drawn[y - 4][x - 4 + i] = "1";
+  assert.deepEqual(drawn.map((r) => r.join("")), rows);
 });
 
 test("SSH keys: which ones the agent can use, and their file names", () => {

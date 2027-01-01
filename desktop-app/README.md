@@ -1787,6 +1787,7 @@ away when Passyble quits (the timer doesn't outlive the process).
   carry metadata only. Copy buttons use `copy_field`, so the password needn't be in the DOM. A card's number,
   security code and PIN and hidden custom fields aren't in the detail view's copy at all; Show fetches one
   (`item_secret`) and only the editor gets them (`get_item_for_edit`).
+  "Show QR code" (`wifi_qr`, `totp_qr`) is fetched when asked and its dialog closes with a lock.
 * Strict CSP (`script-src 'self'`, no inline script or style), `freezePrototype`, and DOM built with
   `textContent` (no `innerHTML` with vault data).
 * **No screen capture.** Every window (main, prompt with its unlock and consent dialogs, TOTP popup, quick

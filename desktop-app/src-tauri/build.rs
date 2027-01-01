@@ -154,6 +154,7 @@ const COMMANDS: &[&str] = &[
     "get_item_for_edit",
     "item_secret",
     "wifi_qr",
+    "totp_qr",
     "ssh_key_read",
     "breach_watch_status",
     "breach_watch_set",

@@ -1444,13 +1444,32 @@ pub fn wifi_qr(state: AppState_<'_>, id: String) -> Res<Value> {
         return Err(unknown_field());
     }
     let text = pass_core::wifi_qr_payload(item).ok_or_else(|| tr!("errors.wifi_no_network"))?;
-    let qr = wifi_qr_rows(text).ok_or_else(|| tr!("errors.wifi_qr_too_long"))?;
+    let qr = qr_rows(text).ok_or_else(|| tr!("errors.wifi_qr_too_long"))?;
     note_use(&state);
     Ok(qr)
 }
 
-/// `text`'s QR code as `{ size, rows }` ([`wifi_qr`]); `None` if it is too long for one.
-fn wifi_qr_rows(text: String) -> Option<Value> {
+/// The QR code another authenticator app scans to get item `id`'s 2FA codes (its `otpauth://`
+/// link, secret included), for "Show QR code" beside the code. Shaped and guarded as [`wifi_qr`].
+#[tauri::command]
+pub fn totp_qr(state: AppState_<'_>, id: String) -> Res<Value> {
+    let (vault_ref, vault) = vault_of(&state, &id, false)?;
+    revealable(&vault_ref)?;
+    let item = vault.get(id).ok_or_else(|| tr!("errors.item_not_found"))?;
+    let qr = totp_qr_of(item)?;
+    note_use(&state);
+    Ok(qr)
+}
+
+fn totp_qr_of(item: Item) -> Res<Value> {
+    let text = pass_core::totp_qr_payload(item)
+        .map_err(pass_err)?
+        .ok_or_else(|| tr!("errors.no_totp_secret"))?;
+    qr_rows(text).ok_or_else(|| tr!("errors.totp_qr_too_long"))
+}
+
+/// `text`'s QR code as `{ size, rows }` ([`wifi_qr`], [`totp_qr`]); `None` if it is too long for one.
+fn qr_rows(text: String) -> Option<Value> {
     let qr = pass_core::qr_matrix(text)?;
     let size = qr.size as usize;
     let rows: Vec<String> = qr
@@ -3162,6 +3181,33 @@ mod tests {
     }
 
     #[test]
+    fn a_login_s_2fa_qr_code_holds_its_otpauth_link() {
+        let drawn = |link: &str| {
+            let qr = pass_core::qr_matrix(link.into()).unwrap();
+            let rows: Vec<String> = qr
+                .modules
+                .chunks(qr.size as usize)
+                .map(|r| r.iter().map(|&d| if d { '1' } else { '0' }).collect())
+                .collect();
+            json!({ "size": qr.size, "rows": rows })
+        };
+        let link = pass_core::totp_qr_payload(secret_login()).unwrap().unwrap();
+        assert!(link.starts_with("otpauth://totp/"), "{link}");
+        assert!(link.contains("secret=JBSWY3DPEHPK3PXP"), "{link}");
+        assert_eq!(totp_qr_of(secret_login()).unwrap(), drawn(&link));
+
+        let with = |totp: Option<String>| totp_qr_of(Item { totp, ..secret_login() });
+        for none in [None, Some(String::new()), Some("  ".into())] {
+            assert_eq!(with(none).unwrap_err(), tr!("errors.no_totp_secret"));
+        }
+        assert!(with(Some("not base32!".into())).is_err());
+        assert_eq!(
+            with(Some("A".repeat(8000))).unwrap_err(),
+            tr!("errors.totp_qr_too_long")
+        );
+    }
+
+    #[test]
     fn a_locked_item_carries_no_secrets() {
         let item = secret_login();
         let dto = ItemDto::locked(&pass_core::ItemSummary::of(&item));
@@ -3852,7 +3898,7 @@ mod tests {
                     assert_eq!(w.security, "wpa2");
                     assert!(w.hidden);
                     assert_eq!(saved.title, "DemoNet");
-                    let qr = wifi_qr_rows(pass_core::wifi_qr_payload(saved).unwrap()).unwrap();
+                    let qr = qr_rows(pass_core::wifi_qr_payload(saved).unwrap()).unwrap();
                     let size = qr["size"].as_u64().unwrap() as usize;
                     let rows = qr["rows"].as_array().unwrap();
                     assert_eq!(rows.len(), size);

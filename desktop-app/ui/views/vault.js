@@ -992,6 +992,7 @@ export class VaultView {
     if (this.switchDialog) this.switchDialog.close();
     this.closeItemMenu(false);
     this.closeMergeUi();
+    this.closeQr();
     this.stopLive();
     this.current = null;
     mount(this.root);
@@ -1001,6 +1002,7 @@ export class VaultView {
   onSoftLock() {
     this.closeItemMenu(false);
     this.closeMergeUi();
+    this.closeQr();
     this.suggestions = [];
     this.renderMergeHint();
     this.stopLive();
@@ -1961,6 +1963,7 @@ export class VaultView {
       if (login && item.username) actions.push(["user", t("vault.copy_username"), () => this.copyFor(item.id, "username", t("field.username"))]);
       if (login && item.has_password && caps.reveal) actions.push(["key", t("vault.copy_password"), () => this.copyFor(item.id, "password", t("field.password"))]);
       if (login && item.has_totp) actions.push(["timer", t("vault.copy_totp"), () => this.copyFor(item.id, "totp", t("vault.code"))]);
+      if (login && item.has_totp && caps.reveal) actions.push(["qr", t("typed.show_qr"), () => this.showTotpQr(item)]);
       if (caps.reveal && item.kind === "card" && item.card && item.card.last4) actions.push(["creditCard", t("vault.copy_card_number"), () => this.copyFor(item.id, "card_number", t("card.number"))]);
       if (caps.reveal && item.kind === "card") actions.push(["key", t("vault.copy_security_code"), () => this.copyFor(item.id, "card_code", t("vault.security_code"))]);
       if (item.kind === "identity" && item.identity && identityName(item.identity)) actions.push(["user", t("vault.copy_name"), () => this.copyFor(item.id, "identity.full_name", t("identity.group_name"))]);
@@ -2742,35 +2745,54 @@ export class VaultView {
     return h("div", { class: "frow" }, h("span", { class: "label", text: label }), value, h("div", { class: "actions" }, eye, copy));
   }
 
-  /** "Show QR code" of a Wi-Fi network: fetched (`wifi_qr`) and drawn only now, in a dialog that holds it until closed. */
-  async showWifiQr(item) {
+  /**
+   * "Show QR code" of item `id`: `command` (`wifi_qr`, `totp_qr`) fetches it and it is drawn only now, in a dialog
+   * that holds it until closed. A lock closes it.
+   */
+  async showQr(command, id, title, hint) {
+    if (this.locked) return this.withUnlock(() => this.showQr(command, id, title, hint));
     let qr;
     try {
-      qr = await invoke("wifi_qr", { id: item.id });
+      qr = await invoke(command, { id });
     } catch (e) {
-      this.failed(e, () => this.showWifiQr(item));
-      return;
+      this.failed(e, () => this.showQr(command, id, title, hint));
+      return undefined;
     }
+    if (this.locked || this.destroyed) return undefined;
     const quiet = 4;
     const side = qr.size + quiet * 2;
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "wifi-qr");
+    svg.setAttribute("class", "qr-code");
     svg.setAttribute("viewBox", `0 0 ${side} ${side}`);
     svg.setAttribute("shape-rendering", "crispEdges");
     svg.setAttribute("role", "img");
-    const network = (item.wifi && item.wifi.ssid) || item.title;
-    svg.setAttribute("aria-label", t("typed.qr_title", { network }));
+    svg.setAttribute("aria-label", title);
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", qrPath(qr.rows, quiet));
     svg.append(path);
     qr = null;
-    const dialog = modal({ label: t("typed.qr_title", { network }) });
-    mount(dialog.box, h("div", { class: "wifi-qr-box" },
-      h("h2", { text: t("typed.qr_title", { network }) }),
+    this.closeQr();
+    const dialog = modal({ label: title, onClose: () => { if (this.qrDialog === dialog) this.qrDialog = null; } });
+    this.qrDialog = dialog;
+    mount(dialog.box, h("div", { class: "qr-dialog" },
+      h("h2", { text: title }),
       svg,
-      h("p", { class: "hint", text: t("typed.qr_hint") }),
+      h("p", { class: "hint", text: hint }),
       h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "btn", type: "button", text: t("common.close"), on: { click: () => dialog.close() } }))));
     dialog.box.querySelector("button").focus();
+    return undefined;
+  }
+
+  showWifiQr(item) {
+    return this.showQr("wifi_qr", item.id, t("typed.qr_title", { network: (item.wifi && item.wifi.ssid) || item.title }), t("typed.qr_hint"));
+  }
+
+  showTotpQr(item) {
+    return this.showQr("totp_qr", item.id, t("typed.totp_qr_title"), t("typed.totp_qr_hint"));
+  }
+
+  closeQr() {
+    if (this.qrDialog) this.qrDialog.close();
   }
 
   identitySections(item) {
@@ -2940,6 +2962,7 @@ export class VaultView {
         // A fill-only member's item has no secret here (has_totp): the code comes from Rust either way.
         const code = maskedCode({ revealed: reveal.totp, onToggle: (on) => { reveal.totp = on; } });
         const countdown = ring();
+        const showQr = caps.reveal ? iconButton("qr", t("typed.show_qr"), () => this.showTotpQr(item)) : null;
         const resume = h("button", { class: "btn small", type: "button", text: t("code.show"), hidden: true });
         const startLive = () => {
           resume.hidden = true;
@@ -2960,7 +2983,7 @@ export class VaultView {
           });
         };
         resume.addEventListener("click", startLive);
-        rows.push(row(t("field.totp"), h("div", { class: "value totp" }, countdown.el, code.el, resume), code.eye, copyCode));
+        rows.push(row(t("field.totp"), h("div", { class: "value totp" }, countdown.el, code.el, resume), code.eye, showQr, copyCode));
         startLive();
       }
       if (item.urls && item.urls.length) {

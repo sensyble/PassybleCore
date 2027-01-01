@@ -79,6 +79,11 @@ impl BrowserHost {
         self.with_grant(grant, || self.agent().any_login_code(id))
     }
 
+    /// The `otpauth://` link of login `id`, secret included, to draw as a QR code: `{ "text" }`.
+    pub fn login_totp_qr(&self, id: &str, grant: Option<&str>) -> HostResult {
+        self.with_grant(grant, || self.agent().any_login_totp_qr(id))
+    }
+
     /// Changes login `id` and saves; `fields`: JSON, as in `logins.update`. What it doesn't name
     /// (passkeys, custom fields, tags, files, linked apps) stays.
     pub fn login_save(&self, id: &str, fields: &str, grant: Option<&str>) -> HostResult {

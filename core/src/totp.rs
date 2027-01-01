@@ -3,6 +3,7 @@ use url::Url;
 
 use crate::encoding::base32_decode;
 use crate::i18n::tr;
+use crate::model::Item;
 use crate::{PassError, Result};
 
 macro_rules! hmac {
@@ -182,6 +183,43 @@ fn percent_decode(s: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A name for the label of an `otpauth://` link: no `:` (it separates issuer and account), and
+/// short enough that the QR code stays easy to scan.
+fn label_part(name: &str) -> String {
+    let clean: String = name.replace(':', " ").chars().take(64).collect();
+    clean.trim().to_string()
+}
+
+/// The `otpauth://` link another authenticator app scans to give the same codes as `input` (a link
+/// or a bare base32 secret). Names missing in `input` come from `title` and `username`. It holds
+/// the secret in clear: apps draw it with [`crate::qr_matrix`], only after a tap.
+pub fn totp_qr_text(input: String, title: &str, username: &str) -> Result<String> {
+    let config = totp_parse(input)?;
+    let issuer = label_part(config.issuer.as_deref().unwrap_or(title));
+    let mut account = label_part(config.account.as_deref().unwrap_or(username));
+    // Authenticator apps refuse a code without any name.
+    if issuer.is_empty() && account.is_empty() {
+        account = "2FA".into();
+    }
+    Ok(crate::import::build_otpauth(
+        &issuer,
+        &account,
+        &config.secret,
+        config.algorithm.uri_name(),
+        config.digits,
+        config.period,
+    ))
+}
+
+/// The `otpauth://` link of an item's 2FA secret ([`totp_qr_text`]); `None` for an item without one.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn totp_qr_payload(item: Item) -> Result<Option<String>> {
+    match item.totp.filter(|t| !t.trim().is_empty()) {
+        Some(totp) => totp_qr_text(totp, &item.title, &item.username).map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Generates the code valid at `unix_secs`.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn totp_generate(input: String, unix_secs: i64) -> Result<TotpCode> {
@@ -219,6 +257,35 @@ pub(crate) fn generate(config: &TotpConfig, unix_secs: i64) -> TotpCode {
 mod tests {
     use super::*;
     use crate::encoding::base32_encode;
+
+    #[test]
+    fn the_qr_link_gives_the_same_codes() {
+        let same = |input: &str, title: &str, user: &str| {
+            let link = totp_qr_text(input.into(), title, user).unwrap();
+            let (a, b) = (totp_parse(input.into()).unwrap(), totp_parse(link).unwrap());
+            assert_eq!(a.secret, b.secret);
+            assert_eq!((a.algorithm, a.digits, a.period), (b.algorithm, b.digits, b.period));
+            for t in [59, 1_111_111_109, 20_000_000_000] {
+                assert_eq!(generate(&a, t), generate(&b, t));
+            }
+            (b.issuer, b.account)
+        };
+        let some = |i: &str, a: &str| (Some(i.to_string()), Some(a.to_string()));
+        // A bare secret gets the login's own names.
+        let bare = "JBSWY3DPEHPK3PXP";
+        assert_eq!(same(bare, "Example", "ann@example.com"), some("Example", "ann@example.com"));
+        assert_eq!(same(bare, "Café: work & co", "a+b"), some("Café  work & co", "a+b"));
+        assert_eq!(same(bare, "Example", ""), (Some("Example".into()), Some("Example".into())));
+        assert_eq!(same(bare, "", ""), (None, Some("2FA".into())));
+        // A link keeps its names and its unusual settings.
+        let link = "otpauth://totp/ACME:joe?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SHA512&digits=8&period=60";
+        assert_eq!(same(link, "Other", "other"), some("ACME", "joe"));
+        // The longest names still fit a QR code.
+        let long = "ü".repeat(500);
+        let text = totp_qr_text(bare.into(), &long, &long).unwrap();
+        assert!(crate::qr_matrix(text).is_some());
+        assert!(totp_qr_text("not base32!".into(), "a", "b").is_err());
+    }
 
     // RFC 6238 appendix B test vectors (8 digits).
     #[test]

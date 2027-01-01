@@ -398,7 +398,7 @@ export function dateExpired(date, now = new Date()) {
   return end < now;
 }
 
-/** The SVG path of a QR code (`rows` of "1"/"0" from `wifi_qr`), one unit per module, offset by the quiet zone. */
+/** The SVG path of a QR code (`rows` of "1"/"0" from `wifi_qr` or `totp_qr`), one unit per module, offset by the quiet zone. */
 export function qrPath(rows, quiet = 4) {
   const parts = [];
   (rows || []).forEach((row, y) => {

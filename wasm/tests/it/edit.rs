@@ -98,6 +98,13 @@ fn a_login_of_any_site_or_none_is_edited_and_the_change_reaches_the_other_device
         "never the 2FA secret"
     );
     assert!(host.login_code(&id, None).unwrap()["remaining_secs"].is_number());
+    // Only "Show QR code" hands the secret out.
+    assert!(host.login_totp_qr(&id, None).unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("otpauth://totp/Router:"));
+    let plain = add(&host, login("No code", &[]));
+    assert_eq!(code(host.login_totp_qr(&plain, None)), "not_found");
 
     let fields = json!({ "title": "Attic router", "password": "demo-pass-2",
                          "urls": ["router.example"] });
@@ -215,6 +222,7 @@ fn with_each_use_confirmed_a_login_is_shown_once_per_grant_and_then_saved_withou
     let edit = json!({ "username": "root" }).to_string();
     assert_eq!(code(host.login_item(&id, None)), "verification_required");
     assert_eq!(code(host.login_code(&id, None)), "verification_required");
+    assert_eq!(code(host.login_totp_qr(&id, None)), "verification_required");
     assert_eq!(
         code(host.login_save(&id, &edit, None)),
         "verification_required"

@@ -132,6 +132,17 @@ pub fn wifi_qr_payload(ssid: &str, password: String, security: &str, hidden: boo
     )))
 }
 
+/// The `otpauth://` link another authenticator app scans for the same codes
+/// (`pass_core::totp_qr_text`); draw it with `qrSvgPath`. Holds the 2FA secret. `title` and
+/// `username` name it when the stored secret carries no names. Throws on a secret that can't be
+/// read. Needs no `BrowserAgent`.
+#[wasm_bindgen(js_name = totpQrPayload)]
+pub fn totp_qr_payload(totp: String, title: &str, username: &str) -> Result<JsString, JsError> {
+    pass_core::totp_qr_text(totp, title, username)
+        .map(|text| secret_out(Zeroizing::new(text)))
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
 /// `{"result": {"size", "rows"}}`: a QR code's modules (`pass_core::qr_matrix`), a string of
 /// `0` and `1` per row. Needs no `BrowserAgent`.
 #[wasm_bindgen(js_name = qrMatrix)]
@@ -425,6 +436,15 @@ impl BrowserAgent {
     pub fn login_code(&self, id: &str, grant: Option<String>) -> JsString {
         secret_out(Zeroizing::new(envelope(
             self.host.login_code(id, grant.as_deref()),
+        )))
+    }
+
+    /// The `otpauth://` link another authenticator app scans for login `id`'s codes, 2FA secret
+    /// included: `{"result": {"text"}}`. Draw it with `qrSvgPath`.
+    #[wasm_bindgen(js_name = getLoginTotpQr)]
+    pub fn login_totp_qr(&self, id: &str, grant: Option<String>) -> JsString {
+        secret_out(Zeroizing::new(envelope(
+            self.host.login_totp_qr(id, grant.as_deref()),
         )))
     }
 

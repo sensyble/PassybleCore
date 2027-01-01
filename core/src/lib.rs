@@ -201,7 +201,9 @@ pub use summary::{
     summaries_for_android_app, summaries_for_url, summaries_for_url_in, summaries_most_used,
     summaries_search, summaries_suggested, summaries_with_passkeys, ItemSummary, PasskeySummary,
 };
-pub use totp::{totp_generate, totp_parse, TotpAlgorithm, TotpCode, TotpConfig};
+pub use totp::{
+    totp_generate, totp_parse, totp_qr_payload, totp_qr_text, TotpAlgorithm, TotpCode, TotpConfig,
+};
 pub use usage::{
     usage_frecency, ItemUsage, MAX_USAGE_DEVICES, USAGE_HALF_LIFE_MS, USAGE_SYNC_INTERVAL_MS,
     USE_DEDUPE_MS,

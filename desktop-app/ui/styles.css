@@ -580,6 +580,9 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .frow .label { width: 112px; flex: none; font-weight: 500; }
 .frow .value { flex: 1; min-width: 0; padding: 6px 0; overflow-wrap: anywhere; }
 .frow .value.totp { padding: 0; min-height: var(--h-small); }
+/* A paused code's "Show code" goes under the dots when it doesn't fit beside them. */
+.frow .value.totp:has(> .btn:not([hidden])) { flex-wrap: wrap; }
+.frow .value.totp > .btn { flex: none; white-space: nowrap; }
 .frow > .icon { margin-top: 7px; color: var(--text-2); }
 .frow .actions { display: flex; gap: 2px; opacity: 0.85; }
 .notes { white-space: pre-wrap; word-break: break-word; line-height: 1.55; }

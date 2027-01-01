@@ -42,10 +42,10 @@
 .secret-area-group { align-items: flex-start; }
 .secret-area.masked { -webkit-text-security: disc; }
 .secret-area { resize: vertical; }
-/* The Wi-Fi QR code: dark modules on a light quiet zone, whatever the theme. */
-.wifi-qr { display: block; width: 240px; height: 240px; margin: 0 auto; background: #fff; border-radius: var(--r-control); image-rendering: pixelated; }
-.wifi-qr path { fill: #000; }
-.wifi-qr-box { display: flex; flex-direction: column; gap: var(--sp-3); align-items: stretch; }
+/* A QR code (Wi-Fi, 2FA): dark modules on a light quiet zone, whatever the theme. */
+.qr-code { display: block; width: 240px; height: 240px; margin: 0 auto; background: #fff; border-radius: var(--r-control); image-rendering: pixelated; }
+.qr-code path { fill: #000; }
+.qr-dialog { display: flex; flex-direction: column; gap: var(--sp-3); align-items: stretch; }
 
 .attachments { gap: 8px; }
 .attachments-head { align-items: center; gap: 8px; }
