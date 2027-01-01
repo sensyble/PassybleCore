@@ -566,6 +566,12 @@ button.chip:not(.active):hover { background: color-mix(in srgb, var(--text) 13%,
 .pane-header { display: flex; align-items: center; gap: 14px; min-height: var(--h-big); }
 .pane-header h2 { font-size: var(--fs-page); line-height: 1.12; letter-spacing: -0.03em; }
 .pane-header .item-title { overflow-wrap: anywhere; }
+/* An item's title keeps a readable width at every window size: the star, Edit, Share and "..." go under it together
+   when they don't fit beside it (their width depends on the language and on what the item has), a long title's sooner. */
+.pane-header:has(> .avatar) { flex-wrap: wrap; row-gap: var(--sp-2); }
+.pane-header:has(> .avatar) > .grow { flex: 1 1 min(200px, calc(100% - 74px)); }
+.pane-header:has(> .avatar) > .grow:has(> .long) { flex-basis: min(320px, calc(100% - 74px)); }
+.pane-header:has(> .avatar) > .header-actions { flex-wrap: wrap; max-width: 100%; }
 .pane-header .item-title.long { font-size: var(--fs-title); line-height: 1.2; letter-spacing: -0.02em; }
 .pane-header .faint { font-size: var(--fs-secondary); margin-top: 4px; }
 .pane-inner > .pane-header + p.muted { margin-top: -8px; max-width: 600px; }
@@ -1787,9 +1793,6 @@ p.why .why-toggle:focus-visible { outline: 2px solid var(--focus); outline-offse
   .pane .frow:has(> .label) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-2); row-gap: 0; padding: 10px 0 8px; }
   .pane .frow:has(> .label) > .label, .pane details.history .frow > .label { grid-column: 1 / -1; width: auto; padding: 0; }
   .pane .frow:has(> .label) > .value { align-self: center; padding: 4px 0; }
-  /* The title keeps the width; the star, Edit and "..." go under it together when they don't fit. */
-  .pane-header:has(> .avatar) { flex-wrap: wrap; row-gap: var(--sp-2); }
-  .pane-header:has(> .avatar) > .grow { flex: 1 1 200px; }
   .pane-header > .avatar { width: 44px; height: 44px; font-size: var(--fs-section); }
   .frow .value.masked, .frow .totp .code.masked { letter-spacing: 0.08em; }
   /* A long title or label keeps readable: what stands beside it goes to the next line first. */

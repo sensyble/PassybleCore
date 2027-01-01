@@ -51,6 +51,14 @@ test("moving to the trash has one name and stands apart from Add file", () => {
   assert.match(read("../views/attachments.js"), /const head = bare \? null :/, "no empty Files heading");
 });
 
+test("an item's title keeps a readable width at every window size, not only in narrow windows", () => {
+  const wide = css.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
+  assert.match(wide, /\.pane-header:has\(> \.avatar\) \{ flex-wrap: wrap;/);
+  const basis = (rule) => Number(new RegExp(`${rule} \\{ flex[^}]*min\\((\\d+)px`).exec(wide)?.[1]);
+  assert.ok(basis("\\.pane-header:has\\(> \\.avatar\\) > \\.grow") >= 200);
+  assert.ok(basis("\\.pane-header:has\\(> \\.avatar\\) > \\.grow:has\\(> \\.long\\)") >= 300);
+});
+
 test("the line under an item's name is one line: the day, with the time in its tooltip", () => {
   assert.match(vault, /title: updatedAt, text: \[kindText/);
   assert.doesNotMatch(vault, /const updated = [^\n]*timeStyle/);
