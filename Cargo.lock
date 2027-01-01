@@ -2271,6 +2271,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pass-wasm-send"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "pass-core",
+ "serde_json",
+ "wasm-bindgen",
+ "zeroize",
+]
+
+[[package]]
 name = "password-hash"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
