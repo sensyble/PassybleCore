@@ -4,7 +4,8 @@
 // code here, nor asked about backup next to its master password. A further vault's form has the Google Drive switch and
 // the "Only on this device" notice, which never blocks creating a vault.
 
-import { clearErrorOnEdit, errorText, h, icon, invalid, invoke, mount, passwordField, sensybleCredit, showError, t, toast, whyNote, wordmark } from "../lib.js";
+import { clearErrorOnEdit, errorText, h, icon, invalid, invoke, mount, passwordField, sensybleCredit, showError, t, tn, toast, whyNote, wordmark } from "../lib.js";
+import { says } from "../errors.js";
 import { driveVaultDetails, googleNote, googleSignIn } from "./google.js";
 import { createNoticeShown } from "./local-reminder-model.js";
 import { setupChanged } from "./extension.js";
@@ -16,6 +17,21 @@ import { ensured, masterPasswordMeter, SignInFlow } from "./signin.js";
 /** Not a pairing link (no device token): a sign-in / invite link or a plain server address. */
 function isSignInLink(link) {
   return Boolean(link) && !/[?&]token=/.test(link);
+}
+
+/** The end of a vault's ID (`<owner>/<vault>`): enough to tell two apart. */
+const shortId = (vault) => vault.key.split("/").pop().slice(-6);
+
+/** What the person can do something about; anything else (no connection, a fault there) only says it can be tried again. */
+const ACTIONABLE = [
+  "errors.account_vault_approval", "errors.account_vault_no_cloud", "errors.account_signed_out", "errors.teams_sign_in_first",
+  "errors.teams_sign_in_again", "errors.teams_sign_in_policy", "errors.teams_reauth_required", "errors.teams_account_suspended",
+  "errors.teams_subscription_inactive", "errors.teams_no_cloud_plan",
+];
+function accountReason(e) {
+  if (says(e, "errors.account_vault_approval")) return t("onboarding.account_open_approve");
+  const key = ACTIONABLE.find((k) => says(e, k));
+  return key ? t(key) : t("onboarding.account_open_failed");
 }
 
 /** "More options" disclosure. */
@@ -133,35 +149,81 @@ export class Onboarding {
     ]);
   }
 
-  /** The signed-in account's vaults on Passyble Cloud that this PC doesn't have: a row each, filled in when known. */
-  accountVaultRows() {
+  /**
+   * One row for the signed-in account's vaults on Passyble Cloud that this PC doesn't have. It is there as soon as the
+   * sign-in is known and only its text changes, so nothing under it moves when the account answers.
+   */
+  accountVaultRows(from = () => this.openChoices(), make = (title, text, onClick) => this.choice("user", title, text, onClick)) {
     const box = h("div", { class: "col" });
     box.hidden = true;
+    const row = (text, onClick = null) => {
+      const button = make(t("onboarding.account_open"), text, onClick);
+      // Room for two lines of text from the start: an answer that needs them moves nothing.
+      button.classList.add("account-open");
+      button.disabled = !onClick;
+      mount(box, button);
+      box.hidden = false;
+    };
     const load = async () => {
       const status = await invoke("account_status").catch(() => null);
       if (!(status && status.signed_in)) return;
-      const vaults = await invoke("account_vaults_elsewhere").catch(() => []);
-      if (!vaults.length) return;
-      mount(box, ...vaults.map((v) => this.choice("user", t("onboarding.account_open"),
-        v.home ? t("onboarding.account_open_text") : t("onboarding.account_open_other", { id: v.key.split("/").pop() }),
-        () => this.openAccountVault(v))));
-      box.hidden = false;
+      row(t("onboarding.account_open_looking"));
+      let vaults;
+      try {
+        vaults = await invoke("account_vaults_elsewhere");
+      } catch (e) {
+        row(accountReason(e), load);
+        return;
+      }
+      // The home vault first.
+      vaults = [...vaults].sort((a, b) => Number(b.home) - Number(a.home));
+      if (!vaults.length) row(t("onboarding.account_open_none"));
+      else if (vaults.length > 1) row(tn("onboarding.account_open_count", vaults.length), () => this.pickAccountVault(vaults, from));
+      else {
+        const only = vaults[0];
+        row(only.home ? t("onboarding.account_open_text") : t("onboarding.account_open_other", { id: shortId(only) }),
+          () => {
+            this.backTo = from;
+            this.openAccountVault(only);
+          });
+      }
     };
     load();
     return box;
   }
 
+  /** Several to choose from: the account keeps no names, so all but the home vault go by the end of their ID. */
+  pickAccountVault(vaults, from) {
+    this.backTo = from;
+    this.frame(
+      h("h2", { text: t("onboarding.account_open") }),
+      h("p", { class: "muted", text: t("onboarding.account_open_pick") }),
+      h("div", { class: "col" }, ...vaults.map((v) => this.choice(
+        "user",
+        v.home ? t("onboarding.account_open_home") : t("onboarding.account_open_another"),
+        v.home ? t("onboarding.account_open_text") : t("onboarding.account_open_id", { id: shortId(v) }),
+        () => {
+          this.backTo = () => this.pickAccountVault(vaults, from);
+          this.openAccountVault(v);
+        },
+      ))),
+      h("div", { class: "row" }, this.backButton(() => from())),
+    );
+  }
+
   openAccountVault(vault) {
     const name = this.nameField();
+    const unnamed = vault.home ? t("onboarding.name_placeholder_first") : t("onboarding.account_open_another");
+    if (!vault.home) name.input.placeholder = unnamed;
     // Asked only once the vault turns out to have a password of its own.
-    const own = this.passwordRow("aopw", t("unlock.master_password"), "current-password");
+    const own = this.passwordRow("aopw", t("unlock.master_password"), "current-password", [h("span", { class: "hint", text: t("onboarding.account_open_own") })]);
     own.el.hidden = true;
     this.frame(
       h("h2", { text: t("onboarding.account_open") }),
-      h("p", { class: "muted", text: t("onboarding.account_open_intro") }),
+      h("p", { class: "muted" }, t("onboarding.account_open_intro"), ...(vault.home ? [] : [h("br"), t("onboarding.account_open_id", { id: shortId(vault) })])),
       this.form(
         async () => {
-          const result = await invoke("account_vault_open", { key: vault.key, name: name.value() || t("onboarding.name_placeholder_first"), password: own.input.value || null });
+          const result = await invoke("account_vault_open", { key: vault.key, name: name.value() || unnamed, password: own.input.value || null });
           if (result && result.needs_password) {
             own.el.hidden = false;
             own.input.focus();
@@ -226,6 +288,9 @@ export class Onboarding {
         tile("plus", t("onboarding.tile_create"), t("onboarding.add_create_text"), () => this.create()),
         this.status.webdav_supported
           ? tile("user", t("onboarding.account_vault"), t("onboarding.account_vault_text"), () => this.accountVault())
+          : null,
+        this.status.webdav_supported
+          ? this.accountVaultRows(() => this.choose(), (title, text, onClick) => tile("user", title, text, onClick))
           : null,
         tile("folder", t("onboarding.open_file"), t("onboarding.open_file_text"), () => this.open()),
         this.status.google_available

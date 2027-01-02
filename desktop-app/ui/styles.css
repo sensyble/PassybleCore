@@ -451,6 +451,8 @@ kbd { font-family: var(--mono); font-size: var(--fs-badge); padding: 1px 6px; bo
 .btn.choice { display: flex; align-items: center; gap: 14px; text-align: left; padding: 14px 16px; width: 100%; white-space: normal; border-radius: var(--r-control); font-weight: 400; }
 .choice svg { width: 22px; height: 22px; color: var(--accent); }
 .choices-big { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+/* Title and two lines of text: the account's answer may be that long. */
+.btn.choice.account-open { min-height: 86px; }
 .btn.choice.big { flex-direction: column; align-items: flex-start; min-height: 136px; border-radius: var(--r-card); }
 .choice.big svg { width: 26px; height: 26px; }
 .choice.big .t { font-size: var(--fs-subtitle); }

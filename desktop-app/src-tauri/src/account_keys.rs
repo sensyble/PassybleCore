@@ -398,7 +398,10 @@ fn check_new_password(app: &AppHandle, email: &str, password: &str) -> Res<()> {
     let context = pass_core::MasterPasswordContext {
         names: vec![email.to_string()],
     };
-    pass_core::require_master_password(password, &context).map_err(pass_err)?;
+    // The rule is the master password's; its refusal here names the Passyble password.
+    if !pass_core::check_master_password(password, &context).ok {
+        return Err(tr!("account_keys.password_too_weak", min = pass_core::MASTER_PASSWORD_MIN_LENGTH));
+    }
     if breached(app, password) == Some(true) {
         return Err(tr!("account_keys.password_breached"));
     }

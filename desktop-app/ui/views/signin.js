@@ -57,7 +57,7 @@ function field(label, input, hint) {
  * `onResult(answer)`: each answer, for a strength bar. Returns `{ el, ensure(), clear() }`; `ensure()` throws the
  * first reason if the password is refused.
  */
-export function masterPasswordMeter(input, { names = () => [], activeVault = false, onResult = null } = {}) {
+export function masterPasswordMeter(input, { names = () => [], activeVault = false, account = false, onResult = null } = {}) {
   const el = h("div", { class: "hint master-check", "aria-live": "polite" });
   let timer = 0;
   let seq = 0;
@@ -65,7 +65,7 @@ export function masterPasswordMeter(input, { names = () => [], activeVault = fal
     invoke("master_password_check", { password: input.value, names: masterNames(names()), activeVault }).catch(() => null);
   const render = (result) => {
     if (onResult) onResult(input.value ? result : null);
-    const f = masterFeedback(result, input.value);
+    const f = masterFeedback(result, input.value, account);
     if (f.ok) mount(el, h("span", { class: "ok-text", text: f.okText }));
     else if (f.reasons.length) mount(el, h("ul", { class: "pw-issues" }, f.reasons.map((r) => h("li", { class: "high", text: r }))));
     else mount(el);
@@ -131,7 +131,7 @@ export function newPasswordFields(label = t("signin.new_password"), options = {}
   const pw = passwordField({ autocomplete: "new-password" });
   const pw2 = passwordField({ autocomplete: "new-password" });
   const meter = master
-    ? masterPasswordMeter(pw.input, { names: options.names, activeVault: !!options.activeVault })
+    ? masterPasswordMeter(pw.input, { names: options.names, activeVault: !!options.activeVault, account: !!options.account })
     : null;
   const hint = meter ? meter.el : h("div", { class: "hint" });
   if (!meter) {

@@ -16,8 +16,17 @@ use crate::state::lock;
 
 type Res<T> = Result<T, String>;
 
-pub fn signed_out_text() -> String {
-    crate::i18n::tr!("errors.signed_out")
+/// A vault kept in the Passyble account names the account, any other server vault its Passyble Server.
+pub fn signed_out_text(app: &AppHandle) -> String {
+    let in_account = app_state(app).settings().active().is_some_and(|v| v.account_vault.is_some());
+    text_for(in_account)
+}
+
+fn text_for(in_account: bool) -> String {
+    match in_account {
+        true => crate::i18n::tr!("errors.account_signed_out"),
+        false => crate::i18n::tr!("errors.signed_out"),
+    }
 }
 
 /// The server refused this device's token (Passyble Server's account API: 401 "…signed out"; its
@@ -39,7 +48,7 @@ pub fn mark_signed_out(app: &AppHandle) {
         let mut status = lock(&state.sync);
         status.signed_out = true;
         status.running = false;
-        status.last_error = Some(signed_out_text());
+        status.last_error = Some(signed_out_text(app));
         status.clone()
     };
     let _ = app.emit("sync-status", status);
@@ -53,7 +62,7 @@ pub fn clear_signed_out(app: &AppHandle) {
             return;
         }
         status.signed_out = false;
-        if status.last_error.as_deref() == Some(signed_out_text().as_str()) {
+        if status.last_error.as_deref() == Some(signed_out_text(app).as_str()) {
             status.last_error = None;
         }
         status.clone()
@@ -139,11 +148,11 @@ mod imp {
     pub fn sign_out(app: &AppHandle, device_id: String) -> Res<Value> {
         let (id, webdav, token, base) = active_server(app)?;
         let _asked = crate::errors::asking(&base);
-        let token = token.ok_or_else(signed_out_text)?;
+        let token = token.ok_or_else(|| signed_out_text(app))?;
         let refused = |e: PassError| {
             if is_signed_out(&e) {
                 mark_signed_out(app);
-                signed_out_text()
+                signed_out_text(app)
             } else {
                 message(e)
             }
@@ -214,5 +223,11 @@ mod tests {
         assert!(!is_signed_out(&PassError::Network(
             "sync: https://h/dav/a/p.vault: Connection Failed: timed out".into()
         )));
+    }
+
+    #[test]
+    fn a_vault_in_the_account_is_signed_out_of_the_account() {
+        assert_eq!(super::text_for(true), crate::i18n::tr!("errors.account_signed_out"));
+        assert_eq!(super::text_for(false), crate::i18n::tr!("errors.signed_out"));
     }
 }

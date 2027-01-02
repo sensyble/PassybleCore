@@ -214,7 +214,7 @@ export class SettingsView {
     this.renderUpdate();
     const drawn = new Set([...this.pages.main.children].map((el) => el.dataset.section));
     const teams = !!(this.hooks.hasTeams && this.hooks.hasTeams());
-    this.sections = SECTIONS.filter(([key]) => (key === "teams" ? teams : drawn.has(key))).map(([key, name]) => ({ key, label: name.includes(".") ? t(name) : name }));
+    this.sections = SECTIONS.filter(([key]) => (key === "teams" ? teams : drawn.has(key))).map(([key, name]) => ({ key, label: key === "server" && this.inAccount() ? t("settings.section_account_security") : name.includes(".") ? t(name) : name }));
     // Drawn again, it stays at the section it showed.
     this.showSection(this.section || this.sectionKey || lastSection, { quiet: true });
     // The pages were just made, so none is open yet: a page with content of its own loads it now.
@@ -1073,7 +1073,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
           }))
         : null,
       offerGoogle ? this.googleWait : null,
-      named("server_sync", settingsRow("server", "Passyble Server", {
+      named("server_sync", settingsRow("server", this.inAccount() ? t("account.title") : "Passyble Server", {
         value: ps ? [ps.host, ps.device_name].filter(Boolean).join(" · ") : t("settings.server_caption"),
         info: ps
           ? (ps.pinned ? t("settings.server_pinned") : t("settings.server_trusted"))
@@ -1113,7 +1113,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
       [title, value, warn] = [t("settings.not_synced"), t("settings.google_paused"), true];
       action = ["logIn", t("common.sign_in_ellipsis"), (b) => this.googleBackup(b, g.email), true];
     } else if (status.signed_out) {
-      [title, value, warn] = [t("settings.not_synced"), t("devices.signed_out_title"), true];
+      [title, value, warn] = [t("settings.not_synced"), t(this.inAccount() ? "devices.account_out_title" : "devices.signed_out_title"), true];
       action = ["logIn", t("common.sign_in_ellipsis"), () => openSignInAgainDialog({ onDone: () => { this.load(); this.hooks.onSynced && this.hooks.onSynced(); } }), true];
     } else if (status.last_error) {
       [title, value, warn] = [t("settings.not_synced"), t("settings.keeps_trying", { error: withoutStop(status.last_error) }), true];
@@ -1140,7 +1140,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
   /** Where the vault's copy is, whose it is and how big: the calm line of the sync row. */
   syncPlace(status) {
     const s = this.s || {};
-    const where = s.google_drive ? "Google Drive" : s.pass_server ? "Passyble Server" : s.webdav_url ? "WebDAV" : null;
+    const where = s.google_drive ? "Google Drive" : s.pass_server ? (this.inAccount() ? t("account.title") : "Passyble Server") : s.webdav_url ? "WebDAV" : null;
     if (!where) return "";
     const who = s.google_drive ? s.google_drive.email : s.pass_server ? s.pass_server.host : hostOf(s.webdav_url);
     return [where, who, (status && status.remote_size) || null].filter(Boolean).join(" · ");
@@ -1159,15 +1159,22 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     return this.accountDevices.el;
   }
 
+  /** The open vault is kept in the Passyble account (its sign-out texts name the account, not Passyble Server). */
+  inAccount() {
+    const vault = this.hooks.activeVault ? this.hooks.activeVault() : null;
+    return !!(vault && vault.account_vault);
+  }
+
   serverDevicesPage() {
     this.devices = null;
     if (!this.s.pass_server) return null;
-    this.devices = new DevicesList({ onSignedIn: () => { this.load(); this.hooks.onSynced && this.hooks.onSynced(); } });
+    this.devices = new DevicesList({ inAccount: this.inAccount(), onSignedIn: () => { this.load(); this.hooks.onSynced && this.hooks.onSynced(); } });
     // The sync state may already say "signed out" (the list then shows it too).
     if (this.s.sync && this.s.sync.signed_out) this.devices.showSignedOut();
-    return settingsGroup(t("settings.devices_title"), this.devices.el, {
+    const inAccount = this.inAccount();
+    return settingsGroup(t(inAccount ? "settings.devices_account_title" : "settings.devices_title"), this.devices.el, {
       cls: "devices",
-      sub: t("settings.devices_host_sub", { host: this.s.pass_server.host }),
+      sub: inAccount ? t("settings.devices_account_sub") : t("settings.devices_host_sub", { host: this.s.pass_server.host }),
     });
   }
 
@@ -1176,7 +1183,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     const ps = this.s.pass_server;
     if (!ps) return null;
     const signIn = () => openSignInAgainDialog({ onDone: () => { this.load(); this.hooks.onSynced && this.hooks.onSynced(); } });
-    this.twoFactor = new TwoFactorSettings({ onActivity: () => this.showPage("activity"), onSignIn: signIn });
+    this.twoFactor = new TwoFactorSettings({ inAccount: this.inAccount(), onActivity: () => this.showPage("activity"), onSignIn: signIn });
     const signedOut = !!(this.s.sync && this.s.sync.signed_out);
     return settingsGroup(null, [
       named("server_devices", this.pageRow(settingsRow("monitor", t("settings.devices"), {
@@ -1185,7 +1192,7 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
         onClick: () => this.showPage("server-devices"),
       }), "server-devices")),
       this.twoFactor.el,
-    ], { sub: t("settings.server_section_info", { host: ps.host }) });
+    ], { sub: this.inAccount() ? t("settings.account_security_info") : t("settings.server_section_info", { host: ps.host }) });
   }
 
   generatorPage() {
@@ -1203,9 +1210,9 @@ ${t("policy.auto_lock_limit_info")}` : t("settings.auto_lock_info"),
     this.activity = null;
     const ps = this.s.pass_server;
     if (!ps) return null;
-    this.activity = new SecurityActivity({ onSignIn: () => openSignInAgainDialog({ onDone: () => this.activity.load() }) });
-    return settingsGroup(ps.host, this.activity.el, {
-      info: t("settings.activity_info"),
+    this.activity = new SecurityActivity({ inAccount: this.inAccount(), onSignIn: () => openSignInAgainDialog({ onDone: () => this.activity.load() }) });
+    return settingsGroup(this.inAccount() ? t("account.title") : ps.host, this.activity.el, {
+      info: t(this.inAccount() ? "settings.account_activity_info" : "settings.activity_info"),
     });
   }
 

@@ -30,14 +30,14 @@ export function masterIssueText(code, result = {}) {
 /**
  * What shows under the field: `{ ok, reasons: [text], okText }`. `ok` only when the core said so;
  * unknown codes are left out, and a refusal this window can't word gets the general "too easy to
- * guess". Nothing for an empty password or a failed check (`result` null).
+ * guess". Nothing for an empty password or a failed check (`result` null). `account`: it is a Passyble password.
  */
-export function masterFeedback(result, password = "") {
+export function masterFeedback(result, password = "", account = false) {
   const none = { ok: false, reasons: [], okText: "" };
   if (!password || !result || typeof result !== "object") return none;
   if (result.ok === true) {
     const label = LABELS.has(result.label) ? result.label : "good";
-    return { ok: true, reasons: [], okText: t("master_pw.ok", { strength: t(`strength.${label}`) }) };
+    return { ok: true, reasons: [], okText: t(account ? "master_pw.ok_account" : "master_pw.ok", { strength: t(`strength.${label}`) }) };
   }
   const codes = Array.isArray(result.issues) ? result.issues : [];
   const reasons = codes.map((c) => masterIssueText(c, result)).filter(Boolean);

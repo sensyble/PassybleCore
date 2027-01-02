@@ -268,6 +268,8 @@ pub fn network(message: &str) -> String {
     if is_auth_failure(message) {
         return match asked {
             Some(Asked::Server { host, webdav: true }) => tr!("errors.webdav_refused", host = host),
+            // Our own hosting keeps the vaults of the Passyble account.
+            Some(Asked::Ours) => tr!("errors.account_signed_out"),
             _ => tr!("errors.device_signed_out"),
         };
     }
@@ -637,6 +639,13 @@ mod tests {
         vault.server_device = Some("PC".into());
         let _asked = asking_vault(&vault);
         assert_eq!(network(no), tr!("errors.device_signed_out"));
+    }
+
+    #[test]
+    fn our_own_hostings_no_is_signed_out_of_the_account() {
+        let no = "sync: the server didn't accept this sign-in. The username or password is wrong, or this device was signed out";
+        let _asked = asking("https://cloud.passyble.com/dav/u-abc/personal.vault");
+        assert_eq!(network(no), tr!("errors.account_signed_out"));
     }
 
     #[test]

@@ -203,7 +203,7 @@ export function openKitDialog(kit, { intro = null, onDone = null, again = false 
 
 function openSetupDialog({ email = "", onDone = null } = {}) {
   const m = modal({ label: t("account_keys.setup_title") });
-  const fields = newPasswordFields(t("account_keys.password"), { names: () => [email] });
+  const fields = newPasswordFields(t("account_keys.password"), { names: () => [email], account: true });
   mount(m.box,
     h("div", { class: "row" }, h("span", { class: "modal-icon" }, icon("lock")), h("h2", { class: "grow", text: t("account_keys.setup_title") })),
     h("p", { text: t("account_keys.setup_intro") }),
@@ -222,7 +222,7 @@ function openSetupDialog({ email = "", onDone = null } = {}) {
 export function openChangeDialog({ email = "", onDone = null } = {}) {
   const m = modal({ label: t("account_keys.change_title") });
   const old = passwordField({ autocomplete: "current-password" });
-  const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email] });
+  const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email], account: true });
   const others = h("input", { type: "checkbox", checked: true });
   mount(m.box,
     dialogHead("lock", t("account_keys.change_title")),
@@ -301,7 +301,7 @@ export function openForgotDialog({ email = "", kept = false, onUnlocked = null }
   const withCode = () => {
     asking = false;
     const code = codeInput();
-    const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email] });
+    const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email], account: true });
     mount(body,
       h("p", { text: t("account_keys.forgot_code_intro") }),
       formOf(async () => {
@@ -314,7 +314,7 @@ export function openForgotDialog({ email = "", kept = false, onUnlocked = null }
   };
   const withDevice = () => {
     asking = false;
-    const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email] });
+    const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email], account: true });
     mount(body,
       h("p", { text: t("account_keys.forgot_device_intro") }),
       formOf(async () => {

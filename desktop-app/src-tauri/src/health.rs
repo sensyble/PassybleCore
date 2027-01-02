@@ -67,6 +67,8 @@ pub fn password_health(state: State<'_, std::sync::Arc<AppState>>) -> Res<Value>
     let active = settings.active();
     Ok(json!({
         "master_password_tip": active.is_some_and(|v| v.master_password_tip_due()),
+        // The tip is about the Passyble password: that is what opens this vault.
+        "account_password": active.is_some_and(|v| v.linked_account.is_some()),
         "master_password_server": active
             .and_then(|v| v.webdav.as_ref())
             .is_some_and(|w| w.is_pass_server()),

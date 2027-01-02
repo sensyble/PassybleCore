@@ -382,7 +382,7 @@ fn sync_with_linked(
             }
             if pass_server && crate::devices::is_signed_out(&e) {
                 signed_out = true;
-                crate::devices::signed_out_text()
+                crate::devices::signed_out_text(app)
             } else {
                 crate::errors::friendly(e)
             }

@@ -374,6 +374,16 @@ pub fn export_allowed(app: &AppHandle) -> bool {
     pass_core::policy_allows_export(effective_policy(app))
 }
 
+fn strength_key(score: u32) -> &'static str {
+    match score {
+        0 => "strength.very_weak",
+        1 => "strength.weak",
+        2 => "strength.fair",
+        3 => "strength.good",
+        _ => "strength.strong",
+    }
+}
+
 pub fn violations(app: &AppHandle, policy: &OrgPolicy) -> Vec<Value> {
     let settings = app_state(app).settings();
     let two_step_ok = settings
@@ -387,9 +397,19 @@ pub fn violations(app: &AppHandle, policy: &OrgPolicy) -> Vec<Value> {
         auto_lock_secs: crate::auto_lock::chosen_idle_secs(&settings),
         two_step_enabled: two_step_ok,
     };
+    // The open vault opens with the Passyble password: the strength rule is about that one.
+    let account = settings.active().is_some_and(|v| v.linked_account.is_some());
+    let strength = strength_key(policy.min_master_password_score);
     pass_core::policy_violations(policy.clone(), local)
         .into_iter()
         .map(|v| {
+            if account && matches!(v.rule, PolicyRule::MasterPasswordStrength) {
+                return json!({
+                    "rule": "master_password_strength",
+                    "account": true,
+                    "message": tr!("policy.violation_account_strength", strength = crate::i18n::text(strength, &[])),
+                });
+            }
             json!({
                 "rule": match v.rule {
                     PolicyRule::MasterPasswordStrength => "master_password_strength",

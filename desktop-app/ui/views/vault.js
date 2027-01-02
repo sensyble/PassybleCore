@@ -1262,7 +1262,8 @@ export class VaultView {
     if (status.signed_out && !status.running) {
       pill.hidden = false;
       pill.className = "pill warn";
-      pill.title = t("vault.pill_signed_out_title");
+      const active = this.activeVault();
+      pill.title = t(active && active.account_vault ? "vault.pill_account_out_title" : "vault.pill_signed_out_title");
       mount(pill, icon("cloudOff"), t("vault.pill_signed_out"));
     } else if (status.sign_in_needed && !status.running) {
       pill.hidden = false;

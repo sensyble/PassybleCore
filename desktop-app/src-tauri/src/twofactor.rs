@@ -123,7 +123,7 @@ mod imp {
     }
 
     fn require(app: &AppHandle) -> Res<Account> {
-        account(app)?.ok_or_else(signed_out_text)
+        account(app)?.ok_or_else(|| signed_out_text(app))
     }
 
     pub fn server_language(app: &AppHandle, language: &str, account_too: bool) {
@@ -153,7 +153,7 @@ mod imp {
     fn message(app: &AppHandle, e: PassError) -> String {
         if is_signed_out(&e) {
             mark_signed_out(app);
-            return signed_out_text();
+            return signed_out_text(app);
         }
         match e {
             PassError::InvalidPassword => tr!("errors.not_server_password_caps"),

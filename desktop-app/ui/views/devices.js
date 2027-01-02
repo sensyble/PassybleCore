@@ -41,7 +41,8 @@ function confirmSignOut(device) {
 
 /** The section's content; `el` goes into the Settings card. `onSignedIn()` after "Sign in again". */
 export class DevicesList {
-  constructor({ onSignedIn } = {}) {
+  constructor({ onSignedIn, inAccount = false } = {}) {
+    this.inAccount = inAccount;
     this.onSignedIn = onSignedIn;
     this.el = h("div", { class: "set-rows" });
     this.signedOut = false;
@@ -80,10 +81,10 @@ export class DevicesList {
     this.seq = (this.seq || 0) + 1;
     this.signedOut = true;
     mount(this.el,
-      settingsRow("cloudOff", t("devices.signed_out_title"), {
+      settingsRow("cloudOff", t(this.inAccount ? "devices.account_out_title" : "devices.signed_out_title"), {
         value: t("devices.signed_out_value"),
         valueClass: "warn",
-        info: t("devices.signed_out_info"),
+        info: t(this.inAccount ? "devices.account_out_info" : "devices.signed_out_info"),
         control: h("button", { class: "btn small tonal", type: "button", on: { click: () => this.signIn() } }, icon("logIn"), t("common.sign_in_ellipsis")),
       }));
   }
@@ -132,7 +133,7 @@ export class DevicesList {
       const r = await invoke("server_sign_out_device", { deviceId: device.id });
       if (r.current) {
         // Signed out on purpose: the row offers signing in again, no dialog asks for the password.
-        toast(t("devices.this_pc_signed_out"));
+        toast(t(this.inAccount ? "devices.this_pc_account_out" : "devices.this_pc_signed_out"));
         this.showSignedOut();
         return;
       }

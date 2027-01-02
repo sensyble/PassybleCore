@@ -70,6 +70,7 @@ export function showMasterTip(report, dismissed = false) {
 }
 
 export function masterTipDialog(report) {
+  if (report && report.account_password) return "account";
   return report && report.master_password_server ? "server" : "vault";
 }
 

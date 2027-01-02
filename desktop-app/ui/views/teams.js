@@ -380,7 +380,7 @@ export class TeamsView {
     }
     const policy = o.policy || {};
     for (const v of policy.violations || []) {
-      rows.push(this.notice("shieldAlert", violationText(v), v.rule === "master_password_strength" ? t("policy.violation_strength_sub") : "", null));
+      rows.push(this.notice("shieldAlert", violationText(v), v.rule === "master_password_strength" ? t(v.account ? "policy.violation_account_strength_sub" : "policy.violation_strength_sub") : "", null));
     }
     rows.push(...this.passwordRuleRows(o.password_policy));
     if (!rows.length) return null;

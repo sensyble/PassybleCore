@@ -18,6 +18,7 @@ import { confirmDialog, emptyNote, errorBanner, errorText, formatDate, formatNum
 import { itemAvatar, watchIcons } from "../siteicons.js";
 import { allBreaches, breachCard, breachNoticeNeeded, breachWatch, fineCount, healthChecks, httpsChanges, masterTipDialog, methodTexts, passwordRows, showMasterTip, tipRows, websiteIndex } from "./health-model.js";
 import { ageText, breachText, strengthText } from "./items-model.js";
+import { openChangeDialog } from "./account-keys.js";
 import { openChangeMasterPasswordDialog, openChangePasswordDialog } from "./signin.js";
 
 const TEXT = {
@@ -306,18 +307,21 @@ export class HealthView {
 
   masterTip() {
     if (!showMasterTip(this.report, this.masterTipDismissed)) return null;
+    const dialog = masterTipDialog(this.report);
+    const account = dialog === "account";
     const change = () => {
       const onDone = () => { if (!this.destroyed) this.load(); };
-      if (masterTipDialog(this.report) === "server") openChangePasswordDialog({ onDone });
+      if (account) openChangeDialog({ onDone });
+      else if (dialog === "server") openChangePasswordDialog({ onDone });
       else openChangeMasterPasswordDialog({ onDone });
     };
     return h("div", { class: "banner master-tip", role: "note", "data-tip": "master_password" },
       icon("info"),
       h("div", { class: "col grow" },
-        h("div", { class: "t", text: t("unlock.master_password") }),
-        h("div", { text: t("health.master_tip") }),
+        h("div", { class: "t", text: t(account ? "account_keys.password" : "unlock.master_password") }),
+        h("div", { text: t(account ? "health.account_password_tip" : "health.master_tip") }),
         h("div", { class: "row" },
-          h("button", { class: "btn small", type: "button", text: t("signin.change_master"), on: { click: change } }),
+          h("button", { class: "btn small", type: "button", text: t(account ? "account_keys.change_button" : "signin.change_master"), on: { click: change } }),
           h("button", { class: "btn ghost small", type: "button", text: t("common.dismiss"), on: { click: () => this.dismissMasterTip() } }))));
   }
 

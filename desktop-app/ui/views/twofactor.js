@@ -60,7 +60,7 @@ export class TwoFactorSettings {
     let row;
     if (st.signed_out) {
       row = settingsRow("phoneApp", t("twofactor.title"), {
-        value: t("twofactor.signed_out"),
+        value: t(this.hooks.inAccount ? "twofactor.account_out" : "twofactor.signed_out"),
         valueClass: "warn",
         control: this.hooks.onSignIn ? rowButton("logIn", t("common.sign_in_ellipsis"), () => this.hooks.onSignIn(), "primary") : null,
       });
@@ -280,7 +280,7 @@ export class SecurityActivity {
       return;
     }
     if (r.signed_out) {
-      mount(this.el, settingsRow("cloudOff", t("devices.signed_out_title"), {
+      mount(this.el, settingsRow("cloudOff", t(this.hooks.inAccount ? "devices.account_out_title" : "devices.signed_out_title"), {
         value: t("twofactor.activity_signed_out"),
         valueClass: "warn",
         control: this.hooks.onSignIn ? rowButton("logIn", t("common.sign_in_ellipsis"), () => this.hooks.onSignIn(), "primary") : null,

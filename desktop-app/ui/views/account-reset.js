@@ -47,7 +47,7 @@ export async function openStartFreshDialog({ email = "", onDone = null } = {}) {
   };
 
   const due = () => {
-    const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email] });
+    const fields = newPasswordFields(t("account_keys.new_password"), { names: () => [email], account: true });
     mount(body,
       h("p", { text: t("account_reset.due_text") }),
       formOf(async () => {
@@ -361,7 +361,7 @@ export async function openAdminKeyDialog({ email = "", vaultId = "", onDone = nu
 
   const finish = () => {
     const current = namesKey(pending.vaultId, status.ak_id);
-    const fields = current ? newPasswordFields(t("account_keys.new_password"), { names: () => [email] }) : null;
+    const fields = current ? newPasswordFields(t("account_keys.new_password"), { names: () => [email], account: true }) : null;
     mount(body,
       h("div", { class: "banner" }, icon("clock"), h("span", { class: "grow", text: t("recoveryadmin.waiting") })),
       pending.code ? requestCodeBox(pending.code) : null,
