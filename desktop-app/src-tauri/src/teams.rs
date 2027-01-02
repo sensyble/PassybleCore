@@ -125,6 +125,8 @@ pub struct Cache {
     pub notifications: Notifications,
     pub notices: Vec<Value>,
     pub invites: Vec<Value>,
+    /// The account shares with the keys of another vault of this person, not with this home vault's.
+    pub other_keys: bool,
     pub password_score: Option<u32>,
     pub last_error: Option<String>,
     pub refreshed_ms: Option<i64>,
@@ -144,6 +146,7 @@ pub static CACHE: Mutex<Cache> = Mutex::new(Cache {
     },
     notices: Vec::new(),
     invites: Vec::new(),
+    other_keys: false,
     password_score: None,
     last_error: None,
     refreshed_ms: None,
@@ -515,6 +518,7 @@ pub fn account_changed(app: &AppHandle) {
         c.labels.clear();
         c.held.clear();
         c.invites.clear();
+        c.other_keys = false;
     }
     crate::password_mode::forget_report();
     if crate::account::signed_in(app).is_none() {

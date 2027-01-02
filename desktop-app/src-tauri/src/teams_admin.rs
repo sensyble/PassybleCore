@@ -738,18 +738,21 @@ pub async fn org_offboard(
             let result = linked_key(&agent, &vault_ref.id).and_then(|key| {
                 let change = ListChange::start(&app, &agent, &vault, &key);
                 let done = (|| {
-                    if listed {
-                        vault.remove_member(&account_id).map_err(pass_err)?;
+                    let out = out_of_list(&info.members.iter().map(|m| m.account.as_str()).collect::<Vec<_>>(), &info.account, &account_id, entry);
+                    for account in &out {
+                        vault.remove_member(account).map_err(pass_err)?;
+                    }
+                    if !out.is_empty() {
                         agent.save_shared(&vault_ref.id).map_err(pass_err)?;
                     }
                     match entry.filter(|e| may_report(e)) {
                         Some(e) => {
                             let gone = [account_id.clone()];
                             let vault = (vault_ref.id.as_str(), key.as_str());
-                            finish_new_key(&app, &agent, &org, e, vault, &gone, listed)
+                            finish_new_key(&app, &agent, &org, e, vault, &gone, !out.is_empty())
                         }
                         None => {
-                            if !listed {
+                            if out.is_empty() {
                                 vault.rotate_shared_key().map_err(pass_err)?;
                             }
                             save_and_upload(&agent, &vault_ref.id, &key)
@@ -797,6 +800,16 @@ pub async fn org_offboard(
         }))
     })
     .await
+}
+
+/// Who leaves the signed list when `account` is taken out of the Team or Family: them, and whoever the service gives no
+/// access any more (`entry`), such as somebody who left by themselves a moment ago. The new key must not reach those
+/// either, and [`NewKey::finish`] reports none while they are listed. An answer without this manager (`me`) says nothing
+/// about the others.
+fn out_of_list(listed: &[&str], me: &str, account: &str, entry: Option<&Value>) -> Vec<String> {
+    let roles = entry.filter(|e| may_report(e)).and_then(|e| roles_of(e).ok()).filter(|r| r.contains_key(me));
+    let out = |a: &str| a == account || roles.as_ref().is_some_and(|r| !r.contains_key(a));
+    listed.iter().filter(|a| out(a)).map(|a| a.to_string()).collect()
 }
 
 /// A change to a shared vault that didn't go through: `{ vault, vault_id, error }` for the window, and a
@@ -1445,6 +1458,23 @@ mod tests {
         assert_eq!(still_to_rotate(&answer, &entries, &[]), ["Engineering", "Ops"]);
         assert!(still_to_rotate(&json!({}), &entries, &[]).is_empty());
         assert!(!wants_rotation(&json!({ "rotate": [null] }), &json!({})));
+    }
+
+    #[test]
+    fn somebody_who_left_a_moment_ago_goes_out_of_the_list_with_the_one_taken_out() {
+        let listed = ["acc_me", "acc_bob", "acc_cat", "acc_eve"];
+        // Cat left by herself: the service's people don't have her any more, the signed list still has.
+        let entry = |role: &str| json!({ "role": role, "access": [], "people": [
+            { "account_id": "acc_me", "role": "manage" }, { "account_id": "acc_bob", "role": "edit" }, { "account_id": "acc_eve", "role": "view" } ] });
+        assert_eq!(out_of_list(&listed, "acc_me", "acc_bob", Some(&entry("manage"))), ["acc_bob", "acc_cat"]);
+        // Without a list that counts, only the one taken out.
+        assert_eq!(out_of_list(&listed, "acc_me", "acc_bob", Some(&json!({ "role": "manage" }))), ["acc_bob"]);
+        assert_eq!(out_of_list(&listed, "acc_me", "acc_bob", Some(&entry("view"))), ["acc_bob"]);
+        assert_eq!(out_of_list(&listed, "acc_me", "acc_bob", None), ["acc_bob"]);
+        // An answer that leaves out the manager who asks is no list to go by: nobody else goes, least of all they.
+        let others = json!({ "role": "manage", "access": [], "people": [{ "account_id": "acc_eve", "role": "view" }] });
+        assert_eq!(out_of_list(&listed, "acc_me", "acc_bob", Some(&others)), ["acc_bob"]);
+        assert!(out_of_list(&["acc_me"], "acc_me", "acc_bob", None).is_empty());
     }
 
     #[test]

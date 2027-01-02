@@ -169,6 +169,7 @@ pub async fn send_pick_file(app: AppHandle) -> Res<Option<String>> {
 pub async fn emergency_status(app: AppHandle) -> Res<Value> {
     blocking(move || {
         let answer = with_api(&app, |api, _| api.emergency())?;
+        publish_contact_keys(&app, &answer);
         let rows = |key: &str| {
             Value::Array(
                 answer
@@ -186,6 +187,27 @@ pub async fn emergency_status(app: AppHandle) -> Res<Value> {
         }))
     })
     .await
+}
+
+/// Whether an owner waits for the keys of this account (`answer`: `GET /v1/emergency`): named as a trusted contact,
+/// and the service has none for it, or none that are quantum-resistant.
+pub fn contact_keys_due(answer: &Value) -> bool {
+    let rows = answer.get("as_contact").and_then(Value::as_array);
+    rows.is_some_and(|rows| {
+        rows.iter().any(|r| {
+            r.get("contact_kem").and_then(Value::as_bool) == Some(false)
+                && matches!(r.get("status").and_then(Value::as_str), Some("accepted" | "ready"))
+        })
+    })
+}
+
+/// A contact who accepted on the website, or whose app couldn't publish the keys then.
+fn publish_contact_keys(app: &AppHandle, answer: &Value) {
+    if contact_keys_due(answer) {
+        if let Err(e) = crate::teams_vaults::publish_account_keys(app) {
+            crate::applog::plog!("emergency access: the contact's keys were not published: {e}");
+        }
+    }
 }
 
 /// One emergency contact row as the screen reads it (`released` shows as `available`). Times stay as
@@ -238,7 +260,15 @@ pub async fn emergency_add(
 
 #[tauri::command]
 pub async fn emergency_accept(app: AppHandle, token: String) -> Res<Value> {
-    blocking(move || with_api(&app, |api, _| api.emergency_accept(token.trim()))).await
+    blocking(move || {
+        let answer = with_api(&app, |api, _| api.emergency_accept(token.trim()))?;
+        // The owner needs this account's keys to grant anything; the next look at the page tries again.
+        if let Err(e) = crate::teams_vaults::publish_account_keys(&app) {
+            crate::applog::plog!("emergency access: the contact's keys were not published: {e}");
+        }
+        Ok(answer)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -517,6 +547,7 @@ fn renew(app: &AppHandle) -> Res<()> {
         return Ok(());
     };
     let answer = with_api(app, |api, _| api.emergency())?;
+    publish_contact_keys(app, &answer);
     let rows: Vec<Value> = answer
         .get("as_owner")
         .and_then(Value::as_array)
@@ -1355,6 +1386,17 @@ pub async fn org_admin_recovery_approve(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_trusted_contact_outside_a_family_publishes_keys_once_named() {
+        let answer = |status: &str, kem: Value| json!({ "as_owner": [], "as_contact": [{ "id": "emc_1", "status": status, "contact_kem": kem }] });
+        assert!(contact_keys_due(&answer("accepted", json!(false))));
+        assert!(contact_keys_due(&answer("ready", json!(false))), "a classic key: the quantum-resistant part is missing");
+        assert!(!contact_keys_due(&answer("accepted", json!(true))));
+        assert!(!contact_keys_due(&answer("invited", json!(false))), "not accepted yet");
+        assert!(!contact_keys_due(&answer("accepted", Value::Null)), "a service that doesn't say");
+        assert!(!contact_keys_due(&json!({ "as_owner": [{ "status": "accepted", "contact_kem": false }], "as_contact": [] })));
+    }
+
     #[test]
     fn emergency_rows_keep_the_services_millisecond_times() {
         let row = json!({

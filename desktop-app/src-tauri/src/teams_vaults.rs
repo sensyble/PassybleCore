@@ -254,6 +254,60 @@ fn learn_labels(app: &AppHandle, orgs: &[crate::teams_api::OrgSummary]) {
     });
 }
 
+/// Whether the account (`there`: the fingerprint of the sharing keys it has) shares with the keys of another
+/// vault of this person. They are replaced only on "Set up sharing": the account then loses every shared vault, on
+/// all its devices, until a manager confirms the new keys.
+fn keys_of_another_vault(there: Option<&str>, mine: &str) -> bool {
+    let plain = |f: &str| -> String { f.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect() };
+    there.is_some_and(|f| !f.is_empty() && plain(f) != plain(mine))
+}
+
+/// The refresh's own publishing: as [`publish_keys`], unless the account has the keys of another vault, or didn't
+/// say (`None`) which it has.
+fn publish_own_keys(app: &AppHandle, agent: &Agent, backend: &Backend, there: Option<Option<&str>>) -> Res<()> {
+    let cloud = matches!(backend, Backend::Cloud { .. });
+    let Some(there) = there.or((!cloud).then_some(None)) else {
+        return Ok(());
+    };
+    let mine = agent
+        .peek_vault()
+        .and_then(|home| home.user_keyset(backend.account_id()).ok().flatten())
+        .map(|k| k.fingerprint());
+    // A vault without keys of its own yet would make new ones: also others than the account has.
+    if cloud && keys_of_another_vault(there, mine.as_deref().unwrap_or_default()) {
+        let tag = format!("{}:{}:", backend.kind(), backend.base());
+        guard(&PUBLISHED).retain(|t| !t.starts_with(&tag));
+        cache().other_keys = true;
+        return Ok(());
+    }
+    if cloud {
+        cache().other_keys = false;
+    }
+    publish_keys(app, agent, backend).map(|_| ())
+}
+
+/// The sharing keys of the signed-in account, also without a Team, a Family or a plan of its own: whoever names it as
+/// a trusted contact needs them. Those of another vault of this person stay.
+pub(crate) fn publish_account_keys(app: &AppHandle) -> Res<()> {
+    let me = crate::account::signed_in(app).ok_or_else(|| tr!("errors.teams_sign_in_first"))?;
+    let agent = agent_of(app)?;
+    let home = agent.peek_vault().ok_or_else(|| tr!("errors.teams_unlock_first"))?;
+    let there = fingerprint_there(&crate::account::with_api(app, |api, _| api.orgs())?);
+    let mine = home.user_keyset(&me.id).map_err(pass_err)?.map(|k| k.fingerprint());
+    if keys_of_another_vault(there.as_deref(), mine.as_deref().unwrap_or_default()) {
+        return Ok(());
+    }
+    let keys = home.publish_keys_for(&me.id).map_err(pass_err)?;
+    if home.is_dirty() {
+        agent.save().map_err(pass_err)?;
+    }
+    crate::account::with_api(app, |api, _| api.publish(&keys, there.is_some())).map(|_| ())
+}
+
+fn fingerprint_there(orgs: &crate::teams_api::Orgs) -> Option<String> {
+    orgs.sharing_keys.as_ref()?.get("fingerprint")?.as_str().map(str::to_string)
+}
+
 fn publish_keys(app: &AppHandle, agent: &Agent, backend: &Backend) -> Res<String> {
     let home = agent
         .peek_vault()
@@ -290,9 +344,13 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
     let signed_in = crate::account::signed_in(app).is_some();
     let mut hints: Vec<Value> = Vec::new();
     let mut last_error: Option<String> = None;
+    let mut sharing_keys: Option<String> = None;
     let orgs = if signed_in {
         match crate::account::with_api(app, |api, _| api.orgs()) {
-            Ok(orgs) => Some(orgs.organisations),
+            Ok(orgs) => {
+                sharing_keys = fingerprint_there(&orgs);
+                Some(orgs.organisations)
+            }
             Err(e) => {
                 last_error = Some(e);
                 None
@@ -357,7 +415,7 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
         let shared: Vec<WhoamiVault> = whoami.vaults.iter().filter(|v| v.shared).cloned().collect();
         if let (Some(agent), false) = (agent.as_ref(), shared.is_empty() && orgs.is_none()) {
             if !agent.is_locked() {
-                if let Err(e) = publish_keys(app, agent, &backend) {
+                if let Err(e) = publish_own_keys(app, agent, &backend, orgs.as_ref().map(|_| sharing_keys.as_deref())) {
                     last_error = Some(e);
                 }
             }
@@ -733,6 +791,12 @@ pub fn overview(app: &AppHandle) -> Value {
             let published = guard(&PUBLISHED).iter().any(|t| t.starts_with(&tag));
             json!({ "fingerprint": fingerprint, "published": published })
         });
+    // "Set up sharing" then replaces the keys of that other vault.
+    let keys = if cache().other_keys {
+        Some(json!({ "fingerprint": keys.as_ref().map(|k| k["fingerprint"].clone()), "published": false, "elsewhere": true }))
+    } else {
+        keys
+    };
     let policy = teams::effective_policy(app);
     let direct_org = state
         .settings()
@@ -917,6 +981,7 @@ pub async fn teams_publish_keys(app: AppHandle) -> Res<Value> {
             fingerprint = Some(publish_keys(&app, &agent, &backend)?);
         }
         let fingerprint = fingerprint.ok_or_else(|| tr!("errors.teams_sign_in_first"))?;
+        cache().other_keys = false;
         teams::emit_changed(&app);
         Ok(json!({ "fingerprint": fingerprint, "published": true }))
     })
@@ -1825,6 +1890,18 @@ pub fn emergency_items(_app: AppHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_computer_never_replaces_the_sharing_keys_by_itself() {
+        // The account has the keys of the vault on the other computer.
+        assert!(keys_of_another_vault(Some("MR445-FBAWF-9QRYQ"), "EMSS8-W83SE-2B7TW"));
+        // This home vault has no keys yet: new ones would be others too.
+        assert!(keys_of_another_vault(Some("MR445-FBAWF-9QRYQ"), ""));
+        // Its own, however they are written, and none there yet: published as before.
+        assert!(!keys_of_another_vault(Some("mr445 fbawf 9qryq"), "MR445-FBAWF-9QRYQ"));
+        assert!(!keys_of_another_vault(None, "MR445-FBAWF-9QRYQ"));
+        assert!(!keys_of_another_vault(Some(""), ""));
+    }
 
     #[test]
     fn one_item_that_cannot_go_is_named_and_the_others_still_go() {

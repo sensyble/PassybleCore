@@ -331,9 +331,12 @@ export class TeamsView {
         held.reason === "sso_required" ? t("teams.held_sso") : t("teams.held_sign_in"), null));
     }
     if (o.keys && o.keys.published === false) {
-      rows.push(this.notice("key", t("teams.keys_unpublished"), t("teams.keys_unpublished_sub"),
+      // Another vault of this person has the keys: taking over cuts off their other devices.
+      const elsewhere = o.keys.elsewhere === true;
+      rows.push(this.notice("key", t(elsewhere ? "teams.keys_elsewhere" : "teams.keys_unpublished"), t(elsewhere ? "teams.keys_elsewhere_sub" : "teams.keys_unpublished_sub"),
         rowButton(t("teams.keys_publish"), async (e) => {
           const btn = e.currentTarget;
+          if (elsewhere && !(await confirmDialog({ title: t("teams.keys_take_title"), text: t("teams.keys_take_text"), confirm: t("teams.keys_publish"), iconName: "key", safe: true }))) return;
           btn.disabled = true;
           try {
             await invoke("teams_publish_keys");
