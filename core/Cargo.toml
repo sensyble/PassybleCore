@@ -105,7 +105,7 @@ unicode-normalization = { version = "0.1", default-features = false, features = 
 uniffi = { version = "0.29", optional = true, features = ["cli"] }
 # Without its `tls` feature: ureq 2's own rustls setup turns on rustls' `ring` provider. Every agent
 # gets the core's aws-lc-rs TLS through `net::ureq_tls` instead, so ring isn't built at all.
-ureq = { version = "2", optional = true, default-features = false, features = ["gzip"] }
+ureq = { version = "3", optional = true, default-features = false, features = ["gzip"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 # The web PKI roots ureq 2 trusts by default (Mozilla's list), for the shared TLS configuration.
