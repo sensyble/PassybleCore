@@ -107,6 +107,8 @@
         "allow-remove-vault",
         "allow-account-vault-create",
         "allow-account-vault-delete",
+        "allow-account-vaults-elsewhere",
+        "allow-account-vault-open",
         "allow-undo-remove-vault",
         "allow-reveal-vault",
         "allow-local-reminder-dismiss",

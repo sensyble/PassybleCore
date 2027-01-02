@@ -9,7 +9,7 @@
 // Invite and reset links skip the form: "Choose your password" sets it with the one-time code. With two-factor on,
 // requests answer `{step: "two_factor"}` and are sent again with the code (each code works once).
 
-import { clearErrorOnEdit, dialogHead, h, icon, iconButton, invalid, invoke, modal, mount, passwordField, showError, t, toast, trustDialog } from "../lib.js";
+import { clearErrorOnEdit, dialogHead, errorText, h, icon, iconButton, invalid, invoke, modal, mount, passwordField, showError, t, toast, trustDialog } from "../lib.js";
 import { onWindows } from "../platform.js";
 import { masterFeedback, masterIssueText, masterNames } from "./master-password-model.js";
 import { afterPasswordChange } from "./password-change.js";
@@ -976,6 +976,22 @@ export function openChangeMasterPasswordDialog(options = {}) {
   current.focus();
 }
 
-export function openSignInAgainDialog(options = {}) {
-  openChangePasswordDialog({ ...options, signIn: true });
+/** "Sign in again" of a signed-out vault. One in the Passyble account has no server password: the account's sign-in in
+ * the browser brings its sync back (account_vaults.rs, `renew_sign_in`). */
+export async function openSignInAgainDialog(options = {}) {
+  const status = await invoke("status").catch(() => null);
+  const open = ((status && status.vaults) || []).find((v) => v.active);
+  if (!open || !open.account_vault) {
+    openChangePasswordDialog({ ...options, signIn: true });
+    return;
+  }
+  toast(t("account.waiting"));
+  try {
+    await invoke("account_sign_in");
+    await invoke("teams_refresh");
+    if (options.onDone) options.onDone();
+  } catch (e) {
+    const code = (e && e.code) || String((e && e.message) || e);
+    if (code !== "cancelled") toast(errorText(e), "error");
+  }
 }

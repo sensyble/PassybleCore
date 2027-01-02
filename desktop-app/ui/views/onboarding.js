@@ -133,6 +133,51 @@ export class Onboarding {
     ]);
   }
 
+  /** The signed-in account's vaults on Passyble Cloud that this PC doesn't have: a row each, filled in when known. */
+  accountVaultRows() {
+    const box = h("div", { class: "col" });
+    box.hidden = true;
+    const load = async () => {
+      const status = await invoke("account_status").catch(() => null);
+      if (!(status && status.signed_in)) return;
+      const vaults = await invoke("account_vaults_elsewhere").catch(() => []);
+      if (!vaults.length) return;
+      mount(box, ...vaults.map((v) => this.choice("user", t("onboarding.account_open"),
+        v.home ? t("onboarding.account_open_text") : t("onboarding.account_open_other", { id: v.key.split("/").pop() }),
+        () => this.openAccountVault(v))));
+      box.hidden = false;
+    };
+    load();
+    return box;
+  }
+
+  openAccountVault(vault) {
+    const name = this.nameField();
+    // Asked only once the vault turns out to have a password of its own.
+    const own = this.passwordRow("aopw", t("unlock.master_password"), "current-password");
+    own.el.hidden = true;
+    this.frame(
+      h("h2", { text: t("onboarding.account_open") }),
+      h("p", { class: "muted", text: t("onboarding.account_open_intro") }),
+      this.form(
+        async () => {
+          const result = await invoke("account_vault_open", { key: vault.key, name: name.value() || t("onboarding.name_placeholder_first"), password: own.input.value || null });
+          if (result && result.needs_password) {
+            own.el.hidden = false;
+            own.input.focus();
+            return;
+          }
+          own.pw.reset();
+          if (result && result.linked) toast(t("account_keys.opens_with_password"), "", 7000);
+          this.finish(result);
+        },
+        name.el,
+        own.el,
+        h("button", { class: "btn primary", type: "submit", text: t("onboarding.open_vault") }),
+      ),
+    );
+  }
+
   openChoices() {
     this.backTo = () => this.openChoices();
     const advanced = this.status.webdav_supported
@@ -148,6 +193,7 @@ export class Onboarding {
       h(
         "div",
         { class: "col" },
+        this.status.webdav_supported ? this.accountVaultRows() : null,
         this.choice("folder", t("onboarding.open_file"), t("onboarding.open_file_text"), () => this.open()),
         this.status.webdav_supported
           ? this.choice("server", t("vaults.sign_in_server"), t("onboarding.server_text"), () => this.signin())

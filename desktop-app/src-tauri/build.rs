@@ -109,6 +109,8 @@ const COMMANDS: &[&str] = &[
     "remove_vault",
     "account_vault_create",
     "account_vault_delete",
+    "account_vaults_elsewhere",
+    "account_vault_open",
     "undo_remove_vault",
     "reveal_vault",
     "local_reminder_dismiss",

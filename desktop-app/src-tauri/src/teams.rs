@@ -232,10 +232,15 @@ impl Backend {
     }
 }
 
+/// The open vault's Passyble Server. Not Passyble Cloud, where the account's own vault is: [`cloud_backend`] asks it, as
+/// the account. Asked a second time as a server of its own, it listed every shared vault twice and refused the keys.
 pub fn server_backend(app: &AppHandle) -> Option<Backend> {
     let state = app_state(app);
     let settings = state.settings();
     let vault = settings.active()?;
+    if crate::account_vaults::account_key(vault, &settings).is_some() {
+        return None;
+    }
     let webdav = vault.webdav.as_ref().filter(|w| w.is_pass_server())?;
     let token = crate::settings::webdav_password(&vault.id, webdav).filter(|t| !t.is_empty())?;
     let base = crate::signin::server_base(&webdav.url)?;
@@ -418,7 +423,11 @@ pub fn remember(app: &AppHandle, orgs: Option<&[OrgSummary]>, hints: &[Value]) {
             .map(|o| CachedOrg {
                 id: o.id.clone(),
                 kind: o.kind.clone(),
-                name: o.name.clone(),
+                name: match o.name.trim() {
+                    "" if o.kind == "family" => tr!("teams.kind_family"),
+                    "" => tr!("teams.kind_team"),
+                    name => name.to_string(),
+                },
                 role: o.role.clone(),
                 policy: o.policy.to_string(),
                 sign_in_ok: o.sign_in_ok,
@@ -786,7 +795,7 @@ pub fn note_seen(
         .filter(|c| !previous.seen_confirm.contains(c))
         .count();
     let shared_names: Vec<String> = shared.iter().map(|k| names(k)).collect();
-    let removed_names: Vec<String> = removed.iter().map(|k| vault_name(k)).collect();
+    let removed_names: Vec<String> = removed.iter().map(|k| names(k)).collect();
     let texts = tray_texts(first, &shared_names, &removed_names, new_confirm);
     let mut keys = vault_keys.to_vec();
     keys.sort();

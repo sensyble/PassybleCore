@@ -208,6 +208,7 @@ pub const ALLOWED: &[&str] = &[
     "account_sign_out",
     // A lost device can be signed out also while this app has to be updated first.
     "account_devices",
+    "account_vaults_elsewhere",
     "account_device_sign_out",
     // Help and support: no vault involved, and read-only is when people need it.
     "support_status",
@@ -294,6 +295,7 @@ pub const BLOCKED: &[&str] = &[
     "setup_create_linked",
     "account_vault_create",
     "account_vault_delete",
+    "account_vault_open",
     "account_password_change",
     "account_secret_key_replace",
     "account_recovery_replace",

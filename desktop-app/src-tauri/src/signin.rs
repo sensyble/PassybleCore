@@ -559,7 +559,7 @@ pub(crate) mod imp {
     /// Keeps `webdav` and its device `token` as the sync account of the listed vault `id` (a new
     /// sign-in): settings, Credential Manager (the old entry goes if its name changes), the agent
     /// if `id` is the active vault, and the sync status leaves "signed out".
-    fn keep_account(app: &AppHandle, id: &str, webdav: &WebDavSettings, token: &str) -> Res<()> {
+    pub(crate) fn keep_account(app: &AppHandle, id: &str, webdav: &WebDavSettings, token: &str) -> Res<()> {
         let state = app_state(app);
         let old = state.settings().vault(id).and_then(|v| v.webdav.clone());
         state.update_settings(|st| {

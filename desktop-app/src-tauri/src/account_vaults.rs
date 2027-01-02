@@ -4,6 +4,8 @@
 //!   (`<u>/v-…`, within the plan's vault limit), a local copy in `%LOCALAPPDATA%\Pass\vaults` and the first upload.
 //! * `account_vault_delete`: the owner deletes it on the server for every device (never the home vault or a shared
 //!   vault), then it goes from this PC too.
+//! * `account_vaults_elsewhere`, `account_vault_open`: the account's vaults made on another device, opened on this PC.
+//! * [`renew_sign_in`]: a new sign-in to the account gives its vaults here their new Cloud device.
 //! * [`check_deleted`]: another device deleted it; the sync here is refused, so it goes from the list (the file stays).
 
 use serde_json::{json, Value};
@@ -106,6 +108,87 @@ pub async fn account_vault_delete(app: AppHandle, id: String, confirm_name: Stri
     .await
 }
 
+/// The user signed in again in the browser while the account's open vault was signed out of Passyble Cloud: the next
+/// [`renew_sign_in`] makes a new Cloud device instead of using the one that ended. Only then: a device that another one
+/// signed out doesn't come back by itself.
+pub fn forget_ended_device(app: &AppHandle) {
+    let state = app_state(app);
+    let settings = state.settings();
+    let ended = crate::state::lock(&state.sync).signed_out;
+    let (Some(entry), Some(me)) = (settings.active(), settings.passyble_account.as_ref()) else {
+        return;
+    };
+    if !ended || account_key(entry, &settings).is_none() {
+        return;
+    }
+    crate::account::store().delete(&crate::account::cloud_token_name(&me.id));
+    let _ = state.update_settings(|s| {
+        if let Some(a) = s.passyble_account.as_mut() {
+            a.cloud = None;
+        }
+        Ok(())
+    });
+}
+
+/// After a new sign-in to the account: its own vaults on this PC get the new Passyble Cloud device. The one they
+/// had ended with the old sign-in (a password change elsewhere, "Sign out" in the device list).
+pub fn renew_sign_in(app: &AppHandle) {
+    let state = app_state(app);
+    let on_cloud = |v: &VaultEntry| v.account_vault.is_some() && v.webdav.as_ref().is_some_and(|w| w.is_pass_server());
+    if !state.settings().vaults.iter().any(on_cloud) {
+        return;
+    }
+    let Ok(backend) = crate::teams_vaults::cloud_device(app) else {
+        return;
+    };
+    let (user, token) = backend.credentials();
+    for entry in state.settings().vaults.iter().filter(|v| on_cloud(v)) {
+        let Some(webdav) = entry.webdav.as_ref() else {
+            continue;
+        };
+        let here = cloud_key(&webdav.url).is_some_and(|(base, _)| base.eq_ignore_ascii_case(backend.base()));
+        // Another account's vault keeps its own.
+        if !here || webdav.username != user {
+            continue;
+        }
+        if settings::webdav_password(&entry.id, webdav).is_some_and(|t| t.as_str() == token) {
+            continue;
+        }
+        if let Err(e) = crate::signin::imp::keep_account(app, &entry.id, webdav, token) {
+            crate::applog::plog!("account vault: the new sign-in wasn't kept: {e}");
+        }
+    }
+}
+
+/// The account's own vaults on Passyble Cloud that aren't on this PC yet: `[{ key, home }]`.
+#[tauri::command]
+pub async fn account_vaults_elsewhere(app: AppHandle) -> Res<Value> {
+    blocking(move || {
+        let backend = crate::teams_vaults::cloud_device(&app)?;
+        let here: Vec<String> = app_state(&app).settings().vaults.iter()
+            .filter_map(|v| cloud_key(&v.webdav.as_ref()?.url))
+            .filter(|(base, _)| base.eq_ignore_ascii_case(backend.base()))
+            .map(|(_, key)| key)
+            .collect();
+        let whoami = backend.api().whoami().map_err(|e| e.message())?;
+        let list: Vec<Value> = whoami.vaults.iter()
+            .filter(|v| !v.shared && !here.contains(&v.vault))
+            .map(|v| json!({ "key": v.vault, "home": v.vault.ends_with("/personal") }))
+            .collect();
+        Ok(json!(list))
+    })
+    .await
+}
+
+/// Opens one of them here. One that opens with the Passyble password joins the list locked (`{ linked, vault_id }`): the
+/// window shows its unlock form. One with a password of its own needs `password`, and without it nothing changes
+/// (`{ needs_password }`).
+#[tauri::command]
+pub async fn account_vault_open(app: AppHandle, key: String, name: String, password: Option<String>) -> Res<Value> {
+    let password = password.map(zeroize::Zeroizing::new);
+    blocking(move || imp::open(&app, &key, name.trim(), password.as_deref().map(|p| p.as_str()))).await
+}
+
 fn vault_api(entry: &VaultEntry) -> Option<ServerApi<'static>> {
     let webdav = entry.webdav.as_ref().filter(|w| w.is_pass_server())?;
     let token = settings::webdav_password(&entry.id, webdav).filter(|t| !t.is_empty())?;
@@ -195,6 +278,58 @@ pub fn check_deleted(app: &AppHandle) {
 mod imp {
     use super::*;
     use crate::commands::{after_password_unlock, check_new_master_password, pass_err, prepare_agent};
+
+    pub fn open(app: &AppHandle, key: &str, name: &str, password: Option<&str>) -> Res<Value> {
+        let state = app_state(app);
+        let backend = crate::teams_vaults::cloud_device(app)?;
+        let (user, token) = backend.credentials();
+        let whoami = backend.api().whoami().map_err(|e| e.message())?;
+        let vault = whoami.vaults.iter().find(|v| v.vault == key && !v.shared);
+        let vault = vault.ok_or_else(|| tr!("errors.vault_not_listed"))?;
+        let webdav = WebDavSettings {
+            url: format!("{}{}", backend.base(), vault.path),
+            username: user.to_string(),
+            pins: Vec::new(),
+            server_device: Some(crate::account::device_name()),
+        };
+        // A copy that stayed when the vault was taken off this PC keeps its name.
+        let path = state.settings().free_vault_path(&settings::cache_vault_path(&key.replace('/', "-")));
+        let _asked = crate::errors::asking(&webdav.url);
+        let bytes = pass_core::webdav_download(pass_core::WebDavConfig {
+            url: webdav.url.clone(),
+            username: user.to_string(),
+            password: token.to_string(),
+            pins: Vec::new(),
+        })
+        .map_err(pass_err)?;
+        let linked = pass_core::vault_file_access(bytes.clone())
+            .ok()
+            .filter(|a| a.kind == "account")
+            .and_then(|a| a.account);
+        if linked.is_none() {
+            let Some(password) = password.filter(|p| !p.is_empty()) else {
+                return Ok(json!({ "needs_password": true }));
+            };
+            let device = state.settings().device_id;
+            pass_core::Vault::unlock(bytes.clone(), password.to_string(), device).map_err(pass_err)?;
+        }
+        pass_agent::store::write_file_atomically(&path, &bytes).map_err(crate::errors::file_not_saved)?;
+        let (agent, id) = prepare_agent(app, path, Some(name.to_string()), Some((webdav, token.to_string())))?;
+        state.update_settings(|s| {
+            if let Some(v) = s.vault_mut(&id) {
+                v.account_vault = Some(key.to_string());
+                v.linked_account = linked.clone();
+            }
+            Ok(())
+        })?;
+        match (linked.is_some(), password) {
+            (false, Some(password)) => {
+                agent.unlock(password).map_err(pass_err)?;
+                Ok(after_password_unlock(&state, &agent, &id))
+            }
+            _ => Ok(json!({ "linked": true, "vault_id": id })),
+        }
+    }
 
     pub fn create(app: &AppHandle, name: &str, password: &str, linked: bool) -> Res<Value> {
         if name.is_empty() {
@@ -289,6 +424,10 @@ mod imp {
 #[cfg(not(feature = "webdav"))]
 mod imp {
     use super::*;
+
+    pub fn open(_app: &AppHandle, _key: &str, _name: &str, _password: Option<&str>) -> Res<Value> {
+        Err(tr!("errors.no_sync_build"))
+    }
 
     pub fn create(_app: &AppHandle, _name: &str, _password: &str, _linked: bool) -> Res<Value> {
         Err(tr!("errors.no_sync_build"))

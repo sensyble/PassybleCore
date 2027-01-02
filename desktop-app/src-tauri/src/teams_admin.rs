@@ -1135,6 +1135,11 @@ pub async fn org_vault_access(
         with_api(&app, |api, _| {
             api.set_access(&org, &service_id, &access, access_version.as_deref())
         })?;
+        // The list another manager may have signed meanwhile: compared with an older one, a change that list undid
+        // would look done already.
+        if let Ok(key) = linked_key(&agent, &vault_id) {
+            let _ = agent.sync_shared(&key);
+        }
         let mut people = org_people(&app, &agent, &org, &members);
         if let Some(info) = agent.shared_vault(&vault_id).and_then(|v| v.shared_info()) {
             for m in info.members {

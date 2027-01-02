@@ -736,12 +736,22 @@ fn sign_in_now(app: &AppHandle) -> Res<Value> {
     }
     let state = app_state(app);
     let ep = Endpoints::for_base(&base_url(&state.settings()));
-    let result = sign_in_with(
-        teams_api::transport(),
-        &ep,
-        &cancel,
-        crate::platform::open_browser,
-    );
+    let t = teams_api::transport();
+    let here = signed_in(app);
+    let code = code_from_browser(&ep, &cancel, here.is_some(), crate::platform::open_browser);
+    let result = match (code, here) {
+        (Ok(code), Some(me)) => match sign_in_again(t, &ep, &code) {
+            Ok(true) => Ok(Err(me)),
+            // This app's session has ended meanwhile: the code still makes a new one.
+            Ok(false) => exchange_code(t, &ep, &code.code, &code.verifier, &code.redirect_uri).map(Ok),
+            Err(e) => Err(match e.code() {
+                "invalid_grant" => AuthError::Failed(tr!("account.other_account_signed_in", email = me.email)),
+                _ => AuthError::Failed(e.message()),
+            }),
+        },
+        (Ok(code), None) => exchange_code(t, &ep, &code.code, &code.verifier, &code.redirect_uri).map(Ok),
+        (Err(e), _) => Err(e),
+    };
     {
         // Ours only: a sign-in that replaced this one keeps its Cancel.
         let mut slot = guard(&CANCEL);
@@ -753,7 +763,12 @@ fn sign_in_now(app: &AppHandle) -> Res<Value> {
         }
     }
     let tokens = match result {
-        Ok(t) => t,
+        Ok(Ok(t)) => t,
+        Ok(Err(me)) => {
+            crate::account_vaults::forget_ended_device(app);
+            crate::teams::account_changed(app);
+            return Ok(json!({ "signed_in": true, "account": { "id": me.id, "email": me.email } }));
+        }
         Err(AuthError::Cancelled) => return Err("cancelled".into()),
         Err(e) => return Err(e.message()),
     };
@@ -827,24 +842,58 @@ pub fn show_from_extension(app: &AppHandle, sign_in: bool) {
         });
 }
 
-pub fn sign_in_with(
-    t: &dyn Transport,
+/// A sign-in code from the browser, and what it takes to use it.
+struct BrowserCode {
+    code: Zeroizing<String>,
+    verifier: Zeroizing<String>,
+    redirect_uri: String,
+}
+
+/// A step asked for a fresh sign-in: this app's own session gets it (`POST /v1/session/reauth`). A second session
+/// would list this PC twice, and signing out the older one would end this PC's sync. `false`: the session has ended.
+fn sign_in_again(t: &dyn Transport, ep: &Endpoints, code: &BrowserCode) -> Result<bool, ApiError> {
+    let body = json!({
+        "code": code.code.as_str(),
+        "code_verifier": code.verifier.as_str(),
+        "redirect_uri": code.redirect_uri,
+    });
+    for _ in 0..2 {
+        let token = match access_token_with(t, ep) {
+            Ok(token) => token,
+            Err(AuthError::SignInAgain) => return Ok(false),
+            Err(e) => return Err(ApiError::Network(e.message())),
+        };
+        match AccountApi::new(&ep.base, &token, t).call("POST", "/session/reauth", Some(body.clone())) {
+            Ok(_) => return Ok(true),
+            Err(e) if e.is_auth() => drop_access_token(),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
+}
+
+/// `again`: the service asks for the sign-in even where the browser is signed in.
+fn code_from_browser(
     ep: &Endpoints,
     cancel: &AtomicBool,
+    again: bool,
     open: impl FnOnce(&str) -> Result<(), String>,
-) -> Result<Tokens, AuthError> {
+) -> Result<BrowserCode, AuthError> {
     let loopback = Loopback::bind()?;
     let redirect_uri = loopback.redirect_uri();
     let (verifier, challenge) = pkce();
     let state = random_b64(32);
-    let url = authorize_url(ep, &redirect_uri, &challenge, &state, &device_name());
+    let mut url = authorize_url(ep, &redirect_uri, &challenge, &state, &device_name());
+    if again {
+        url.push_str("&prompt=login");
+    }
     open(&url).map_err(AuthError::Failed)?;
     let code = loopback.wait_for_code(&state, &ep.issuer, SIGN_IN_TIMEOUT, cancel)?;
     drop(loopback);
     if cancel.load(Ordering::Relaxed) {
         return Err(AuthError::Cancelled);
     }
-    exchange_code(t, ep, &code, &verifier, &redirect_uri)
+    Ok(BrowserCode { code, verifier, redirect_uri })
 }
 
 pub fn device_name() -> String {
@@ -1471,6 +1520,33 @@ pub(crate) mod tests {
             exchange_code(&fake, &ep, "c", "v", "r"),
             Err(AuthError::Failed(_))
         ));
+    }
+
+    #[test]
+    fn signing_in_again_keeps_this_pcs_session() {
+        let _one = guard(&SERIAL);
+        let ep = Endpoints::for_base("https://again.example");
+        drop_access_token();
+        let code = BrowserCode {
+            code: Zeroizing::new("pac_1".into()),
+            verifier: Zeroizing::new("v".into()),
+            redirect_uri: "http://127.0.0.1:5/".into(),
+        };
+        // No session here any more: the code may make a new one.
+        assert!(!sign_in_again(&Fake::default(), &ep, &code).unwrap());
+        store().set(&refresh_name(&ep), "prt_1").unwrap();
+        let fresh = r#"{"access_token":"pat_1","expires_in":900,"refresh_token":"prt_2"}"#;
+        let fake = Fake::with(vec![(200, fresh), (200, r#"{"session_id":"aps_1","authenticated_at":5}"#)]);
+        assert!(sign_in_again(&fake, &ep, &code).unwrap());
+        let asked = &fake.requests()[1];
+        assert_eq!((asked.method, asked.url.as_str()), ("POST", "https://again.example/v1/session/reauth"));
+        let body = json!({ "code": "pac_1", "code_verifier": "v", "redirect_uri": "http://127.0.0.1:5/" });
+        assert_eq!(asked.json(), body);
+        assert_eq!(store().get(&refresh_name(&ep)).unwrap().as_str(), "prt_2", "the same session");
+        let other = Fake::with(vec![(400, r#"{"error":"invalid_grant","error_description":"the code is for another account"}"#)]);
+        assert_eq!(sign_in_again(&other, &ep, &code).unwrap_err().code(), "invalid_grant");
+        store().delete(&refresh_name(&ep));
+        drop_access_token();
     }
 
     #[test]

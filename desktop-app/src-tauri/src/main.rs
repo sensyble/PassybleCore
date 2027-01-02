@@ -607,6 +607,8 @@ fn main() {
             account_keys::setup_create_linked,
             account_vaults::account_vault_create,
             account_vaults::account_vault_delete,
+            account_vaults::account_vaults_elsewhere,
+            account_vaults::account_vault_open,
             account_keys::account_password_change,
             account_keys::account_secret_key_replace,
             account_keys::account_recovery_replace,

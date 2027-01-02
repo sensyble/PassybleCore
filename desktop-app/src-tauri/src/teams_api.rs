@@ -175,7 +175,8 @@ pub fn parse_answer(answer: &Answer) -> Result<Value, ApiError> {
 /// is (read-only maintenance, no e-mail): anything else is a crash or a proxy's page.
 fn own_words(status: u16, code: &str, message: String) -> Option<String> {
     let message = message.trim();
-    let crash = status >= 500 && matches!(code, "" | "internal" | "internal_error" | "server_error");
+    // A refusal without a code isn't worded for people ("Failed to deserialize the JSON body into the target type").
+    let crash = code.is_empty() || status >= 500 && matches!(code, "internal" | "internal_error" | "server_error");
     (!crash && !message.is_empty() && !message.starts_with(['<', '{'])).then(|| message.to_string())
 }
 
@@ -787,11 +788,22 @@ impl<'a> ServerApi<'a> {
     }
 }
 
+/// `#[serde(default)]` is for a field that is missing; this is for one that is `null`.
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct OrgSummary {
     pub id: String,
     pub kind: String,
+    /// Empty for a Team nobody named, and for a Family: the service sends `null`.
+    #[serde(deserialize_with = "null_as_default")]
     pub name: String,
     pub role: String,
     /// The caller's view: `password_mode` is their own (an override, else the team's).
@@ -1424,7 +1436,7 @@ impl<'a> AccountApi<'a> {
     }
 
     pub fn my_invites(&self) -> Result<Value, ApiError> {
-        self.call("GET", "/invites", None)
+        answers::invites(self.call("GET", "/invites", None)?)
     }
 
     pub fn answer_invite(&self, invite: &str, accept: bool) -> Result<Value, ApiError> {
@@ -1910,6 +1922,24 @@ pub mod answers {
         Ok(answer)
     }
 
+    /// The caller's own invitations: `org`, `org_name` and `invite_id` beside the service's `group`, `name` (`null` for
+    /// a Team without a name, and a Family) and `member_id`.
+    pub fn invites(mut answer: Value) -> Result<Value, ApiError> {
+        let mut all = list(&mut answer, "invites")?;
+        for i in &mut all {
+            let name = match (text(i, "name"), text(i, "kind")) {
+                (Some(name), _) => name.to_string(),
+                (None, Some("family")) => crate::i18n::tr!("teams.kind_family"),
+                (None, _) => crate::i18n::tr!("teams.kind_team"),
+            };
+            i["org_name"] = json!(name);
+            i["org"] = i.get("group").cloned().unwrap_or_default();
+            i["invite_id"] = i.get("member_id").cloned().unwrap_or_default();
+        }
+        answer["invites"] = json!(all);
+        Ok(answer)
+    }
+
     pub fn departments(mut answer: Value) -> Result<Value, ApiError> {
         let all = list(&mut answer, "departments")?;
         let readable = |d: &Value| text(d, "id").is_some() && d.get("members").is_some_and(Value::is_array);
@@ -2247,6 +2277,38 @@ pub(crate) mod tests {
         let m = parse_answer(&without).unwrap_err().message();
         assert!(m.contains("hosts no more vaults"), "{m}");
         assert!(!m.contains("Too many"), "{m}");
+    }
+
+    /// As the service sends it for a Team nobody named, and for every Family. `null` in one field dropped the whole
+    /// answer, and the app showed no Team at all.
+    #[test]
+    fn a_team_without_a_name_is_still_a_team() {
+        let orgs = r#"{ "organisations": [ { "id": "grp_1", "kind": "team", "name": null, "role": "owner",
+            "policy": {}, "policy_settings": { "max_auto_lock_minutes": null }, "sharing_blocked": false,
+            "sign_in_ok": true, "sso": { "protocol": null, "ready": false }, "keys": "none" } ], "sharing_keys": null }"#;
+        let invites = r#"{ "invites": [
+            { "member_id": "gm_1", "group": "grp_1", "kind": "team", "name": null, "invited_by": "ann@example.com",
+              "role": "member", "expires_at": 5, "admin_recovery_required": false },
+            { "member_id": "gm_2", "group": "grp_2", "kind": "family", "name": "Home", "role": "member" } ] }"#;
+        let fake = Fake::with(vec![(200, orgs), (200, invites), (200, "{}")]);
+        let api = AccountApi::new("https://a", "t", &fake);
+        let o = api.orgs().unwrap().organisations;
+        assert_eq!((o[0].id.as_str(), o[0].name.as_str(), o[0].sign_in_ok), ("grp_1", "", true));
+        // The names the window reads beside the service's own.
+        let i = api.my_invites().unwrap();
+        assert_eq!(i["invites"][0]["org"], "grp_1");
+        assert_eq!(i["invites"][0]["invite_id"], "gm_1");
+        assert_eq!(i["invites"][0]["org_name"], crate::i18n::tr!("teams.kind_team"));
+        assert_eq!(i["invites"][1]["org_name"], "Home");
+        assert!(api.my_invites().is_err(), "no list is no answer, not no invitation");
+    }
+
+    #[test]
+    fn a_refusal_without_a_code_is_not_shown_as_it_came() {
+        let raw = "Failed to deserialize the JSON body into the target type: missing field `x`";
+        let fake = Fake::with(vec![(422, raw)]);
+        let e = AccountApi::new("https://a", "t", &fake).orgs().unwrap_err();
+        assert!(!e.message().contains("deserialize"), "{}", e.message());
     }
 
     #[test]

@@ -220,6 +220,40 @@ pub(crate) fn cloud_device(app: &AppHandle) -> Res<Backend> {
     teams::cloud_backend(app).ok_or_else(|| tr!("errors.account_vault_no_cloud"))
 }
 
+/// The names of the Teams' and Families' shared vaults as the service has them now: the Cloud device was told only
+/// those there were when it was made, so a vault made, given or renamed later would show as `v-...`.
+fn learn_labels(app: &AppHandle, orgs: &[crate::teams_api::OrgSummary]) {
+    let mut learned: Vec<(String, String, Option<String>)> = Vec::new();
+    for org in orgs {
+        let Ok(vaults) = crate::account::with_api(app, |api, _| api.vaults(&org.id)) else {
+            continue;
+        };
+        let text = |v: &Value, name: &str| v.get(name).and_then(Value::as_str).map(str::to_string);
+        learned.extend(vaults.iter().filter_map(|v| {
+            let label = text(v, "label").filter(|l| !l.trim().is_empty())?;
+            Some((key_of_path(&text(v, "vault_path")?), label, Some(org.id.clone())))
+        }));
+    }
+    let labels = {
+        let mut c = cache();
+        let before = c.labels.clone();
+        c.labels.retain(|(k, _, _)| !learned.iter().any(|(key, _, _)| key == k));
+        c.labels.extend(learned);
+        c.labels.sort();
+        if c.labels == before {
+            return;
+        }
+        c.labels.clone()
+    };
+    let _ = app_state(app).update_settings(|s| {
+        if let Some(seen) = s.teams.as_mut().and_then(|t| t.cloud_shared.as_mut()) {
+            let keep = |(key, label, org): (String, String, Option<String>)| teams::CloudSharedLabel { key, label, org };
+            seen.vaults = labels.into_iter().map(keep).collect();
+        }
+        Ok(())
+    });
+}
+
 fn publish_keys(app: &AppHandle, agent: &Agent, backend: &Backend) -> Res<String> {
     let home = agent
         .peek_vault()
@@ -269,6 +303,11 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
     };
     if orgs.as_ref().is_some_and(|o| !o.is_empty()) {
         ensure_cloud_device(app);
+        learn_labels(app, orgs.as_deref().unwrap_or_default());
+    }
+    if orgs.is_some() {
+        crate::account_vaults::renew_sign_in(app);
+        // Also without a Team or Family yet: that is who gets invited.
         if let Ok(invites) = crate::account::with_api(app, |api, _| api.my_invites()) {
             let list = invites
                 .get("invites")
@@ -412,6 +451,8 @@ pub fn refresh(app: &AppHandle) -> Res<Value> {
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, n)| n.clone())
+            // A vault that is gone has no entry any more, and its name is known still.
+            .or_else(|| label_of(key))
             .unwrap_or_else(|| teams::vault_name(key))
     };
     let texts = teams::note_seen(app, &seen_keys, &name_of, &confirm_ids, since);
@@ -609,7 +650,8 @@ fn overview_visible(app: &AppHandle) -> bool {
         .agent()
         .map(|a| a.linked_configs().len())
         .unwrap_or(0);
-    teams::visible(signed_in, orgs, shared)
+    let invites = cache().invites.len();
+    teams::visible(signed_in, orgs + invites, shared)
 }
 
 fn role_str(role: Option<MemberRole>) -> Value {
@@ -702,10 +744,18 @@ pub fn overview(app: &AppHandle) -> Value {
         direct_org.as_deref(),
     );
     let handover = crate::teams_handover::overview_json(app);
+    // Before the cache is locked below: the violations read it too, and waiting for a lock this thread holds never
+    // ends.
+    let policy = json!({
+        "effective": policy.as_ref().map(teams::policy_json),
+        "violations": policy.as_ref().map(|p| teams::violations(app, p)).unwrap_or_default(),
+    });
+    let orgs = teams::cached_orgs(app);
+    let visible = overview_visible(app);
     let c = cache();
     json!({
         "handover": handover,
-        "visible": overview_visible(app),
+        "visible": visible,
         "backend": backend.as_ref().map(|b| b.kind()),
         "account_id": backend.as_ref().map(|b| b.account_id().to_string()),
         "account": account.as_ref().map(|a| json!({ "id": a.id, "email": a.email })),
@@ -714,11 +764,8 @@ pub fn overview(app: &AppHandle) -> Value {
         "invites": c.invites,
         "notifications": c.notifications,
         "notices": c.notices,
-        "orgs": teams::cached_orgs(app),
-        "policy": {
-            "effective": policy.as_ref().map(teams::policy_json),
-            "violations": policy.as_ref().map(|p| teams::violations(app, p)).unwrap_or_default(),
-        },
+        "orgs": orgs,
+        "policy": policy,
         "password_policy": password_policy,
         "last_error": c.last_error,
         "refreshed_at": c.refreshed_ms,
@@ -1816,6 +1863,17 @@ mod tests {
             manage: true,
             ..Default::default()
         }
+    }
+
+    /// Everybody in a Team or Family has a policy, and its violations read the cache: asked for while this thread held
+    /// it, they never came, and neither did anything else of Teams and Family until a restart.
+    #[test]
+    fn the_overview_asks_nothing_while_it_holds_the_cache() {
+        let source = include_str!("teams_vaults.rs").replace("\r\n", "\n");
+        let body = source.split("pub fn overview(app: &AppHandle) -> Value {").nth(1).unwrap();
+        let body = body.split("\n}\n").next().unwrap();
+        let held = body.split("let c = cache();").nth(1).unwrap();
+        assert!(!held.contains("(app") && !held.contains("cache("), "{held}");
     }
 
     #[test]
