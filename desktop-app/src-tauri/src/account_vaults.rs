@@ -160,6 +160,13 @@ pub fn renew_sign_in(app: &AppHandle) {
     }
 }
 
+/// The account's own vaults in `whoami` that aren't on this PC (`here`: their keys). The first one is listed before
+/// anything was ever put there: left out then, since opening it finds nothing.
+fn elsewhere<'a>(whoami: &'a crate::teams_api::Whoami, here: &[String]) -> Vec<&'a crate::teams_api::WhoamiVault> {
+    let empty = |path: &str| whoami.vault_exists == Some(false) && whoami.vault_path.as_deref() == Some(path);
+    whoami.vaults.iter().filter(|v| !v.shared && !here.contains(&v.vault) && !empty(&v.path)).collect()
+}
+
 /// The account's own vaults on Passyble Cloud that aren't on this PC yet: `[{ key, home }]`.
 #[tauri::command]
 pub async fn account_vaults_elsewhere(app: AppHandle) -> Res<Value> {
@@ -171,8 +178,7 @@ pub async fn account_vaults_elsewhere(app: AppHandle) -> Res<Value> {
             .map(|(_, key)| key)
             .collect();
         let whoami = backend.api().whoami().map_err(|e| e.message())?;
-        let list: Vec<Value> = whoami.vaults.iter()
-            .filter(|v| !v.shared && !here.contains(&v.vault))
+        let list: Vec<Value> = elsewhere(&whoami, &here).into_iter()
             .map(|v| json!({ "key": v.vault, "home": v.vault.ends_with("/personal") }))
             .collect();
         Ok(json!(list))
@@ -436,6 +442,25 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_first_vault_nobody_uploaded_is_not_offered() {
+        let whoami = |exists: serde_json::Value| -> crate::teams_api::Whoami {
+            serde_json::from_value(serde_json::json!({
+                "user": "u-1", "vault_path": "/dav/u-1/personal.vault", "vault_exists": exists,
+                "vaults": [
+                    { "vault": "u-1/personal", "path": "/dav/u-1/personal.vault" },
+                    { "vault": "u-1/work", "path": "/dav/u-1/work.vault" },
+                    { "vault": "u-2/family", "path": "/dav/u-2/family.vault", "shared": true },
+                ],
+            }))
+            .unwrap()
+        };
+        let keys = |w: &crate::teams_api::Whoami, here: &[String]| super::elsewhere(w, here).iter().map(|v| v.vault.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&whoami(false.into()), &[]), ["u-1/work"]);
+        assert_eq!(keys(&whoami(true.into()), &[]), ["u-1/personal", "u-1/work"]);
+        assert_eq!(keys(&whoami(serde_json::Value::Null), &["u-1/work".into()]), ["u-1/personal"], "an older server doesn't say");
+    }
+
     use super::*;
     use crate::account::{AccountSettings, CloudDeviceSettings};
 

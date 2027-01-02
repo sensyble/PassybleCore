@@ -562,6 +562,9 @@ pub struct PolicyHint {
 #[serde(default)]
 pub struct Whoami {
     pub user: String,
+    /// The account's first vault, and whether a file was ever put there (`None`: an older server doesn't say).
+    pub vault_path: Option<String>,
+    pub vault_exists: Option<bool>,
     pub device_id: String,
     pub vaults: Vec<WhoamiVault>,
     pub cloud: Option<CloudState>,
