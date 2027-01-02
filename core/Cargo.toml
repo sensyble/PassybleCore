@@ -83,7 +83,7 @@ psl = "2"
 # The QR code of a Wi-Fi network (src/wifi.rs) and the test QR code of the image import. MIT OR
 # Apache-2.0, no default features (no image or SVG rendering).
 qrcode = { version = "0.14", default-features = false }
-rand = "0.8"
+rand = "0.10"
 rqrr = { version = "0.11", optional = true, default-features = false }
 # TLS crypto from aws-lc-rs: the hybrid post-quantum key exchange X25519MLKEM768 (ML-KEM-768 +
 # X25519), offered first (src/net.rs). ring has no ML-KEM.
